@@ -9,6 +9,8 @@ See [Execution order and dependency map](EXECUTION_ORDER.md) for the complete or
 - P01–P06: engineering bootstrap, dependency/license review, baseline measurements, Slint, Ghostty VT, and remote-desktop rendering proofs.
 - P07–P09: Rust workspace, session lifecycle, and persistence can progress while independent M0 proofs are running.
 - P10A: shared locale detection and translation foundation.
+- P10B: product UX specification and platform capability matrix.
+- P10: native shell implementation follows these shared foundations.
 - P10: Native shell integrates the locale service and supports runtime language switching.
 - P13: shared Rust Core + Svelte + Docker Web proof can proceed once the core session interfaces exist.
 
