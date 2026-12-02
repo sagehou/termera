@@ -16,6 +16,8 @@ Do not place screenshots or claims here without recording the exact source commi
 | Remote desktop | Native frame presentation proof, input/clipboard proof, protocol integration report, renderer decision |
 | Web | Rust service + Svelte proof, Docker image/run details, API/event contract, auth/tenant test results |
 
+For [P01](https://github.com/sagehou/termera/issues/1), the [toolchain manifest](../../../rust-toolchain.toml) and [local checks](../../../AGENTS.md#local-checks) reproduce the Linux workspace job. Each [Rust CI run](https://github.com/sagehou/termera/actions/workflows/ci.yml) records the source revision, runner and individual check results. Desktop build smoke checks begin when the native application target exists.
+
 ## Naming
 
 Use stable names such as:

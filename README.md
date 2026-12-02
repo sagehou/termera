@@ -60,9 +60,9 @@ iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
 
 ## Development status
 
-The first milestone is not a feature demo. It is a set of technical proofs for the native UI, terminal engine, cross-platform packaging, licensing, and performance measurement. Feature implementation follows only after those risks are understood.
+M0 establishes a reproducible Rust build and collects evidence for the native UI, terminal engine, cross-platform packaging, licensing, and performance. UI-independent core development can begin as soon as the toolchain baseline is available.
 
-Track work in the numbered GitHub issues. Issue IDs are ordered by dependency and should be completed in sequence unless an issue explicitly states otherwise.
+Start with the [local contributor checks](AGENTS.md#local-checks). The [execution order](docs/EXECUTION_ORDER.md) lists the P-number priority and hard prerequisites for each GitHub issue. P01 engineering bootstrap and P10B product UX start together.
 
 ## License
 

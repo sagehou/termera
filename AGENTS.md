@@ -17,11 +17,22 @@
 ## Workflow
 
 1. Read the relevant product, architecture, decision, and parity documents.
-2. Follow issue dependencies and work in issue-number order.
+2. Follow the P-number priorities and hard prerequisites in the [execution order](docs/EXECUTION_ORDER.md).
 3. Add tests with every implementation change.
 4. Run formatting, linting, unit tests, and platform-specific checks in GitHub Actions.
 5. Update docs and the feature parity matrix when behavior or support changes.
 6. Keep pull requests focused and link the issue they implement.
+
+### Local checks
+
+Install Rust with [rustup](https://rustup.rs/) and use a native linker for your host. From the repository root, rustup selects the release, rustfmt, and Clippy specified in `rust-toolchain.toml`. Run the same checks as CI.
+
+```sh
+cargo fmt --all -- --check
+cargo check --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
 
 ## UI and performance
 
