@@ -3,5 +3,63 @@
 version = 4
 
 [[package]]
+name = "termera-ai"
+version = "0.1.0"
+
+[[package]]
 name = "termera-core"
 version = "0.1.0"
+dependencies = [
+ "termera-domain",
+]
+
+[[package]]
+name = "termera-domain"
+version = "0.1.0"
+
+[[package]]
+name = "termera-native"
+version = "0.1.0"
+dependencies = [
+ "termera-core",
+]
+
+[[package]]
+name = "termera-protocols"
+version = "0.1.0"
+
+[[package]]
+name = "termera-security"
+version = "0.1.0"
+
+[[package]]
+name = "termera-server"
+version = "0.1.0"
+dependencies = [
+ "termera-core",
+]
+
+[[package]]
+name = "termera-session"
+version = "0.1.0"
+dependencies = [
+ "termera-domain",
+]
+
+[[package]]
+name = "termera-storage"
+version = "0.1.0"
+
+[[package]]
+name = "termera-terminal"
+version = "0.1.0"
+
+[[package]]
+name = "termera-test-fixtures"
+version = "0.1.0"
+dependencies = [
+ "termera-domain",
+ "termera-native",
+ "termera-server",
+ "termera-session",
+]

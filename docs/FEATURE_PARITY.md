@@ -21,6 +21,8 @@ Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.m
 
 ## Terminal and sessions
 
+P07 exercises saved profiles, capability discovery and session creation with in-memory providers. [Shared service contract](CORE_API.md)
+
 | Feature | Status | Notes |
 |---|---|---|
 | SSH | planned | Auth methods, host keys, jump hosts, agent forwarding, tunnels |
