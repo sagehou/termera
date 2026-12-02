@@ -49,6 +49,7 @@ iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
 - [Feature parity matrix](docs/FEATURE_PARITY.md)
 - [Architecture decisions](docs/DECISIONS.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Execution order and dependencies](docs/EXECUTION_ORDER.md)
 - [Performance and quality gates](docs/QUALITY.md)
 - [Agent and contributor guidance](AGENTS.md)
 
