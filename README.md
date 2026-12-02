@@ -66,4 +66,4 @@ Track work in the numbered GitHub issues. Issue IDs are ordered by dependency an
 
 ## License
 
-The repository license is intentionally not declared yet. Slint's licensing options and all bundled native dependencies must be reviewed before a project license is selected. See [DECISIONS.md](docs/DECISIONS.md).
+**Accepted license direction:** Termera source will use Apache-2.0. Slint will use its Royalty-free Desktop/Mobile/Web application license with required attribution. The repository LICENSE file and binary distribution remain gated on written Slint confirmation and dependency-license review. See [LICENSE_STRATEGY.md](docs/LICENSE_STRATEGY.md) and [DECISIONS.md](docs/DECISIONS.md).
