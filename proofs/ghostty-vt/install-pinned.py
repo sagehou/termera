@@ -54,7 +54,7 @@ def install(prep, prefix, ndk):
             zip_file.extractall(prep)
         macos = prep / "ghostty-vt.xcframework/macos-arm64_x86_64"
         library = macos / "libghostty-vt.a"
-        subprocess.run(["lipo", "-verify_arch", "arm64", "x86_64", library], check=True, timeout=10)
+        subprocess.run(["lipo", library, "-verify_arch", "arm64", "x86_64"], check=True, timeout=10)
         shutil.copytree(macos / "Headers", prefix / "include", dirs_exist_ok=True)
         (prefix / "lib").mkdir(exist_ok=True)
         shutil.copy2(library, prefix / "lib")
