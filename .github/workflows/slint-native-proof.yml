@@ -109,6 +109,18 @@ jobs:
         run: cargo install cargo-apk --version 0.10.0 --locked
       - name: Build evaluation APK
         run: |
-          cargo fetch --locked --target aarch64-linux-android
+          # The APK build also compiles build scripts and proc macros for the host.
+          cargo fetch --locked
           CARGO_NET_OFFLINE=true cargo apk build --target aarch64-linux-android --lib
           git diff --exit-code -- Cargo.lock
+      - name: Verify ARM64 package and entry point
+        run: |
+          apk=target/debug/apk/termera_slint_native.apk
+          lib=target/aarch64-linux-android/debug/libtermera_slint_native.so
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/proof-apk.txt"
+          grep -Fx "sdkVersion:'26'" "$RUNNER_TEMP/proof-apk.txt"
+          grep -Fx "targetSdkVersion:'35'" "$RUNNER_TEMP/proof-apk.txt"
+          grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/proof-apk.txt"
+          readelf --wide --dyn-syms "$lib" > "$RUNNER_TEMP/proof-symbols.txt"
+          grep -E 'GLOBAL +DEFAULT +[0-9]+ +ANativeActivity_onCreate$' "$RUNNER_TEMP/proof-symbols.txt"

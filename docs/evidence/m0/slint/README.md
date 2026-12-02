@@ -37,12 +37,14 @@ Use Android SDK Platform 35 and Build Tools 36.0.0, NDK r29 (`29.0.14206865`) an
 cd proofs/slint-native
 rustup target add aarch64-linux-android
 cargo install cargo-apk --version 0.10.0 --locked
-cargo fetch --locked --target aarch64-linux-android
+cargo fetch --locked
 CARGO_NET_OFFLINE=true cargo apk build --target aarch64-linux-android --lib
 CARGO_NET_OFFLINE=true cargo apk run --target aarch64-linux-android --lib
 ```
 
 On the emulator and the physical device, touch the Connections list and tabs, rotate while the input is focused, and exercise soft and hardware keyboards. Background and foreground the proof with an active composition. Record which UI state survives a configuration change or process recreation. The inspector action is desktop-only. Android accessibility, clipboard behavior, and activity restoration need device results.
+
+On Debian 12 x64 with the pinned SDK, `cargo-apk` and OpenJDK 17, commit `995458a` produced a debug-signed `termera_slint_native.apk`. `apksigner` verified the signature. `aapt dump badging` reported `arm64-v8a`, `android.app.NativeActivity`, min SDK 26, and target SDK 35. The shared library exported `ANativeActivity_onCreate` and `android_main`.
 
 ## Platform evidence
 
@@ -51,6 +53,8 @@ The first Windows x64 and Linux x64 CI window runs passed at `7d90e37`. Both log
 The macOS desktop window smoke passed at `a12ebfc`. [macOS smoke](https://github.com/sagehou/termera/actions/runs/46813226764/job/143228390678)
 
 Debian 12 x86_64 with Xvfb 21.1.7, Winit software and Rust 1.100.1 passed three local debug window smokes. Snapshot durations were 133.62–135.90 ms for 80×24, 165.90–195.68 ms for the table, and 130.04–137.44 ms for 200×60. The same smoke passed at the Winit X11 2× scale override, producing 2160×1400 snapshots. An X11 client exercised Unicode clipboard round-trip, in-window text drag-and-drop, light/dark mode, the terminal context menu, inspector window reuse and window resize. One process snapshot from that exercise reported 49,016 KiB RSS and 45,677 KiB PSS. Frame presentation, GPU use and comparable release-build baselines require the platform benchmark procedure.
+
+The Linux `--features gpu` build passed the same smoke twice, once with FemtoVG on Mesa software OpenGL and once with `winit-software`. Physical GPU and compositor behavior remain device checks.
 
 | Target | Test boundary |
 |---|---|
