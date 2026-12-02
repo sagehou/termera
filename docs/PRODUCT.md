@@ -17,6 +17,10 @@ It is not merely an SSH client and is not a visual clone of any existing product
 - Initial complete UI locales: English and Simplified Chinese. The architecture must support adding Traditional Chinese, Japanese, Korean, German, French, Spanish, Portuguese, and Russian without redesign.
 - Never translate terminal output, remote host messages, SQL results/errors, command text, paths, connection names, or other user/server data automatically.
 
+## Platform scope
+
+The intended platform set is Windows, macOS, Linux, Android, and Docker-hosted Web. Platform support is capability-specific; there is no promise that every feature exists on every platform. The detailed planning matrix is maintained in [PLATFORM_CAPABILITIES.md](PLATFORM_CAPABILITIES.md). Browser restrictions, Android permission/lifecycle constraints, and OS-specific APIs must be reflected in the UI rather than hidden behind false parity claims.
+
 ## Product principles
 
 1. **One workspace, many operational contexts.** Users can move between connections, terminals, files, databases, infrastructure resources, and AI assistance without juggling unrelated tools.
