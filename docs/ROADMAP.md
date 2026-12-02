@@ -7,7 +7,8 @@ See [Execution order and dependency map](EXECUTION_ORDER.md) for the complete or
 ## M0 — Engineering foundations and risk retirement
 
 - P01–P06: engineering bootstrap, dependency/license review, baseline measurements, Slint, Ghostty VT, and remote-desktop rendering proofs.
-- P07–P10: Rust workspace, session lifecycle, persistence, and native shell can progress while independent M0 proofs are running.
+- P07–P10A: Rust workspace, session lifecycle, persistence, and shared i18n foundation can progress while independent M0 proofs are running.
+- P10: Native shell integrates the locale service and supports runtime language switching.
 - P13: shared Rust Core + Svelte + Docker Web proof can proceed once the core session interfaces exist.
 
 M0 is evidence-driven, but **not a global development freeze**. Independent Rust core work can begin after P01. Production adoption of a particular UI, terminal, or remote-desktop implementation waits only for its relevant proof and licensing decision.
