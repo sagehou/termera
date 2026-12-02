@@ -31,7 +31,7 @@ Use `SLINT_BACKEND=winit-femtovg cargo run --locked --features gpu` to exercise 
 
 ## Android
 
-Use Android SDK Platform 36 and Build Tools 36.0.0, NDK r29 (`29.0.14206865`) and `cargo-apk` 0.10.0. The proof sets min SDK 26 and target SDK 36. Set `ANDROID_NDK_ROOT` and `ANDROID_NDK` to the pinned NDK directory. For an exact repeat, point `ANDROID_HOME` and `ANDROID_SDK_ROOT` at an SDK directory exposing those Platform and Build Tools versions. Include `platform-tools` there for device runs. CI verifies the downloads against the [Google SDK repository index](https://dl.google.com/android/repository/repository2-3.xml).
+Use Android SDK Platform 35 and Build Tools 36.0.0, NDK r29 (`29.0.14206865`) and `cargo-apk` 0.10.0. The proof sets min SDK 26 and targets SDK 35, the highest platform listed by the pinned NDK. Set `ANDROID_NDK_ROOT` and `ANDROID_NDK` to the pinned NDK directory. For an exact repeat, point `ANDROID_HOME` and `ANDROID_SDK_ROOT` at an SDK directory exposing those Platform and Build Tools versions. Include `platform-tools` there for device runs. CI verifies the downloads against the [Google SDK repository index](https://dl.google.com/android/repository/repository2-3.xml).
 
 ```sh
 cd proofs/slint-native
@@ -48,7 +48,9 @@ On the emulator and the physical device, touch the Connections list and tabs, ro
 
 The first Windows x64 and Linux x64 CI window runs passed at `7d90e37`. Both logged 18 tree row reads and 32 table row reads during the 100,000-row fixtures and reached row `99999`. Each captured both cell grids and the table at 1080×700. [Windows smoke](https://github.com/sagehou/termera/actions/runs/46812474886/job/143225884764) · [Linux smoke](https://github.com/sagehou/termera/actions/runs/46812474886/job/143225884858)
 
-Debian 12 x86_64 with Xvfb 21.1.7, Winit software and Rust 1.100.1 passed three local debug window smokes. Snapshot durations were 133.62–135.90 ms for 80×24, 165.90–195.68 ms for the table, and 130.04–137.44 ms for 200×60. An X11 client exercised Unicode clipboard round-trip, in-window text drag-and-drop, light/dark mode and window resize. A process snapshot after those interactions reported 49,016 KiB RSS and 45,677 KiB PSS. Frame presentation, GPU use and comparable release-build baselines require the platform benchmark procedure.
+The macOS desktop window smoke passed at `a12ebfc`. [macOS smoke](https://github.com/sagehou/termera/actions/runs/46813226764/job/143228390678)
+
+Debian 12 x86_64 with Xvfb 21.1.7, Winit software and Rust 1.100.1 passed three local debug window smokes. Snapshot durations were 133.62–135.90 ms for 80×24, 165.90–195.68 ms for the table, and 130.04–137.44 ms for 200×60. The same smoke passed at the Winit X11 2× scale override, producing 2160×1400 snapshots. An X11 client exercised Unicode clipboard round-trip, in-window text drag-and-drop, light/dark mode, the terminal context menu, inspector window reuse and window resize. One process snapshot from that exercise reported 49,016 KiB RSS and 45,677 KiB PSS. Frame presentation, GPU use and comparable release-build baselines require the platform benchmark procedure.
 
 | Target | Test boundary |
 |---|---|

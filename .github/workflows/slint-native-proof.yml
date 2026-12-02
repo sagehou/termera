@@ -89,15 +89,15 @@ jobs:
             printf '%s  %s\n' "$checksum" "$downloads/$file" | sha1sum -c
           }
           # Checksums published in the Google Android SDK repository index.
-          fetch_sdk platform-36_r02.zip 2c1a80dd4d9f7d0e6dd336ec603d9b5c55a6f576
+          fetch_sdk platform-35_r02.zip 0bb560a90a7a2cbd0dd8348224d518b638fe7949
           fetch_sdk build-tools_r36_linux.zip b0b6376977657e8ad9b969bacf4093601da2c6fb
           fetch_sdk android-ndk-r29-linux.zip 87e2bb7e9be5d6a1c6cdf5ec40dd4e0c6d07c30b
-          unzip -q "$downloads/platform-36_r02.zip" -d "$downloads/platform"
+          unzip -q "$downloads/platform-35_r02.zip" -d "$downloads/platform"
           unzip -q "$downloads/build-tools_r36_linux.zip" -d "$downloads/build-tools"
           unzip -q "$downloads/android-ndk-r29-linux.zip" -d "$proof_sdk"
-          mv "$downloads/platform/"* "$proof_sdk/platforms/android-36"
+          mv "$downloads/platform/"* "$proof_sdk/platforms/android-35"
           mv "$downloads/build-tools/"* "$proof_sdk/build-tools/36.0.0"
-          test -f "$proof_sdk/platforms/android-36/android.jar"
+          test -f "$proof_sdk/platforms/android-35/android.jar"
           test -x "$proof_sdk/build-tools/36.0.0/aapt2"
           {
             echo "ANDROID_HOME=$proof_sdk"
