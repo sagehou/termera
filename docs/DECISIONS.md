@@ -18,14 +18,16 @@ Slint is the native UI framework for desktop and Android. It avoids a WebView ap
 
 Before production adoption, validate required widgets, accessibility, CJK text input/IME, drag-and-drop, window management, GPU fallbacks, Android integration, and the applicable license.
 
-### Licensing decision required in M0
+### Licensing selection
 
-Slint publishes GPLv3, Royalty-Free Desktop/Mobile/Web, and paid commercial licensing options. The Royalty-Free license requires the prescribed Slint attribution (AboutSlint widget or public attribution badge) and excludes embedded systems. The pricing page also states that individual users involved in design, development, or testing need a license. Before adoption, obtain written clarification from Slint on how this applies to Termera's contributors, CI, external PR authors, and the Royalty-Free route. Record the chosen license, required notices, and developer-seat interpretation.
+Termera uses Slint under its GPLv3 option. The repository owner selected GPL-3.0-only for Termera's own source code, and the root LICENSE file is present. Slint's official license overview states that its framework is available under GPLv3 at no cost for open-source applications on desktop, mobile, Web, and embedded platforms.
+
+No Royalty-free attribution route or paid Slint developer-seat clarification is required for this selected GPLv3 path. The dependency review in #2 must still inspect file-level licenses for Slint tools, examples, documentation, and third-party assets that Termera actually copies or redistributes.
 
 Official references:
 - https://github.com/slint-ui/slint/blob/master/LICENSE.md
-- https://slint.dev/agreements/slint-royalty-free-license.pdf
-- https://slint.dev/pricing
+- https://github.com/slint-ui/slint/blob/master/LICENSES/GPL-3.0-only.txt
+- https://www.gnu.org/licenses/gpl-3.0.html
 
 ## ADR-003: Separate Svelte Web client
 
