@@ -8,6 +8,8 @@ Status: `planned`, `validating`, `in-progress`, `verified`, or `deferred`.
 
 Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.md](PLATFORM_CAPABILITIES.md) for the capability-by-platform matrix and limitations. A platform feature is only marked verified after platform-specific acceptance tests pass.
 
+[Slint native proof](evidence/m0/slint/README.md) tracks windowing, input and rendering evidence for the native client before production UI work.
+
 ## Platforms
 
 | Capability | Target | Status |
@@ -31,12 +33,14 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Raw TCP | planned | Raw byte stream |
 | Serial | validating | Platform device access and configuration |
 | Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
+| VT terminal state and input encoding | validating | Pinned Ghostty adapter, protocol fixtures and Slint viewport proof. [P05 evidence](evidence/m0/ghostty/README.md) |
+| Inline terminal images | validating | Kitty raw RGB placement demonstrated. Slint image composition, Sixel and iTerm2 image rendering are deferred. [Protocol results](evidence/m0/ghostty/README.md#protocol-results) |
 | WSL | planned | Windows only |
 | Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md) |
 | Broadcast input | planned | Explicit target selection and safety |
-| Search and selection | validating | Terminal engine integration |
-| Shell integration and smart completion | planned | Shell-specific adapters |
-| Session logging and recording | planned | Redaction and storage controls |
+| Search and selection | validating | Literal search and selected-text formatting exercised in P05 |
+| Shell integration and smart completion | planned | OSC 7 and 133 metadata exercised in P05. Shell-specific adapters and completion follow. |
+| Session logging and recording | planned | P05 verifies in-memory replay and snapshots. Redaction and persistent storage follow. |
 | SSH jump hosts and tunnels | in-progress | Pinned jump routes, local and remote TCP forwarding, SOCKS5 CONNECT. [Provider checks](SSH.md) |
 
 ## File operations

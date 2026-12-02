@@ -6,7 +6,7 @@ See [Execution order and dependency map](EXECUTION_ORDER.md) for the complete or
 
 ## M0 — Engineering foundations and risk retirement
 
-- P01–P06: engineering bootstrap, dependency/license review, baseline measurements, Slint, Ghostty VT, and remote-desktop rendering proofs.
+- P01–P06: engineering bootstrap, dependency/license review, benchmark harness and rehearsal, Slint, Ghostty VT, and remote-desktop rendering proofs.
 - P07–P09: Rust workspace, session lifecycle, and persistence can progress while independent M0 proofs are running.
 - P10A: shared locale detection and translation foundation.
 - P10B: product UX specification and platform capability matrix; starts in parallel with P01.

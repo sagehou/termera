@@ -2,6 +2,8 @@
 
 This document is the authoritative order for the 25 implementation issues.
 
+Early milestones can close with reproducible automated tests, hosted runner results or documented technical findings. P22 owns performance comparisons on reference hardware. P23 owns device-specific input, accessibility, rendering and release validation. [P22 / #19](https://github.com/sagehou/termera/issues/19) · [P23 / #20](https://github.com/sagehou/termera/issues/20)
+
 ## How numbering works
 
 GitHub issue numbers are permanent and cannot be changed. Each issue title therefore carries a project priority prefix `[P01]` through `[P23]`, plus P10A localization and P10B product UX/platform specification. Follow the P-number, not the GitHub issue ID, when choosing the next task.
@@ -46,7 +48,7 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 
 ### Start as soon as the P01 toolchain baseline is available
 - P02 licensing/dependency review.
-- P03 reference performance baseline.
+- P03 reference benchmark harness and rehearsal.
 - P04 Slint proof.
 - P05 Ghostty VT adapter and protocol fixtures.
 - P07 Rust workspace/domain model.
