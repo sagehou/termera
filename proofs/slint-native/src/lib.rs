@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod grid;
+#[cfg(feature = "remote-desktop")]
+pub mod remote_desktop;
 mod rows;
 
 use rows::FixtureRows;
