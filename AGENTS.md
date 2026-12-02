@@ -28,7 +28,7 @@
 
 ### Local checks
 
-Install Rust with [rustup](https://rustup.rs/) and use a native linker for your host. From the repository root, rustup selects the release, rustfmt, and Clippy specified in `rust-toolchain.toml`. Run the same checks as CI.
+Install Rust with [rustup](https://rustup.rs/) and use a native linker and C compiler for your host. Linux builds need the development files for the system D-Bus library (`libdbus-1-dev` on Debian and Ubuntu). From the repository root, rustup selects the release, rustfmt, and Clippy specified in `rust-toolchain.toml`. Run the same checks as CI.
 
 ```sh
 cargo fmt --all -- --check
