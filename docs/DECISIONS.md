@@ -16,7 +16,16 @@ Rust is the long-term language for session management, protocol adapters, persis
 
 Slint is the native UI framework for desktop and Android. It avoids a WebView application shell and provides a cross-platform declarative UI model.
 
-Before shipping, validate required widgets, accessibility, text input/IME, drag-and-drop, window management, GPU fallbacks, Android integration, and the applicable commercial/open-source license terms.
+Before production adoption, validate required widgets, accessibility, CJK text input/IME, drag-and-drop, window management, GPU fallbacks, Android integration, and the applicable license.
+
+### Licensing decision required in M0
+
+Slint publishes GPLv3, Royalty-Free Desktop/Mobile/Web, and paid commercial licensing options. The Royalty-Free license requires the prescribed Slint attribution (AboutSlint widget or public attribution badge) and excludes embedded systems. The pricing page also states that individual users involved in design, development, or testing need a license. Before adoption, obtain written clarification from Slint on how this applies to Termera's contributors, CI, external PR authors, and the Royalty-Free route. Record the chosen license, required notices, and developer-seat interpretation.
+
+Official references:
+- https://github.com/slint-ui/slint/blob/master/LICENSE.md
+- https://slint.dev/agreements/slint-royalty-free-license.pdf
+- https://slint.dev/pricing
 
 ## ADR-003: Separate Svelte Web client
 
@@ -28,7 +37,22 @@ The Web client is a separate Svelte application consuming the shared Rust servic
 
 **Status:** Accepted for technical validation; production adoption conditional
 
-Use a small, version-pinned adapter around libghostty-vt. Validate required escape sequences, image protocols, Unicode, IME, keyboard modes, clipboard, search, selection, shell integration, scrollback, recording, and platform packaging. Keep a fallback option until the acceptance matrix passes.
+Use a small, version-pinned adapter around libghostty-vt. The current upstream release is 1.0.2 (2026-11-24), MIT licensed, and the C ABI is stable across 1.x releases from 1.0. This removes the earlier concern that the released C ABI is still experimental; it does not remove the need to validate behavior and platform packaging.
+
+M0 must validate required escape sequences, image protocols, Unicode, keyboard modes, clipboard, search, selection, shell integration, scrollback, recording, snapshot compatibility, and platform packaging. Keep a fallback option until the acceptance matrix passes.
+
+Packaging constraints to account for:
+- Linux has no official prebuilt package; build from source.
+- The documented build requires a pinned Zig 0.17 toolchain.
+- Windows x86_64 and ARM64 archives exist, but upstream notes that the ARM64 archive is built but not run at release.
+- macOS ships an XCFramework; Android is listed as a supported/tested target, but Termera must prove its own build and runtime integration.
+- Verify release signatures/checksums and pin a tagged release; never ship the moving tip build.
+
+Official references:
+- https://lib.ghostty.org/vt/
+- https://lib.ghostty.org/vt/stability.html
+- https://lib.ghostty.org/vt/installing.html
+- https://lib.ghostty.org/vt/release-notes.html
 
 ## ADR-005: Tokio for asynchronous services
 
@@ -53,3 +77,9 @@ Desktop and Android use Slint. Docker Web uses Svelte and the shared Rust servic
 **Status:** Accepted
 
 Termera will establish its own information architecture, visual language, navigation, workflows, and component system. The reference application supplies capability requirements only.
+
+## ADR-009: M0 is an evidence gate, not a demo milestone
+
+**Status:** Accepted
+
+M0 must produce reproducible build, licensing, platform, terminal, rendering, and performance evidence. A prototype that merely launches is not sufficient. Any unresolved critical blocker requires an explicit scope or architecture decision before M1.
