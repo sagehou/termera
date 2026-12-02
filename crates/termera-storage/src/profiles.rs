@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::num::NonZeroU16;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use termera_domain::{
+    CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, LocalePreference,
+    Owner, RequestContext, SecretRef, Store,
+};
+
+use crate::{SqliteStore, database::database_error};
+
+pub(crate) const MAX_PROFILES: usize = 512;
+const MAX_METADATA_BYTES: usize = 4096;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProfileMetadata {
+    name: String,
+    target: Target,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "protocol", rename_all = "snake_case", deny_unknown_fields)]
+enum Target {
+    LocalShell,
+    Ssh {
+        host: String,
+        port: NonZeroU16,
+        username: Option<String>,
+    },
+    Vnc {
+        host: String,
+        port: NonZeroU16,
+    },
+}
+
+impl ProfileMetadata {
+    pub(crate) fn from_profile(profile: &ConnectionProfile) -> Self {
+        let target = match profile.target() {
+            ConnectionTarget::LocalShell => Target::LocalShell,
+            ConnectionTarget::Ssh {
+                host,
+                port,
+                username,
+            } => Target::Ssh {
+                host: host.clone(),
+                port: *port,
+                username: username.clone(),
+            },
+            ConnectionTarget::Vnc { host, port } => Target::Vnc {
+                host: host.clone(),
+                port: *port,
+            },
+        };
+        Self {
+            name: profile.name().to_owned(),
+            target,
+        }
+    }
+
+    pub(crate) fn into_profile(
+        self,
+        id: ConnectionId,
+        credential: Option<SecretRef>,
+    ) -> Result<ConnectionProfile, Error> {
+        let target = match self.target {
+            Target::LocalShell => ConnectionTarget::LocalShell,
+            Target::Ssh {
+                host,
+                port,
+                username,
+            } => ConnectionTarget::Ssh {
+                host,
+                port,
+                username,
+            },
+            Target::Vnc { host, port } => ConnectionTarget::Vnc { host, port },
+        };
+        ConnectionProfile::new(id, self.name, target, credential)
+    }
+}
+
+impl Store for SqliteStore {
+    fn list_connections<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+    ) -> CapabilityFuture<'a, Vec<ConnectionProfile>> {
+        Box::pin(self.read(request, connections))
+    }
+
+    fn connection<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        id: ConnectionId,
+    ) -> CapabilityFuture<'a, ConnectionProfile> {
+        Box::pin(self.read(request, move |db, owner| connection(db, owner, id)))
+    }
+
+    fn save_connection<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        profile: ConnectionProfile,
+    ) -> CapabilityFuture<'a, ()> {
+        Box::pin(self.write(request, move |db, owner| {
+            save_connection(db, owner, &profile)
+        }))
+    }
+
+    fn locale_preference<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+    ) -> CapabilityFuture<'a, LocalePreference> {
+        Box::pin(self.read(request, locale))
+    }
+
+    fn save_locale_preference<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        preference: LocalePreference,
+    ) -> CapabilityFuture<'a, ()> {
+        Box::pin(self.write(request, move |db, owner| {
+            save_locale(db, owner, &preference)
+        }))
+    }
+}
+
+pub(crate) fn connections(db: &Connection, owner: Owner) -> Result<Vec<ConnectionProfile>, Error> {
+    let mut stmt = db
+        .prepare(
+            "SELECT id, metadata, credential_ref FROM connection_profiles
+                  WHERE tenant = ?1 AND user = ?2 ORDER BY id LIMIT ?3",
+        )
+        .map_err(database_error)?;
+    let rows = stmt
+        .query_map(
+            params![
+                owner.tenant_id.to_string(),
+                owner.user_id.to_string(),
+                (MAX_PROFILES + 1) as i64
+            ],
+            profile_row,
+        )
+        .map_err(database_error)?;
+    let profiles = rows
+        .map(|row| read_profile(row.map_err(database_error)?))
+        .collect::<Result<Vec<_>, _>>()?;
+    if profiles.len() > MAX_PROFILES {
+        return Err(Error::ResourceExhausted);
+    }
+    Ok(profiles)
+}
+
+fn connection(db: &Connection, owner: Owner, id: ConnectionId) -> Result<ConnectionProfile, Error> {
+    let row = db
+        .query_row(
+            "SELECT id, metadata, credential_ref FROM connection_profiles
+             WHERE tenant = ?1 AND user = ?2 AND id = ?3",
+            params![
+                owner.tenant_id.to_string(),
+                owner.user_id.to_string(),
+                id.to_string()
+            ],
+            profile_row,
+        )
+        .map_err(database_error)?;
+    read_profile(row)
+}
+
+fn profile_row(row: &Row<'_>) -> rusqlite::Result<(String, String, Option<String>)> {
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+}
+
+fn read_profile(row: (String, String, Option<String>)) -> Result<ConnectionProfile, Error> {
+    let (id, metadata, reference) = row;
+    let id = id.parse().map_err(|_| Error::Internal)?;
+    let credential = reference
+        .map(|value| value.parse().map_err(|_| Error::Internal))
+        .transpose()?;
+    serde_json::from_str::<ProfileMetadata>(&metadata)
+        .map_err(|_| Error::Internal)?
+        .into_profile(id, credential)
+        .map_err(|_| Error::Internal)
+}
+
+pub(crate) fn save_connection(
+    db: &Connection,
+    owner: Owner,
+    profile: &ConnectionProfile,
+) -> Result<(), Error> {
+    let tenant = owner.tenant_id.to_string();
+    let user = owner.user_id.to_string();
+    let id = profile.id().to_string();
+    let metadata = serde_json::to_string(&ProfileMetadata::from_profile(profile))
+        .map_err(|_| Error::Internal)?;
+    if metadata.len() > MAX_METADATA_BYTES {
+        return Err(Error::InvalidInput);
+    }
+    let changed = db
+        .execute(
+            "INSERT INTO connection_profiles (tenant, user, id, metadata, credential_ref)
+             SELECT ?1, ?2, ?3, ?4, ?5
+             WHERE (SELECT count(*) FROM connection_profiles WHERE tenant = ?1 AND user = ?2) < ?6
+                OR EXISTS (SELECT 1 FROM connection_profiles WHERE tenant = ?1 AND user = ?2 AND id = ?3)
+             ON CONFLICT (tenant, user, id) DO UPDATE
+             SET metadata = excluded.metadata, credential_ref = excluded.credential_ref",
+            params![tenant, user, id, metadata, profile.credential().map(|id| id.to_string()), MAX_PROFILES as i64],
+        )
+        .map_err(database_error)?;
+    if changed == 0 {
+        return Err(Error::ResourceExhausted);
+    }
+    Ok(())
+}
+
+pub(crate) fn locale(db: &Connection, owner: Owner) -> Result<LocalePreference, Error> {
+    let tag: Option<String> = db
+        .query_row(
+            "SELECT locale FROM preferences WHERE tenant = ?1 AND user = ?2",
+            params![owner.tenant_id.to_string(), owner.user_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(database_error)?;
+    tag.map(|tag| LocalePreference::explicit(&tag).map_err(|_| Error::Internal))
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+pub(crate) fn save_locale(
+    db: &Connection,
+    owner: Owner,
+    preference: &LocalePreference,
+) -> Result<(), Error> {
+    let tenant = owner.tenant_id.to_string();
+    let user = owner.user_id.to_string();
+    match preference.tag() {
+        Some(tag) => db.execute(
+            "INSERT INTO preferences (tenant, user, locale) VALUES (?1, ?2, ?3)
+             ON CONFLICT (tenant, user) DO UPDATE SET locale = excluded.locale",
+            params![tenant, user, tag],
+        ),
+        None => db.execute(
+            "DELETE FROM preferences WHERE tenant = ?1 AND user = ?2",
+            params![tenant, user],
+        ),
+    }
+    .map_err(database_error)?;
+    Ok(())
+}
+
+pub(crate) fn connection_exists(
+    db: &Connection,
+    owner: Owner,
+    id: ConnectionId,
+) -> Result<bool, Error> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM connection_profiles WHERE tenant = ?1 AND user = ?2 AND id = ?3)",
+        params![owner.tenant_id.to_string(), owner.user_id.to_string(), id.to_string()],
+        |row| row.get(0),
+    )
+    .map_err(database_error)
+}

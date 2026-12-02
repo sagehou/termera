@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::{
+    fs,
+    num::NonZeroU16,
+    time::{Duration, Instant},
+};
+
+use tempfile::tempdir;
+use termera_domain::{
+    ConnectionId, ConnectionProfile, ConnectionTarget, Error, LocalePreference, Owner,
+    RequestContext, SecretRef, Store, TenantId, UserId,
+};
+use termera_security::Passphrase;
+use termera_storage::{
+    RecentConnection, SavedWorkspace, SqliteStore, decrypt_configuration, encrypt_configuration,
+};
+use tokio::runtime::Handle;
+
+fn owner(tenant: u128, user: u128) -> Owner {
+    Owner {
+        tenant_id: TenantId::new(tenant).unwrap(),
+        user_id: UserId::new(user).unwrap(),
+    }
+}
+
+fn request(tenant: u128, user: u128) -> RequestContext<'static> {
+    RequestContext::new(
+        owner(tenant, user),
+        Instant::now() + Duration::from_secs(10),
+        &|| false,
+    )
+}
+
+fn profile(id: u128, name: &str, credential: Option<SecretRef>) -> ConnectionProfile {
+    ConnectionProfile::new(
+        ConnectionId::new(id).unwrap(),
+        name.into(),
+        ConnectionTarget::Ssh {
+            host: "2001:db8::1".into(),
+            port: NonZeroU16::new(2222).unwrap(),
+            username: Some("operator".into()),
+        },
+        credential,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn scoped_data_survives_reopen() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.sqlite3");
+    let profile = profile(u128::MAX, "生产服务", Some(SecretRef::new(100).unwrap()));
+    let id = profile.id();
+    let locale = LocalePreference::explicit("zh-Hans").unwrap();
+    let workspace = SavedWorkspace::new("On call".into(), vec![id, id]).unwrap();
+    let recent = RecentConnection {
+        profile: id,
+        opened_at_unix_seconds: 23,
+    };
+    {
+        let store = SqliteStore::open(&path, Handle::current()).unwrap();
+        store
+            .save_connection(request(1, 1), profile.clone())
+            .await
+            .unwrap();
+        store
+            .save_locale_preference(request(1, 1), locale.clone())
+            .await
+            .unwrap();
+        store
+            .save_workspace(request(1, 1), workspace.clone())
+            .await
+            .unwrap();
+        store
+            .record_connection_opened(request(1, 1), recent)
+            .await
+            .unwrap();
+        store
+            .record_connection_opened(
+                request(1, 1),
+                RecentConnection {
+                    opened_at_unix_seconds: 8,
+                    ..recent
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    let store = SqliteStore::open(&path, Handle::current()).unwrap();
+    assert_eq!(
+        store.list_connections(request(1, 1)).await.unwrap(),
+        vec![profile]
+    );
+    assert_eq!(
+        store.locale_preference(request(1, 1)).await.unwrap(),
+        locale
+    );
+    assert_eq!(
+        store.workspaces(request(1, 1)).await.unwrap(),
+        vec![workspace.clone()]
+    );
+    assert_eq!(
+        store.recent_connections(request(1, 1)).await.unwrap(),
+        vec![recent]
+    );
+    for (tenant, user) in [(2, 1), (1, 2)] {
+        assert_eq!(
+            store.connection(request(tenant, user), id).await,
+            Err(Error::NotFound)
+        );
+        assert_eq!(
+            store
+                .locale_preference(request(tenant, user))
+                .await
+                .unwrap()
+                .tag(),
+            None
+        );
+        assert!(
+            store
+                .workspaces(request(tenant, user))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .recent_connections(request(tenant, user))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .save_workspace(request(tenant, user), workspace.clone())
+                .await,
+            Err(Error::NotFound)
+        );
+    }
+
+    store
+        .save_locale_preference(request(1, 1), LocalePreference::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.locale_preference(request(1, 1)).await.unwrap().tag(),
+        None
+    );
+    assert!(fs::read(path).unwrap().starts_with(b"SQLite format 3\0"));
+}
+
+#[tokio::test]
+async fn archive_conflicts_and_invalid_versions_leave_existing_data_intact() {
+    let source = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    let destination = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    let new = profile(1, "New connection", None);
+    let original = profile(2, "Local edit", Some(SecretRef::new(25).unwrap()));
+    source
+        .save_connection(request(1, 1), new.clone())
+        .await
+        .unwrap();
+    source
+        .save_connection(request(1, 1), profile(2, "Imported edit", None))
+        .await
+        .unwrap();
+    destination
+        .save_connection(request(1, 1), original.clone())
+        .await
+        .unwrap();
+
+    let data = source.export_configuration(request(1, 1)).await.unwrap();
+    assert_eq!(
+        destination
+            .import_configuration(request(1, 1), data.clone())
+            .await,
+        Err(Error::Conflict),
+    );
+    assert_eq!(
+        destination.list_connections(request(1, 1)).await.unwrap(),
+        vec![original.clone()],
+    );
+
+    let mut encoded: serde_json::Value = serde_json::from_slice(&data).unwrap();
+    encoded["version"] = serde_json::json!(2);
+    assert_eq!(
+        destination
+            .import_configuration(request(1, 1), serde_json::to_vec(&encoded).unwrap())
+            .await,
+        Err(Error::Unsupported),
+    );
+    encoded["version"] = serde_json::json!(1);
+    encoded["connections"][0]["credential"] = serde_json::json!("unrecognized-data");
+    assert_eq!(
+        destination
+            .import_configuration(request(1, 1), serde_json::to_vec(&encoded).unwrap())
+            .await,
+        Err(Error::InvalidInput),
+    );
+    assert_eq!(
+        destination.list_connections(request(1, 1)).await.unwrap(),
+        vec![original]
+    );
+}
+
+#[tokio::test]
+async fn encrypted_archive_round_trips_metadata_and_strips_credential_references() {
+    let source = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    let target = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    let reference = SecretRef::new(123).unwrap();
+    let original = profile(1, "Fixture deployment", Some(reference));
+    let locale = LocalePreference::explicit("zh-Hans").unwrap();
+    let workspace = SavedWorkspace::new("Deployment".into(), vec![original.id()]).unwrap();
+    source
+        .save_connection(request(1, 1), original.clone())
+        .await
+        .unwrap();
+    source
+        .save_locale_preference(request(1, 1), locale.clone())
+        .await
+        .unwrap();
+    source
+        .save_workspace(request(1, 1), workspace.clone())
+        .await
+        .unwrap();
+
+    let data = source.export_configuration(request(1, 1)).await.unwrap();
+    assert!(!String::from_utf8_lossy(&data).contains(&reference.to_string()));
+    let (encrypted, decoded) = tokio::task::spawn_blocking(move || {
+        let passphrase = Passphrase::new("fixture-only test passphrase".into()).unwrap();
+        let encrypted = encrypt_configuration(&data, &passphrase).unwrap();
+        let decoded = decrypt_configuration(&encrypted, &passphrase).unwrap();
+        (encrypted, decoded)
+    })
+    .await
+    .unwrap();
+    assert!(encrypted.starts_with(b"age-encryption.org/v1\n"));
+    assert!(
+        !encrypted
+            .windows(original.name().len())
+            .any(|bytes| bytes == original.name().as_bytes())
+    );
+    target
+        .import_configuration(request(2, 2), decoded)
+        .await
+        .unwrap();
+    let copied = target
+        .connection(request(2, 2), original.id())
+        .await
+        .unwrap();
+    assert_eq!(copied.name(), original.name());
+    assert_eq!(copied.target(), original.target());
+    assert_eq!(copied.credential(), None);
+    assert_eq!(
+        target.locale_preference(request(2, 2)).await.unwrap(),
+        locale
+    );
+    assert_eq!(
+        target.workspaces(request(2, 2)).await.unwrap(),
+        vec![workspace]
+    );
+    assert!(
+        target
+            .list_connections(request(1, 1))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn cancellation_and_expired_deadlines_prevent_writes() {
+    let store = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    let cancelled = RequestContext::new(
+        owner(1, 1),
+        Instant::now() + Duration::from_secs(1),
+        &|| true,
+    );
+    let expired = RequestContext::new(owner(1, 1), Instant::now(), &|| false);
+    assert_eq!(
+        store
+            .save_connection(cancelled, profile(1, "Cancelled", None))
+            .await,
+        Err(Error::Cancelled),
+    );
+    assert_eq!(
+        store
+            .save_connection(expired, profile(2, "Expired", None))
+            .await,
+        Err(Error::DeadlineExceeded),
+    );
+    assert!(
+        store
+            .list_connections(request(1, 1))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
