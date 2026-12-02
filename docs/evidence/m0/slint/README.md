@@ -31,7 +31,7 @@ Use `SLINT_BACKEND=winit-femtovg cargo run --locked --features gpu` to exercise 
 
 ## Android
 
-Use Android SDK Platform 36 and Build Tools 36.0.0, NDK r27c (`27.2.12479018`) and `cargo-apk` 0.10.0. The proof sets min SDK 26 and target SDK 36. Set `ANDROID_NDK_ROOT` to the pinned NDK directory. Build before connecting a phone or ARM64 emulator.
+Use Android SDK Platform 36 and Build Tools 36.0.0, NDK r29 (`29.0.14206865`) and `cargo-apk` 0.10.0. The proof sets min SDK 26 and target SDK 36. Set `ANDROID_NDK_ROOT` to the pinned NDK directory. For an exact repeat, point `ANDROID_HOME` and `ANDROID_SDK_ROOT` at an SDK directory exposing those Platform and Build Tools versions. Include `platform-tools` there for device runs. Build before connecting a phone or ARM64 emulator.
 
 ```sh
 cd proofs/slint-native
