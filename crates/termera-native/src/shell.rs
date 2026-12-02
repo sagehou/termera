@@ -139,6 +139,7 @@ impl Shell {
             terminal_select: message("shell-terminal-select"),
             terminal_find: message("shell-terminal-find"),
             terminal_broadcast: message("shell-terminal-broadcast"),
+            terminal_open_link: message("shell-terminal-open-link"),
         });
         let mut choices = vec![
             message("language-system-default"),
@@ -556,6 +557,67 @@ fn search_terminal(
     .ok()
 }
 
+#[cfg(feature = "terminal")]
+fn http_hyperlink(text: &str) -> Option<url::Url> {
+    if text.contains('\\')
+        || text
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return None;
+    }
+    let (scheme, authority) = text.split_once("://")?;
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "https" | "http")
+        || authority.split(['/', '?', '#']).next()?.is_empty()
+    {
+        return None;
+    }
+    let url = url::Url::parse(text).ok()?;
+    (url.host().is_some() && url.username().is_empty() && url.password().is_none()).then_some(url)
+}
+
+#[cfg(feature = "terminal")]
+fn check_hyperlink(window: &ShellWindow, state: &Gui, pane_id: i32, column: i32, row: i32) {
+    if !window.get_terminal_links_enabled()
+        || window.get_page() != WINDOW_WORKSPACE
+        || window.get_active_pane_id() != pane_id
+    {
+        return;
+    }
+    let revision = window.get_terminal_link_revision().wrapping_add(1);
+    window.set_terminal_link_revision(revision);
+    window.set_terminal_link("".into());
+    let (Ok(column), Ok(row)) = (u16::try_from(column), u16::try_from(row)) else {
+        return;
+    };
+    let (engine, owner, session) = {
+        let shell = state.borrow();
+        let Some(pane) = shell
+            .workspace
+            .pane_layout(window.get_compact())
+            .into_iter()
+            .find(|item| item.active && item.pane.id == pane_id as u32)
+        else {
+            return;
+        };
+        (shell.terminals.engine(), shell.owner, pane.pane.session)
+    };
+    let weak = window.as_weak();
+    let _ = slint::spawn_local(async move {
+        let Ok(Some(raw)) = engine.hyperlink(owner, session, column, row).await else {
+            return;
+        };
+        if let Some(url) = http_hyperlink(&raw)
+            && let Some(window) = weak.upgrade()
+            && window.get_terminal_link_revision() == revision
+            && window.get_active_pane_id() == pane_id
+            && window.get_page() == WINDOW_WORKSPACE
+        {
+            window.set_terminal_link(url.as_str().into());
+        }
+    });
+}
+
 fn bind(window: &ShellWindow, state: &Gui) {
     macro_rules! bind {
         ($callback:ident, |$window:ident, $state:ident $(, $arg:ident)*| $body:block) => {{
@@ -709,6 +771,15 @@ fn bind(window: &ShellWindow, state: &Gui) {
         bind!(on_terminal_search, |window, state, pane, query| {
             let _ = search_terminal(&window, state, pane, query);
         });
+        bind!(
+            on_terminal_link_requested,
+            |window, state, pane, column, row| {
+                check_hyperlink(&window, state, pane, column, row);
+            }
+        );
+        bind!(on_terminal_link_open_failed, |window, state| {
+            window.set_status(state.borrow().message("shell-terminal-link-open-error"));
+        });
         bind!(on_terminal_broadcast, |window, state, pane, enabled| {
             let mut shell = state.borrow_mut();
             match shell.workspace.set_broadcast(pane as u32, enabled) {
@@ -830,6 +901,7 @@ fn launch(
     text.set_pseudo(std::env::var_os("TERMERA_PSEUDO_LOCALE").is_some());
     let profiles = runtime.block_on(app.list_connections(Shell::request(owner)))?;
     let window = ShellWindow::new()?;
+    window.set_terminal_links_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
     window.set_license(include_str!("../../../LICENSE").into());
     let mut shell = Shell {
         app,
@@ -1197,6 +1269,27 @@ mod tests {
     use slint::platform::{Key, WindowEvent};
 
     use super::*;
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn osc8_browser_targets_require_absolute_http_and_no_embedded_credentials() {
+        assert_eq!(
+            http_hyperlink("HTTPS://EXAMPLE.invalid/docs")
+                .unwrap()
+                .as_str(),
+            "https://example.invalid/docs"
+        );
+        for target in [
+            "//example.invalid",
+            "file:///tmp/test",
+            "https:///example.invalid",
+            "https://user@example.invalid",
+            "https://example.invalid\n/path",
+            "https://example.invalid\\other",
+        ] {
+            assert!(http_hyperlink(target).is_none());
+        }
+    }
 
     #[test]
     fn accessible_navigation_and_command_palette_focus() {

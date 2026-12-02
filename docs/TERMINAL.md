@@ -18,6 +18,8 @@ The grid fits the pane's available dimensions. Ghostty reflows text and emits in
 
 In a split workspace, enable **Broadcast input** on both the active terminal and the terminal panes that should receive its keystrokes and paste events. Broadcast is limited to opted-in visible panes in the active tab. Each session uses its own negotiated input modes and paste policy.
 
+On desktop, release captured input and Ctrl-click an OSC 8 link to inspect its destination. **Open link** hands the displayed HTTP or HTTPS URL to the OS browser. Termera validates the destination with `url` 2.5.9 (MIT or Apache-2.0), which is also used by Slint's browser integration. The link action is capability-gated on Android.
+
 ## Checks
 
 ```sh
@@ -30,4 +32,4 @@ SLINT_BACKEND=winit-software SLINT_SCALE_FACTOR=2 cargo run --locked -p termera-
 SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --smoke
 ```
 
-Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, wide Unicode cells, a Kitty RGB placement at 2× scale, clipboard transfer, workspace reattachment and broadcast to split panes. The Rust tests verify terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. #10 tracks configured SSH in the shell, extended key and pointer routing, PTY resize, hyperlink activation and recording.
+Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, wide Unicode cells, a Kitty RGB placement at 2× scale, clipboard transfer, workspace reattachment and broadcast to split panes. The Rust tests verify terminal replies, user input, link destination validation, cross-owner rejection, and resumed rendering after a view was detached. #10 tracks configured SSH in the shell, extended key and pointer routing, PTY resize and recording.

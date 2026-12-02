@@ -197,6 +197,20 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
         .unwrap()
         .unwrap();
     assert_eq!(geometry, b"\x1b[48;30;100;540;900t");
+    peer.write_all(b"\x1b[H\x1b]8;;https://example.invalid/docs\x1b\\link\x1b]8;;\x1b\\")
+        .await
+        .unwrap();
+    latest(&mut view, "link").await;
+    assert_eq!(
+        runtime.hyperlink(owner, id, 0, 0).await,
+        Ok(Some("https://example.invalid/docs".into()))
+    );
+    assert_eq!(runtime.hyperlink(owner, id, 5, 0).await, Ok(None));
+    assert_eq!(runtime.hyperlink(owner, id, 400, 0).await, Ok(None));
+    assert_eq!(
+        runtime.hyperlink(foreign, id, 0, 0).await,
+        Err(Error::NotFound)
+    );
     drop(view);
 
     manager.send_input(owner, id, b"ping").unwrap();

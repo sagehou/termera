@@ -104,6 +104,11 @@ enum Command {
         needle: String,
         outcome: oneshot::Sender<Result<Option<SearchMatch>, Error>>,
     },
+    Hyperlink {
+        column: u16,
+        row: u16,
+        outcome: oneshot::Sender<Result<Option<String>, Error>>,
+    },
 }
 
 struct Entry {
@@ -192,6 +197,27 @@ impl TerminalRuntime {
         }
         let (outcome, result) = oneshot::channel();
         self.enqueue(owner, id, Command::Search { needle, outcome })?;
+        result.await.map_err(|_| Error::Unavailable)?
+    }
+
+    /// Read the OSC 8 target at a viewport cell in the owned session.
+    pub async fn hyperlink(
+        &self,
+        owner: Owner,
+        id: SessionId,
+        column: u16,
+        row: u16,
+    ) -> Result<Option<String>, Error> {
+        let (outcome, result) = oneshot::channel();
+        self.enqueue(
+            owner,
+            id,
+            Command::Hyperlink {
+                column,
+                row,
+                outcome,
+            },
+        )?;
         result.await.map_err(|_| Error::Unavailable)?
     }
 
@@ -415,6 +441,21 @@ async fn drive(
                             _ => Error::Unavailable,
                         });
                         let _ = outcome.send(result);
+                    }
+                }
+                Command::Hyperlink { column, row, outcome } => {
+                    if !outcome.is_closed() {
+                        let terminal = screen.engine();
+                        let result = terminal.state().and_then(|grid| {
+                            if column < grid.cols && row < grid.rows {
+                                terminal.hyperlink(column, row)
+                            } else {
+                                Ok(String::new())
+                            }
+                        });
+                        let _ = outcome.send(result
+                            .map(|url| (!url.is_empty()).then_some(url))
+                            .map_err(|_| Error::Unavailable));
                     }
                 }
             },

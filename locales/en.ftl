@@ -66,3 +66,5 @@ shell-terminal-find = Find in terminal
 shell-terminal-match-position = Match { $index } of { $count }
 shell-terminal-no-matches = No matches
 shell-terminal-broadcast = Broadcast input
+shell-terminal-open-link = Open link
+shell-terminal-link-open-error = Could not open the link.

@@ -39,6 +39,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md) |
 | Broadcast input | in-progress | Visible terminal panes in an active tab can explicitly opt in. [Terminal runtime](TERMINAL.md) |
 | Search and selection | in-progress | The native pane copies selected viewport text and jumps to literal matches across retained output. [Terminal runtime](TERMINAL.md) |
+| Terminal hyperlinks | in-progress | The desktop pane previews OSC 8 HTTP and HTTPS destinations and opens them on request. [Terminal runtime](TERMINAL.md) |
 | Shell integration and smart completion | in-progress | OSC 7 metadata parsing and OSC 133 prompt navigation are implemented. Shell-specific adapters and completion follow. [Terminal runtime](TERMINAL.md) |
 | Session logging and recording | planned | P05 verifies in-memory replay and snapshots. Redaction and persistent storage follow. |
 | SSH jump hosts and tunnels | in-progress | Pinned jump routes, local and remote TCP forwarding, SOCKS5 CONNECT. [Provider checks](SSH.md) |

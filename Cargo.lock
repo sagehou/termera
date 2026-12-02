@@ -6216,6 +6216,7 @@ dependencies = [
  "termera-storage",
  "termera-terminal",
  "tokio",
+ "url",
 ]
 
 [[package]]

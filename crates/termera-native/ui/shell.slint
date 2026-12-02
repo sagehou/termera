@@ -45,6 +45,7 @@ export struct ShellStrings {
     terminal-select: string,
     terminal-find: string,
     terminal-broadcast: string,
+    terminal-open-link: string,
 }
 
 export struct ConnectionRow {
@@ -111,6 +112,9 @@ export component ShellWindow inherits Window {
     in-out property <int> captured-pane: -1;
     in-out property <int> terminal-search-revision;
     in property <int> terminal-pane-count;
+    in property <bool> terminal-links-enabled;
+    in-out property <int> terminal-link-revision;
+    in-out property <string> terminal-link;
     in-out property <string> terminal-search-result;
     in-out property <int> page: 0;
     in-out property <bool> busy;
@@ -150,18 +154,24 @@ export component ShellWindow inherits Window {
     callback terminal-text(TerminalFrame) -> string;
     callback terminal-search(int, string);
     callback terminal-broadcast(int, bool);
+    callback terminal-link-requested(int, int, int);
+    callback terminal-link-open-failed();
 
     changed compact => { root.workspace-resized(); }
     changed page => {
         root.captured-pane = -1;
         root.terminal-search-revision += 1;
         root.terminal-search-result = "";
+        root.terminal-link-revision += 1;
+        root.terminal-link = "";
         root.workspace-resized();
     }
     changed active-pane-id => {
         root.captured-pane = -1;
         root.terminal-search-revision += 1;
         root.terminal-search-result = "";
+        root.terminal-link-revision += 1;
+        root.terminal-link = "";
     }
 
     public function show-commands() {
@@ -420,6 +430,13 @@ export component ShellWindow inherits Window {
                                                 clicked => {
                                                     if root.captured-pane == item.id { root.terminal-pointer(item.id, self.mouse-x / 1px, self.mouse-y / 1px); }
                                                 }
+                                                pointer-event(event) => {
+                                                    if root.terminal-links-enabled && root.captured-pane != item.id
+                                                        && event.kind == PointerEventKind.up && event.button == PointerEventButton.left
+                                                        && (event.modifiers.control || event.modifiers.meta) {
+                                                        root.terminal-link-requested(item.id, floor(self.mouse-x / 9px), floor(self.mouse-y / 18px));
+                                                    }
+                                                }
                                                 scroll-event(event) => {
                                                     if event.delta-y != 0px {
                                                         root.terminal-scroll(item.id, event.delta-y > 0px ? -3 : 3, false);
@@ -428,6 +445,23 @@ export component ShellWindow inherits Window {
                                                     return reject;
                                                 }
                                             }
+                                        }
+                                    }
+                                    if item.active && !root.terminal-link.is-empty: HorizontalLayout {
+                                        spacing: Theme.small-gap;
+                                        Label { text: root.terminal-link; overflow: elide; horizontal-stretch: 1; }
+                                        Button {
+                                            text: root.text.terminal-open-link;
+                                            enabled: !root.commands-open;
+                                            clicked => {
+                                                if !Platform.open-url(root.terminal-link) { root.terminal-link-open-failed(); }
+                                                root.terminal-link = "";
+                                            }
+                                        }
+                                        Button {
+                                            text: root.text.cancel;
+                                            enabled: !root.commands-open;
+                                            clicked => { root.terminal-link = ""; }
                                         }
                                     }
                                     if item.terminal-frames.length > 0: TerminalPaneInput {
@@ -449,7 +483,11 @@ export component ShellWindow inherits Window {
                                         }
                                         commands-requested => { root.show-commands(); }
                                         focus-changed(active) => {
-                                            if active { root.captured-pane = item.id; }
+                                            if active {
+                                                root.captured-pane = item.id;
+                                                root.terminal-link-revision += 1;
+                                                root.terminal-link = "";
+                                            }
                                             else if root.captured-pane == item.id { root.captured-pane = -1; }
                                             root.terminal-focus(item.id, active);
                                         }

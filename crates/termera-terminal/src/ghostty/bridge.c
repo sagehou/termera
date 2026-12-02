@@ -276,7 +276,12 @@ GhosttyResult termera_vt_link(const Vt *vt, uint16_t x, uint16_t y, uint8_t *byt
     GhosttyPoint point = { .tag = GHOSTTY_POINT_TAG_VIEWPORT, .value.coordinate = { .x = x, .y = y } };
     GhosttyGridRef grid = {0};
     TRY(ghostty_terminal_grid_ref(vt->terminal, point, &grid));
-    return ghostty_grid_ref_hyperlink_uri(&grid, bytes, cap, len);
+    GhosttyResult code = ghostty_grid_ref_hyperlink_uri(&grid, bytes, cap, len);
+    if (code == GHOSTTY_NO_VALUE) {
+        *len = 0;
+        return GHOSTTY_SUCCESS;
+    }
+    return code;
 }
 
 GhosttyResult termera_vt_select_all(Vt *vt, uint8_t *bytes, size_t cap, size_t *len) {

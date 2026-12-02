@@ -58,3 +58,5 @@ shell-terminal-find = 查找终端文本
 shell-terminal-match-position = 第 { $index } 处，共 { $count } 处
 shell-terminal-no-matches = 没有匹配结果
 shell-terminal-broadcast = 广播输入
+shell-terminal-open-link = 打开链接
+shell-terminal-link-open-error = 无法打开链接。
