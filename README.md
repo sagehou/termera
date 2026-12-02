@@ -16,6 +16,7 @@ The project is a clean-room product implementation. Existing products are used a
 - A separate Svelte web client backed by the same Rust service layer.
 - Full feature coverage for the published uniTerm capability set, subject to explicit compatibility validation.
 - Strong local-first security, predictable resource use, and reliable long-running sessions.
+- Environment-aware internationalization with automatic OS/browser language detection, persistent user override, and runtime language switching.
 
 ## Technology direction
 
@@ -45,6 +46,7 @@ iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
 ## Documentation
 
 - [Product definition and scope](docs/PRODUCT.md)
+- [Localization and locale architecture](docs/PRODUCT.md#internationalization-and-language-behavior)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Feature parity matrix](docs/FEATURE_PARITY.md)
 - [Architecture decisions](docs/DECISIONS.md)
