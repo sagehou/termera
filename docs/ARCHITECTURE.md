@@ -1,0 +1,88 @@
+# Architecture
+
+## Overview
+
+Termera is a Rust workspace with a UI-independent core, native clients, and a separate Web client.
+
+```text
+Desktop / Android (Slint)             Docker Web (Svelte)
+          |                                  |
+          | native application API          | HTTP / WebSocket
+          +------------------+---------------+
+                             |
+                      Rust application layer
+                             |
+        +--------------------+--------------------+
+        |                    |                    |
+   Session runtime       Domain services      Persistence
+        |                    |                    |
+  Protocol adapters    AI / MCP / Ops       SQLite / secrets
+        |
+  SSH / SFTP / DB / K8s / containers / RDP / VNC / ...
+```
+
+## Workspace boundaries
+
+- `termera-domain`: domain types, IDs, errors, capability traits, policy types.
+- `termera-core`: application services and orchestration; no UI dependency.
+- `termera-session`: session lifecycle, reconnect, cancellation, output flow control.
+- `termera-terminal`: terminal state adapter, input encoding, rendering model, scrollback policies.
+- `termera-storage`: SQLite persistence, migrations, import/export.
+- `termera-security`: secret references, key management, encryption, secure defaults.
+- `termera-protocols`: protocol adapters grouped by capability.
+- `termera-ai`: model providers, tool policy, agent loop, Skills and MCP.
+- `termera-native`: Slint application and platform integration.
+- `termera-server`: Web/API service, authentication, tenant boundaries, WebSocket streaming.
+- `web`: Svelte client.
+
+The workspace may begin with fewer crates, but these dependency boundaries must remain clear.
+
+## Dependency direction
+
+- Domain types depend only on small foundational crates.
+- Core depends on domain and capability traits, not UI frameworks.
+- Protocol implementations implement domain capabilities.
+- Native and Web clients call application services.
+- UI state never owns protocol sockets or long-running tasks.
+- Persistence and secret storage are behind interfaces.
+
+## Session lifecycle
+
+A session is an application-level resource with an explicit state machine: created, connecting, active, reconnecting, closing, closed, failed. The session manager owns cancellation and shutdown. Views subscribe to bounded event streams and may detach without terminating the session.
+
+Terminal output must use bounded queues and backpressure/coalescing. Terminal scrollback and mirror/context buffers have independent budgets.
+
+## Terminal engine
+
+Use Ghostty `libghostty-vt` as the first candidate for terminal parsing and state. Wrap it behind a narrow, version-pinned adapter. Termera owns:
+
+- Rendering cells and images through Slint.
+- Keyboard, IME, mouse, selection, clipboard, and accessibility behavior.
+- Scrollback budgeting and session mirroring.
+- Search, hyperlinks, shell integration, recording, and AI context.
+- Compatibility shims for terminal extensions.
+
+Do not assume Ghostty's current feature set is identical to the reference terminal implementation. See the terminal validation issue.
+
+## Desktop and mobile
+
+Slint renders the native interface. Platform services provide secure credential storage, filesystem access, PTY, serial devices, notifications, global shortcuts, and packaging. Each service has a capability interface and platform adapter.
+
+## Web
+
+The Web client is a separate Svelte application. It communicates with the Rust service using authenticated HTTP APIs and WebSockets. The server is a first-class deployment mode, not a desktop UI embedded in a browser.
+
+Tenant isolation, server-side secret handling, audit logs, and deployment hardening are mandatory before public multi-user deployment.
+
+## Persistence and security
+
+- SQLite schema migrations are versioned.
+- Secret values are stored separately from connection metadata.
+- Use OS credential stores on desktop/mobile when available.
+- Web mode uses server-side secret protection and strict tenant isolation.
+- Import/export is explicit, versioned, and supports encrypted bundles.
+- Logs redact credentials and sensitive payloads by default.
+
+## Observability
+
+Structured logs, tracing spans, metrics for session state and queue pressure, and opt-in diagnostics. Do not collect terminal contents or credentials as telemetry.
