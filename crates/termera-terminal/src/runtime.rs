@@ -16,7 +16,8 @@ use termera_domain::{
     SessionId,
 };
 use termera_session::{
-    CHUNK_BYTES, ConnectMode, Connector, INPUT_CAPACITY, MAX_SESSIONS, Transport,
+    CHUNK_BYTES, ConnectMode, Connector, INPUT_CAPACITY, MAX_SESSIONS, PtyResize, PtySize,
+    TerminalTransport, Transport,
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf},
@@ -29,11 +30,13 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     Screen, Viewport,
-    ghostty::{Error as VtError, Key, Limits, SearchMatch},
+    ghostty::{Error as VtError, Key, Limits, SearchMatch, Snapshot},
 };
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const CELL_WIDTH: u32 = 9;
+const CELL_HEIGHT: u32 = 18;
 
 type Frames = watch::Sender<Option<Arc<Viewport>>>;
 type Sessions = Arc<Mutex<BTreeMap<(Owner, SessionId), Entry>>>;
@@ -109,6 +112,7 @@ enum Command {
         row: u16,
         outcome: oneshot::Sender<Result<Option<String>, Error>>,
     },
+    Snapshot(oneshot::Sender<Result<Snapshot, Error>>),
 }
 
 struct Entry {
@@ -221,6 +225,13 @@ impl TerminalRuntime {
         result.await.map_err(|_| Error::Unavailable)?
     }
 
+    /// Take an on-demand, in-memory checkpoint for replay.
+    pub async fn snapshot(&self, owner: Owner, id: SessionId) -> Result<Snapshot, Error> {
+        let (outcome, result) = oneshot::channel();
+        self.enqueue(owner, id, Command::Snapshot(outcome))?;
+        result.await.map_err(|_| Error::Unavailable)?
+    }
+
     fn enqueue(&self, owner: Owner, id: SessionId, command: Command) -> Result<(), Error> {
         self.sessions
             .lock()
@@ -264,10 +275,10 @@ impl Connector for TerminalConnector {
         mode: ConnectMode,
     ) -> CapabilityFuture<'a, Box<dyn Transport>> {
         Box::pin(async move {
-            let source = self.source.connect(session, profile, mode).await?;
             if session.capability != Capability::Terminal {
-                return Ok(source);
+                return self.source.connect(session, profile, mode).await;
             }
+            let source = self.source.connect_terminal(session, profile, mode).await?;
             let (io, manager) = tokio::io::duplex(CHUNK_BYTES * 2);
             let (ready, admission) = oneshot::channel();
             let stop = CancellationToken::new();
@@ -296,7 +307,7 @@ impl Connector for TerminalConnector {
 struct Registration {
     session: Session,
     ready: oneshot::Sender<Result<(), Error>>,
-    source: Box<dyn Transport>,
+    source: TerminalTransport,
     manager: DuplexStream,
     stop: CancellationToken,
 }
@@ -400,11 +411,12 @@ fn admit(
 async fn drive(
     mut screen: Screen,
     frames: Frames,
-    source: Box<dyn Transport>,
+    source: TerminalTransport,
     manager: DuplexStream,
     mut commands: mpsc::Receiver<Command>,
 ) -> io::Result<()> {
-    let (mut output, mut input) = tokio::io::split(source);
+    let (mut output, mut input) = tokio::io::split(source.io);
+    let resize_pty = source.resize_pty;
     let (mut manager_input, mut manager_output) = tokio::io::split(manager);
     let mut output_bytes = [0; CHUNK_BYTES];
     let mut input_bytes = [0; CHUNK_BYTES];
@@ -433,7 +445,7 @@ async fn drive(
                 write(&mut input, &input_bytes[..size]).await?;
             }
             Some(command) = commands.recv() => match command {
-                Command::Input(command) => apply_input(&mut screen, &mut input, command).await?,
+                Command::Input(command) => apply_input(&mut screen, &mut input, resize_pty.as_deref(), command).await?,
                 Command::Search { needle, outcome } => {
                     if !outcome.is_closed() {
                         let result = screen.find_next(&needle).map_err(|error| match error {
@@ -458,6 +470,15 @@ async fn drive(
                             .map_err(|_| Error::Unavailable));
                     }
                 }
+                Command::Snapshot(outcome) => {
+                    if !outcome.is_closed() {
+                        let result = screen.engine().snapshot().map_err(|error| match error {
+                            VtError::SizeLimit => Error::ResourceExhausted,
+                            _ => Error::Unavailable,
+                        });
+                        let _ = outcome.send(result);
+                    }
+                }
             },
             _ = wait_for_frame(screen.next_frame(next_frame.into_std()).map(Instant::from_std)) => {
                 let now = Instant::now();
@@ -472,19 +493,42 @@ async fn drive(
 async fn apply_input(
     screen: &mut Screen,
     transport: &mut (impl AsyncWrite + Unpin),
+    resize_pty: Option<&PtyResize>,
     command: InputRequest,
 ) -> io::Result<()> {
     if command.outcome.is_closed() {
         return Ok(());
     }
+    let pty_change = match (&command.event, resize_pty) {
+        (TerminalInput::Resize { columns, rows }, Some(resize)) => {
+            let current = screen
+                .engine()
+                .state()
+                .map_err(|_| io::ErrorKind::InvalidData)?;
+            ((current.cols, current.rows) != (*columns, *rows)).then_some((
+                resize,
+                PtySize {
+                    columns: *columns,
+                    rows: *rows,
+                    width_px: u32::from(*columns) * CELL_WIDTH,
+                    height_px: u32::from(*rows) * CELL_HEIGHT,
+                },
+            ))
+        }
+        _ => None,
+    };
     let bytes = match command.event {
         TerminalInput::Key(key) => screen.engine().key(key),
         TerminalInput::Commit(text) => Ok(text.into_bytes()),
         TerminalInput::Paste(text) => screen.engine().paste(&text),
         TerminalInput::Focus(active) => screen.engine().focus(active),
         TerminalInput::Interrupt => Ok(vec![3]),
-        TerminalInput::MousePress { x, y } => screen.engine().mouse_press(x, y, 9, 18),
-        TerminalInput::Resize { columns, rows } => screen.resize(columns, rows, 9, 18),
+        TerminalInput::MousePress { x, y } => {
+            screen.engine().mouse_press(x, y, CELL_WIDTH, CELL_HEIGHT)
+        }
+        TerminalInput::Resize { columns, rows } => {
+            screen.resize(columns, rows, CELL_WIDTH, CELL_HEIGHT)
+        }
         TerminalInput::Scroll { delta, prompts } => {
             screen.scroll(delta, prompts).map(|()| Vec::new())
         }
@@ -501,6 +545,19 @@ async fn apply_input(
             return Ok(());
         }
     };
+    if let Some((resize, size)) = pty_change
+        && let Err(error) = timeout(WRITE_TIMEOUT, resize(size))
+            .await
+            .unwrap_or(Err(Error::DeadlineExceeded))
+    {
+        let _ = command.outcome.send(Err(error));
+        return Err(if error == Error::DeadlineExceeded {
+            io::ErrorKind::TimedOut
+        } else {
+            io::ErrorKind::ConnectionAborted
+        }
+        .into());
+    }
     let result = write(transport, &bytes).await;
     let _ = command
         .outcome

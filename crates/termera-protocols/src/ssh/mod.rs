@@ -26,9 +26,9 @@ use termera_domain::{
     RequestContext, Session, SshEndpoint, SshFingerprint,
 };
 use termera_security::SecretStore;
-use termera_session::{ConnectMode, Connector, Transport};
+use termera_session::{CHUNK_BYTES, ConnectMode, Connector, PtySize, TerminalTransport, Transport};
 use tokio::{
-    io::{AsyncRead, AsyncWrite, ReadBuf},
+    io::{AsyncRead, AsyncWrite, ReadBuf, copy_bidirectional, duplex, join},
     net::TcpStream,
     sync::{Semaphore, mpsc},
 };
@@ -225,6 +225,24 @@ pub struct SshConnector {
     options: Arc<Options>,
 }
 
+impl SshConnector {
+    async fn dial(
+        &self,
+        session: Session,
+        profile: &ConnectionProfile,
+        mode: ConnectMode,
+        stop: &CancellationToken,
+    ) -> Result<SshConnection, Error> {
+        if mode == ConnectMode::Resume || session.capability != Capability::Terminal {
+            return Err(Error::Unsupported);
+        }
+        let options = (self.options)(session.owner, profile)?;
+        self.provider
+            .connect(session.owner, profile, &options, stop)
+            .await
+    }
+}
+
 impl Connector for SshConnector {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
         if matches!(target, ConnectionTarget::Ssh { .. }) {
@@ -241,16 +259,22 @@ impl Connector for SshConnector {
         mode: ConnectMode,
     ) -> CapabilityFuture<'a, Box<dyn Transport>> {
         Box::pin(async move {
-            if mode == ConnectMode::Resume || session.capability != Capability::Terminal {
-                return Err(Error::Unsupported);
-            }
-            let options = (self.options)(session.owner, profile)?;
             let stop = CancellationToken::new();
-            let connection = self
-                .provider
-                .connect(session.owner, profile, &options, &stop)
-                .await?;
+            let connection = self.dial(session, profile, mode, &stop).await?;
             Ok(Box::new(connection.open_shell(&stop).await?) as Box<dyn Transport>)
+        })
+    }
+
+    fn connect_terminal<'a>(
+        &'a self,
+        session: Session,
+        profile: &'a ConnectionProfile,
+        mode: ConnectMode,
+    ) -> CapabilityFuture<'a, TerminalTransport> {
+        Box::pin(async move {
+            let stop = CancellationToken::new();
+            let connection = self.dial(session, profile, mode, &stop).await?;
+            connection.open_resizable_shell(&stop).await
         })
     }
 }
@@ -455,8 +479,8 @@ impl SshConnection {
             .expect("SSH route includes the destination")
     }
 
-    pub async fn open_shell(self, stop: &CancellationToken) -> Result<SshChannel, Error> {
-        let channel = bounded(stop, CHANNEL_TIMEOUT, async {
+    async fn shell_channel(&self, stop: &CancellationToken) -> Result<Channel<client::Msg>, Error> {
+        bounded(stop, CHANNEL_TIMEOUT, async {
             let mut channel = self
                 .link()
                 .handle
@@ -472,10 +496,57 @@ impl SshConnection {
             request_reply(&mut channel).await?;
             Ok(channel)
         })
-        .await?;
+        .await
+    }
+
+    pub async fn open_shell(self, stop: &CancellationToken) -> Result<SshChannel, Error> {
+        let channel = self.shell_channel(stop).await?;
         Ok(SshChannel {
             stream: channel.into_stream(),
             _connection: self,
+        })
+    }
+
+    async fn open_resizable_shell(
+        self,
+        stop: &CancellationToken,
+    ) -> Result<TerminalTransport, Error> {
+        let (mut incoming, requests) = self.shell_channel(stop).await?.split();
+        let requests = Arc::new(requests);
+        let outgoing = requests.make_writer();
+        let (io, mut bridge) = duplex(CHUNK_BYTES * 2);
+        let stop = CancellationToken::new();
+        let stopped = stop.clone();
+        tokio::spawn(async move {
+            let _connection = self;
+            let mut channel = join(incoming.make_reader(), outgoing);
+            tokio::select! {
+                biased;
+                _ = stopped.cancelled() => {},
+                _ = copy_bidirectional(&mut channel, &mut bridge) => {},
+            }
+        });
+        let io = Box::new(ScopedIo::owned(io, stop.clone()));
+        Ok(TerminalTransport {
+            io,
+            resize_pty: Some(Box::new(move |size: PtySize| {
+                let requests = requests.clone();
+                let stop = stop.clone();
+                Box::pin(async move {
+                    bounded(&stop, CHANNEL_TIMEOUT, async {
+                        requests
+                            .window_change(
+                                size.columns.into(),
+                                size.rows.into(),
+                                size.width_px,
+                                size.height_px,
+                            )
+                            .await
+                            .map_err(protocol_error)
+                    })
+                    .await
+                })
+            })),
         })
     }
 

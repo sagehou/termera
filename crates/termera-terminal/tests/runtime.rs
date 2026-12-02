@@ -12,7 +12,7 @@ use termera_domain::{
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
 use termera_terminal::{
     TerminalInput, TerminalRuntime, Viewport,
-    ghostty::{Key, SearchMatch},
+    ghostty::{Key, SearchMatch, Terminal},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
@@ -212,6 +212,14 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
         Err(Error::NotFound)
     );
     drop(view);
+    assert_eq!(
+        runtime.snapshot(foreign, id).await.err(),
+        Some(Error::NotFound)
+    );
+    let checkpoint = runtime.snapshot(owner, id).await.unwrap();
+    let mut restored = Terminal::restore(&checkpoint).unwrap();
+    assert_eq!(restored.state().unwrap().cols, 100);
+    assert!(restored.extract_text().unwrap().contains("link"));
 
     manager.send_input(owner, id, b"ping").unwrap();
     let mut input = [0; 4];

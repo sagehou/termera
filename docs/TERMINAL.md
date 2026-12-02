@@ -14,11 +14,13 @@ The Slint renderer composites decoded Kitty RGB and RGBA placements in layer and
 
 **Select text** holds a copy of the visible rows in a read-only editor so they can be selected and copied with the platform shortcut. In **Find in terminal**, Enter jumps to each literal match in the screen and retained history, starting with the newest. Searches run on the terminal thread. Only the active pane receives its own result.
 
-The grid fits the pane's available dimensions. Ghostty reflows text and emits in-band size reports for sessions using DEC mode 2048. Use the mouse wheel or Shift+Page Up/Down to scroll retained output. Ctrl+Shift+Page Up/Down jumps between OSC 133 prompt markers. The cursor is shown at its current viewport position when visible.
+The grid fits the pane's available dimensions. Ghostty reflows text and emits in-band size reports for sessions using DEC mode 2048. The SSH adapter also sends a channel window-change request with rows, columns and logical pixel dimensions. Use the mouse wheel or Shift+Page Up/Down to scroll retained output. Ctrl+Shift+Page Up/Down jumps between OSC 133 prompt markers. The cursor is shown at its current viewport position when visible.
 
 In a split workspace, enable **Broadcast input** on both the active terminal and the terminal panes that should receive its keystrokes and paste events. Broadcast is limited to opted-in visible panes in the active tab. Each session uses its own negotiated input modes and paste policy.
 
 On desktop, release captured input and Ctrl-click an OSC 8 link to inspect its destination. **Open link** hands the displayed HTTP or HTTPS URL to the OS browser. Termera validates the destination with `url` 2.5.9 (MIT or Apache-2.0), which is also used by Slint's browser integration. The link action is capability-gated on Android.
+
+The recording integration can request a same-version, in-memory checkpoint via `TerminalRuntime::snapshot` and subscribe to output through the session manager. The checkpoint is owner-scoped and capped at 4 MiB. The output stream signals lag or generation changes so a replay consumer can detect discontinuities. Native terminal content stays in memory by default.
 
 ## Checks
 
@@ -32,4 +34,4 @@ SLINT_BACKEND=winit-software SLINT_SCALE_FACTOR=2 cargo run --locked -p termera-
 SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --smoke
 ```
 
-Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, wide Unicode cells, a Kitty RGB placement at 2× scale, clipboard transfer, workspace reattachment and broadcast to split panes. The Rust tests verify terminal replies, user input, link destination validation, cross-owner rejection, and resumed rendering after a view was detached. #10 tracks configured SSH in the shell, extended key and pointer routing, PTY resize and recording.
+Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, wide Unicode cells, a Kitty RGB placement at 2× scale, clipboard transfer, workspace reattachment and broadcast to split panes. The Rust tests verify terminal replies, user input, link destination validation, cross-owner rejection, in-memory checkpoints, resumed rendering after view detachment and an SSH server receiving PTY dimensions. #10 tracks configured SSH in the shell, extended key and pointer routing and persistent recording.

@@ -653,6 +653,26 @@ async fn ssh_output_keeps_its_terminal_and_style_through_detachment() {
     })
     .await
     .unwrap();
+    runtime
+        .input(
+            owner(1),
+            id,
+            TerminalInput::Resize {
+                columns: 96,
+                rows: 32,
+            },
+        )
+        .await
+        .unwrap();
+    timeout(TEST_TIMEOUT, async {
+        let mut seen = Vec::new();
+        while !seen.ends_with(b"\r\npty:96,32,864,576\r\n") {
+            seen.extend_from_slice(output.recv().await.unwrap().bytes());
+            assert!(seen.len() <= 4096);
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(server.authenticated_passwords.load(Ordering::Relaxed), 1);
     manager.shutdown().await.unwrap();
     runtime.shutdown().unwrap();
