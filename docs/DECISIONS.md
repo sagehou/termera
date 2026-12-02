@@ -96,3 +96,40 @@ Chinese locale matching must distinguish Simplified and Traditional scripts. Lan
 Terminal output, remote host data, SQL content, paths, identifiers, and user-generated data are not automatically translated.
 
 The translation resource format/toolchain is selected during #24 after a short compatibility proof against Slint and Svelte; it must not result in manually maintained duplicate translation catalogs.
+
+
+## ADR-011: Apache-2.0 source license with Slint Royalty-free application license
+
+**Status:** Recommended; repository owner approval required before adding LICENSE
+
+Recommendation:
+- License Termera's own source code under Apache-2.0.
+- Use Slint's Royalty-free Desktop, Mobile, and Web Applications License for distributed native and Web applications, with the attribution required by that license.
+- Maintain third-party notices and a dependency/license inventory.
+
+Rationale:
+- Apache-2.0 is permissive, includes an express patent grant, and is suitable for downstream integrations.
+- Slint's GPLv3 route requires distributed application binaries to be GPLv3. That would constrain the intended permissive distribution model.
+- Slint's Royalty-free route is explicitly available for desktop, mobile, and Web applications, permits open-source or proprietary application source, and requires Slint attribution. Embedded systems are excluded and are not currently a target.
+
+Before adding LICENSE:
+1. Obtain written Slint clarification for the exact distribution model and the pricing page's individual-user licensing language (developers, designers, testers, external contributors, and CI).
+2. Confirm required attribution placement for native and Web builds.
+3. Complete the dependency inventory and review transitive/native dependencies and assets.
+4. Confirm embedded deployment is not in scope under this license.
+
+If Royalty-free terms are not acceptable, either distribute Termera under GPL-3.0-only with Slint GPLv3, or acquire a suitable commercial Slint license. Revisit the framework only if neither route is acceptable.
+
+This is a technical licensing recommendation, not legal advice. The repository owner must approve the final license.
+
+References:
+- https://slint.dev/faqs
+- https://github.com/slint-ui/slint/blob/master/LICENSE.md
+- https://slint.dev/pricing
+- https://www.apache.org/licenses/GPL-compatibility
+
+## ADR-012: Platform-specific capability matrix
+
+**Status:** Accepted
+
+Termera targets Windows, macOS, Linux, Android, and server-backed Web, but individual capabilities are not assumed to be universally available. The platform capability matrix is authoritative for intended support and must be updated with evidence from technical proofs and implementation tests.
