@@ -12,7 +12,7 @@ use termera_domain::{
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
 use termera_terminal::{
     TerminalInput, TerminalRuntime, Viewport,
-    ghostty::{Key, SearchMatch, Terminal},
+    ghostty::{Key, MouseButton, MouseButtonEvent, SearchMatch, Terminal},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
@@ -114,7 +114,7 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
     };
     assert_eq!(runtime.attach(foreign, id).err(), Some(Error::NotFound));
     let mut view = runtime.attach(owner, id).unwrap();
-    peer.write_all(b"\x1b[?1h\x1b[?1004h\x1b[?2004hready\x1b[6n")
+    peer.write_all(b"\x1b[?1h\x1b[?1000h\x1b[?1004h\x1b[?1006h\x1b[?2004hready\x1b[6n")
         .await
         .unwrap();
     let mut report = [0; 6];
@@ -156,6 +156,28 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
         (TerminalInput::Key(Key::Up), b"\x1bOA".as_slice()),
         (TerminalInput::Key(Key::Down), b"\x1bOB".as_slice()),
         (TerminalInput::Focus(true), b"\x1b[I".as_slice()),
+        (
+            TerminalInput::MouseButton(MouseButtonEvent {
+                position: [18.0, 20.0],
+                button: MouseButton::Right,
+                pressed: true,
+                shift: true,
+                control: false,
+                alt: false,
+            }),
+            b"\x1b[<6;3;2M".as_slice(),
+        ),
+        (
+            TerminalInput::MouseButton(MouseButtonEvent {
+                position: [18.0, 20.0],
+                button: MouseButton::Right,
+                pressed: false,
+                shift: true,
+                control: false,
+                alt: false,
+            }),
+            b"\x1b[<6;3;2m".as_slice(),
+        ),
         (TerminalInput::Commit("界".into()), "界".as_bytes()),
         (
             TerminalInput::Paste("測試".into()),

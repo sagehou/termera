@@ -183,6 +183,24 @@ impl Snapshot {
 
 #[derive(Clone, Copy, Debug)]
 #[repr(u8)]
+pub enum MouseButton {
+    Left = 1,
+    Right = 2,
+    Middle = 3,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MouseButtonEvent {
+    pub position: [f32; 2],
+    pub button: MouseButton,
+    pub pressed: bool,
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+#[repr(u8)]
 pub enum Key {
     Up,
     Enter,
@@ -447,27 +465,58 @@ impl Terminal {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, Error> {
+        self.mouse_button(
+            MouseButtonEvent {
+                position: [x, y],
+                button: MouseButton::Left,
+                pressed: true,
+                shift: false,
+                control: false,
+                alt: false,
+            },
+            width,
+            height,
+        )
+    }
+
+    pub fn mouse_button(
+        &mut self,
+        event: MouseButtonEvent,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, Error> {
         let state = self.state()?;
         check_dimensions(state.cols, state.rows, width, height)?;
-        if !x.is_finite()
-            || !y.is_finite()
-            || x < 0.0
-            || y < 0.0
-            || x >= (u32::from(state.cols) * width) as f32
-            || y >= (u32::from(state.rows) * height) as f32
-        {
+        let [mut x, mut y] = event.position;
+        let max_x = (u32::from(state.cols) * width) as f32;
+        let max_y = (u32::from(state.rows) * height) as f32;
+        if !x.is_finite() || !y.is_finite() {
             return Err(Error::InvalidDimensions);
         }
+        if event.pressed {
+            if x < 0.0 || y < 0.0 || x >= max_x || y >= max_y {
+                return Err(Error::InvalidDimensions);
+            }
+        } else {
+            // Finish a drag that released just beyond the visible grid.
+            x = x.clamp(0.0, max_x - 1.0);
+            y = y.clamp(0.0, max_y - 1.0);
+        }
+        let mods =
+            u16::from(event.shift) | (u16::from(event.control) << 1) | (u16::from(event.alt) << 2);
         buffer(64, |out, cap, len| {
             // SAFETY: Pixel geometry is checked and all buffers are caller-owned.
             unsafe {
-                ffi::termera_vt_mouse_press(
+                ffi::termera_vt_mouse_button(
                     self.handle.as_ptr(),
                     state,
                     width,
                     height,
                     x,
                     y,
+                    event.button as u8,
+                    event.pressed,
+                    mods,
                     out,
                     cap,
                     len,

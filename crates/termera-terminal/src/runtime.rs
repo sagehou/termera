@@ -30,7 +30,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     Screen, Viewport,
-    ghostty::{Error as VtError, Key, Limits, SearchMatch, Snapshot},
+    ghostty::{Error as VtError, Key, Limits, MouseButtonEvent, SearchMatch, Snapshot},
 };
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -49,6 +49,7 @@ pub enum TerminalInput {
     Focus(bool),
     Interrupt,
     MousePress { x: f32, y: f32 },
+    MouseButton(MouseButtonEvent),
     Resize { columns: u16, rows: u16 },
     Scroll { delta: i32, prompts: bool },
 }
@@ -525,6 +526,9 @@ async fn apply_input(
         TerminalInput::Interrupt => Ok(vec![3]),
         TerminalInput::MousePress { x, y } => {
             screen.engine().mouse_press(x, y, CELL_WIDTH, CELL_HEIGHT)
+        }
+        TerminalInput::MouseButton(event) => {
+            screen.engine().mouse_button(event, CELL_WIDTH, CELL_HEIGHT)
         }
         TerminalInput::Resize { columns, rows } => {
             screen.resize(columns, rows, CELL_WIDTH, CELL_HEIGHT)

@@ -6206,6 +6206,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "i-slint-backend-testing",
+ "i-slint-core",
  "jni 0.22.4",
  "slint",
  "slint-build",

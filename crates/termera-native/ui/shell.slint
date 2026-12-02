@@ -148,7 +148,7 @@ export component ShellWindow inherits Window {
     callback terminal-pasted(int, string);
     callback terminal-special-key(int, string);
     callback terminal-focus(int, bool);
-    callback terminal-pointer(int, float, float);
+    callback terminal-pointer(int, float, float, int, bool, bool, bool, bool);
     callback terminal-scroll(int, int, bool);
     callback terminal-resize(int, int, int);
     callback terminal-text(TerminalFrame) -> string;
@@ -427,11 +427,16 @@ export component ShellWindow inherits Window {
                                                 width: parent.width;
                                                 height: parent.height;
                                                 enabled: item.active && !root.commands-open;
-                                                clicked => {
-                                                    if root.captured-pane == item.id { root.terminal-pointer(item.id, self.mouse-x / 1px, self.mouse-y / 1px); }
-                                                }
                                                 pointer-event(event) => {
-                                                    if root.terminal-links-enabled && root.captured-pane != item.id
+                                                    if root.captured-pane == item.id && (event.kind == PointerEventKind.down || event.kind == PointerEventKind.up) {
+                                                        let button = event.button == PointerEventButton.left ? 1
+                                                            : event.button == PointerEventButton.right ? 2
+                                                            : event.button == PointerEventButton.middle ? 3 : 0;
+                                                        if button != 0 {
+                                                            root.terminal-pointer(item.id, self.mouse-x / 1px, self.mouse-y / 1px, button, event.kind == PointerEventKind.down,
+                                                                event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                                                        }
+                                                    } else if root.terminal-links-enabled && root.captured-pane != item.id
                                                         && event.kind == PointerEventKind.up && event.button == PointerEventButton.left
                                                         && (event.modifiers.control || event.modifiers.meta) {
                                                         root.terminal-link-requested(item.id, floor(self.mouse-x / 9px), floor(self.mouse-y / 18px));

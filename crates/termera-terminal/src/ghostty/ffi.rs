@@ -119,13 +119,16 @@ unsafe extern "C" {
         cap: usize,
         len: *mut usize,
     ) -> i32;
-    pub fn termera_vt_mouse_press(
+    pub fn termera_vt_mouse_button(
         vt: *mut c_void,
         state: State,
         cell_width: u32,
         cell_height: u32,
         x: f32,
         y: f32,
+        button: u8,
+        pressed: bool,
+        mods: u16,
         bytes: *mut u8,
         cap: usize,
         len: *mut usize,

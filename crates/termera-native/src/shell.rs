@@ -32,7 +32,10 @@ use crate::{
     workspace::{SplitDirection, Workspace},
 };
 #[cfg(feature = "terminal")]
-use termera_terminal::TerminalInput;
+use termera_terminal::{
+    TerminalInput,
+    ghostty::{MouseButton, MouseButtonEvent},
+};
 
 slint::include_modules!();
 
@@ -808,9 +811,30 @@ fn bind(window: &ShellWindow, state: &Gui) {
         bind!(on_terminal_focus, |window, state, pane, active| {
             send_terminal_input(&window, state, pane, TerminalInput::Focus(active));
         });
-        bind!(on_terminal_pointer, |window, state, pane, x, y| {
-            send_terminal_input(&window, state, pane, TerminalInput::MousePress { x, y });
-        });
+        bind!(
+            on_terminal_pointer,
+            |window, state, pane, x, y, button, pressed, shift, control, alt| {
+                let button = match button {
+                    1 => MouseButton::Left,
+                    2 => MouseButton::Right,
+                    3 => MouseButton::Middle,
+                    _ => return,
+                };
+                send_terminal_input(
+                    &window,
+                    state,
+                    pane,
+                    TerminalInput::MouseButton(MouseButtonEvent {
+                        position: [x, y],
+                        button,
+                        pressed,
+                        shift,
+                        control,
+                        alt,
+                    }),
+                );
+            }
+        );
         bind!(on_terminal_scroll, |window, state, pane, delta, prompts| {
             send_terminal_input(
                 &window,

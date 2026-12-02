@@ -460,4 +460,50 @@ mod tests {
         i_slint_backend_testing::init_no_event_loop();
         check_native_input();
     }
+
+    #[cfg(feature = "shell-tests")]
+    #[test]
+    fn preedit_stays_local_and_ime_commit_is_sent_once() {
+        use i_slint_backend_testing::ElementHandle;
+        use i_slint_core::input::{InternalKeyEvent, KeyEvent, KeyEventType};
+        use slint::platform::WindowEvent;
+
+        i_slint_backend_testing::init_no_event_loop();
+        let probe = super::super::shell::TerminalInputProbe::new().unwrap();
+        let commits = Rc::new(RefCell::new(Vec::new()));
+        let received = commits.clone();
+        probe.on_committed(move |text| received.borrow_mut().push(text));
+        probe.show().unwrap();
+        probe
+            .window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        ElementHandle::find_by_accessible_label(&probe, "Capture input")
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+        let composition = |event_type, preedit: &str, committed: &str| {
+            let mut key_event = KeyEvent::default();
+            key_event.text = committed.into();
+            probe
+                .window()
+                .dispatch_event(WindowEvent::internal(InternalKeyEvent {
+                    event_type,
+                    key_event,
+                    preedit_text: preedit.into(),
+                    ..Default::default()
+                }));
+        };
+        composition(KeyEventType::UpdateComposition, "zhong", "");
+        composition(KeyEventType::UpdateComposition, "", "");
+        assert!(commits.borrow().is_empty());
+        composition(KeyEventType::UpdateComposition, "zhongwen", "");
+        composition(KeyEventType::CommitComposition, "", "中文");
+        assert!(
+            commits
+                .borrow()
+                .iter()
+                .map(slint::SharedString::as_str)
+                .eq(["中文"])
+        );
+    }
 }

@@ -430,8 +430,9 @@ GhosttyResult termera_vt_key(Vt *vt, uint8_t key, uint8_t *bytes, size_t cap, si
     return code;
 }
 
-GhosttyResult termera_vt_mouse_press(Vt *vt, VtState state, uint32_t cell_width, uint32_t cell_height,
-                                   float x, float y, uint8_t *bytes, size_t cap, size_t *len) {
+GhosttyResult termera_vt_mouse_button(Vt *vt, VtState state, uint32_t cell_width, uint32_t cell_height,
+                                    float x, float y, uint8_t button, bool pressed, uint16_t mods,
+                                    uint8_t *bytes, size_t cap, size_t *len) {
     GhosttyMouseEncoder encoder = NULL;
     GhosttyMouseEvent event = NULL;
     GhosttyMouseEncoderSize size = GHOSTTY_INIT_SIZED(GhosttyMouseEncoderSize);
@@ -443,8 +444,10 @@ GhosttyResult termera_vt_mouse_press(Vt *vt, VtState state, uint32_t cell_width,
     GhosttyResult code = ghostty_mouse_event_new(NULL, &event);
     if (code == GHOSTTY_SUCCESS) code = ghostty_mouse_encoder_set_from_terminal(encoder, vt->terminal);
     if (code == GHOSTTY_SUCCESS) code = ghostty_mouse_encoder_set(encoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
-    if (code == GHOSTTY_SUCCESS) code = ghostty_mouse_event_set_action(event, GHOSTTY_MOUSE_ACTION_PRESS);
-    if (code == GHOSTTY_SUCCESS) code = ghostty_mouse_event_set_button(event, GHOSTTY_MOUSE_BUTTON_LEFT);
+    if (code == GHOSTTY_SUCCESS) code = ghostty_mouse_event_set_action(event,
+        pressed ? GHOSTTY_MOUSE_ACTION_PRESS : GHOSTTY_MOUSE_ACTION_RELEASE);
+    if (code == GHOSTTY_SUCCESS) code = ghostty_mouse_event_set_button(event, (GhosttyMouseButton)button);
+    if (code == GHOSTTY_SUCCESS) code = ghostty_mouse_event_set_mods(event, mods);
     if (code == GHOSTTY_SUCCESS) code = ghostty_mouse_event_set_position(event, (GhosttyMousePosition){ .x = x, .y = y });
     if (code == GHOSTTY_SUCCESS) code = ghostty_mouse_encoder_encode(encoder, event, bytes, cap, len);
     ghostty_mouse_event_free(event);
