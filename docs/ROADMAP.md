@@ -1,30 +1,18 @@
 # Roadmap
 
-Work is ordered by dependency. Issues are numbered in the same order. The roadmap is capability-based, not calendar-based.
+Work is ordered by dependency and priority. GitHub issue numbers are permanent; issue titles use `[P01]` through `[P23]` to show the recommended execution order.
 
-## M0 — Engineering gate: feasibility, evidence, and risk retirement
+See [Execution order and dependency map](EXECUTION_ORDER.md) for the complete ordered list, hard prerequisites, parallel tracks, fallback rules, and lightweight CI policy.
 
-M0 is complete only when every critical architectural assumption has reproducible evidence and an explicit go/no-go decision. A compiling demo alone is not sufficient.
+## M0 — Engineering foundations and risk retirement
 
-| Workstream | Issue | Required evidence |
-|---|---:|---|
-| Governance, pinned toolchain, CI | #1 | Required checks run on PRs; build matrix and artifact retention work |
-| Dependency, license, supply-chain review | #2 | SBOM/license inventory, Slint license decision, native dependency and platform matrix |
-| Slint native UI proof | #3 | Real workspace interaction, IME, accessibility, virtualization and target platform builds |
-| Ghostty VT proof | #4 | Version-pinned C ABI adapter, terminal fixture matrix, rendering proof, packaging and performance |
-| Reference performance baseline | #21 | Repeatable uniTerm baseline and Termera proof measurements on fixed hardware |
-| Remote desktop rendering feasibility | #22 | RDP/VNC/SPICE/X11 integration decisions with at least one rendering/input proof per viable protocol |
-| Web service architecture proof | #23 | Rust service + Svelte client + WebSocket session proof in Docker, with security boundaries documented |
+- P01–P06: engineering bootstrap, dependency/license review, baseline measurements, Slint, Ghostty VT, and remote-desktop rendering proofs.
+- P07–P10: Rust workspace, session lifecycle, persistence, and native shell can progress while independent M0 proofs are running.
+- P13: shared Rust Core + Svelte + Docker Web proof can proceed once the core session interfaces exist.
 
-### M0 rules
+M0 is evidence-driven, but **not a global development freeze**. Independent Rust core work can begin after P01. Production adoption of a particular UI, terminal, or remote-desktop implementation waits only for its relevant proof and licensing decision.
 
-- Do not start broad feature implementation while a critical UI, terminal, license, or platform blocker remains unresolved.
-- Pin exact versions and build tools for every native dependency. Do not ship unreleased or moving-branch dependencies.
-- Compare performance using equivalent workloads and the full process tree. Do not adopt targets from vendor benchmark claims.
-- Any feature that cannot be validated must have a documented fallback, scope decision, and impact on the feature parity matrix.
-- All decisions must be recorded in `docs/DECISIONS.md`; test evidence and benchmark reports must be committed under `docs/evidence/m0/`.
-
-**M0 exit:** Slint licensing and platform support are cleared; the terminal engine passes the agreed compatibility gate or has an approved fallback; Web and remote-desktop integration paths are proven; reproducible performance baselines exist; all critical risks have owners and decisions. Only then is M1 authorized.
+**Exit:** all critical decisions have reproducible evidence or a documented fallback. A failure in one optional protocol/platform must not block unrelated product work.
 
 ## M1 — Core application
 
@@ -73,7 +61,7 @@ M0 is complete only when every critical architectural assumption has reproducibl
 
 ## M6 — Web, sync and release
 
-- Production Rust server API, authentication, tenant isolation and Svelte client.
+- Rust server API, authentication, tenant isolation and Svelte client.
 - Encrypted sync and configuration migration.
 - Packaging, signing, updater, release automation and documentation.
 - Performance, memory, reliability, accessibility and security regression.
