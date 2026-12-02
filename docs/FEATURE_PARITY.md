@@ -31,12 +31,14 @@ Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.m
 | Raw TCP | planned | Raw byte stream |
 | Serial | validating | Platform device access and configuration |
 | Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
+| VT terminal state and input encoding | validating | Pinned Ghostty adapter, protocol fixtures and Slint viewport proof. [P05 evidence](evidence/m0/ghostty/README.md) |
+| Inline terminal images | validating | Kitty raw RGB placement demonstrated. Slint image composition, Sixel and iTerm2 image rendering are deferred. [Protocol results](evidence/m0/ghostty/README.md#protocol-results) |
 | WSL | planned | Windows only |
 | Workspace tabs and arbitrary split panes | planned | Independent session lifecycle |
 | Broadcast input | planned | Explicit target selection and safety |
-| Search and selection | validating | Terminal engine integration |
-| Shell integration and smart completion | planned | Shell-specific adapters |
-| Session logging and recording | planned | Redaction and storage controls |
+| Search and selection | validating | Literal search and selected-text formatting exercised in P05 |
+| Shell integration and smart completion | planned | OSC 7 and 133 metadata exercised in P05. Shell-specific adapters and completion follow. |
+| Session logging and recording | planned | P05 verifies in-memory replay and snapshots. Redaction and persistent storage follow. |
 | SSH jump hosts and tunnels | planned | Local, remote, dynamic forwarding |
 
 ## File operations

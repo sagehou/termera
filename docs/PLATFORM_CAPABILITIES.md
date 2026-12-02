@@ -41,6 +41,8 @@ Legend:
 
 The [P04 native proof](evidence/m0/slint/README.md) records Slint window and rendering checks on Windows x64, macOS ARM64 and Linux x64, and APK packaging on Android ARM64. Runtime device evidence and production capability verification are tracked per platform.
 
+P05 exercises the pinned Ghostty VT adapter with hosted Slint window checks and an Android ARM64 evaluation package. The evidence lists each tested architecture and its follow-up. [P05 platform results](evidence/m0/ghostty/README.md#platform-evidence)
+
 ### Windows
 - Support Windows x64 first; ARM64 is a target but must be validated for all native dependencies.
 - WSL and Windows-specific credential, PTY, serial, firewall, and system integration use dedicated adapters.
