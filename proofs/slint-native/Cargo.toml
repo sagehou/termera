@@ -19,7 +19,7 @@ gpu = ["slint/renderer-femtovg"]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "renderer-software", "accessibility"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "accessibility"] }
 
 [build-dependencies]
 slint-build = "=1.19.1"

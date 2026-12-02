@@ -4,7 +4,7 @@
 
 ## Build and run
 
-The proof has its own Cargo manifest and lockfile. Desktop uses Winit with X11/Wayland support on Linux, the software renderer and AccessKit. The `gpu` feature adds FemtoVG. Android uses NativeActivity and an ARM64 `.so`.
+The proof has its own Cargo manifest and lockfile. Desktop uses Winit with X11/Wayland support on Linux, the software renderer and AccessKit. The `gpu` feature adds FemtoVG. Android uses NativeActivity, Slint's Skia renderer and an ARM64 `.so`.
 
 On Debian or Ubuntu, install `pkg-config`, `libfontconfig1-dev` and the runtime dependencies for your X11 or Wayland session. Windows needs the Rust MSVC linker tools. macOS needs the Xcode command-line tools.
 
@@ -31,7 +31,7 @@ Use `SLINT_BACKEND=winit-femtovg cargo run --locked --features gpu` to exercise 
 
 ## Android
 
-Use Android SDK Platform 36 and Build Tools 36.0.0, NDK r29 (`29.0.14206865`) and `cargo-apk` 0.10.0. The proof sets min SDK 26 and target SDK 36. Set `ANDROID_NDK_ROOT` to the pinned NDK directory. For an exact repeat, point `ANDROID_HOME` and `ANDROID_SDK_ROOT` at an SDK directory exposing those Platform and Build Tools versions. Include `platform-tools` there for device runs. Build before connecting a phone or ARM64 emulator.
+Use Android SDK Platform 36 and Build Tools 36.0.0, NDK r29 (`29.0.14206865`) and `cargo-apk` 0.10.0. The proof sets min SDK 26 and target SDK 36. Set `ANDROID_NDK_ROOT` and `ANDROID_NDK` to the pinned NDK directory. For an exact repeat, point `ANDROID_HOME` and `ANDROID_SDK_ROOT` at an SDK directory exposing those Platform and Build Tools versions. Include `platform-tools` there for device runs. CI verifies the downloads against the [Google SDK repository index](https://dl.google.com/android/repository/repository2-3.xml).
 
 ```sh
 cd proofs/slint-native
