@@ -181,6 +181,16 @@ pub enum Key {
     Enter,
     Escape,
     Backspace,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    Delete,
+    Tab,
 }
 
 /// An instance and all of its native state are confined to the owning thread.

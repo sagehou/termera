@@ -31,6 +31,8 @@ use crate::{
     },
     workspace::{SplitDirection, Workspace},
 };
+#[cfg(feature = "terminal")]
+use termera_terminal::TerminalInput;
 
 slint::include_modules!();
 
@@ -131,6 +133,9 @@ impl Shell {
             about_warranty: message("shell-warranty"),
             preview_session: message("shell-preview-session"),
             working: message("shell-working"),
+            capture_terminal: message("shell-terminal-capture"),
+            release_terminal: message("shell-terminal-release"),
+            terminal_input: message("shell-terminal-input"),
         });
         let mut choices = vec![
             message("language-system-default"),
@@ -433,6 +438,36 @@ fn usize_index(index: i32) -> usize {
     usize::try_from(index).unwrap_or(usize::MAX)
 }
 
+#[cfg(feature = "terminal")]
+fn send_terminal_input(window: &ShellWindow, state: &Gui, pane_id: i32, event: TerminalInput) {
+    let (engine, owner, id) = {
+        let Ok(shell) = state.try_borrow() else {
+            return;
+        };
+        let Some(pane) = shell
+            .workspace
+            .pane_layout(window.get_compact())
+            .into_iter()
+            .find(|pane| {
+                pane.pane.id == pane_id as u32
+                    && (pane.active || matches!(&event, TerminalInput::Focus(false)))
+            })
+        else {
+            return;
+        };
+        (shell.terminals.engine(), shell.owner, pane.pane.session)
+    };
+    let weak = window.as_weak();
+    let gui = state.clone();
+    let _ = slint::spawn_local(async move {
+        if let Err(error) = engine.input(owner, id, event).await
+            && let Some(window) = weak.upgrade()
+        {
+            gui.borrow().report(&window, error);
+        }
+    });
+}
+
 fn bind(window: &ShellWindow, state: &Gui) {
     macro_rules! bind {
         ($callback:ident, |$window:ident, $state:ident $(, $arg:ident)*| $body:block) => {{
@@ -580,6 +615,33 @@ fn bind(window: &ShellWindow, state: &Gui) {
             None => {}
         }
     });
+    #[cfg(feature = "terminal")]
+    {
+        bind!(on_terminal_committed, |window, state, pane, text| {
+            send_terminal_input(
+                &window,
+                state,
+                pane,
+                TerminalInput::Commit(text.to_string()),
+            );
+        });
+        bind!(on_terminal_pasted, |window, state, pane, text| {
+            if !text.is_empty() {
+                send_terminal_input(&window, state, pane, TerminalInput::Paste(text.to_string()));
+            }
+        });
+        bind!(on_terminal_special_key, |window, state, pane, name| {
+            if let Some(event) = TerminalInput::parse_key(name.as_str()) {
+                send_terminal_input(&window, state, pane, event);
+            }
+        });
+        bind!(on_terminal_focus, |window, state, pane, active| {
+            send_terminal_input(&window, state, pane, TerminalInput::Focus(active));
+        });
+        bind!(on_terminal_pointer, |window, state, pane, x, y| {
+            send_terminal_input(&window, state, pane, TerminalInput::MousePress { x, y });
+        });
+    }
 }
 
 pub(super) fn preview_capabilities(target: &ConnectionTarget) -> &'static [Capability] {

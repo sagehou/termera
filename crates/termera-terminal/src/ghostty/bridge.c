@@ -368,7 +368,12 @@ GhosttyResult termera_vt_memory(const Vt *vt, uint64_t *grid, uint64_t *images) 
 GhosttyResult termera_vt_key(Vt *vt, uint8_t key, uint8_t *bytes, size_t cap, size_t *len) {
     GhosttyKeyEncoder encoder = NULL;
     GhosttyKeyEvent event = NULL;
-    const GhosttyKey keys[] = { GHOSTTY_KEY_ARROW_UP, GHOSTTY_KEY_ENTER, GHOSTTY_KEY_ESCAPE, GHOSTTY_KEY_BACKSPACE };
+    const GhosttyKey keys[] = {
+        GHOSTTY_KEY_ARROW_UP, GHOSTTY_KEY_ENTER, GHOSTTY_KEY_ESCAPE, GHOSTTY_KEY_BACKSPACE,
+        GHOSTTY_KEY_ARROW_DOWN, GHOSTTY_KEY_ARROW_LEFT, GHOSTTY_KEY_ARROW_RIGHT,
+        GHOSTTY_KEY_HOME, GHOSTTY_KEY_END, GHOSTTY_KEY_PAGE_UP, GHOSTTY_KEY_PAGE_DOWN,
+        GHOSTTY_KEY_INSERT, GHOSTTY_KEY_DELETE, GHOSTTY_KEY_TAB,
+    };
     if (key >= sizeof(keys) / sizeof(keys[0])) return GHOSTTY_INVALID_VALUE;
     TRY(ghostty_key_encoder_new(NULL, &encoder));
     GhosttyResult code = ghostty_key_event_new(NULL, &event);

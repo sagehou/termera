@@ -110,6 +110,10 @@ impl PreviewTerminals {
         &self.manager
     }
 
+    pub(super) fn engine(&self) -> Rc<TerminalRuntime> {
+        self.engine.clone()
+    }
+
     pub(super) fn close(&self, owner: Owner, id: SessionId) {
         let manager = self.manager.clone();
         self.runtime.spawn(async move {
@@ -324,5 +328,61 @@ mod tests {
         assert!(wide.bold);
         assert_eq!(frame.cursor_column, 7);
         assert_eq!(frame.above_text.row_count(), 1);
+    }
+
+    #[cfg(feature = "shell-tests")]
+    #[test]
+    fn captured_input_routes_text_special_keys_and_clipboard_once() {
+        use super::super::shell::TerminalInputProbe;
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::{Key, WindowEvent};
+
+        i_slint_backend_testing::init_no_event_loop();
+        let window = TerminalInputProbe::new().unwrap();
+        window.show().unwrap();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let commits = events.clone();
+        window.on_committed(move |text| commits.borrow_mut().push(("text", text.to_string())));
+        let keys = events.clone();
+        window.on_special_key(move |name| keys.borrow_mut().push(("key", name.to_string())));
+        let pastes = events.clone();
+        window.on_pasted(move |text| pastes.borrow_mut().push(("paste", text.to_string())));
+
+        ElementHandle::find_by_accessible_label(&window, "Capture input")
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+        assert!(window.get_captured());
+        let dispatch = |event| window.window().dispatch_event_with_result(event).unwrap();
+        let press = |text: slint::SharedString| dispatch(WindowEvent::KeyPressed { text });
+        let release = |text: slint::SharedString| dispatch(WindowEvent::KeyReleased { text });
+        press("界".into());
+        press(Key::UpArrow.into());
+        press(Key::Escape.into());
+        // Seed the testing platform clipboard and route the actual paste shortcut.
+        window.invoke_set_clipboard("one\ntwo".into());
+        let paste_modifier = if cfg!(target_os = "macos") {
+            Key::Meta
+        } else {
+            Key::Control
+        };
+        press(paste_modifier.into());
+        press("v".into());
+        release(paste_modifier.into());
+        press(Key::Control.into());
+        press(Key::Alt.into());
+        press(Key::Home.into());
+        release(Key::Alt.into());
+        release(Key::Control.into());
+        assert!(!window.get_captured());
+        assert_eq!(
+            &*events.borrow(),
+            &[
+                ("text", "界".into()),
+                ("key", "up".into()),
+                ("key", "escape".into()),
+                ("paste", "one\ntwo".into())
+            ]
+        );
     }
 }

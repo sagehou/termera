@@ -14,4 +14,4 @@ pub use viewport::{BackgroundRun, Glyph, Screen, Viewport, ViewportRow};
 mod runtime;
 
 #[cfg(feature = "runtime")]
-pub use runtime::TerminalRuntime;
+pub use runtime::{TerminalInput, TerminalRuntime};

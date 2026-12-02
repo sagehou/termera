@@ -593,6 +593,71 @@ async fn network_loss_requires_a_fresh_session_without_replaying_input() {
     manager.shutdown().await.unwrap();
 }
 
+#[cfg(feature = "terminal-runtime")]
+#[tokio::test]
+async fn ssh_output_keeps_its_terminal_and_style_through_detachment() {
+    use termera_terminal::{TerminalInput, TerminalRuntime};
+
+    let server = Server::start(None, None).await;
+    let h = Harness::new();
+    h.trust(server.address, server.pin).await;
+    let runtime = TerminalRuntime::new().unwrap();
+    let ssh = Arc::new(h.provider.connector(|_, _| Ok(SshOptions::default())));
+    let manager = Arc::new(SessionManager::new(
+        Handle::current(),
+        Arc::new(runtime.connector(ssh)),
+        SessionPolicy::default(),
+    ));
+    let app = termera_native::Application::new(h.trust.clone(), manager.clone());
+    let profile = profile(server.address, Some(h.credential(1, PASSWORD)));
+    let profile_id = profile.id();
+    app.save_connection(request(owner(1)), profile)
+        .await
+        .unwrap();
+    let id = app
+        .open_session(request(owner(1)), profile_id, Capability::Terminal)
+        .await
+        .unwrap()
+        .id;
+    let mut state = manager.subscribe(owner(1), id).unwrap().state;
+    await_state(&mut state, |state| state == SessionState::Active).await;
+    let first_view = runtime.attach(owner(1), id).unwrap();
+    drop(first_view);
+    manager
+        .send_input(owner(1), id, b"\x1b[38;2;7;8;9m")
+        .unwrap();
+    // Wait for the echoed escape sequence to go through the raw output path.
+    let mut output = manager.subscribe(owner(1), id).unwrap().output;
+    // The marker also ensures the latest viewport is caused by this connection.
+    manager.send_input(owner(1), id, b"|").unwrap();
+    timeout(TEST_TIMEOUT, async {
+        while !output.recv().await.unwrap().bytes().contains(&b'|') {}
+    })
+    .await
+    .unwrap();
+    runtime
+        .input(owner(1), id, TerminalInput::Commit("界".into()))
+        .await
+        .unwrap();
+    let mut view = runtime.attach(owner(1), id).unwrap();
+    timeout(TEST_TIMEOUT, async {
+        loop {
+            if let Some(frame) = view.borrow_and_update().as_ref()
+                && let Some(glyph) = frame.rows[0].glyphs.iter().find(|glyph| glyph.text == "界")
+            {
+                assert_eq!((glyph.column, glyph.width, glyph.color), (1, 2, [7, 8, 9]));
+                break;
+            }
+            view.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(server.authenticated_passwords.load(Ordering::Relaxed), 1);
+    manager.shutdown().await.unwrap();
+    runtime.shutdown().unwrap();
+}
+
 #[tokio::test]
 async fn cancellation_and_timeout_release_a_socket_during_key_exchange() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

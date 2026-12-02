@@ -10,7 +10,7 @@ use termera_domain::{
     RequestContext, Session, SessionProvider, SessionState, TenantId, UserId,
 };
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
-use termera_terminal::{TerminalRuntime, Viewport};
+use termera_terminal::{TerminalInput, TerminalRuntime, Viewport, ghostty::Key};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
     runtime::Handle,
@@ -111,7 +111,9 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
     };
     assert_eq!(runtime.attach(foreign, id).err(), Some(Error::NotFound));
     let mut view = runtime.attach(owner, id).unwrap();
-    peer.write_all(b"ready\x1b[6n").await.unwrap();
+    peer.write_all(b"\x1b[?1h\x1b[?1004h\x1b[?2004hready\x1b[6n")
+        .await
+        .unwrap();
     let mut report = [0; 6];
     timeout(LIMIT, peer.read_exact(&mut report))
         .await
@@ -120,6 +122,45 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
     assert_eq!(&report, b"\x1b[1;6R");
     let frame = latest(&mut view, "ready").await;
     assert_eq!(frame.state.cursor_x, 5);
+    assert_eq!(
+        runtime
+            .input(foreign, id, TerminalInput::Key(Key::Up))
+            .await,
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        runtime
+            .input(owner, id, TerminalInput::Paste("one\ntwo".into()))
+            .await,
+        Err(Error::PermissionDenied)
+    );
+    assert_eq!(
+        runtime
+            .input(owner, id, TerminalInput::Commit("\x1b".into()))
+            .await,
+        Err(Error::InvalidInput)
+    );
+    for (event, expected) in [
+        (TerminalInput::Key(Key::Up), b"\x1bOA".as_slice()),
+        (TerminalInput::Key(Key::Down), b"\x1bOB".as_slice()),
+        (TerminalInput::Focus(true), b"\x1b[I".as_slice()),
+        (TerminalInput::Commit("界".into()), "界".as_bytes()),
+        (
+            TerminalInput::Paste("測試".into()),
+            "\x1b[200~測試\x1b[201~".as_bytes(),
+        ),
+    ] {
+        timeout(LIMIT, runtime.input(owner, id, event))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut encoded = vec![0; expected.len()];
+        timeout(LIMIT, peer.read_exact(&mut encoded))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(encoded, expected);
+    }
     drop(view);
 
     manager.send_input(owner, id, b"ping").unwrap();

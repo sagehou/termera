@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { Button } from "std-widgets.slint";
+
 export struct TerminalBackground {
     column: int,
     columns: int,
@@ -121,10 +123,134 @@ export component TerminalViewport inherits Rectangle {
     }
 }
 
+export component TerminalPaneInput inherits VerticalLayout {
+    in property <bool> enabled: true;
+    in property <bool> can-capture: true;
+    in property <string> capture-label;
+    in property <string> release-label;
+    in property <string> input-label;
+    out property <bool> captured: source.has-focus;
+    callback committed(string);
+    callback pasted(string);
+    callback special-key(string);
+    callback focus-changed(bool);
+
+    spacing: 4px;
+    accessible-role: groupbox;
+    accessible-description: root.input-label + " · Ctrl+Alt+Home";
+    changed captured => { root.focus-changed(root.captured); }
+
+    capture := Button {
+        text: root.captured ? root.release-label : root.capture-label;
+        enabled: root.enabled && root.can-capture;
+        clicked => {
+            if root.captured { capture.focus(); }
+            else { source.focus(); }
+        }
+    }
+
+    source := TextInput {
+        enabled: root.enabled && root.can-capture;
+        accessible-role: text-input;
+        accessible-label: root.input-label;
+        accessible-action-set-value(value) => {
+            if root.captured { root.committed(value); }
+        }
+        color: #f4f7f9;
+        single-line: true;
+        height: root.captured ? 24px : 0px;
+        horizontal-stretch: 1;
+        wrap: no-wrap;
+
+        edited => {
+            if !self.text.is-empty {
+                root.committed(self.text);
+                self.text = "";
+            }
+        }
+
+        key-pressed(event) => {
+            if event.text == Key.Home && event.modifiers.control && event.modifiers.alt {
+                capture.focus();
+                return accept;
+            }
+            if event.modifiers.shift && (event.modifiers.control || event.modifiers.meta)
+                && (event.text == "p" || event.text == "P") {
+                return reject;
+            }
+            if event.modifiers.control && (event.text == "c" || event.text == "C") {
+                root.special-key("interrupt");
+                return accept;
+            }
+            if (event.modifiers.control || event.modifiers.meta) && (event.text == "v" || event.text == "V") {
+                paste-input.paste();
+                root.pasted(paste-input.text);
+                paste-input.text = "";
+                return accept;
+            }
+            let key = event.text == Key.Return ? "enter"
+                : event.text == Key.Backspace ? "backspace"
+                : event.text == Key.Delete ? "delete"
+                : event.text == Key.UpArrow ? "up"
+                : event.text == Key.DownArrow ? "down"
+                : event.text == Key.LeftArrow ? "left"
+                : event.text == Key.RightArrow ? "right"
+                : event.text == Key.Home ? "home"
+                : event.text == Key.End ? "end"
+                : event.text == Key.PageUp ? "page-up"
+                : event.text == Key.PageDown ? "page-down"
+                : event.text == Key.Insert ? "insert"
+                : event.text == Key.Tab ? "tab"
+                : event.text == Key.Escape ? "escape"
+                : "";
+            if !key.is-empty && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                root.special-key(key);
+                return accept;
+            }
+            if event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    paste-input := TextInput {
+        height: 0px;
+        visible: false;
+        single-line: false;
+    }
+}
+
 export component TerminalProofWindow inherits Window {
     title: "Termera";
     preferred-width: 320px;
     preferred-height: 180px;
     in property <TerminalFrame> frame;
     TerminalViewport { frame: root.frame; }
+}
+
+export component TerminalInputProbe inherits Window {
+    preferred-width: 360px;
+    preferred-height: 120px;
+    out property <bool> captured: controls.captured;
+    callback committed(string);
+    callback special-key(string);
+    callback pasted(string);
+    public function set-clipboard(value: string) {
+        clipboard-source.text = value;
+        clipboard-source.select-all();
+        clipboard-source.copy();
+        clipboard-source.text = "";
+    }
+
+    clipboard-source := TextInput { visible: false; single-line: false; }
+
+    controls := TerminalPaneInput {
+        capture-label: "Capture input";
+        release-label: "Release input";
+        input-label: "Terminal input";
+        committed(value) => { root.committed(value); }
+        special-key(key) => { root.special-key(key); }
+        pasted(value) => { root.pasted(value); }
+    }
 }

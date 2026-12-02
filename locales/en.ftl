@@ -58,3 +58,6 @@ shell-permission-denied = Permission denied.
 shell-resource-limit = The workspace has reached its session or pane limit.
 shell-end-confirmation = End the session for { $profile }?
 shell-open-command = Open { $profile }
+shell-terminal-capture = Capture input
+shell-terminal-release = Release input
+shell-terminal-input = Terminal input

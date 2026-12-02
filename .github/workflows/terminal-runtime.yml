@@ -45,6 +45,7 @@ jobs:
           echo "GHOSTTY_VT_DIR=$ghostty_prefix" >> "$GITHUB_ENV"
       - run: cargo clippy --locked -p termera-terminal --features runtime --all-targets -- -D warnings
       - run: cargo test --locked -p termera-terminal --features runtime
+      - run: cargo test --locked -p termera-test-fixtures --features terminal-runtime --test ssh ssh_output_keeps_its_terminal_and_style_through_detachment
       - run: cargo test --locked --manifest-path proofs/ghostty-vt/Cargo.toml
       - run: cargo test --locked -p termera-native --features shell-tests,terminal
       - name: Verify the Slint terminal viewport under Xvfb

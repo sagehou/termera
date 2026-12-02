@@ -50,3 +50,6 @@ shell-permission-denied = 权限不足。
 shell-resource-limit = 已达到工作区的会话或窗格上限。
 shell-end-confirmation = 结束 { $profile } 的会话？
 shell-open-command = 打开 { $profile }
+shell-terminal-capture = 捕获输入
+shell-terminal-release = 释放输入
+shell-terminal-input = 终端输入

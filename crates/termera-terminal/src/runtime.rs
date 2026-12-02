@@ -15,7 +15,9 @@ use termera_domain::{
     Capability, CapabilityFuture, ConnectionProfile, ConnectionTarget, Error, Owner, Session,
     SessionId,
 };
-use termera_session::{CHUNK_BYTES, ConnectMode, Connector, MAX_SESSIONS, Transport};
+use termera_session::{
+    CHUNK_BYTES, ConnectMode, Connector, INPUT_CAPACITY, MAX_SESSIONS, Transport,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf},
     runtime::Builder,
@@ -27,7 +29,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     Screen, Viewport,
-    ghostty::{Error as VtError, Limits},
+    ghostty::{Error as VtError, Key, Limits},
 };
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -36,9 +38,48 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 type Frames = watch::Sender<Option<Arc<Viewport>>>;
 type Sessions = Arc<Mutex<BTreeMap<(Owner, SessionId), Entry>>>;
 
+pub enum TerminalInput {
+    Key(Key),
+    Commit(String),
+    Paste(String),
+    Focus(bool),
+    Interrupt,
+    MousePress { x: f32, y: f32 },
+}
+
+impl TerminalInput {
+    pub fn parse_key(name: &str) -> Option<Self> {
+        let key = match name {
+            "enter" => Key::Enter,
+            "backspace" => Key::Backspace,
+            "delete" => Key::Delete,
+            "up" => Key::Up,
+            "down" => Key::Down,
+            "left" => Key::Left,
+            "right" => Key::Right,
+            "home" => Key::Home,
+            "end" => Key::End,
+            "page-up" => Key::PageUp,
+            "page-down" => Key::PageDown,
+            "insert" => Key::Insert,
+            "tab" => Key::Tab,
+            "escape" => Key::Escape,
+            "interrupt" => return Some(Self::Interrupt),
+            _ => return None,
+        };
+        Some(Self::Key(key))
+    }
+}
+
+struct InputRequest {
+    event: TerminalInput,
+    outcome: oneshot::Sender<Result<(), Error>>,
+}
+
 struct Entry {
     frames: Frames,
     active: Weak<()>,
+    input: mpsc::Sender<InputRequest>,
 }
 
 /// Owns the terminal state independently of a rendering surface.
@@ -94,6 +135,39 @@ impl TerminalRuntime {
 
     pub fn shutdown(mut self) -> thread::Result<()> {
         self.stop_thread()
+    }
+
+    /// Encode the event using the session's negotiated terminal modes.
+    pub async fn input(
+        &self,
+        owner: Owner,
+        id: SessionId,
+        event: TerminalInput,
+    ) -> Result<(), Error> {
+        match &event {
+            TerminalInput::Commit(text) | TerminalInput::Paste(text)
+                if text.is_empty() || text.len() > CHUNK_BYTES =>
+            {
+                return Err(Error::InvalidInput);
+            }
+            TerminalInput::Commit(text) if text.chars().any(char::is_control) => {
+                return Err(Error::InvalidInput);
+            }
+            _ => {}
+        }
+        let (outcome, result) = oneshot::channel();
+        self.sessions
+            .lock()
+            .map_err(|_| Error::Internal)?
+            .get(&(owner, id))
+            .ok_or(Error::NotFound)?
+            .input
+            .try_send(InputRequest { event, outcome })
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => Error::ResourceExhausted,
+                mpsc::error::TrySendError::Closed(_) => Error::Unavailable,
+            })?;
+        result.await.map_err(|_| Error::Unavailable)?
     }
 
     fn stop_thread(&mut self) -> thread::Result<()> {
@@ -196,10 +270,11 @@ fn register(registration: Registration, sessions: &Sessions, workers: &mut JoinS
     if stop.is_cancelled() {
         return;
     }
+    let (input, commands) = mpsc::channel(INPUT_CAPACITY);
     let opened = Screen::new(80, 24, Limits::default())
         .map_err(|_| Error::Unavailable)
         .and_then(|screen| {
-            let (frames, active) = admit(sessions, session)?;
+            let (frames, active) = admit(sessions, session, input)?;
             Ok((screen, frames, active))
         });
     match opened {
@@ -212,7 +287,7 @@ fn register(registration: Registration, sessions: &Sessions, workers: &mut JoinS
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => {},
-                    _ = drive(screen, frames, source, manager) => {},
+                    _ = drive(screen, frames, source, manager, commands) => {},
                 }
             });
         }
@@ -222,7 +297,11 @@ fn register(registration: Registration, sessions: &Sessions, workers: &mut JoinS
     }
 }
 
-fn admit(sessions: &Sessions, session: Session) -> Result<(Frames, Arc<()>), Error> {
+fn admit(
+    sessions: &Sessions,
+    session: Session,
+    input: mpsc::Sender<InputRequest>,
+) -> Result<(Frames, Arc<()>), Error> {
     let mut entries = sessions.lock().map_err(|_| Error::Internal)?;
     let id = (session.owner, session.id);
     let active = Arc::new(());
@@ -231,6 +310,7 @@ fn admit(sessions: &Sessions, session: Session) -> Result<(Frames, Arc<()>), Err
             return Err(Error::Unavailable);
         }
         entry.active = Arc::downgrade(&active);
+        entry.input = input;
         entry.frames.send_replace(None);
         return Ok((entry.frames.clone(), active));
     }
@@ -246,6 +326,7 @@ fn admit(sessions: &Sessions, session: Session) -> Result<(Frames, Arc<()>), Err
         Entry {
             frames: frames.clone(),
             active: Arc::downgrade(&active),
+            input,
         },
     );
     Ok((frames, active))
@@ -256,6 +337,7 @@ async fn drive(
     frames: Frames,
     source: Box<dyn Transport>,
     manager: DuplexStream,
+    mut commands: mpsc::Receiver<InputRequest>,
 ) -> io::Result<()> {
     let (mut output, mut input) = tokio::io::split(source);
     let (mut manager_input, mut manager_output) = tokio::io::split(manager);
@@ -285,6 +367,9 @@ async fn drive(
                 if size == 0 { return Ok(()); }
                 write(&mut input, &input_bytes[..size]).await?;
             }
+            Some(command) = commands.recv() => {
+                apply_input(&mut screen, &mut input, command).await?;
+            }
             _ = wait_for_frame(screen.next_frame(next_frame.into_std()).map(Instant::from_std)) => {
                 let now = Instant::now();
                 if publish(&mut screen, &frames, now.into_std())? {
@@ -293,6 +378,47 @@ async fn drive(
             }
         }
     }
+}
+
+async fn apply_input(
+    screen: &mut Screen,
+    transport: &mut (impl AsyncWrite + Unpin),
+    command: InputRequest,
+) -> io::Result<()> {
+    if command.outcome.is_closed() {
+        return Ok(());
+    }
+    let bytes = match command.event {
+        TerminalInput::Key(key) => screen.engine().key(key),
+        TerminalInput::Commit(text) => Ok(text.into_bytes()),
+        TerminalInput::Paste(text) => screen.engine().paste(&text),
+        TerminalInput::Focus(active) => screen.engine().focus(active),
+        TerminalInput::Interrupt => Ok(vec![3]),
+        TerminalInput::MousePress { x, y } => screen.engine().mouse_press(x, y, 9, 18),
+    };
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let code = if error == VtError::PasteRejected {
+                Error::PermissionDenied
+            } else {
+                Error::InvalidInput
+            };
+            let _ = command.outcome.send(Err(code));
+            return Ok(());
+        }
+    };
+    let result = write(transport, &bytes).await;
+    let _ = command
+        .outcome
+        .send(result.as_ref().map(|_| ()).map_err(|error| {
+            if error.kind() == io::ErrorKind::TimedOut {
+                Error::DeadlineExceeded
+            } else {
+                Error::Unavailable
+            }
+        }));
+    result
 }
 
 fn publish(screen: &mut Screen, frames: &Frames, now: std::time::Instant) -> io::Result<bool> {

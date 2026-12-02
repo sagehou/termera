@@ -2,9 +2,9 @@
 
 import { Button, ComboBox, LineEdit, ListView, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { TerminalFrame, TerminalViewport } from "terminal.slint";
+import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
 
-export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
+export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
 
 export struct ShellStrings {
     commands: string,
@@ -39,6 +39,9 @@ export struct ShellStrings {
     about-warranty: string,
     preview-session: string,
     working: string,
+    capture-terminal: string,
+    release-terminal: string,
+    terminal-input: string,
 }
 
 export struct ConnectionRow {
@@ -128,6 +131,11 @@ export component ShellWindow inherits Window {
     callback language-selected(int);
     callback filter-commands(string);
     callback activate-command(int);
+    callback terminal-committed(int, string);
+    callback terminal-pasted(int, string);
+    callback terminal-special-key(int, string);
+    callback terminal-focus(int, bool);
+    callback terminal-pointer(int, float, float);
 
     changed compact => { root.workspace-resized(); }
     changed page => { root.workspace-resized(); }
@@ -371,7 +379,24 @@ export component ShellWindow inherits Window {
                                             width: parent.width;
                                             height: parent.height;
                                             frame: terminal-frame;
+                                            TouchArea {
+                                                width: parent.width;
+                                                height: parent.height;
+                                                enabled: item.active && !root.commands-open;
+                                                clicked => { root.terminal-pointer(item.id, self.mouse-x / 1px, self.mouse-y / 1px); }
+                                            }
                                         }
+                                    }
+                                    if item.terminal-frames.length > 0: TerminalPaneInput {
+                                        enabled: !root.commands-open;
+                                        can-capture: item.active;
+                                        capture-label: root.text.capture-terminal;
+                                        release-label: root.text.release-terminal;
+                                        input-label: root.text.terminal-input;
+                                        committed(text) => { root.terminal-committed(item.id, text); }
+                                        pasted(text) => { root.terminal-pasted(item.id, text); }
+                                        special-key(key) => { root.terminal-special-key(item.id, key); }
+                                        focus-changed(active) => { root.terminal-focus(item.id, active); }
                                     }
                                 }
                             }

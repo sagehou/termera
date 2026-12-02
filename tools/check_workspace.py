@@ -20,7 +20,7 @@ BOUNDARIES = {
     "session": {"domain"},
     "storage": {"domain", "security"},
     "terminal": {"domain", "session"},
-    "test-fixtures": {"domain"},
+    "test-fixtures": {"domain", "terminal"},
 }
 FOUNDATIONS = {
     "core": set(),
