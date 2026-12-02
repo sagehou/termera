@@ -25,7 +25,7 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 | P10 | [#7](https://github.com/sagehou/termera/issues/7) | Native shell and independent Termera design system | #3, #5, #24 |
 | P11 | [#9](https://github.com/sagehou/termera/issues/9) | SSH, authentication, host keys, jump hosts, tunnels | #5, #6 |
 | P12 | [#10](https://github.com/sagehou/termera/issues/10) | Terminal renderer, input, tabs, split workspace | #4, #6, #7 |
-| P13 | [#23](https://github.com/sagehou/termera/issues/23) | Shared Rust Core + Svelte + Docker Web proof | #5, #6 |
+| P13 | [#23](https://github.com/sagehou/termera/issues/23) | Shared Rust Core + Svelte + Docker Web proof | #5, #6; locale behavior follows #24 |
 | P14 | [#11](https://github.com/sagehou/termera/issues/11) | Production Web service and Svelte client | #5, #6, #23 |
 | P15 | [#13](https://github.com/sagehou/termera/issues/13) | File transfer and file manager | #5; SFTP uses #9, credentials use #8, ZMODEM uses #10 |
 | P16 | [#14](https://github.com/sagehou/termera/issues/14) | Database provider framework and workbench | #5; credentials use #8, native UI uses #7 |
@@ -33,7 +33,7 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 | P18 | [#17](https://github.com/sagehou/termera/issues/17) | Monitoring, network toolbox, firewall operations | #5, #6; SSH-based tools additionally use #9 |
 | P19 | [#12](https://github.com/sagehou/termera/issues/12) | RDP, VNC, SPICE, X11 | #5, #6, #22, #7 |
 | P20 | [#16](https://github.com/sagehou/termera/issues/16) | AI Agent, Skills, MCP, operational tools | #5, #6; integrations added as providers become available |
-| P21 | [#18](https://github.com/sagehou/termera/issues/18) | Sync, import/export, themes, localization | #5; UI uses #7, encrypted sync uses #8 and #13 |
+| P21 | [#18](https://github.com/sagehou/termera/issues/18) | Sync, import/export, themes, expanded localization | #5, #24; UI uses #7, encrypted sync uses #8 and #13 |
 | P22 | [#19](https://github.com/sagehou/termera/issues/19) | Full performance, reliability, security regression | #21 baseline; extend incrementally from #6 onward |
 | P23 | [#20](https://github.com/sagehou/termera/issues/20) | Release readiness and verified platform/feature matrix | All implementation and validation issues |
 
