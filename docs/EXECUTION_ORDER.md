@@ -12,29 +12,29 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 
 | Priority | GitHub issue | Work | Hard prerequisites |
 |---:|---:|---|---|
-| P01 | [#1](../issues/1) | Engineering bootstrap, pinned Rust toolchain, minimal CI | None |
-| P02 | [#2](../issues/2) | Dependency, license, and platform review | #1 |
-| P03 | [#21](../issues/21) | uniTerm baseline and Termera benchmark harness | #1 |
-| P04 | [#3](../issues/3) | Slint native UI capability proof | #1 |
-| P05 | [#4](../issues/4) | Ghostty VT adapter and terminal compatibility proof | #1; Slint rendering subtask also uses #3 |
-| P06 | [#22](../issues/22) | Native remote-desktop frame/input proof | #1, #3 |
-| P07 | [#5](../issues/5) | Rust workspace, domain model, capability interfaces | #1 |
-| P08 | [#6](../issues/6) | Session lifecycle, cancellation, bounded streams | #5 |
-| P09 | [#8](../issues/8) | SQLite, secret storage abstraction, migration | #5 |
-| P10 | [#7](../issues/7) | Native shell and independent Termera design system | #3, #5 |
-| P11 | [#9](../issues/9) | SSH, authentication, host keys, jump hosts, tunnels | #5, #6, #8 |
-| P12 | [#10](../issues/10) | Terminal renderer, input, tabs, split workspace | #4, #6, #7, #9 |
-| P13 | [#23](../issues/23) | Shared Rust Core + Svelte + Docker Web proof | #5, #6 |
-| P14 | [#11](../issues/11) | Production Web service and Svelte client | #5, #6, #23 |
-| P15 | [#13](../issues/13) | File transfer and file manager | #8, #9; ZMODEM additionally uses #10 |
-| P16 | [#14](../issues/14) | Database provider framework and workbench | #5, #8 |
-| P17 | [#15](../issues/15) | Docker, Kubernetes, and additional container providers | #5, #6, #8 |
-| P18 | [#17](../issues/17) | Monitoring, network toolbox, firewall operations | #5, #6; SSH-based tools additionally use #9 |
-| P19 | [#12](../issues/12) | RDP, VNC, SPICE, X11 | #5, #6, #22, #7 |
-| P20 | [#16](../issues/16) | AI Agent, Skills, MCP, operational tools | #5, #6; integrations added as providers become available |
-| P21 | [#18](../issues/18) | Sync, import/export, themes, localization | #7, #8; sync transports added as #13 providers land |
-| P22 | [#19](../issues/19) | Full performance, reliability, security regression | #21 baseline; extend incrementally from #6 onward |
-| P23 | [#20](../issues/20) | Release readiness and verified platform/feature matrix | All implementation and validation issues |
+| P01 | [#1](https://github.com/sagehou/termera/issues/1) | Engineering bootstrap, pinned Rust toolchain, minimal CI | None |
+| P02 | [#2](https://github.com/sagehou/termera/issues/2) | Dependency, license, and platform review | #1 |
+| P03 | [#21](https://github.com/sagehou/termera/issues/21) | uniTerm baseline and Termera benchmark harness | #1 |
+| P04 | [#3](https://github.com/sagehou/termera/issues/3) | Slint native UI capability proof | #1 |
+| P05 | [#4](https://github.com/sagehou/termera/issues/4) | Ghostty VT adapter and terminal compatibility proof | #1; Slint rendering subtask also uses #3 |
+| P06 | [#22](https://github.com/sagehou/termera/issues/22) | Native remote-desktop frame/input proof | #1, #3 |
+| P07 | [#5](https://github.com/sagehou/termera/issues/5) | Rust workspace, domain model, capability interfaces | #1 |
+| P08 | [#6](https://github.com/sagehou/termera/issues/6) | Session lifecycle, cancellation, bounded streams | #5 |
+| P09 | [#8](https://github.com/sagehou/termera/issues/8) | SQLite, secret storage abstraction, migration | #5 |
+| P10 | [#7](https://github.com/sagehou/termera/issues/7) | Native shell and independent Termera design system | #3, #5 |
+| P11 | [#9](https://github.com/sagehou/termera/issues/9) | SSH, authentication, host keys, jump hosts, tunnels | #5, #6 |
+| P12 | [#10](https://github.com/sagehou/termera/issues/10) | Terminal renderer, input, tabs, split workspace | #4, #6, #7 |
+| P13 | [#23](https://github.com/sagehou/termera/issues/23) | Shared Rust Core + Svelte + Docker Web proof | #5, #6 |
+| P14 | [#11](https://github.com/sagehou/termera/issues/11) | Production Web service and Svelte client | #5, #6, #23 |
+| P15 | [#13](https://github.com/sagehou/termera/issues/13) | File transfer and file manager | #5; SFTP uses #9, credentials use #8, ZMODEM uses #10 |
+| P16 | [#14](https://github.com/sagehou/termera/issues/14) | Database provider framework and workbench | #5; credentials use #8, native UI uses #7 |
+| P17 | [#15](https://github.com/sagehou/termera/issues/15) | Docker, Kubernetes, and additional container providers | #5, #6; credentials use #8, native UI uses #7 |
+| P18 | [#17](https://github.com/sagehou/termera/issues/17) | Monitoring, network toolbox, firewall operations | #5, #6; SSH-based tools additionally use #9 |
+| P19 | [#12](https://github.com/sagehou/termera/issues/12) | RDP, VNC, SPICE, X11 | #5, #6, #22, #7 |
+| P20 | [#16](https://github.com/sagehou/termera/issues/16) | AI Agent, Skills, MCP, operational tools | #5, #6; integrations added as providers become available |
+| P21 | [#18](https://github.com/sagehou/termera/issues/18) | Sync, import/export, themes, localization | #5; UI uses #7, encrypted sync uses #8 and #13 |
+| P22 | [#19](https://github.com/sagehou/termera/issues/19) | Full performance, reliability, security regression | #21 baseline; extend incrementally from #6 onward |
+| P23 | [#20](https://github.com/sagehou/termera/issues/20) | Release readiness and verified platform/feature matrix | All implementation and validation issues |
 
 ## Parallel workstreams
 
@@ -52,15 +52,15 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 
 ### Feature implementation
 Once the shared core and relevant capability interfaces exist, these tracks can run in parallel:
-- Terminal and SSH: P11–P12.
+- Terminal and SSH: P11–P12 (renderer can start with mock stream; SSH transport is integrated when ready).
 - Web: P13–P14.
-- Files: P15.
-- Databases: P16.
-- Containers/Kubernetes: P17.
+- Files: P15 (local filesystem first; network providers added independently).
+- Databases: P16 (provider/query services can start before the full native UI).
+- Containers/Kubernetes: P17 (Docker/Kubernetes first; other runtimes independent).
 - Monitoring/network: P18.
-- Remote desktop: P19.
+- Remote desktop: P19 (RDP, VNC, and SPICE are separate adapters).
 - AI: P20, adding tools incrementally as providers become available.
-- Sync and UX: P21.
+- Sync and UX: P21 (themes/settings and encrypted sync are separate subtracks).
 
 A protocol/provider is not a blocker for unrelated providers. For example, WSLC does not block Docker/Kubernetes; SPICE does not block RDP; ZMODEM does not block local/SFTP file management.
 
