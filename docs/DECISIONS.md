@@ -111,9 +111,9 @@ The translation resource format/toolchain is selected during #24 after a short c
 - Interactive application interfaces must provide the appropriate legal notices required by GPLv3 section 5(d): copyright notice, no-warranty notice, statement of GPL rights, and a way to view the license.
 - Third-party dependencies retain their own licenses. Maintain a complete dependency and asset inventory, preserve notices, and verify GPLv3 compatibility before distribution.
 - Apache-2.0 and MIT dependencies may be included in a GPLv3-covered combined work where their terms are compatible; this does not relicense the original upstream dependency itself.
-- This is not AGPL. Merely operating a modified Termera Web service for users over a network does not, by itself, trigger GPLv3's source-conveyance obligations. If network-use source disclosure becomes a product requirement, revisit AGPL-3.0.
+- This is not AGPL. Merely operating a modified Termera Web service for users over a network does not, by itself, trigger GPLv3 source-conveyance obligations. If network-use source disclosure becomes a product requirement, revisit AGPL-3.0.
 
-Rationale: Slint's official repository explicitly offers the framework under GPLv3 at no charge for open-source applications on desktop, mobile, Web, and embedded targets. Slint also states that application developers may choose GPLv3-compatible terms. This avoids the Royalty-free license's attribution and developer-seat ambiguity for this project.
+Rationale: Slint's official repository explicitly offers the framework under GPLv3 at no cost for open-source applications on desktop, mobile, Web, and embedded targets. Slint also states that application developers may choose GPLv3-compatible terms. This avoids the Royalty-free license's attribution and developer-seat ambiguity for this project.
 
 Official references:
 - https://github.com/slint-ui/slint/blob/master/LICENSE.md
