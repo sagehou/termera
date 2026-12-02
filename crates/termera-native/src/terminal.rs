@@ -11,8 +11,9 @@ use std::{
 
 #[cfg(not(target_os = "android"))]
 use slint::ComponentHandle;
-use slint::{Color, Model, ModelRc, VecModel};
+use slint::{Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
+use termera_terminal::ghostty::ImageLayer;
 #[cfg(not(target_os = "android"))]
 use termera_terminal::{Screen, ghostty::Limits};
 use termera_terminal::{TerminalRuntime, Viewport};
@@ -29,7 +30,8 @@ use super::domain::{
 #[cfg(not(target_os = "android"))]
 use super::shell::TerminalProofWindow;
 use super::shell::{
-    TerminalBackground, TerminalFrame, TerminalGlyph, TerminalRow, model, preview_capabilities,
+    TerminalBackground, TerminalFrame, TerminalGlyph, TerminalPicture, TerminalRow, model,
+    preview_capabilities,
 };
 
 const FIXTURE: &str =
@@ -196,6 +198,30 @@ fn terminal_color([r, g, b]: [u8; 3]) -> Color {
 }
 
 fn frame(viewport: &Viewport) -> TerminalFrame {
+    let mut below_background = Vec::new();
+    let mut below_text = Vec::new();
+    let mut above_text = Vec::new();
+    for image in &viewport.images {
+        let list = match image.layer {
+            ImageLayer::BelowBackground => &mut below_background,
+            ImageLayer::BelowText => &mut below_text,
+            ImageLayer::AboveText => &mut above_text,
+        };
+        let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+            image.pixels.as_flattened(),
+            image.texture_size[0],
+            image.texture_size[1],
+        );
+        list.push(TerminalPicture {
+            column: image.cell[0],
+            row: image.cell[1],
+            offset_x: image.offset[0] as f32,
+            offset_y: image.offset[1] as f32,
+            pixel_width: image.draw_size[0] as f32,
+            pixel_height: image.draw_size[1] as f32,
+            source: Image::from_rgba8(buffer),
+        });
+    }
     TerminalFrame {
         columns: i32::from(viewport.state.cols),
         rows: model(viewport.rows.iter().map(|row| TerminalRow {
@@ -215,6 +241,9 @@ fn frame(viewport: &Viewport) -> TerminalFrame {
         cursor_row: i32::from(viewport.state.cursor_y),
         cursor_column: i32::from(viewport.state.cursor_x),
         cursor_visible: viewport.state.cursor_visible(),
+        below_background: model(below_background),
+        below_text: model(below_text),
+        above_text: model(above_text),
     }
 }
 
@@ -223,6 +252,10 @@ fn fixture_frame() -> Result<TerminalFrame, Box<dyn StdError>> {
     let now = Instant::now();
     let mut screen = Screen::new(36, 10, Limits::default())?;
     screen.ingest(FIXTURE.as_bytes(), now)?;
+    screen.ingest(
+        b"\x1b7\x1b[3;3H\x1b_Ga=T,f=24,s=1,v=1,i=1,c=1,r=1;AP8A\x1b\\\x1b8",
+        now,
+    )?;
     let viewport = screen
         .viewport(now)?
         .ok_or("terminal fixture has no viewport")?;
@@ -251,6 +284,15 @@ pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
             assert!(
                 rendered > 300,
                 "ANSI color should reach the native framebuffer"
+            );
+            assert!(
+                snapshot
+                    .as_slice()
+                    .iter()
+                    .filter(|pixel| [pixel.r, pixel.g, pixel.b] == [0, 255, 0])
+                    .count()
+                    > 50,
+                "Kitty image pixels should reach the native framebuffer"
             );
             observed.set(true);
             window.hide().expect("close terminal smoke window");
@@ -281,5 +323,6 @@ mod tests {
         assert_eq!((emoji.column, emoji.columns), (4, 2));
         assert!(wide.bold);
         assert_eq!(frame.cursor_column, 7);
+        assert_eq!(frame.above_text.row_count(), 1);
     }
 }

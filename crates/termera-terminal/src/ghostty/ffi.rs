@@ -11,8 +11,35 @@ pub(super) struct Reply {
     pub overflow: bool,
 }
 
+#[repr(C)]
+pub(super) struct ImagePlacement {
+    pub column: i32,
+    pub row: i32,
+    pub z: i32,
+    pub layer: u32,
+    pub offset_x: u32,
+    pub offset_y: u32,
+    pub draw_width: u32,
+    pub draw_height: u32,
+    pub source_x: u32,
+    pub source_y: u32,
+    pub source_width: u32,
+    pub source_height: u32,
+    pub width: u32,
+    pub height: u32,
+    pub channels: u32,
+}
+
+pub(super) type ImageVisitor =
+    unsafe extern "C" fn(*mut c_void, *const ImagePlacement, *const u8, usize) -> bool;
+
 unsafe extern "C" {
-    pub fn termera_vt_abi_matches(state: usize, cell: usize, reply_size: usize) -> bool;
+    pub fn termera_vt_abi_matches(
+        state: usize,
+        cell: usize,
+        reply_size: usize,
+        image_size: usize,
+    ) -> bool;
     pub fn termera_vt_new(
         cols: u16,
         rows: u16,
@@ -65,6 +92,11 @@ unsafe extern "C" {
         out: *mut *mut c_void,
     ) -> i32;
     pub fn termera_vt_image_count(vt: *mut c_void, count: *mut usize) -> i32;
+    pub fn termera_vt_visit_images(
+        vt: *mut c_void,
+        visit: ImageVisitor,
+        context: *mut c_void,
+    ) -> i32;
     pub fn termera_vt_memory(vt: *mut c_void, grid: *mut u64, images: *mut u64) -> i32;
     pub fn termera_vt_key(
         vt: *mut c_void,

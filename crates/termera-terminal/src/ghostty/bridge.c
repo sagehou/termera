@@ -13,6 +13,7 @@ typedef struct {
     GhosttyRenderState render;
     GhosttyRenderStateRowIterator rows;
     GhosttyRenderStateRowCells cells;
+    GhosttyRenderStateImageIterator images;
 } Vt;
 
 typedef struct {
@@ -25,6 +26,7 @@ typedef struct {
     uint32_t codepoints[16];
     uint8_t count, width, truncated, bold;
     uint8_t foreground[3], background[3];
+    uint8_t background_explicit;
 } VtCell;
 
 typedef struct {
@@ -33,16 +35,27 @@ typedef struct {
     bool overflow;
 } Reply;
 
+typedef struct {
+    int32_t column, row, z;
+    uint32_t layer, offset_x, offset_y, draw_width, draw_height;
+    uint32_t source_x, source_y, source_width, source_height;
+    uint32_t width, height, channels;
+} VtImage;
+
+typedef bool (*ImageVisitor)(void *, const VtImage *, const uint8_t *, size_t);
+
 _Static_assert(sizeof(GhosttyResult) == sizeof(int32_t), "unexpected Ghostty result ABI");
 
 #define TRY(call) do { GhosttyResult code = (call); if (code != GHOSTTY_SUCCESS) return code; } while (0)
 
-bool termera_vt_abi_matches(size_t state, size_t cell, size_t reply_size) {
+bool termera_vt_abi_matches(size_t state, size_t cell, size_t reply_size, size_t image_size) {
     return strcmp(ghostty_version(), GHOSTTY_VT_VERSION) == 0 &&
-        state == sizeof(VtState) && cell == sizeof(VtCell) && reply_size == sizeof(Reply);
+        state == sizeof(VtState) && cell == sizeof(VtCell) && reply_size == sizeof(Reply) &&
+        image_size == sizeof(VtImage);
 }
 
 void termera_vt_free(Vt *vt) {
+    ghostty_render_state_image_iterator_free(vt->images);
     ghostty_render_state_row_cells_free(vt->cells);
     ghostty_render_state_row_iterator_free(vt->rows);
     ghostty_render_state_free(vt->render);
@@ -98,7 +111,8 @@ static GhosttyResult init(Vt *vt, size_t history_bytes, size_t history_lines) {
     TRY(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM, &off));
     TRY(ghostty_render_state_new(NULL, &vt->render));
     TRY(ghostty_render_state_row_iterator_new(NULL, &vt->rows));
-    return ghostty_render_state_row_cells_new(NULL, &vt->cells);
+    TRY(ghostty_render_state_row_cells_new(NULL, &vt->cells));
+    return ghostty_render_state_image_iterator_new(NULL, &vt->images);
 }
 
 static GhosttyResult wrap(GhosttyTerminal terminal, size_t history_bytes, size_t history_lines, Vt **out) {
@@ -194,10 +208,12 @@ static GhosttyResult read_cell(GhosttyRenderStateRowCells curr, const GhosttyRen
     code = ghostty_render_state_row_cells_get(curr, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &background);
     if (code == GHOSTTY_NO_VALUE) background = colors->background;
     else if (code != GHOSTTY_SUCCESS) return code;
+    cell->background_explicit = code == GHOSTTY_SUCCESS;
     if (style.flags & GHOSTTY_STYLE_FLAG_INVERSE) {
         GhosttyColorRgb swap = foreground;
         foreground = background;
         background = swap;
+        cell->background_explicit = 1;
     }
     cell->foreground[0] = foreground.r;
     cell->foreground[1] = foreground.g;
@@ -284,13 +300,61 @@ GhosttyResult termera_vt_restore(const uint8_t *bytes, size_t len, size_t histor
 
 GhosttyResult termera_vt_image_count(Vt *vt, size_t *count) {
     TRY(ghostty_render_state_update(vt->render, vt->terminal));
-    GhosttyRenderStateImageIterator images = NULL;
-    TRY(ghostty_render_state_image_iterator_new(NULL, &images));
-    GhosttyResult code = ghostty_render_state_get(vt->render, GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR, &images);
+    TRY(ghostty_render_state_get(vt->render, GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR, &vt->images));
     *count = 0;
-    if (code == GHOSTTY_SUCCESS) while (ghostty_render_state_image_iterator_next(images)) ++*count;
-    ghostty_render_state_image_iterator_free(images);
-    return code;
+    while (ghostty_render_state_image_iterator_next(vt->images)) ++*count;
+    return GHOSTTY_SUCCESS;
+}
+
+GhosttyResult termera_vt_visit_images(Vt *vt, ImageVisitor visit, void *context) {
+    // Use the same render state last captured by termera_vt_frame.
+    TRY(ghostty_render_state_get(vt->render, GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR, &vt->images));
+    GhosttyKittyGraphics graphics = NULL;
+
+    for (size_t visited = 0; visited < 128 && ghostty_render_state_image_iterator_next(vt->images); ++visited) {
+        VtImage placement = {0};
+        GhosttyImageProtocol protocol;
+        GhosttyImageLayer layer;
+        uint32_t id;
+        const GhosttyRenderStateImageData keys[] = {
+            GHOSTTY_RENDER_STATE_IMAGE_DATA_PROTOCOL, GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_ID,
+            GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER, GHOSTTY_RENDER_STATE_IMAGE_DATA_Z,
+            GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_COL, GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_ROW,
+            GHOSTTY_RENDER_STATE_IMAGE_DATA_CELL_OFFSET_X, GHOSTTY_RENDER_STATE_IMAGE_DATA_CELL_OFFSET_Y,
+            GHOSTTY_RENDER_STATE_IMAGE_DATA_PIXEL_WIDTH, GHOSTTY_RENDER_STATE_IMAGE_DATA_PIXEL_HEIGHT,
+            GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_X, GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_Y,
+            GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_WIDTH, GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_HEIGHT,
+        };
+        void *values[] = {
+            &protocol, &id, &layer, &placement.z, &placement.column, &placement.row,
+            &placement.offset_x, &placement.offset_y, &placement.draw_width, &placement.draw_height,
+            &placement.source_x, &placement.source_y, &placement.source_width, &placement.source_height,
+        };
+        TRY(ghostty_render_state_image_get_multi(vt->images, sizeof(keys) / sizeof(keys[0]), keys, values, NULL));
+        if (protocol != GHOSTTY_IMAGE_PROTOCOL_KITTY || layer > GHOSTTY_IMAGE_LAYER_ABOVE_TEXT) continue;
+        placement.layer = (uint32_t)layer;
+
+        if (!graphics) {
+            TRY(ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS, &graphics));
+        }
+        GhosttyKittyGraphicsImage image = ghostty_kitty_graphics_image(graphics, id);
+        if (!image) continue;
+        GhosttyString pixels;
+        GhosttyKittyImageFormat format;
+        const GhosttyKittyGraphicsImageData image_keys[] = {
+            GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH,
+            GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS,
+        };
+        void *image_values[] = { &format, &placement.width, &placement.height, &pixels };
+        GhosttyResult code = ghostty_kitty_graphics_image_get_multi(image, 4, image_keys, image_values, NULL);
+        if (code == GHOSTTY_NO_VALUE) continue;
+        if (code != GHOSTTY_SUCCESS) return code;
+        if (format == GHOSTTY_KITTY_IMAGE_FORMAT_RGB) placement.channels = 3;
+        else if (format == GHOSTTY_KITTY_IMAGE_FORMAT_RGBA) placement.channels = 4;
+        else continue;
+        if (!visit(context, &placement, pixels.ptr, pixels.len)) break;
+    }
+    return GHOSTTY_SUCCESS;
 }
 
 GhosttyResult termera_vt_memory(const Vt *vt, uint64_t *grid, uint64_t *images) {

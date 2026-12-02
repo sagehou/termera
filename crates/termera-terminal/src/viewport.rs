@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::ghostty::{Error, Frame, Limits, State, Terminal};
+use crate::ghostty::{Error, Frame, InlineImage, Limits, State, Terminal};
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -32,6 +32,7 @@ pub struct ViewportRow {
 pub struct Viewport {
     pub state: State,
     pub rows: Vec<ViewportRow>,
+    pub images: Vec<InlineImage>,
 }
 
 impl From<&Frame> for Viewport {
@@ -42,13 +43,20 @@ impl From<&Frame> for Viewport {
                 let mut row = ViewportRow::default();
                 for (x, cell) in cells.iter().enumerate() {
                     let column = x as u16;
-                    match row.backgrounds.last_mut() {
-                        Some(run) if run.color == cell.background => run.width += 1,
-                        _ => row.backgrounds.push(BackgroundRun {
-                            column,
-                            width: 1,
-                            color: cell.background,
-                        }),
+                    if cell.has_background() {
+                        match row.backgrounds.last_mut() {
+                            Some(run)
+                                if run.color == cell.background
+                                    && run.column + run.width == column =>
+                            {
+                                run.width += 1
+                            }
+                            _ => row.backgrounds.push(BackgroundRun {
+                                column,
+                                width: 1,
+                                color: cell.background,
+                            }),
+                        }
                     }
                     if cell.width > 0 {
                         let text: String = cell.text().collect();
@@ -69,6 +77,7 @@ impl From<&Frame> for Viewport {
         Self {
             state: frame.state(),
             rows,
+            images: Vec::new(),
         }
     }
 }
@@ -83,8 +92,10 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(columns: u16, rows: u16, limits: Limits) -> Result<Self, Error> {
+        let mut terminal = Terminal::new(columns, rows, limits)?;
+        terminal.resize(columns, rows, 9, 18)?;
         Ok(Self {
-            terminal: Terminal::new(columns, rows, limits)?,
+            terminal,
             synchronized_since: None,
             dirty: true,
         })
@@ -140,8 +151,10 @@ impl Screen {
             return Ok(None);
         }
         let frame = self.terminal.copy_frame()?;
+        let mut viewport = Viewport::from(&frame);
+        viewport.images = self.terminal.frame_images()?;
         self.dirty = false;
-        Ok(Some(Viewport::from(&frame)))
+        Ok(Some(viewport))
     }
 
     pub fn engine(&mut self) -> &mut Terminal {
@@ -203,6 +216,26 @@ mod tests {
             .unwrap();
         let latest = screen.viewport(now + SYNC_TIMEOUT).unwrap().unwrap();
         assert_eq!(latest.rows[0].glyphs[0].text, "c");
+    }
+
+    #[test]
+    fn copies_inline_kitty_pixels_and_releases_deleted_placements() {
+        let now = Instant::now();
+        let mut screen = Screen::new(12, 4, Limits::default()).unwrap();
+        let reply = screen
+            .ingest(
+                b"\x1b[2;3H\x1b_Ga=T,f=24,s=1,v=1,i=1,c=1,r=1;AP8A\x1b\\",
+                now,
+            )
+            .unwrap();
+        assert_eq!(reply, b"\x1b_Gi=1;OK\x1b\\");
+        let frame = screen.viewport(now).unwrap().unwrap();
+        let image = &frame.images[0];
+        assert_eq!(image.cell, [2, 1]);
+        assert_eq!(image.texture_size, [1, 1]);
+        assert_eq!(image.pixels, [[0, 255, 0, 255]]);
+        screen.ingest(b"\x1b_Ga=d,d=A\x1b\\", now).unwrap();
+        assert!(screen.viewport(now).unwrap().unwrap().images.is_empty());
     }
 
     #[test]

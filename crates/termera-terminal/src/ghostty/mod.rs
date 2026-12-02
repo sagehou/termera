@@ -3,6 +3,9 @@
 //! A bounded, synchronous adapter for the pinned Ghostty VT library.
 
 mod ffi;
+mod image;
+
+pub use image::{ImageLayer, InlineImage};
 
 use std::{ffi::c_void, fmt, marker::PhantomData, ptr::NonNull, rc::Rc};
 
@@ -118,6 +121,7 @@ pub struct Cell {
     bold: u8,
     pub foreground: [u8; 3],
     pub background: [u8; 3],
+    background_explicit: u8,
 }
 
 impl Cell {
@@ -133,6 +137,10 @@ impl Cell {
     }
     pub fn bold(&self) -> bool {
         self.bold != 0
+    }
+
+    pub fn has_background(&self) -> bool {
+        self.background_explicit != 0
     }
 }
 
@@ -452,6 +460,7 @@ fn check_abi() -> Result<(), Error> {
             size_of::<State>(),
             size_of::<Cell>(),
             size_of::<ffi::Reply>(),
+            size_of::<ffi::ImagePlacement>(),
         )
     } {
         Ok(())

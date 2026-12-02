@@ -8,6 +8,8 @@ The viewport publishes at most one frame every 16 ms per session. Idle sessions 
 
 Run `cargo run --locked -p termera-native --features terminal` to preview the live viewport in the workspace. The shell feeds fixture bytes through the session manager. Only visible panes subscribe to viewport updates. Closing a pane or tab leaves the parser running. Activity reattaches the session or ends its transport.
 
+The Slint renderer composites decoded Kitty RGB and RGBA placements in layer and z-index order. It copies the validated source rectangle to a viewport budget of 32 placements and 2 MiB of decoded pixels. The P05 engine policy keeps file and shared-memory media disabled.
+
 ## Checks
 
 ```sh
@@ -19,4 +21,4 @@ SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features ter
 SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --smoke
 ```
 
-Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor and Unicode rendering and verify that the workspace reattaches to its original session. The Rust integration test verifies terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. Live SSH integration, interactive input, resize, scrollback, clipboard policy, image composition and recording are tracked in #10.
+Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, Unicode and a Kitty RGB placement and verify that the workspace reattaches to its original session. The Rust integration test verifies terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. Live SSH integration, interactive input, resize, scrollback, clipboard policy and recording are tracked in #10.

@@ -34,7 +34,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Serial | validating | Platform device access and configuration |
 | Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
 | VT terminal state and input encoding | in-progress | The pinned Ghostty parser publishes a bounded viewport and Slint displays styled cells. [Terminal runtime](TERMINAL.md) |
-| Inline terminal images | validating | Kitty raw RGB placement demonstrated. Slint image composition, Sixel and iTerm2 image rendering are deferred. [Protocol results](evidence/m0/ghostty/README.md#protocol-results) |
+| Inline terminal images | in-progress | Kitty RGB/RGBA placement and Slint composition are implemented. Sixel and iTerm2 image rendering remain deferred. [Terminal runtime](TERMINAL.md) |
 | WSL | planned | Windows only |
 | Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md) |
 | Broadcast input | planned | Explicit target selection and safety |

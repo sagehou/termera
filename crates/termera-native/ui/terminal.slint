@@ -19,12 +19,37 @@ export struct TerminalRow {
     glyphs: [TerminalGlyph],
 }
 
+export struct TerminalPicture {
+    column: int,
+    row: int,
+    offset-x: float,
+    offset-y: float,
+    pixel-width: float,
+    pixel-height: float,
+    source: image,
+}
+
 export struct TerminalFrame {
     columns: int,
     rows: [TerminalRow],
     cursor-row: int,
     cursor-column: int,
     cursor-visible: bool,
+    below-background: [TerminalPicture],
+    below-text: [TerminalPicture],
+    above-text: [TerminalPicture],
+}
+
+component PlacedImage inherits Image {
+    in property <TerminalPicture> placement;
+    in property <length> cell-width;
+    in property <length> cell-height;
+    x: placement.column * cell-width + placement.offset-x * 1px;
+    y: placement.row * cell-height + placement.offset-y * 1px;
+    width: placement.pixel-width * 1px;
+    height: placement.pixel-height * 1px;
+    source: placement.source;
+    image-fit: fill;
 }
 
 export component TerminalViewport inherits Rectangle {
@@ -34,6 +59,12 @@ export component TerminalViewport inherits Rectangle {
     in property <length> glyph-size: 14px;
     clip: true;
     background: #111a22;
+
+    for picture in root.frame.below-background: PlacedImage {
+        placement: picture;
+        cell-width: root.cell-width;
+        cell-height: root.cell-height;
+    }
 
     for row[row-index] in root.frame.rows: Rectangle {
         y: row-index * root.cell-height;
@@ -45,6 +76,18 @@ export component TerminalViewport inherits Rectangle {
             height: root.cell-height;
             background: color-run.color;
         }
+    }
+
+    for picture in root.frame.below-text: PlacedImage {
+        placement: picture;
+        cell-width: root.cell-width;
+        cell-height: root.cell-height;
+    }
+
+    for row[row-index] in root.frame.rows: Rectangle {
+        y: row-index * root.cell-height;
+        width: root.width;
+        height: root.cell-height;
         for cell in row.glyphs: Rectangle {
             x: cell.column * root.cell-width;
             width: cell.columns * root.cell-width;
@@ -61,6 +104,12 @@ export component TerminalViewport inherits Rectangle {
                 color: cell.color;
             }
         }
+    }
+
+    for picture in root.frame.above-text: PlacedImage {
+        placement: picture;
+        cell-width: root.cell-width;
+        cell-height: root.cell-height;
     }
 
     if root.frame.cursor-visible: Rectangle {
