@@ -1,0 +1,123 @@
+# Feature parity matrix
+
+This is a scope and acceptance inventory based on the public uniTerm README and roadmap. It is a feature reference, not a design specification. Every row requires implementation evidence and tests before being marked complete.
+
+Status: `planned`, `validating`, `in-progress`, `verified`, or `deferred`.
+
+## Platforms
+
+| Capability | Target | Status |
+|---|---|---|
+| Windows x64 / ARM64 | Desktop | planned |
+| macOS Apple Silicon / Intel | Desktop | planned |
+| Linux x64 / ARM64 | Desktop | planned |
+| Android | Mobile | planned |
+| Docker Web | Server + browser | planned |
+| iOS / HarmonyOS | Future evaluation | deferred |
+
+## Terminal and sessions
+
+| Feature | Status | Notes |
+|---|---|---|
+| SSH | planned | Auth methods, host keys, jump hosts, agent forwarding, tunnels |
+| Telnet | planned | Legacy device support |
+| Mosh | validating | UDP transport and roaming behavior |
+| Raw TCP | planned | Raw byte stream |
+| Serial | validating | Platform device access and configuration |
+| Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
+| WSL | planned | Windows only |
+| Workspace tabs and arbitrary split panes | planned | Independent session lifecycle |
+| Broadcast input | planned | Explicit target selection and safety |
+| Search and selection | validating | Terminal engine integration |
+| Shell integration and smart completion | planned | Shell-specific adapters |
+| Session logging and recording | planned | Redaction and storage controls |
+| SSH jump hosts and tunnels | planned | Local, remote, dynamic forwarding |
+
+## File operations
+
+| Feature | Status |
+|---|---|
+| SFTP / SCP | planned |
+| FTP / FTPS | planned |
+| SMB | validating |
+| WebDAV | planned |
+| S3-compatible storage | planned |
+| Local filesystem | planned |
+| WSL filesystem | planned |
+| ZMODEM | validating |
+| Dual-pane file manager, batch operations, preview and editor | planned |
+
+## Remote desktop
+
+| Feature | Status | Notes |
+|---|---|---|
+| RDP | validating | Evaluate IronRDP client integration |
+| VNC | validating | Protocol, encoding, clipboard, input |
+| SPICE | validating | Client library and rendering strategy |
+| X11 forwarding | validating | X11 transport and platform display integration |
+
+## Databases
+
+| Database | Status |
+|---|---|
+| MySQL / MariaDB / TiDB | planned |
+| PostgreSQL / CockroachDB | planned |
+| Oracle | validating |
+| SQL Server | validating |
+| SQLite | planned |
+| ClickHouse | validating |
+| rqlite | planned |
+| DM (Dameng) | validating |
+| GBase 8s | validating |
+| Redis | planned |
+| MongoDB | planned |
+| Elasticsearch | planned |
+
+Database scope includes connection profiles, schema/tree navigation, query editor, result grid, pagination, safe row editing, transactions where supported, import/export, query history, and AI-assisted query generation.
+
+## Containers and infrastructure
+
+| Feature | Status |
+|---|---|
+| Kubernetes | planned |
+| Docker | planned |
+| Podman | planned |
+| nerdctl / containerd | planned |
+| WSLC | validating |
+| Container logs, exec, images, metrics | planned |
+| Host monitoring (CPU, memory, disk, network, processes, ports, interfaces) | planned |
+| Network and port scan | planned |
+| Packet capture | validating |
+| Firewall management (firewalld / UFW) | planned |
+| Local network services | planned |
+
+## AI and extensibility
+
+| Feature | Status |
+|---|---|
+| OpenAI-compatible provider | planned |
+| Anthropic-compatible provider | planned |
+| Multi-turn agent loop | planned |
+| Configurable command risk and confirmation policy | planned |
+| MCP server | planned |
+| MCP client | planned |
+| Skills and prompt library | planned |
+| File attachments | planned |
+| Natural-language database queries | planned |
+| Multi-panel AI orchestration | planned |
+
+## Productivity, data and UX
+
+| Feature | Status |
+|---|---|
+| Connection groups, search, batch management | planned |
+| Import/export and migration from common SSH clients | planned |
+| Encrypted sync via Git, WebDAV, SFTP, S3, SMB | planned |
+| Themes, terminal themes, custom backgrounds | planned |
+| Custom keybindings | planned |
+| Internationalization (initially English and Simplified Chinese) | planned |
+| History, quick commands, notes, command send | planned |
+| Updater and signed releases | planned |
+| Multi-tenant Web deployment | planned |
+
+A row is only `verified` when its acceptance tests run successfully on every platform claimed for that feature.
