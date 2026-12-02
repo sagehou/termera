@@ -18,6 +18,7 @@ use termera_domain::{
 };
 use termera_protocols::ssh::{
     Authentication, Challenge, ChallengeResponder, JumpHost, SshOptions, SshProvider, TunnelMode,
+    format_fingerprint, inspect_host_key, parse_fingerprint,
 };
 use termera_security::{SecretBytes, SecretStore};
 use termera_session::{SessionManager, SessionPolicy, StateStream};
@@ -165,6 +166,13 @@ async fn unknown_and_changed_host_keys_stop_before_credentials() {
     let host = endpoint(server.address);
     let wrong = [5; 32];
     let connect = || h.provider.connect(owner(1), &profile, &options, &h.stop);
+    assert_eq!(connect().await.err(), Some(Error::SshHostUnknown));
+    let observed = inspect_host_key(&host, &h.stop).await.unwrap();
+    assert_eq!(observed, server.pin);
+    assert_eq!(
+        parse_fingerprint(&format_fingerprint(observed)),
+        Ok(observed)
+    );
     assert_eq!(connect().await.err(), Some(Error::SshHostUnknown));
     h.trust(server.address, wrong).await;
     assert_eq!(connect().await.err(), Some(Error::SshHostKeyChanged));
@@ -344,7 +352,6 @@ async fn keyboard_interactive_returns_success_and_failure() {
 async fn openssh_agent_uses_the_selected_session_bound_key() {
     use russh::keys::{HashAlg, agent::client::AgentClient};
     use std::process::{Child, Command, Stdio};
-    use termera_protocols::ssh::parse_fingerprint;
     struct Agent(Child);
     impl Drop for Agent {
         fn drop(&mut self) {

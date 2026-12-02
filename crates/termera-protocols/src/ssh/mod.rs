@@ -146,19 +146,7 @@ impl SshProvider {
                 auth,
             });
         }
-        let mut config = client::Config {
-            window_size: 256 * 1024,
-            channel_buffer_size: 16,
-            keepalive_interval: Some(Duration::from_secs(15)),
-            keepalive_max: 2,
-            ..Default::default()
-        };
-        config
-            .preferred
-            .key
-            .to_mut()
-            .retain(|algorithm| !matches!(algorithm, Algorithm::Rsa { hash: None }));
-        let config = Arc::new(config);
+        let config = client_config();
         let mut links: Vec<Link> = Vec::with_capacity(route.len());
         for DialTarget {
             endpoint,
@@ -200,7 +188,7 @@ impl SshProvider {
                 },
             )
             .await
-            .map_err(|error| error.0)?;
+            .map_err(ClientError::domain)?;
             self.authenticate(&mut handle, owner, profile, user, auth)
                 .await?;
             links.push(Link {
@@ -212,6 +200,22 @@ impl SshProvider {
         }
         Ok(SshConnection { links })
     }
+}
+
+fn client_config() -> Arc<client::Config> {
+    let mut config = client::Config {
+        window_size: 256 * 1024,
+        channel_buffer_size: 16,
+        keepalive_interval: Some(Duration::from_secs(15)),
+        keepalive_max: 2,
+        ..Default::default()
+    };
+    config
+        .preferred
+        .key
+        .to_mut()
+        .retain(|algorithm| !matches!(algorithm, Algorithm::Rsa { hash: None }));
+    Arc::new(config)
 }
 
 type Options = dyn Fn(Owner, &ConnectionProfile) -> Result<SshOptions, Error> + Send + Sync;
@@ -270,11 +274,23 @@ struct Client {
 }
 
 #[derive(Debug)]
-struct ClientError(Error);
+enum ClientError {
+    Provider(Error),
+    Untrusted(SshFingerprint),
+}
+
+impl ClientError {
+    fn domain(self) -> Error {
+        match self {
+            Self::Provider(error) => error,
+            Self::Untrusted(_) => Error::SshHostUnknown,
+        }
+    }
+}
 
 impl From<russh::Error> for ClientError {
     fn from(error: russh::Error) -> Self {
-        Self(protocol_error(error))
+        Self::Provider(protocol_error(error))
     }
 }
 
@@ -313,6 +329,53 @@ pub fn parse_fingerprint(value: &str) -> Result<SshFingerprint, Error> {
         .map_err(|_| Error::InvalidInput)
 }
 
+pub fn format_fingerprint(value: SshFingerprint) -> String {
+    Fingerprint::Sha256(value).to_string()
+}
+
+/// Read the offered fingerprint from a direct endpoint for independent verification.
+/// The handshake stops before authentication and the result does not change trust.
+pub async fn inspect_host_key(
+    endpoint: &SshEndpoint,
+    stop: &CancellationToken,
+) -> Result<SshFingerprint, Error> {
+    bounded(stop, CONNECT_TIMEOUT, async {
+        let socket = TcpStream::connect((endpoint.host(), endpoint.port()))
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        let lifetime = CancellationToken::new();
+        let _release = lifetime.clone().drop_guard();
+        match client::connect_stream(
+            client_config(),
+            ScopedIo::new(socket, lifetime),
+            HostKeyProbe,
+        )
+        .await
+        {
+            Err(ClientError::Untrusted(observed)) => Ok(observed),
+            Err(error) => Err(error.domain()),
+            Ok(_) => Err(Error::Internal),
+        }
+    })
+    .await
+}
+
+struct HostKeyProbe;
+
+impl client::Handler for HostKeyProbe {
+    type Error = ClientError;
+
+    async fn check_server_key(
+        &mut self,
+        key: &PublicKeyOrCertificate,
+    ) -> Result<bool, ClientError> {
+        let PublicKeyOrCertificate::PublicKey { key, .. } = key else {
+            return Err(ClientError::Provider(Error::Unsupported));
+        };
+        Err(ClientError::Untrusted(fingerprint(key)))
+    }
+}
+
 macro_rules! reject_channel {
     ($name:ident $(, $argument:ident: $type:ty)*) => {
         async fn $name(&mut self, _: Channel<client::Msg>, $($argument: $type,)* _: client::ChannelOpenHandle, _: &mut client::Session) -> Result<(), ClientError> {
@@ -332,7 +395,7 @@ impl client::Handler for Client {
             PublicKeyOrCertificate::PublicKey { key, .. } if fingerprint(key) == self.pin => {
                 Ok(true)
             }
-            _ => Err(ClientError(Error::SshHostKeyChanged)),
+            _ => Err(ClientError::Provider(Error::SshHostKeyChanged)),
         }
     }
 
@@ -350,7 +413,7 @@ impl client::Handler for Client {
         let target = self
             .forward
             .lock()
-            .map_err(|_| ClientError(Error::Internal))?
+            .map_err(|_| ClientError::Provider(Error::Internal))?
             .as_ref()
             .filter(|forward| u32::from(forward.port) == port && address == "127.0.0.1")
             .map(|forward| forward.channels.clone());
