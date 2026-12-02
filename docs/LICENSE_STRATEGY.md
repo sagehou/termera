@@ -6,13 +6,13 @@
 
 **Slint framework: GNU GPLv3 option.**
 
-The repository owner has selected GPL-3.0-only for Termera. The root `LICENSE` file now contains the unmodified GNU GPL version 3 text. This project does not grant "or later" rights.
+The repository owner selected GPL-3.0-only for Termera. The root `LICENSE` file contains the unmodified GNU GPL version 3 text. This project does not grant "or later" rights.
 
-Slint's official licensing documentation states that the Slint framework can be used under GPLv3 at no cost for open-source applications on desktop, mobile, Web, and embedded platforms. Slint also explains that an application's own files may use GPL-compatible licenses. Termera chooses to use GPL-3.0-only consistently for its own code.
+Slint's official licensing documentation states that the Slint framework can be used under GPLv3 at no cost for open-source applications on desktop, mobile, Web, and embedded platforms. Slint also explains that an application's own files may use GPLv3-compatible licenses. Termera chooses GPL-3.0-only consistently for its own source.
 
 ## Why GPL-3.0-only
 
-- It is an explicit, established open-source license supported by Slint.
+- It is an established open-source license supported by Slint.
 - It avoids the Royalty-free route's attribution and developer-seat ambiguity.
 - It provides strong copyleft: distributed modified versions and combined derivative applications remain under GPLv3-compatible terms.
 - It permits commercial activity, including selling copies, support, or services, while preserving recipients' GPL rights.
@@ -30,11 +30,11 @@ Slint's official licensing documentation states that the Slint framework can be 
 
 ## Slint
 
-Use the Slint framework under the GPLv3 option documented by the upstream project. No Royalty-free license or paid developer seat is required for this GPLv3 use, according to Slint's published licensing model.
+Use the Slint framework under the GPLv3 option documented by the upstream project. Slint's public licensing documentation describes this option as free for open-source applications across desktop, mobile, Web, and embedded platforms.
 
 Slint's repository contains multiple license categories. The framework, documentation, examples, and third-party assets may not all share the same license. Review the actual license metadata for every Slint component or asset that is copied or redistributed. Preserve its required notices.
 
-## Repository files and implementation requirements
+## Repository requirements
 
 - `LICENSE`: full GNU GPL version 3 text (present).
 - Source files: use SPDX identifier `GPL-3.0-only`.
@@ -47,7 +47,7 @@ Slint's repository contains multiple license categories. The framework, document
 - [ ] Complete the dependency and asset inventory in #2.
 - [ ] Confirm all bundled dependencies are GPLv3-compatible.
 - [ ] Add third-party notices and preserve upstream notices.
-- [ ] Implement the GPL legal-notice screen in the native and Web interfaces.
+- [ ] Implement the GPL legal-notice screen in native and Web interfaces.
 - [ ] Ensure each binary release has a corresponding source revision and build instructions.
 - [ ] Review platform-specific installation information obligations, including GPLv3 section 6 where applicable.
 
