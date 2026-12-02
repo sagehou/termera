@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::{
+    future::Future,
+    io,
+    pin::Pin,
+    task::{Context, Poll},
+    time::Duration,
+};
+
+use termera_domain::Error;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
+
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(super) async fn bounded<T>(
+    stop: &CancellationToken,
+    duration: Duration,
+    work: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    tokio::select! {
+        biased;
+        _ = stop.cancelled() => Err(Error::Cancelled),
+        result = tokio::time::timeout(duration, work) => result.unwrap_or(Err(Error::DeadlineExceeded)),
+    }
+}
+
+/// Dropping the connection owner wakes the SSH worker even during key exchange.
+/// Russh moves the stream into its own task before returning the client handle.
+pub(super) struct ScopedIo<T> {
+    io: T,
+    read_stop: Pin<Box<WaitForCancellationFutureOwned>>,
+    write_stop: Pin<Box<WaitForCancellationFutureOwned>>,
+}
+
+impl<T> ScopedIo<T> {
+    pub(super) fn new(io: T, stop: CancellationToken) -> Self {
+        Self {
+            io,
+            read_stop: Box::pin(stop.clone().cancelled_owned()),
+            write_stop: Box::pin(stop.cancelled_owned()),
+        }
+    }
+}
+
+fn closed() -> io::Error {
+    io::ErrorKind::ConnectionAborted.into()
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for ScopedIo<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if self.read_stop.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(closed()));
+        }
+        Pin::new(&mut self.io).poll_read(cx, buffer)
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for ScopedIo<T> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        if self.write_stop.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(closed()));
+        }
+        Pin::new(&mut self.io).poll_write(cx, bytes)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if self.write_stop.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(closed()));
+        }
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if self.write_stop.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(closed()));
+        }
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}

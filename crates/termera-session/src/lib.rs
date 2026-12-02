@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Session runtime boundary and per-session event sequencing.
+//! Application-owned sessions with cancellable transports and bounded streams.
 #![forbid(unsafe_code)]
+
+mod manager;
+mod stream;
+mod worker;
+
+pub use manager::{ConnectMode, Connector, MAX_SESSIONS, SessionManager, SessionPolicy, Transport};
+pub use stream::{
+    CHUNK_BYTES, INPUT_CAPACITY, Metrics, OUTPUT_CAPACITY, OutputChunk, OutputError, OutputStream,
+    StateStream, Subscription,
+};
 
 use std::num::NonZeroU64;
 

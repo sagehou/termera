@@ -16,6 +16,8 @@ pub enum Error {
     Conflict,
     PermissionDenied,
     AuthenticationFailed,
+    SshHostUnknown,
+    SshHostKeyChanged,
     Unsupported,
     Cancelled,
     DeadlineExceeded,
@@ -32,6 +34,8 @@ impl Error {
             Self::Conflict => "conflict",
             Self::PermissionDenied => "permission_denied",
             Self::AuthenticationFailed => "authentication_failed",
+            Self::SshHostUnknown => "ssh_host_unknown",
+            Self::SshHostKeyChanged => "ssh_host_key_changed",
             Self::Unsupported => "unsupported",
             Self::Cancelled => "cancelled",
             Self::DeadlineExceeded => "deadline_exceeded",
@@ -136,7 +140,7 @@ fn valid_label(text: &str) -> bool {
     !text.trim().is_empty() && !text.chars().any(char::is_control)
 }
 
-fn valid_host(host: &str) -> bool {
+pub(crate) fn valid_host(host: &str) -> bool {
     !host.is_empty()
         && !host.chars().any(|ch| ch.is_whitespace() || ch.is_control())
         && !host.contains(['@', '/', '?', '#', '\\'])

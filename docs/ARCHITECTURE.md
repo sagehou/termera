@@ -54,7 +54,11 @@ The workspace may begin with fewer crates, but these dependency boundaries must 
 
 A session is an application-level resource with an explicit state machine: created, connecting, active, reconnecting, closing, closed, failed. The session manager owns cancellation and shutdown. Views subscribe to bounded event streams and may detach without terminating the session.
 
+The SSH adapter implements the session runtime connector and obtains scoped host trust and credentials through provider interfaces. [SSH provider](SSH.md)
+
 Terminal output must use bounded queues and backpressure/coalescing. Terminal scrollback and mirror/context buffers have independent budgets.
+
+The application injects `SessionManager` through the session provider contract. Consumers can detach, read a current snapshot and subscribe again. The manager owns the transport, retry budget and explicit shutdown. [Runtime contract and limits](SESSION_RUNTIME.md)
 
 ## Terminal engine
 
