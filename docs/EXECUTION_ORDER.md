@@ -1,10 +1,10 @@
 # Execution order and dependency map
 
-This document is the authoritative order for the 23 implementation issues.
+This document is the authoritative order for the 24 implementation issues.
 
 ## How numbering works
 
-GitHub issue numbers are permanent and cannot be changed. Each issue title therefore carries a project priority prefix `[P01]` through `[P23]`. Follow the P-number, not the GitHub issue ID, when choosing the next task.
+GitHub issue numbers are permanent and cannot be changed. Each issue title therefore carries a project priority prefix `[P01]` through `[P23]`, plus the cross-cutting P10A localization foundation. Follow the P-number, not the GitHub issue ID, when choosing the next task.
 
 The order is a priority sequence, **not a single-file waterfall**. Start an issue as soon as its listed hard prerequisites are ready. Parallel tracks are intentional. A proof-of-concept or licensing question must not stop independent Rust core, storage, benchmark, or protocol work.
 
@@ -21,7 +21,8 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 | P07 | [#5](https://github.com/sagehou/termera/issues/5) | Rust workspace, domain model, capability interfaces | #1 |
 | P08 | [#6](https://github.com/sagehou/termera/issues/6) | Session lifecycle, cancellation, bounded streams | #5 |
 | P09 | [#8](https://github.com/sagehou/termera/issues/8) | SQLite, secret storage abstraction, migration | #5 |
-| P10 | [#7](https://github.com/sagehou/termera/issues/7) | Native shell and independent Termera design system | #3, #5 |
+| P10A | [#24](https://github.com/sagehou/termera/issues/24) | Shared i18n, locale detection, runtime switching | #5; UI integration in #7 and #23 |
+| P10 | [#7](https://github.com/sagehou/termera/issues/7) | Native shell and independent Termera design system | #3, #5, #24 |
 | P11 | [#9](https://github.com/sagehou/termera/issues/9) | SSH, authentication, host keys, jump hosts, tunnels | #5, #6 |
 | P12 | [#10](https://github.com/sagehou/termera/issues/10) | Terminal renderer, input, tabs, split workspace | #4, #6, #7 |
 | P13 | [#23](https://github.com/sagehou/termera/issues/23) | Shared Rust Core + Svelte + Docker Web proof | #5, #6 |
@@ -47,7 +48,8 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 
 ### After P05
 - P08 session lifecycle and P09 storage can proceed in parallel.
-- P10 native shell can proceed once P04 and P07 are ready.
+- P10A localization foundation can proceed once the shared domain preference model is available.
+- P10 native shell can proceed once P04, P07, and P10A are ready.
 - P13 Web proof can proceed once P07 and P08 are ready.
 
 ### Feature implementation
@@ -63,6 +65,10 @@ Once the shared core and relevant capability interfaces exist, these tracks can 
 - Sync and UX: P21 (themes/settings and encrypted sync are separate subtracks).
 
 A protocol/provider is not a blocker for unrelated providers. For example, WSLC does not block Docker/Kubernetes; SPICE does not block RDP; ZMODEM does not block local/SFTP file management.
+
+## Localization is a cross-cutting foundation
+
+P10A is deliberately placed before the native shell, not at the end of the project. The locale service and translation pipeline must be established before UI components proliferate. #7 and #23 integrate it into Slint and Svelte. #18 expands translation coverage and adds further locales. Localization must not block UI-independent protocol/core work.
 
 ## M0 is not a global development freeze
 
