@@ -2,23 +2,49 @@
 
 ## Performance goals
 
-These are targets to validate, not current claims. Establish baseline measurements on fixed reference hardware before tuning.
+These are provisional hypotheses, not release claims or M0 pass criteria. M0 must measure the reference application and the Termera proof workloads first, then freeze platform-specific targets in a benchmark report.
 
-- Native idle memory: target below 60 MB on desktop, excluding OS-owned GPU/shared allocations where reported separately.
-- Native idle CPU: effectively event-driven; no continuous UI polling when idle.
-- 10 active SSH sessions: target at least 30% lower total application memory than the reference application under a documented equivalent workload.
-- 30 sessions: bounded memory growth, no unbounded output queues or mirror buffers.
-- UI responsiveness: no blocking protocol or database operation on the UI thread.
-- Terminal output: bounded queues, batching, and backpressure; no per-byte UI redraw.
-- Large lists and tables: virtualized rendering.
+Initial hypotheses to evaluate:
+- Native idle memory should be materially lower than the reference application.
+- Native idle CPU should be event-driven, with no continuous UI polling when idle.
+- 10 active SSH sessions should use materially less total application memory than the reference application under an equivalent workload.
+- 30 sessions must show bounded memory growth, with no unbounded output queues or mirror buffers.
+- UI responsiveness must not be affected by protocol or database work.
+- Terminal output must use bounded queues, batching, and backpressure; no per-byte UI redraw.
+- Large lists and tables must use virtualized rendering.
 
-Targets must be revised if measurement methodology or platform behavior makes them invalid. Never hide process-tree memory or GPU allocations to make a target look better.
+Do not treat an absolute 60 MB idle target or a 30% reduction target as accepted until the reference baseline and measurement methodology are documented. Keep targets realistic for each OS and renderer.
 
-## Measurement protocol
+## M0 reference benchmark protocol
 
-Record OS/version, CPU, RAM, GPU, display scale, build profile, commit, workload, session count, terminal dimensions, scrollback size, and duration. Measure cold start, warm idle, one session, 10 sessions, 30 sessions, high-volume output, database result grids, and long-running soak tests.
+Run the same published uniTerm release/build and the Termera proof build on the same physical machine, OS image, display scale, power profile, and workload. Record the exact commit, dependency versions, build profile, and benchmark script.
 
-On Windows measure the full process tree and WebView absence. On macOS include app and helper processes. On Linux include renderer and GPU allocations. Android measures app PSS and thermal behavior.
+Required scenarios:
+1. Cold start and warm start.
+2. Warm idle after fonts, shaders, and caches settle.
+3. One, 10, and 30 active terminal sessions.
+4. High-volume terminal output with fixed terminal dimensions and scrollback budget.
+5. Long scrollback and terminal resize/reflow.
+6. Large virtualized tree/table (including 100k-row synthetic datasets).
+7. Database result grid with a fixed result size.
+8. File transfer progress and background monitoring.
+9. Long-running soak and clean shutdown.
+
+Record:
+- Startup time and time to first interactive frame.
+- Idle and scenario CPU usage.
+- Memory for the complete process tree, plus GPU/native allocations where measurable.
+- Input-to-render latency (p50/p95), frame time, and terminal output throughput.
+- Per-session and total memory deltas.
+- Queue depth, dropped/coalesced events, and cache sizes.
+
+Platform measurement notes:
+- Windows: process tree, Private Bytes, Working Set, commit, and GPU process allocations.
+- macOS: application/helper process footprint and GPU allocations.
+- Linux: RSS/PSS, renderer/helper processes, and GPU allocations.
+- Android: app PSS, startup, thermal behavior, and background/foreground lifecycle.
+
+Never compare one app's main process against another app's full process tree. Do not hide helper processes, GPU allocations, or caches to make results look better.
 
 ## Reliability
 
