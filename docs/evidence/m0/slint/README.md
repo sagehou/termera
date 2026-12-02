@@ -46,6 +46,10 @@ On the emulator and the physical device, touch the Connections list and tabs, ro
 
 ## Platform evidence
 
+The first Windows x64 and Linux x64 CI window runs passed at `7d90e37`. Both logged 18 tree row reads and 32 table row reads during the 100,000-row fixtures and reached row `99999`. Each captured both cell grids and the table at 1080×700. [Windows smoke](https://github.com/sagehou/termera/actions/runs/46812474886/job/143225884764) · [Linux smoke](https://github.com/sagehou/termera/actions/runs/46812474886/job/143225884858)
+
+Debian 12 x86_64 with Xvfb 21.1.7, Winit software and Rust 1.100.1 passed three local debug window smokes. Snapshot durations were 133.62–135.90 ms for 80×24, 165.90–195.68 ms for the table, and 130.04–137.44 ms for 200×60. An X11 client exercised Unicode clipboard round-trip, in-window text drag-and-drop, light/dark mode and window resize. A process snapshot after those interactions reported 49,016 KiB RSS and 45,677 KiB PSS. Frame presentation, GPU use and comparable release-build baselines require the platform benchmark procedure.
+
 | Target | Test boundary |
 |---|---|
 | Linux x64 | Run the Winit software smoke on X11 (Xvfb in CI). Repeat on native X11 and Wayland for IME, clipboard, scaled displays and compositor behavior. |

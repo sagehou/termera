@@ -7,5 +7,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("--smoke") if args.next().is_none() => true,
         _ => return Err("usage: termera-slint-proof [--smoke]".into()),
     };
-    termera_slint_proof::run(smoke)
+    termera_slint_native::run(smoke)
 }

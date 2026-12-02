@@ -10,6 +10,7 @@ publish = false
 resolver = "3"
 
 [lib]
+name = "termera_slint_native"
 crate-type = ["rlib", "cdylib"]
 
 [features]
