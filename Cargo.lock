@@ -6213,6 +6213,7 @@ dependencies = [
  "termera-core",
  "termera-i18n",
  "termera-storage",
+ "termera-terminal",
  "tokio",
 ]
 
@@ -6274,6 +6275,13 @@ dependencies = [
 [[package]]
 name = "termera-terminal"
 version = "0.1.0"
+dependencies = [
+ "cc",
+ "termera-domain",
+ "termera-session",
+ "tokio",
+ "tokio-util",
+]
 
 [[package]]
 name = "termera-test-fixtures"

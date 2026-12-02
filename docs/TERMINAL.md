@@ -1,0 +1,19 @@
+# Terminal runtime and viewport
+
+The `termera-terminal` crate owns the Ghostty VT adapter, styled viewport and session parser. P12 promotes the pinned P05 adapter into the workspace. The standalone P05 fixtures and the Slint proof import the same implementation. The default build of the Rust workspace keeps the native engine optional. [P12 / #10](https://github.com/sagehou/termera/issues/10) · [P05 protocol evidence](evidence/m0/ghostty/README.md)
+
+`TerminalRuntime::connector` wraps a session connector. On a dedicated thread it parses incoming bytes in order, sends in-band replies to the transport and publishes a watch channel containing the latest immutable viewport. The session manager still owns admission, input and shutdown. Attachment is scoped by owner and session ID. A detached renderer can reattach to the latest frame while the original connection remains open. Raw output is passed through an 8 KiB in-memory pipe to the session manager. The parser sees it before the manager's subscriber ring can discard bytes.
+
+The viewport publishes at most one frame every 16 ms per session. Idle sessions wake on data or a pending frame deadline. Synchronized output waits for release or one second. The renderer receives coalesced background spans and positioned graphemes, including width-two cells and their cursor coordinates. The runtime retains the most recent frame for each active session within the existing 32-session limit. The engine keeps the P05 history and image budgets. Tests feed 10 and 30 virtual terminals and check each engine's grid memory.
+
+## Checks
+
+```sh
+python3 proofs/ghostty-vt/install-pinned.py "$GHOSTTY_VT_DIR"
+cargo test --locked --manifest-path proofs/ghostty-vt/Cargo.toml
+cargo test --locked -p termera-terminal --features runtime
+cargo test --locked -p termera-native --features shell-tests,terminal
+SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --terminal-smoke
+```
+
+Run the window check under Xvfb on a headless Linux host. It exercises a reusable Slint viewport with ANSI truecolor and Unicode fixture data. The Rust integration test verifies terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. Workspace binding, interactive input, resize, scrolling, clipboard policy, image composition and recording are tracked in #10.

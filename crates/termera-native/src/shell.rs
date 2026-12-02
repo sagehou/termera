@@ -259,7 +259,7 @@ impl Shell {
     }
 }
 
-fn model<T: Clone + 'static>(values: impl IntoIterator<Item = T>) -> ModelRc<T> {
+pub(super) fn model<T: Clone + 'static>(values: impl IntoIterator<Item = T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(values.into_iter().collect::<Vec<_>>()))
 }
 

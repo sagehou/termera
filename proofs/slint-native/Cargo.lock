@@ -4340,7 +4340,7 @@ dependencies = [
 name = "termera-ghostty-vt"
 version = "0.1.0"
 dependencies = [
- "cc",
+ "termera-terminal",
 ]
 
 [[package]]
@@ -4350,6 +4350,13 @@ dependencies = [
  "slint",
  "slint-build",
  "termera-ghostty-vt",
+]
+
+[[package]]
+name = "termera-terminal"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

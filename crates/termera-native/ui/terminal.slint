@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+export struct TerminalBackground {
+    column: int,
+    columns: int,
+    color: color,
+}
+
+export struct TerminalGlyph {
+    column: int,
+    columns: int,
+    content: string,
+    color: color,
+    bold: bool,
+}
+
+export struct TerminalRow {
+    backgrounds: [TerminalBackground],
+    glyphs: [TerminalGlyph],
+}
+
+export struct TerminalFrame {
+    rows: [TerminalRow],
+    cursor-row: int,
+    cursor-column: int,
+    cursor-visible: bool,
+}
+
+export component TerminalViewport inherits Rectangle {
+    in property <TerminalFrame> frame;
+    in property <length> cell-width: 9px;
+    in property <length> cell-height: 18px;
+    in property <length> glyph-size: 14px;
+    clip: true;
+    background: #111a22;
+
+    for row[row-index] in root.frame.rows: Rectangle {
+        y: row-index * root.cell-height;
+        width: root.width;
+        height: root.cell-height;
+        for color-run in row.backgrounds: Rectangle {
+            x: color-run.column * root.cell-width;
+            width: color-run.columns * root.cell-width;
+            height: root.cell-height;
+            background: color-run.color;
+        }
+        for cell in row.glyphs: Rectangle {
+            x: cell.column * root.cell-width;
+            width: cell.columns * root.cell-width;
+            height: root.cell-height;
+            clip: true;
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: cell.content;
+                font-family: "monospace";
+                font-size: root.glyph-size;
+                font-weight: cell.bold ? 700 : 400;
+                vertical-alignment: center;
+                color: cell.color;
+            }
+        }
+    }
+
+    if root.frame.cursor-visible: Rectangle {
+        x: root.frame.cursor-column * root.cell-width;
+        y: (root.frame.cursor-row + 1) * root.cell-height - 2px;
+        width: root.cell-width;
+        height: 2px;
+        background: #95e0ce;
+    }
+}
+
+export component TerminalProofWindow inherits Window {
+    title: "Termera";
+    preferred-width: 320px;
+    preferred-height: 180px;
+    in property <TerminalFrame> frame;
+    TerminalViewport { frame: root.frame; }
+}
