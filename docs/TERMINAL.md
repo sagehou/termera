@@ -12,6 +12,8 @@ The Slint renderer composites decoded Kitty RGB and RGBA placements in layer and
 
 **Capture input** focuses the terminal's native text input. The view forwards committed text, basic terminal keys and pointer presses through an owner-scoped queue. `Ctrl+Alt+Home` returns focus to the capture button. The desktop paste shortcut routes through Ghostty's paste policy and honors bracketed-paste mode. The SSH integration fixture exercises the same parser and input queue against the P11 connector.
 
+**Select text** holds a copy of the visible rows in a read-only editor so they can be selected and copied with the platform shortcut. **Find in terminal** counts literal matches in the current screen and retained history when submitted. Searches run on the terminal thread. Only the active pane receives its own result.
+
 The grid fits the pane's available dimensions. Ghostty reflows text and emits in-band size reports for sessions using DEC mode 2048. The mouse wheel scrolls retained output. The cursor is shown at its current viewport position when visible.
 
 ## Checks
@@ -22,8 +24,8 @@ cargo test --locked --manifest-path proofs/ghostty-vt/Cargo.toml
 cargo test --locked -p termera-terminal --features runtime
 cargo test --locked -p termera-test-fixtures --features terminal-runtime --test ssh ssh_output_keeps_its_terminal_and_style_through_detachment
 cargo test --locked -p termera-native --features shell-tests,terminal
-SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --terminal-smoke
+SLINT_BACKEND=winit-software SLINT_SCALE_FACTOR=2 cargo run --locked -p termera-native --features shell-tests,terminal -- --terminal-smoke
 SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --smoke
 ```
 
-Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, Unicode and a Kitty RGB placement and verify that the workspace reattaches to its original session. The Rust tests verify terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. Configured SSH in the native shell, fuller key and mouse coverage, out-of-band PTY resize, selection, and recording are tracked in #10.
+Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, wide Unicode cells, a Kitty RGB placement at 2× scale, clipboard transfer, and workspace reattachment. The Rust tests verify terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. #10 tracks configured SSH in the shell, extended key and pointer routing, PTY resize, search navigation, hyperlink activation, broadcast and recording.

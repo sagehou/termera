@@ -22,7 +22,7 @@ use termera_storage::SqliteStore;
 #[cfg(not(feature = "terminal"))]
 use crate::domain::{CapabilityFuture, SessionProvider, SessionStart, SessionState};
 #[cfg(feature = "terminal")]
-use crate::terminal::PreviewTerminals;
+use crate::terminal::{PreviewTerminals, visible_text};
 use crate::{
     Application, AvailableConnection,
     domain::{
@@ -136,6 +136,8 @@ impl Shell {
             capture_terminal: message("shell-terminal-capture"),
             release_terminal: message("shell-terminal-release"),
             terminal_input: message("shell-terminal-input"),
+            terminal_select: message("shell-terminal-select"),
+            terminal_find: message("shell-terminal-find"),
         });
         let mut choices = vec![
             message("language-system-default"),
@@ -186,6 +188,12 @@ impl Shell {
                 .iter()
                 .position(|item| item.active)
                 .map_or(-1, |index| index as i32),
+        );
+        window.set_active_pane_id(
+            panes
+                .iter()
+                .find(|item| item.active)
+                .map_or(-1, |item| item.pane.id as i32),
         );
         let visible_panes = self.workspace.pane_layout(window.get_compact());
         #[cfg(feature = "terminal")]
@@ -472,6 +480,58 @@ fn send_terminal_input(window: &ShellWindow, state: &Gui, pane_id: i32, event: T
     });
 }
 
+#[cfg(feature = "terminal")]
+fn search_terminal(
+    window: &ShellWindow,
+    state: &Gui,
+    pane_id: i32,
+    query: SharedString,
+) -> Option<slint::JoinHandle<()>> {
+    if window.get_page() != WINDOW_WORKSPACE || window.get_active_pane_id() != pane_id {
+        return None;
+    }
+    let revision = window.get_terminal_search_revision().wrapping_add(1);
+    window.set_terminal_search_revision(revision);
+    window.set_terminal_search_result("".into());
+    if query.is_empty() {
+        return None;
+    }
+    let (engine, owner, session) = {
+        let shell = state.borrow();
+        let pane = shell
+            .workspace
+            .pane_layout(window.get_compact())
+            .into_iter()
+            .find(|pane| pane.active && pane.pane.id == pane_id as u32)?;
+        (shell.terminals.engine(), shell.owner, pane.pane.session)
+    };
+    let weak = window.as_weak();
+    let gui = state.clone();
+    slint::spawn_local(async move {
+        let result = engine.search(owner, session, query.to_string()).await;
+        if let Some(window) = weak.upgrade()
+            && window.get_terminal_search_revision() == revision
+            && window.get_active_pane_id() == pane_id
+            && window.get_page() == WINDOW_WORKSPACE
+        {
+            let shell = gui.borrow();
+            match result {
+                Ok(count) => {
+                    let mut args = FluentArgs::new();
+                    args.set("count", count as f64);
+                    let message = shell
+                        .text
+                        .message("shell-terminal-matches", Some(&args))
+                        .expect("embedded translations");
+                    window.set_terminal_search_result(message.into());
+                }
+                Err(error) => shell.report(&window, error),
+            }
+        }
+    })
+    .ok()
+}
+
 fn bind(window: &ShellWindow, state: &Gui) {
     macro_rules! bind {
         ($callback:ident, |$window:ident, $state:ident $(, $arg:ident)*| $body:block) => {{
@@ -621,6 +681,10 @@ fn bind(window: &ShellWindow, state: &Gui) {
     });
     #[cfg(feature = "terminal")]
     {
+        window.on_terminal_text(|frame| visible_text(&frame).into());
+        bind!(on_terminal_search, |window, state, pane, query| {
+            let _ = search_terminal(&window, state, pane, query);
+        });
         bind!(on_terminal_committed, |window, state, pane, text| {
             send_terminal_input(
                 &window,
@@ -954,6 +1018,20 @@ async fn check_terminal_pane(
         .row_data(0)
         .ok_or("missing first terminal row")?;
     assert!(row.glyphs.iter().any(|glyph| glyph.content == "界"));
+    assert_eq!(pane.id, window.get_active_pane_id());
+    search_terminal(window, state, pane.id, "界".into())
+        .ok_or("could not search the terminal")?
+        .await;
+    let mut args = FluentArgs::new();
+    args.set("count", 1);
+    assert_eq!(
+        window.get_terminal_search_result(),
+        state
+            .borrow()
+            .text
+            .message("shell-terminal-matches", Some(&args))?
+            .as_str(),
+    );
     Ok(())
 }
 

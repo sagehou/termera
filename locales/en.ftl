@@ -61,3 +61,9 @@ shell-open-command = Open { $profile }
 shell-terminal-capture = Capture input
 shell-terminal-release = Release input
 shell-terminal-input = Terminal input
+shell-terminal-select = Select text
+shell-terminal-find = Find in terminal
+shell-terminal-matches = { $count ->
+    [one] One match
+   *[other] { $count } matches
+}

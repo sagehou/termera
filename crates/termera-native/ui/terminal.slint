@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { Button } from "std-widgets.slint";
+import { Button, LineEdit, TextEdit } from "std-widgets.slint";
 
 export struct TerminalBackground {
     column: int,
@@ -129,25 +129,107 @@ export component TerminalPaneInput inherits VerticalLayout {
     in property <string> capture-label;
     in property <string> release-label;
     in property <string> input-label;
+    in property <string> select-label;
+    in property <string> find-label;
+    in property <string> find-result;
+    private property <bool> selecting;
+    private property <bool> finding;
+    private property <string> selected-text;
     out property <bool> captured: source.has-focus;
     callback committed(string);
     callback pasted(string);
     callback special-key(string);
     callback focus-changed(bool);
+    callback select-text() -> string;
+    callback find(string);
+    callback commands-requested();
 
     spacing: 4px;
     accessible-role: groupbox;
     accessible-description: root.input-label + " · Ctrl+Alt+Home";
     changed captured => { root.focus-changed(root.captured); }
-
-    capture := Button {
-        text: root.captured ? root.release-label : root.capture-label;
-        enabled: root.enabled && root.can-capture;
-        clicked => {
-            if root.captured { capture.focus(); }
-            else { source.focus(); }
+    changed can-capture => {
+        if !root.can-capture {
+            root.selecting = false;
+            root.finding = false;
+            root.selected-text = "";
+            query.text = "";
         }
     }
+
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        capture := Button {
+            text: root.captured ? root.release-label : root.capture-label;
+            enabled: root.enabled && root.can-capture;
+            clicked => {
+                if root.captured { capture.focus(); }
+                else {
+                    root.selecting = false;
+                    root.selected-text = "";
+                    if root.finding { root.find(""); }
+                    root.finding = false;
+                    source.focus();
+                }
+            }
+        }
+        select := Button {
+            text: root.select-label;
+            enabled: root.enabled && root.can-capture;
+            checkable: true;
+            checked <=> root.selecting;
+            clicked => {
+                root.selected-text = root.selecting ? root.select-text() : "";
+                if root.selecting {
+                    if root.finding { root.find(""); }
+                    root.finding = false;
+                    selection.focus();
+                }
+                else { select.focus(); }
+            }
+        }
+        find := Button {
+            text: root.find-label;
+            enabled: root.enabled && root.can-capture;
+            checkable: true;
+            checked <=> root.finding;
+            clicked => {
+                if root.finding {
+                    root.selecting = false;
+                    root.selected-text = "";
+                    query.focus();
+                }
+                else {
+                    root.find("");
+                    find.focus();
+                }
+            }
+        }
+    }
+
+    selection := TextEdit {
+        visible: root.selecting;
+        enabled: root.enabled && root.selecting && root.can-capture;
+        height: root.selecting ? 96px : 0px;
+        min-width: 0px;
+        read-only: true;
+        text: root.selected-text;
+        accessible-label: root.select-label;
+    }
+
+    query := LineEdit {
+        visible: root.finding;
+        enabled: root.enabled && root.finding && root.can-capture;
+        height: root.finding ? 32px : 0px;
+        min-width: 0px;
+        placeholder-text: root.find-label;
+        accessible-label: root.find-label;
+        edited => { root.find(""); }
+        accepted => { if !self.text.is-empty { root.find(self.text); } }
+    }
+
+    if root.finding && !root.find-result.is-empty: Text { color: #f4f7f9; text: root.find-result; }
 
     source := TextInput {
         enabled: root.enabled && root.can-capture;
@@ -176,7 +258,8 @@ export component TerminalPaneInput inherits VerticalLayout {
             }
             if event.modifiers.shift && (event.modifiers.control || event.modifiers.meta)
                 && (event.text == "p" || event.text == "P") {
-                return reject;
+                root.commands-requested();
+                return accept;
             }
             if event.modifiers.control && (event.text == "c" || event.text == "C") {
                 root.special-key("interrupt");
@@ -236,11 +319,20 @@ export component TerminalInputProbe inherits Window {
     callback committed(string);
     callback special-key(string);
     callback pasted(string);
+    callback find(string);
+    callback commands-requested();
+    in property <string> selection-text;
     public function set-clipboard(value: string) {
         clipboard-source.text = value;
         clipboard-source.select-all();
         clipboard-source.copy();
         clipboard-source.text = "";
+    }
+    public function read-clipboard() -> string {
+        clipboard-source.paste();
+        let value = clipboard-source.text;
+        clipboard-source.text = "";
+        return value;
     }
 
     clipboard-source := TextInput { visible: false; single-line: false; }
@@ -249,8 +341,13 @@ export component TerminalInputProbe inherits Window {
         capture-label: "Capture input";
         release-label: "Release input";
         input-label: "Terminal input";
+        select-label: "Select text";
+        find-label: "Find in terminal";
+        select-text => { return root.selection-text; }
         committed(value) => { root.committed(value); }
         special-key(key) => { root.special-key(key); }
         pasted(value) => { root.pasted(value); }
+        find(value) => { root.find(value); }
+        commands-requested => { root.commands-requested(); }
     }
 }

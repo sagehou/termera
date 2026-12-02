@@ -122,6 +122,12 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
     assert_eq!(&report, b"\x1b[1;6R");
     let frame = latest(&mut view, "ready").await;
     assert_eq!(frame.state.cursor_x, 5);
+    assert_eq!(runtime.search(owner, id, "ready".into()).await, Ok(1));
+    assert_eq!(runtime.search(owner, id, "absent".into()).await, Ok(0));
+    assert_eq!(
+        runtime.search(foreign, id, "ready".into()).await,
+        Err(Error::NotFound)
+    );
     assert_eq!(
         runtime
             .input(foreign, id, TerminalInput::Key(Key::Up))

@@ -251,6 +251,117 @@ fn frame(viewport: &Viewport) -> TerminalFrame {
     }
 }
 
+pub(super) fn visible_text(frame: &TerminalFrame) -> String {
+    let mut text = String::new();
+    for (index, row) in frame.rows.iter().enumerate() {
+        if index > 0 {
+            text.push('\n');
+        }
+        let mut column = 0;
+        for glyph in row.glyphs.iter() {
+            text.extend(std::iter::repeat_n(
+                ' ',
+                (glyph.column - column).max(0) as usize,
+            ));
+            text.push_str(glyph.content.as_str());
+            column = glyph.column + glyph.columns;
+        }
+    }
+    text.truncate(text.trim_end_matches('\n').len());
+    text
+}
+
+#[cfg(all(feature = "shell-tests", not(target_os = "android")))]
+fn check_native_input() {
+    use super::shell::TerminalInputProbe;
+    use i_slint_backend_testing::ElementHandle;
+    use slint::{
+        SharedString,
+        platform::{Key, WindowEvent},
+    };
+
+    let probe = TerminalInputProbe::new().unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    probe.on_committed(move |value| log.borrow_mut().push(("text", value)));
+    let log = events.clone();
+    probe.on_pasted(move |value| log.borrow_mut().push(("paste", value)));
+    let log = events.clone();
+    probe.on_special_key(move |key| log.borrow_mut().push(("key", key)));
+    let log = events.clone();
+    probe.on_find(move |value| log.borrow_mut().push(("find", value)));
+    let commands = Rc::new(Cell::new(0));
+    let opened = commands.clone();
+    probe.on_commands_requested(move || opened.set(opened.get() + 1));
+    probe.set_selection_text("界 👩\u{200d}💻".into());
+    probe.show().unwrap();
+    probe
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+
+    let click = |label| {
+        ElementHandle::find_by_accessible_label(&probe, label)
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+    };
+    let keys = |keys: &[SharedString]| {
+        for text in keys {
+            probe
+                .window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        }
+        for text in keys.iter().rev() {
+            probe
+                .window()
+                .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
+        }
+    };
+
+    click("Capture input");
+    assert!(probe.get_captured());
+    keys(&["中文".into()]);
+    keys(&[Key::UpArrow.into()]);
+    keys(&[Key::Escape.into()]);
+    keys(&[Key::Control.into(), "c".into()]);
+    let shortcut = if cfg!(target_os = "macos") {
+        Key::Meta
+    } else {
+        Key::Control
+    };
+    probe.invoke_set_clipboard("測試\n中文".into());
+    keys(&[shortcut.into(), "v".into()]);
+    keys(&[Key::Control.into(), Key::Shift.into(), "p".into()]);
+    assert_eq!(commands.get(), 1);
+    keys(&[Key::Control.into(), Key::Alt.into(), Key::Home.into()]);
+    assert!(!probe.get_captured());
+
+    click("Select text");
+    keys(&[shortcut.into(), "a".into()]);
+    keys(&[shortcut.into(), "c".into()]);
+    assert_eq!(probe.invoke_read_clipboard(), "界 👩\u{200d}💻");
+    click("Find in terminal");
+    keys(&["界".into()]);
+    keys(&[Key::Return.into()]);
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .filter(|(_, value)| !value.is_empty())
+            .cloned()
+            .collect::<Vec<_>>(),
+        [
+            ("text", "中文".into()),
+            ("key", "up".into()),
+            ("key", "escape".into()),
+            ("key", "interrupt".into()),
+            ("paste", "測試\n中文".into()),
+            ("find", "界".into()),
+        ],
+    );
+    probe.hide().unwrap();
+}
+
 #[cfg(not(target_os = "android"))]
 fn fixture_frame() -> Result<TerminalFrame, Box<dyn StdError>> {
     let now = Instant::now();
@@ -298,6 +409,12 @@ pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
                     > 50,
                 "Kitty image pixels should reach the native framebuffer"
             );
+            if std::env::var("SLINT_SCALE_FACTOR").as_deref() == Ok("2") {
+                assert_eq!(window.window().scale_factor(), 2.0);
+                assert!(snapshot.width() >= 640 && snapshot.height() >= 360);
+            }
+            #[cfg(feature = "shell-tests")]
+            check_native_input();
             observed.set(true);
             window.hide().expect("close terminal smoke window");
         }
@@ -317,6 +434,7 @@ mod tests {
     #[test]
     fn slint_rows_preserve_wide_cells_and_the_owned_cursor() {
         let frame = fixture_frame().unwrap();
+        assert_eq!(visible_text(&frame).trim_end(), " e\u{301}界👩\u{200d}💻");
         let glyphs = frame.rows.row_data(0).unwrap().glyphs;
         let wide = glyphs.iter().find(|glyph| glyph.content == "界").unwrap();
         let emoji = glyphs
@@ -332,57 +450,8 @@ mod tests {
 
     #[cfg(feature = "shell-tests")]
     #[test]
-    fn captured_input_routes_text_special_keys_and_clipboard_once() {
-        use super::super::shell::TerminalInputProbe;
-        use i_slint_backend_testing::ElementHandle;
-        use slint::platform::{Key, WindowEvent};
-
+    fn captured_input_search_and_clipboard() {
         i_slint_backend_testing::init_no_event_loop();
-        let window = TerminalInputProbe::new().unwrap();
-        window.show().unwrap();
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let commits = events.clone();
-        window.on_committed(move |text| commits.borrow_mut().push(("text", text.to_string())));
-        let keys = events.clone();
-        window.on_special_key(move |name| keys.borrow_mut().push(("key", name.to_string())));
-        let pastes = events.clone();
-        window.on_pasted(move |text| pastes.borrow_mut().push(("paste", text.to_string())));
-
-        ElementHandle::find_by_accessible_label(&window, "Capture input")
-            .next()
-            .unwrap()
-            .invoke_accessible_default_action();
-        assert!(window.get_captured());
-        let dispatch = |event| window.window().dispatch_event_with_result(event).unwrap();
-        let press = |text: slint::SharedString| dispatch(WindowEvent::KeyPressed { text });
-        let release = |text: slint::SharedString| dispatch(WindowEvent::KeyReleased { text });
-        press("界".into());
-        press(Key::UpArrow.into());
-        press(Key::Escape.into());
-        // Seed the testing platform clipboard and route the actual paste shortcut.
-        window.invoke_set_clipboard("one\ntwo".into());
-        let paste_modifier = if cfg!(target_os = "macos") {
-            Key::Meta
-        } else {
-            Key::Control
-        };
-        press(paste_modifier.into());
-        press("v".into());
-        release(paste_modifier.into());
-        press(Key::Control.into());
-        press(Key::Alt.into());
-        press(Key::Home.into());
-        release(Key::Alt.into());
-        release(Key::Control.into());
-        assert!(!window.get_captured());
-        assert_eq!(
-            &*events.borrow(),
-            &[
-                ("text", "界".into()),
-                ("key", "up".into()),
-                ("key", "escape".into()),
-                ("paste", "one\ntwo".into())
-            ]
-        );
+        check_native_input();
     }
 }

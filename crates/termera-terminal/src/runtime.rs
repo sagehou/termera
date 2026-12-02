@@ -78,10 +78,18 @@ struct InputRequest {
     outcome: oneshot::Sender<Result<(), Error>>,
 }
 
+enum Command {
+    Input(InputRequest),
+    Search {
+        needle: String,
+        outcome: oneshot::Sender<Result<usize, Error>>,
+    },
+}
+
 struct Entry {
     frames: Frames,
     active: Weak<()>,
-    input: mpsc::Sender<InputRequest>,
+    input: mpsc::Sender<Command>,
 }
 
 /// Owns the terminal state independently of a rendering surface.
@@ -158,18 +166,37 @@ impl TerminalRuntime {
             _ => {}
         }
         let (outcome, result) = oneshot::channel();
+        self.enqueue(owner, id, Command::Input(InputRequest { event, outcome }))?;
+        result.await.map_err(|_| Error::Unavailable)?
+    }
+
+    /// Search the bounded history and current screen owned by this session.
+    pub async fn search(
+        &self,
+        owner: Owner,
+        id: SessionId,
+        needle: String,
+    ) -> Result<usize, Error> {
+        if needle.is_empty() || needle.len() > CHUNK_BYTES || needle.chars().any(char::is_control) {
+            return Err(Error::InvalidInput);
+        }
+        let (outcome, result) = oneshot::channel();
+        self.enqueue(owner, id, Command::Search { needle, outcome })?;
+        result.await.map_err(|_| Error::Unavailable)?
+    }
+
+    fn enqueue(&self, owner: Owner, id: SessionId, command: Command) -> Result<(), Error> {
         self.sessions
             .lock()
             .map_err(|_| Error::Internal)?
             .get(&(owner, id))
             .ok_or(Error::NotFound)?
             .input
-            .try_send(InputRequest { event, outcome })
+            .try_send(command)
             .map_err(|error| match error {
                 mpsc::error::TrySendError::Full(_) => Error::ResourceExhausted,
                 mpsc::error::TrySendError::Closed(_) => Error::Unavailable,
-            })?;
-        result.await.map_err(|_| Error::Unavailable)?
+            })
     }
 
     fn stop_thread(&mut self) -> thread::Result<()> {
@@ -302,7 +329,7 @@ fn register(registration: Registration, sessions: &Sessions, workers: &mut JoinS
 fn admit(
     sessions: &Sessions,
     session: Session,
-    input: mpsc::Sender<InputRequest>,
+    input: mpsc::Sender<Command>,
 ) -> Result<(Frames, Arc<()>), Error> {
     let mut entries = sessions.lock().map_err(|_| Error::Internal)?;
     let id = (session.owner, session.id);
@@ -339,7 +366,7 @@ async fn drive(
     frames: Frames,
     source: Box<dyn Transport>,
     manager: DuplexStream,
-    mut commands: mpsc::Receiver<InputRequest>,
+    mut commands: mpsc::Receiver<Command>,
 ) -> io::Result<()> {
     let (mut output, mut input) = tokio::io::split(source);
     let (mut manager_input, mut manager_output) = tokio::io::split(manager);
@@ -369,9 +396,18 @@ async fn drive(
                 if size == 0 { return Ok(()); }
                 write(&mut input, &input_bytes[..size]).await?;
             }
-            Some(command) = commands.recv() => {
-                apply_input(&mut screen, &mut input, command).await?;
-            }
+            Some(command) = commands.recv() => match command {
+                Command::Input(command) => apply_input(&mut screen, &mut input, command).await?,
+                Command::Search { needle, outcome } => {
+                    if !outcome.is_closed() {
+                        let result = screen.engine().search_count(&needle).map_err(|error| match error {
+                            VtError::SizeLimit => Error::ResourceExhausted,
+                            _ => Error::Unavailable,
+                        });
+                        let _ = outcome.send(result);
+                    }
+                }
+            },
             _ = wait_for_frame(screen.next_frame(next_frame.into_std()).map(Instant::from_std)) => {
                 let now = Instant::now();
                 if publish(&mut screen, &frames, now.into_std())? {

@@ -42,6 +42,8 @@ export struct ShellStrings {
     capture-terminal: string,
     release-terminal: string,
     terminal-input: string,
+    terminal-select: string,
+    terminal-find: string,
 }
 
 export struct ConnectionRow {
@@ -103,6 +105,10 @@ export component ShellWindow inherits Window {
     in-out property <int> selected-language;
     in-out property <int> active-tab: -1;
     in-out property <int> active-pane: -1;
+    in-out property <int> active-pane-id: -1;
+    in-out property <int> captured-pane: -1;
+    in-out property <int> terminal-search-revision;
+    in-out property <string> terminal-search-result;
     in-out property <int> page: 0;
     in-out property <bool> busy;
     out property <bool> compact: self.width < 720px;
@@ -138,9 +144,21 @@ export component ShellWindow inherits Window {
     callback terminal-pointer(int, float, float);
     callback terminal-scroll(int, int, bool);
     callback terminal-resize(int, int, int);
+    callback terminal-text(TerminalFrame) -> string;
+    callback terminal-search(int, string);
 
     changed compact => { root.workspace-resized(); }
-    changed page => { root.workspace-resized(); }
+    changed page => {
+        root.captured-pane = -1;
+        root.terminal-search-revision += 1;
+        root.terminal-search-result = "";
+        root.workspace-resized();
+    }
+    changed active-pane-id => {
+        root.captured-pane = -1;
+        root.terminal-search-revision += 1;
+        root.terminal-search-result = "";
+    }
 
     public function show-commands() {
         root.commands-open = true;
@@ -389,7 +407,9 @@ export component ShellWindow inherits Window {
                                                 width: parent.width;
                                                 height: parent.height;
                                                 enabled: item.active && !root.commands-open;
-                                                clicked => { root.terminal-pointer(item.id, self.mouse-x / 1px, self.mouse-y / 1px); }
+                                                clicked => {
+                                                    if root.captured-pane == item.id { root.terminal-pointer(item.id, self.mouse-x / 1px, self.mouse-y / 1px); }
+                                                }
                                                 scroll-event(event) => {
                                                     if event.delta-y != 0px {
                                                         root.terminal-scroll(item.id, event.delta-y > 0px ? -3 : 3, false);
@@ -406,10 +426,20 @@ export component ShellWindow inherits Window {
                                         capture-label: root.text.capture-terminal;
                                         release-label: root.text.release-terminal;
                                         input-label: root.text.terminal-input;
+                                        select-label: root.text.terminal-select;
+                                        find-label: root.text.terminal-find;
+                                        select-text => { return root.terminal-text(item.terminal-frames[0]); }
+                                        find-result: item.active ? root.terminal-search-result : "";
                                         committed(text) => { root.terminal-committed(item.id, text); }
                                         pasted(text) => { root.terminal-pasted(item.id, text); }
                                         special-key(key) => { root.terminal-special-key(item.id, key); }
-                                        focus-changed(active) => { root.terminal-focus(item.id, active); }
+                                        find(query) => { root.terminal-search(item.id, query); }
+                                        commands-requested => { root.show-commands(); }
+                                        focus-changed(active) => {
+                                            if active { root.captured-pane = item.id; }
+                                            else if root.captured-pane == item.id { root.captured-pane = -1; }
+                                            root.terminal-focus(item.id, active);
+                                        }
                                     }
                                 }
                             }

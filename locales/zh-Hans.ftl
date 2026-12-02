@@ -53,3 +53,6 @@ shell-open-command = 打开 { $profile }
 shell-terminal-capture = 捕获输入
 shell-terminal-release = 释放输入
 shell-terminal-input = 终端输入
+shell-terminal-select = 选取文本
+shell-terminal-find = 查找终端文本
+shell-terminal-matches = { $count } 处匹配
