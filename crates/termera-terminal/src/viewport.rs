@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::ghostty::{Error, Frame, InlineImage, Limits, State, Terminal};
+use crate::ghostty::{Error, Frame, InlineImage, Limits, SearchMatch, State, Terminal};
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -142,6 +142,12 @@ impl Screen {
         Ok(())
     }
 
+    pub fn find_next(&mut self, needle: &str) -> Result<Option<SearchMatch>, Error> {
+        let found = self.terminal.find_next(needle)?;
+        self.dirty |= found.is_some();
+        Ok(found)
+    }
+
     /// Use as the wakeup deadline if no more terminal bytes arrive.
     pub fn synchronized_deadline(&self) -> Option<Instant> {
         self.dirty
@@ -181,6 +187,33 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_find_cycles_into_history_and_back_to_the_newest_match() {
+        let now = Instant::now();
+        let mut screen = Screen::new(20, 3, Limits::default()).unwrap();
+        screen
+            .ingest(b"match old\r\na\r\nb\r\nc\r\nd\r\nmatch new\r\nend", now)
+            .unwrap();
+        let mut find = |index, word: &str| {
+            assert_eq!(
+                screen.find_next("match").unwrap(),
+                Some(SearchMatch { index, count: 2 })
+            );
+            let viewport = screen.viewport(now).unwrap().unwrap();
+            assert!(viewport.rows.iter().any(|row| {
+                row.glyphs
+                    .iter()
+                    .map(|glyph| glyph.text.as_str())
+                    .collect::<String>()
+                    .contains(word)
+            }));
+        };
+        find(0, "match new");
+        find(1, "match old");
+        find(0, "match new");
+        assert_eq!(screen.find_next("missing").unwrap(), None);
+    }
 
     #[test]
     fn render_data_preserves_colors_and_wide_grapheme_positions() {

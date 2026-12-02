@@ -63,7 +63,6 @@ shell-terminal-release = Release input
 shell-terminal-input = Terminal input
 shell-terminal-select = Select text
 shell-terminal-find = Find in terminal
-shell-terminal-matches = { $count ->
-    [one] One match
-   *[other] { $count } matches
-}
+shell-terminal-match-position = Match { $index } of { $count }
+shell-terminal-no-matches = No matches
+shell-terminal-broadcast = Broadcast input

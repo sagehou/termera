@@ -67,6 +67,13 @@ pub struct Limits {
     pub scrollback_lines: usize,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SearchMatch {
+    /// The index in newest-to-oldest order.
+    pub index: usize,
+    pub count: usize,
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -359,6 +366,28 @@ impl Terminal {
             )
         })?;
         Ok(matches)
+    }
+
+    /// Select the next older match, wrapping to the newest when necessary.
+    pub fn find_next(&mut self, needle: &str) -> Result<Option<SearchMatch>, Error> {
+        if needle.len() > 1024 {
+            return Err(Error::SizeLimit);
+        }
+        if needle.is_empty() {
+            return Ok(None);
+        }
+        let (mut count, mut index) = (0, 0);
+        // SAFETY: The bridge copies the needle and writes only the two caller-owned counters.
+        status(unsafe {
+            ffi::termera_vt_find_next(
+                self.handle.as_ptr(),
+                needle.as_ptr(),
+                needle.len(),
+                &mut count,
+                &mut index,
+            )
+        })?;
+        Ok((count > 0).then_some(SearchMatch { index, count }))
     }
 
     pub fn snapshot(&mut self) -> Result<Snapshot, Error> {

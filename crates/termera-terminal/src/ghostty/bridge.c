@@ -14,6 +14,7 @@ typedef struct {
     GhosttyRenderStateRowIterator rows;
     GhosttyRenderStateRowCells cells;
     GhosttyRenderStateImageIterator images;
+    GhosttySearch find;
 } Vt;
 
 typedef struct {
@@ -55,6 +56,7 @@ bool termera_vt_abi_matches(size_t state, size_t cell, size_t reply_size, size_t
 }
 
 void termera_vt_free(Vt *vt) {
+    if (vt->find) ghostty_search_free(vt->find);
     ghostty_render_state_image_iterator_free(vt->images);
     ghostty_render_state_row_cells_free(vt->cells);
     ghostty_render_state_row_iterator_free(vt->rows);
@@ -301,6 +303,22 @@ GhosttyResult termera_vt_search(Vt *vt, const uint8_t *bytes, size_t len, size_t
     if (code == GHOSTTY_SUCCESS) code = ghostty_search_get(search, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, matches);
     ghostty_search_free(search);
     return code;
+}
+
+GhosttyResult termera_vt_find_next(Vt *vt, const uint8_t *bytes, size_t len, size_t *matches, size_t *selected) {
+    if (!vt->find) {
+        TRY(ghostty_search_new(NULL, &vt->find, vt->terminal));
+    }
+    GhosttyString needle = { .ptr = bytes, .len = len };
+    TRY(ghostty_search_set(vt->find, GHOSTTY_SEARCH_OPT_NEEDLE, &needle));
+    GhosttyResult code = ghostty_search_select_next(vt->find);
+    if (code == GHOSTTY_NO_VALUE) {
+        *matches = 0;
+        return GHOSTTY_SUCCESS;
+    }
+    if (code != GHOSTTY_SUCCESS) return code;
+    TRY(ghostty_search_get(vt->find, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, matches));
+    return ghostty_search_get(vt->find, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, selected);
 }
 
 GhosttyResult termera_vt_snapshot(Vt *vt, uint8_t *bytes, size_t cap, size_t *len) {

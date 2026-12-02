@@ -138,6 +138,7 @@ impl Shell {
             terminal_input: message("shell-terminal-input"),
             terminal_select: message("shell-terminal-select"),
             terminal_find: message("shell-terminal-find"),
+            terminal_broadcast: message("shell-terminal-broadcast"),
         });
         let mut choices = vec![
             message("language-system-default"),
@@ -197,6 +198,13 @@ impl Shell {
         );
         let visible_panes = self.workspace.pane_layout(window.get_compact());
         #[cfg(feature = "terminal")]
+        window.set_terminal_pane_count(
+            visible_panes
+                .iter()
+                .filter(|item| self.workspace.is_terminal(item.pane.session))
+                .count() as i32,
+        );
+        #[cfg(feature = "terminal")]
         self.terminals.keep_views(|id| {
             window.get_page() == WINDOW_WORKSPACE
                 && visible_panes.iter().any(|item| item.pane.session == id)
@@ -205,9 +213,8 @@ impl Shell {
             let [x_ratio, y_ratio, width_ratio, height_ratio] = item.bounds;
             #[cfg(feature = "terminal")]
             let terminal_frames = if window.get_page() == WINDOW_WORKSPACE
-                && self.workspace.sessions().any(|(session, _)| {
-                    session.id == item.pane.session && session.capability == Capability::Terminal
-                }) {
+                && self.workspace.is_terminal(item.pane.session)
+            {
                 self.terminals.view(self.owner, item.pane.session)
             } else {
                 ModelRc::default()
@@ -222,6 +229,7 @@ impl Shell {
                 width_ratio,
                 height_ratio,
                 active: item.active,
+                broadcast: item.pane.broadcast,
                 terminal_frames,
             }
         })));
@@ -448,7 +456,7 @@ fn usize_index(index: i32) -> usize {
 
 #[cfg(feature = "terminal")]
 fn send_terminal_input(window: &ShellWindow, state: &Gui, pane_id: i32, event: TerminalInput) {
-    let (engine, owner, id) = {
+    let (engine, owner, targets) = {
         let Ok(shell) = state.try_borrow() else {
             return;
         };
@@ -467,17 +475,29 @@ fn send_terminal_input(window: &ShellWindow, state: &Gui, pane_id: i32, event: T
         else {
             return;
         };
-        (shell.terminals.engine(), shell.owner, pane.pane.session)
-    };
-    let weak = window.as_weak();
-    let gui = state.clone();
-    let _ = slint::spawn_local(async move {
-        if let Err(error) = engine.input(owner, id, event).await
-            && let Some(window) = weak.upgrade()
-        {
-            gui.borrow().report(&window, error);
+        let mut targets = vec![pane.pane.session];
+        if event.can_broadcast() && window.get_page() == WINDOW_WORKSPACE {
+            targets.extend(
+                shell
+                    .workspace
+                    .broadcast_targets(pane.pane.id, window.get_compact()),
+            );
         }
-    });
+        (shell.terminals.engine(), shell.owner, targets)
+    };
+    let events = std::iter::repeat_n(event, targets.len());
+    for (id, event) in targets.into_iter().zip(events) {
+        let weak = window.as_weak();
+        let gui = state.clone();
+        let engine = engine.clone();
+        let _ = slint::spawn_local(async move {
+            if let Err(error) = engine.input(owner, id, event).await
+                && let Some(window) = weak.upgrade()
+            {
+                gui.borrow().report(&window, error);
+            }
+        });
+    }
 }
 
 #[cfg(feature = "terminal")]
@@ -516,14 +536,18 @@ fn search_terminal(
         {
             let shell = gui.borrow();
             match result {
-                Ok(count) => {
+                Ok(Some(found)) => {
                     let mut args = FluentArgs::new();
-                    args.set("count", count as f64);
+                    args.set("index", (found.index + 1) as f64);
+                    args.set("count", found.count as f64);
                     let message = shell
                         .text
-                        .message("shell-terminal-matches", Some(&args))
+                        .message("shell-terminal-match-position", Some(&args))
                         .expect("embedded translations");
                     window.set_terminal_search_result(message.into());
+                }
+                Ok(None) => {
+                    window.set_terminal_search_result(shell.message("shell-terminal-no-matches"))
                 }
                 Err(error) => shell.report(&window, error),
             }
@@ -684,6 +708,13 @@ fn bind(window: &ShellWindow, state: &Gui) {
         window.on_terminal_text(|frame| visible_text(&frame).into());
         bind!(on_terminal_search, |window, state, pane, query| {
             let _ = search_terminal(&window, state, pane, query);
+        });
+        bind!(on_terminal_broadcast, |window, state, pane, enabled| {
+            let mut shell = state.borrow_mut();
+            match shell.workspace.set_broadcast(pane as u32, enabled) {
+                Ok(()) => shell.render_workspace(&window),
+                Err(error) => shell.report(&window, error),
+            }
         });
         bind!(on_terminal_committed, |window, state, pane, text| {
             send_terminal_input(
@@ -974,6 +1005,8 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
         app.locale_preference(Shell::request(owner)).await?.tag(),
         None
     );
+    #[cfg(feature = "terminal")]
+    check_broadcast(window, state, terminal_id).await?;
     let frame = window.window().take_snapshot()?;
     assert!(frame.width() > 0 && frame.height() > 0);
     eprintln!(
@@ -985,13 +1018,7 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
 }
 
 #[cfg(feature = "terminal")]
-async fn check_terminal_pane(
-    window: &ShellWindow,
-    state: &Gui,
-    id: SessionId,
-) -> Result<(), Box<dyn StdError>> {
-    use slint::Model;
-
+async fn wait_for_terminal(state: &Gui, id: SessionId) -> Result<(), Box<dyn StdError>> {
     let mut ready = state
         .borrow()
         .terminals
@@ -1005,6 +1032,86 @@ async fn check_terminal_pane(
         displayed = ready.wait_for(|shown| *shown) => { displayed?; }
         _ = deadline => return Err("terminal viewport timed out".into()),
     }
+    Ok(())
+}
+
+#[cfg(feature = "terminal")]
+async fn check_broadcast(
+    window: &ShellWindow,
+    state: &Gui,
+    first: SessionId,
+) -> Result<(), Box<dyn StdError>> {
+    const MARKER: &str = "broadcast-check";
+    let (app, owner, profile) = {
+        let shell = state.borrow();
+        (
+            shell.app.clone(),
+            shell.owner,
+            shell.profiles[0].profile.id(),
+        )
+    };
+    let second = app
+        .open_session(Shell::request(owner), profile, Capability::Terminal)
+        .await?;
+    let size = slint::LogicalSize::new(1000.0, 700.0);
+    window.window().set_size(size);
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::Resized { size });
+    assert!(!window.get_compact());
+    {
+        let mut shell = state.borrow_mut();
+        shell
+            .workspace
+            .open_session(second, Some(SplitDirection::Right))?;
+        shell.render_workspace(window);
+    }
+    wait_for_terminal(state, first).await?;
+    wait_for_terminal(state, second.id).await?;
+    let panes = state.borrow().workspace.pane_layout(false);
+    for pane in panes {
+        window.invoke_terminal_broadcast(pane.pane.id as i32, true);
+    }
+    window.invoke_terminal_committed(window.get_active_pane_id(), MARKER.into());
+    let engine = state.borrow().terminals.engine();
+    let (elapsed, deadline) = tokio::sync::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_secs(5), move || {
+        let _ = elapsed.send(());
+    });
+    let verify = async {
+        for id in [first, second.id] {
+            let mut frames = engine.attach(owner, id)?;
+            frames
+                .wait_for(|frame| {
+                    frame.as_ref().is_some_and(|frame| {
+                        frame.rows.iter().any(|row| {
+                            row.glyphs
+                                .iter()
+                                .map(|glyph| glyph.text.as_str())
+                                .collect::<String>()
+                                .contains(MARKER)
+                        })
+                    })
+                })
+                .await?;
+        }
+        Ok(())
+    };
+    tokio::select! {
+        result = verify => result,
+        _ = deadline => Err("broadcast did not reach both selected panes".into()),
+    }
+}
+
+#[cfg(feature = "terminal")]
+async fn check_terminal_pane(
+    window: &ShellWindow,
+    state: &Gui,
+    id: SessionId,
+) -> Result<(), Box<dyn StdError>> {
+    use slint::Model;
+
+    wait_for_terminal(state, id).await?;
     let pane = window
         .get_panes()
         .row_data(0)
@@ -1023,13 +1130,14 @@ async fn check_terminal_pane(
         .ok_or("could not search the terminal")?
         .await;
     let mut args = FluentArgs::new();
+    args.set("index", 1);
     args.set("count", 1);
     assert_eq!(
         window.get_terminal_search_result(),
         state
             .borrow()
             .text
-            .message("shell-terminal-matches", Some(&args))?
+            .message("shell-terminal-match-position", Some(&args))?
             .as_str(),
     );
     Ok(())

@@ -98,6 +98,13 @@ unsafe extern "C" {
         history_lines: usize,
         out: *mut *mut c_void,
     ) -> i32;
+    pub fn termera_vt_find_next(
+        vt: *mut c_void,
+        bytes: *const u8,
+        len: usize,
+        matches: *mut usize,
+        selected: *mut usize,
+    ) -> i32;
     pub fn termera_vt_image_count(vt: *mut c_void, count: *mut usize) -> i32;
     pub fn termera_vt_visit_images(
         vt: *mut c_void,

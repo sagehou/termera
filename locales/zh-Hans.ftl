@@ -55,4 +55,6 @@ shell-terminal-release = 释放输入
 shell-terminal-input = 终端输入
 shell-terminal-select = 选取文本
 shell-terminal-find = 查找终端文本
-shell-terminal-matches = { $count } 处匹配
+shell-terminal-match-position = 第 { $index } 处，共 { $count } 处
+shell-terminal-no-matches = 没有匹配结果
+shell-terminal-broadcast = 广播输入

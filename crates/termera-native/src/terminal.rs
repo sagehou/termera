@@ -293,6 +293,9 @@ fn check_native_input() {
     let commands = Rc::new(Cell::new(0));
     let opened = commands.clone();
     probe.on_commands_requested(move || opened.set(opened.get() + 1));
+    let scrolls = Rc::new(RefCell::new(Vec::new()));
+    let steps = scrolls.clone();
+    probe.on_scroll_page(move |delta, prompts| steps.borrow_mut().push((delta, prompts)));
     probe.set_selection_text("界 👩\u{200d}💻".into());
     probe.show().unwrap();
     probe
@@ -333,6 +336,9 @@ fn check_native_input() {
     keys(&[shortcut.into(), "v".into()]);
     keys(&[Key::Control.into(), Key::Shift.into(), "p".into()]);
     assert_eq!(commands.get(), 1);
+    keys(&[Key::Shift.into(), Key::PageUp.into()]);
+    keys(&[Key::Control.into(), Key::Shift.into(), Key::PageDown.into()]);
+    assert_eq!(&*scrolls.borrow(), &[(-1, false), (1, true)]);
     keys(&[Key::Control.into(), Key::Alt.into(), Key::Home.into()]);
     assert!(!probe.get_captured());
 

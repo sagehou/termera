@@ -29,7 +29,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     Screen, Viewport,
-    ghostty::{Error as VtError, Key, Limits},
+    ghostty::{Error as VtError, Key, Limits, SearchMatch},
 };
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -38,6 +38,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 type Frames = watch::Sender<Option<Arc<Viewport>>>;
 type Sessions = Arc<Mutex<BTreeMap<(Owner, SessionId), Entry>>>;
 
+#[derive(Clone)]
 pub enum TerminalInput {
     Key(Key),
     Commit(String),
@@ -50,6 +51,25 @@ pub enum TerminalInput {
 }
 
 impl TerminalInput {
+    pub fn can_broadcast(&self) -> bool {
+        matches!(
+            self,
+            Self::Commit(_) | Self::Paste(_) | Self::Key(_) | Self::Interrupt
+        ) && self.validate().is_ok()
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        match self {
+            Self::Commit(text) | Self::Paste(text)
+                if text.is_empty() || text.len() > CHUNK_BYTES =>
+            {
+                Err(Error::InvalidInput)
+            }
+            Self::Commit(text) if text.chars().any(char::is_control) => Err(Error::InvalidInput),
+            _ => Ok(()),
+        }
+    }
+
     pub fn parse_key(name: &str) -> Option<Self> {
         let key = match name {
             "enter" => Key::Enter,
@@ -82,7 +102,7 @@ enum Command {
     Input(InputRequest),
     Search {
         needle: String,
-        outcome: oneshot::Sender<Result<usize, Error>>,
+        outcome: oneshot::Sender<Result<Option<SearchMatch>, Error>>,
     },
 }
 
@@ -154,29 +174,19 @@ impl TerminalRuntime {
         id: SessionId,
         event: TerminalInput,
     ) -> Result<(), Error> {
-        match &event {
-            TerminalInput::Commit(text) | TerminalInput::Paste(text)
-                if text.is_empty() || text.len() > CHUNK_BYTES =>
-            {
-                return Err(Error::InvalidInput);
-            }
-            TerminalInput::Commit(text) if text.chars().any(char::is_control) => {
-                return Err(Error::InvalidInput);
-            }
-            _ => {}
-        }
+        event.validate()?;
         let (outcome, result) = oneshot::channel();
         self.enqueue(owner, id, Command::Input(InputRequest { event, outcome }))?;
         result.await.map_err(|_| Error::Unavailable)?
     }
 
-    /// Search the bounded history and current screen owned by this session.
+    /// Find the next older match in the bounded history and current screen.
     pub async fn search(
         &self,
         owner: Owner,
         id: SessionId,
         needle: String,
-    ) -> Result<usize, Error> {
+    ) -> Result<Option<SearchMatch>, Error> {
         if needle.is_empty() || needle.len() > CHUNK_BYTES || needle.chars().any(char::is_control) {
             return Err(Error::InvalidInput);
         }
@@ -400,7 +410,7 @@ async fn drive(
                 Command::Input(command) => apply_input(&mut screen, &mut input, command).await?,
                 Command::Search { needle, outcome } => {
                     if !outcome.is_closed() {
-                        let result = screen.engine().search_count(&needle).map_err(|error| match error {
+                        let result = screen.find_next(&needle).map_err(|error| match error {
                             VtError::SizeLimit => Error::ResourceExhausted,
                             _ => Error::Unavailable,
                         });

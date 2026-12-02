@@ -12,9 +12,11 @@ The Slint renderer composites decoded Kitty RGB and RGBA placements in layer and
 
 **Capture input** focuses the terminal's native text input. The view forwards committed text, basic terminal keys and pointer presses through an owner-scoped queue. `Ctrl+Alt+Home` returns focus to the capture button. The desktop paste shortcut routes through Ghostty's paste policy and honors bracketed-paste mode. The SSH integration fixture exercises the same parser and input queue against the P11 connector.
 
-**Select text** holds a copy of the visible rows in a read-only editor so they can be selected and copied with the platform shortcut. **Find in terminal** counts literal matches in the current screen and retained history when submitted. Searches run on the terminal thread. Only the active pane receives its own result.
+**Select text** holds a copy of the visible rows in a read-only editor so they can be selected and copied with the platform shortcut. In **Find in terminal**, Enter jumps to each literal match in the screen and retained history, starting with the newest. Searches run on the terminal thread. Only the active pane receives its own result.
 
-The grid fits the pane's available dimensions. Ghostty reflows text and emits in-band size reports for sessions using DEC mode 2048. The mouse wheel scrolls retained output. The cursor is shown at its current viewport position when visible.
+The grid fits the pane's available dimensions. Ghostty reflows text and emits in-band size reports for sessions using DEC mode 2048. Use the mouse wheel or Shift+Page Up/Down to scroll retained output. Ctrl+Shift+Page Up/Down jumps between OSC 133 prompt markers. The cursor is shown at its current viewport position when visible.
+
+In a split workspace, enable **Broadcast input** on both the active terminal and the terminal panes that should receive its keystrokes and paste events. Broadcast is limited to opted-in visible panes in the active tab. Each session uses its own negotiated input modes and paste policy.
 
 ## Checks
 
@@ -28,4 +30,4 @@ SLINT_BACKEND=winit-software SLINT_SCALE_FACTOR=2 cargo run --locked -p termera-
 SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --smoke
 ```
 
-Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, wide Unicode cells, a Kitty RGB placement at 2× scale, clipboard transfer, and workspace reattachment. The Rust tests verify terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. #10 tracks configured SSH in the shell, extended key and pointer routing, PTY resize, search navigation, hyperlink activation, broadcast and recording.
+Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, wide Unicode cells, a Kitty RGB placement at 2× scale, clipboard transfer, workspace reattachment and broadcast to split panes. The Rust tests verify terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. #10 tracks configured SSH in the shell, extended key and pointer routing, PTY resize, hyperlink activation and recording.

@@ -142,6 +142,7 @@ export component TerminalPaneInput inherits VerticalLayout {
     callback focus-changed(bool);
     callback select-text() -> string;
     callback find(string);
+    callback scroll-page(int, bool);
     callback commands-requested();
 
     spacing: 4px;
@@ -261,6 +262,10 @@ export component TerminalPaneInput inherits VerticalLayout {
                 root.commands-requested();
                 return accept;
             }
+            if event.modifiers.shift && (event.text == Key.PageUp || event.text == Key.PageDown) {
+                root.scroll-page(event.text == Key.PageUp ? -1 : 1, event.modifiers.control || event.modifiers.meta);
+                return accept;
+            }
             if event.modifiers.control && (event.text == "c" || event.text == "C") {
                 root.special-key("interrupt");
                 return accept;
@@ -320,6 +325,7 @@ export component TerminalInputProbe inherits Window {
     callback special-key(string);
     callback pasted(string);
     callback find(string);
+    callback scroll-page(int, bool);
     callback commands-requested();
     in property <string> selection-text;
     public function set-clipboard(value: string) {
@@ -348,6 +354,7 @@ export component TerminalInputProbe inherits Window {
         special-key(key) => { root.special-key(key); }
         pasted(value) => { root.pasted(value); }
         find(value) => { root.find(value); }
+        scroll-page(delta, prompts) => { root.scroll-page(delta, prompts); }
         commands-requested => { root.commands-requested(); }
     }
 }

@@ -37,9 +37,9 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Inline terminal images | in-progress | Kitty RGB/RGBA placement and Slint composition are implemented. Sixel and iTerm2 image rendering remain deferred. [Terminal runtime](TERMINAL.md) |
 | WSL | planned | Windows only |
 | Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md) |
-| Broadcast input | planned | Explicit target selection and safety |
-| Search and selection | in-progress | The native pane copies selected viewport text and counts literal matches across retained output. [Terminal runtime](TERMINAL.md) |
-| Shell integration and smart completion | planned | OSC 7 and 133 metadata exercised in P05. Shell-specific adapters and completion follow. |
+| Broadcast input | in-progress | Visible terminal panes in an active tab can explicitly opt in. [Terminal runtime](TERMINAL.md) |
+| Search and selection | in-progress | The native pane copies selected viewport text and jumps to literal matches across retained output. [Terminal runtime](TERMINAL.md) |
+| Shell integration and smart completion | in-progress | OSC 7 metadata parsing and OSC 133 prompt navigation are implemented. Shell-specific adapters and completion follow. [Terminal runtime](TERMINAL.md) |
 | Session logging and recording | planned | P05 verifies in-memory replay and snapshots. Redaction and persistent storage follow. |
 | SSH jump hosts and tunnels | in-progress | Pinned jump routes, local and remote TCP forwarding, SOCKS5 CONNECT. [Provider checks](SSH.md) |
 

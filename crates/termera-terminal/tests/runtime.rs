@@ -10,7 +10,10 @@ use termera_domain::{
     RequestContext, Session, SessionProvider, SessionState, TenantId, UserId,
 };
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
-use termera_terminal::{TerminalInput, TerminalRuntime, Viewport, ghostty::Key};
+use termera_terminal::{
+    TerminalInput, TerminalRuntime, Viewport,
+    ghostty::{Key, SearchMatch},
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
     runtime::Handle,
@@ -122,8 +125,11 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
     assert_eq!(&report, b"\x1b[1;6R");
     let frame = latest(&mut view, "ready").await;
     assert_eq!(frame.state.cursor_x, 5);
-    assert_eq!(runtime.search(owner, id, "ready".into()).await, Ok(1));
-    assert_eq!(runtime.search(owner, id, "absent".into()).await, Ok(0));
+    assert_eq!(
+        runtime.search(owner, id, "ready".into()).await,
+        Ok(Some(SearchMatch { index: 0, count: 1 }))
+    );
+    assert_eq!(runtime.search(owner, id, "absent".into()).await, Ok(None));
     assert_eq!(
         runtime.search(foreign, id, "ready".into()).await,
         Err(Error::NotFound)

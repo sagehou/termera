@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { Button, ComboBox, LineEdit, ListView, ScrollView, TextEdit } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
 import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
 
@@ -44,6 +44,7 @@ export struct ShellStrings {
     terminal-input: string,
     terminal-select: string,
     terminal-find: string,
+    terminal-broadcast: string,
 }
 
 export struct ConnectionRow {
@@ -62,6 +63,7 @@ export struct PaneRow {
     width-ratio: float,
     height-ratio: float,
     active: bool,
+    broadcast: bool,
     terminal-frames: [TerminalFrame],
 }
 
@@ -108,6 +110,7 @@ export component ShellWindow inherits Window {
     in-out property <int> active-pane-id: -1;
     in-out property <int> captured-pane: -1;
     in-out property <int> terminal-search-revision;
+    in property <int> terminal-pane-count;
     in-out property <string> terminal-search-result;
     in-out property <int> page: 0;
     in-out property <bool> busy;
@@ -146,6 +149,7 @@ export component ShellWindow inherits Window {
     callback terminal-resize(int, int, int);
     callback terminal-text(TerminalFrame) -> string;
     callback terminal-search(int, string);
+    callback terminal-broadcast(int, bool);
 
     changed compact => { root.workspace-resized(); }
     changed page => {
@@ -391,6 +395,12 @@ export component ShellWindow inherits Window {
                                         clicked => { root.pane-selected(item.id); }
                                     }
                                     Label { text: root.text.preview-session; color: Theme.subtle; }
+                                    if root.terminal-pane-count > 1 && item.terminal-frames.length > 0: CheckBox {
+                                        text: root.text.terminal-broadcast;
+                                        checked: item.broadcast;
+                                        enabled: !root.commands-open;
+                                        toggled => { root.terminal-broadcast(item.id, self.checked); }
+                                    }
                                     for terminal-frame in item.terminal-frames: ScrollView {
                                         vertical-stretch: 1;
                                         property <int> fit-columns: min(400, max(1, floor(self.visible-width / 9px)));
@@ -434,6 +444,9 @@ export component ShellWindow inherits Window {
                                         pasted(text) => { root.terminal-pasted(item.id, text); }
                                         special-key(key) => { root.terminal-special-key(item.id, key); }
                                         find(query) => { root.terminal-search(item.id, query); }
+                                        scroll-page(delta, prompts) => {
+                                            root.terminal-scroll(item.id, prompts ? delta : delta * max(1, item.terminal-frames[0].rows.length - 1), prompts);
+                                        }
                                         commands-requested => { root.show-commands(); }
                                         focus-changed(active) => {
                                             if active { root.captured-pane = item.id; }
