@@ -46,7 +46,7 @@ iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
 ## Documentation
 
 - [Product definition and scope](docs/PRODUCT.md)
-- [License strategy and recommendation](docs/LICENSE_STRATEGY.md)
+- [License strategy](docs/LICENSE_STRATEGY.md)
 - [Platform capability matrix](docs/PLATFORM_CAPABILITIES.md)
 - [Product UX specification task](https://github.com/sagehou/termera/issues/25)
 - [Localization and locale architecture](docs/PRODUCT.md#internationalization-and-language-behavior)
@@ -66,4 +66,6 @@ Track work in the numbered GitHub issues. Issue IDs are ordered by dependency an
 
 ## License
 
-**Accepted license direction:** Termera source will use Apache-2.0. Slint will use its Royalty-free Desktop/Mobile/Web application license with required attribution. The repository LICENSE file and binary distribution remain gated on written Slint confirmation and dependency-license review. See [LICENSE_STRATEGY.md](docs/LICENSE_STRATEGY.md) and [DECISIONS.md](docs/DECISIONS.md).
+Termera is licensed under the **GNU General Public License v3.0 only** (`GPL-3.0-only`). See the [LICENSE](LICENSE) file.
+
+Slint is used under its GPLv3 licensing option. Third-party dependencies, fonts, icons, and other assets retain their own licenses and notices; compatibility and attribution are reviewed in [LICENSE_STRATEGY.md](docs/LICENSE_STRATEGY.md) and issue [#2](https://github.com/sagehou/termera/issues/2).
