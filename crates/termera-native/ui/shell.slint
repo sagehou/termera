@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { Button, ComboBox, LineEdit, ListView, ScrollView, TextEdit } from "std-widgets.slint";
+import { Theme } from "tokens.slint";
+
+export struct ShellStrings {
+    commands: string,
+    search-commands: string,
+    no-commands: string,
+    connections: string,
+    workspace: string,
+    activity: string,
+    settings: string,
+    no-connections: string,
+    no-panes: string,
+    no-activity: string,
+    create-connection: string,
+    open-connection: string,
+    open-terminal: string,
+    open-files: string,
+    open-desktop: string,
+    split-right: string,
+    split-below: string,
+    close-pane: string,
+    close-tab: string,
+    reattach: string,
+    end-session: string,
+    cancel: string,
+    save: string,
+    name: string,
+    host: string,
+    language: string,
+    legal: string,
+    license-text: string,
+    about-copyright: string,
+    about-warranty: string,
+    preview-session: string,
+    working: string,
+}
+
+export struct ConnectionRow {
+    title: string,
+    endpoint: string,
+    terminal: bool,
+    files: bool,
+    desktop: bool,
+}
+
+export struct PaneRow {
+    id: int,
+    title: string,
+    x-ratio: float,
+    y-ratio: float,
+    width-ratio: float,
+    height-ratio: float,
+    active: bool,
+}
+
+export struct ActivityRow {
+    title: string,
+    status: string,
+}
+
+component PageTitle inherits Text {
+    color: Theme.foreground;
+    font-size: Theme.heading-size;
+    font-weight: 650;
+    wrap: word-wrap;
+}
+
+component Label inherits Text {
+    color: Theme.foreground;
+    wrap: word-wrap;
+}
+
+export component ShellWindow inherits Window {
+    title: "Termera";
+    preferred-width: 1120px;
+    preferred-height: 740px;
+    min-width: 320px;
+    min-height: 420px;
+    background: Theme.canvas;
+
+    in property <ShellStrings> text;
+    in property <[ConnectionRow]> connections;
+    in property <[string]> tab-labels;
+    in property <[string]> pane-labels;
+    in property <[int]> pane-ids;
+    in property <[PaneRow]> panes;
+    in property <[ActivityRow]> sessions;
+    in property <[string]> language-labels;
+    in property <[string]> command-labels;
+    in property <string> status;
+    in property <string> confirmation;
+    in property <string> license;
+    in-out property <int> selected-language;
+    in-out property <int> active-tab: -1;
+    in-out property <int> active-pane: -1;
+    in-out property <int> page: 0;
+    in-out property <bool> busy;
+    out property <bool> compact: self.width < 720px;
+    in-out property <bool> creating;
+    in-out property <bool> split-pending;
+    in-out property <bool> legal-open;
+    in-out property <bool> commands-open;
+    in-out property <int> command-index: 0;
+    in-out property <int> confirming: -1;
+    out property <bool> commands-focused: commands-button.has-focus;
+    out property <bool> search-focused: command-input.has-focus;
+    in-out property <string> name-input;
+    in-out property <string> host-input;
+    callback connection-requested(int, int);
+    callback split-requested(int);
+    callback split-cancelled();
+    callback workspace-resized();
+    callback tab-selected(int);
+    callback pane-selected(int);
+    callback close-pane();
+    callback close-tab();
+    callback reattach(int);
+    callback end-session(int);
+    callback end-requested(int);
+    callback create-connection(string, string);
+    callback language-selected(int);
+    callback filter-commands(string);
+    callback activate-command(int);
+
+    changed compact => { root.workspace-resized(); }
+
+    public function show-commands() {
+        root.commands-open = true;
+        command-input.text = "";
+        root.command-index = 0;
+        root.filter-commands("");
+        command-input.focus();
+    }
+
+    public function close-commands() {
+        root.commands-open = false;
+        commands-button.focus();
+    }
+
+    keyboard := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.shift && (event.modifiers.control || event.modifiers.meta)
+                && (event.text == "p" || event.text == "P") {
+                root.show-commands();
+                return accept;
+            }
+            if root.commands-open && event.text == Key.Escape {
+                root.close-commands();
+                return accept;
+            }
+            if root.commands-open && event.text == Key.UpArrow {
+                root.command-index = max(0, root.command-index - 1);
+                return accept;
+            }
+            if root.commands-open && event.text == Key.DownArrow {
+                root.command-index = max(0, min(root.command-index + 1, root.command-labels.length - 1));
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            spacing: Theme.small-gap;
+
+            Rectangle {
+                background: Theme.panel;
+                height: Theme.touch-height + Theme.gap;
+                HorizontalLayout {
+                    padding-left: Theme.gap;
+                    padding-right: Theme.gap;
+                    alignment: space-between;
+                    Label { text: "Termera"; font-size: 21px; font-weight: 700; }
+                    commands-button := Button {
+                        text: root.text.commands;
+                        min-height: Theme.touch-height;
+                        clicked => { root.show-commands(); }
+                    }
+                }
+            }
+
+            ScrollView {
+                height: Theme.touch-height;
+                HorizontalLayout {
+                    padding-left: Theme.gap;
+                    padding-right: Theme.gap;
+                    spacing: Theme.small-gap;
+                    for label[index] in [root.text.connections, root.text.workspace, root.text.activity, root.text.settings]: Button {
+                        text: label;
+                        primary: root.page == index;
+                        min-height: Theme.touch-height;
+                        enabled: !root.commands-open;
+                        clicked => { root.page = index; }
+                    }
+                }
+            }
+
+            body := Rectangle {
+                vertical-stretch: 1;
+                HorizontalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    padding: Theme.gap;
+
+                    if root.page == 0: VerticalLayout {
+                        spacing: Theme.small-gap;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            PageTitle { text: root.text.connections; }
+                            if root.split-pending: Button {
+                                text: root.text.cancel;
+                                enabled: !root.commands-open;
+                                clicked => { root.split-cancelled(); }
+                            }
+                            if root.connections.length > 0 && !root.split-pending: Button {
+                                text: root.text.create-connection;
+                                enabled: !root.busy && !root.commands-open;
+                                clicked => { root.creating = true; }
+                            }
+                        }
+                        if root.connections.length == 0 && !root.creating: VerticalLayout {
+                            alignment: start;
+                            spacing: Theme.small-gap;
+                            Label { text: root.text.no-connections; }
+                            Button {
+                                text: root.text.create-connection;
+                                enabled: !root.busy && !root.commands-open;
+                                clicked => { root.creating = true; }
+                            }
+                        }
+                        if root.creating: VerticalLayout {
+                            spacing: Theme.small-gap;
+                            LineEdit {
+                                text <=> root.name-input;
+                                placeholder-text: root.text.name;
+                                accessible-label: root.text.name;
+                            }
+                            LineEdit {
+                                text <=> root.host-input;
+                                placeholder-text: root.text.host;
+                                accessible-label: root.text.host;
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: Theme.small-gap;
+                                Button {
+                                    text: root.text.cancel;
+                                    clicked => { root.creating = false; }
+                                }
+                                Button {
+                                    text: root.text.save;
+                                    primary: true;
+                                    enabled: !root.busy && !root.commands-open;
+                                    clicked => { root.create-connection(root.name-input, root.host-input); }
+                                }
+                            }
+                        }
+                        ListView {
+                            for row[index] in root.connections: Rectangle {
+                                background: Theme.panel;
+                                border-radius: Theme.radius;
+                                height: 116px;
+                                VerticalLayout {
+                                    padding: Theme.small-gap;
+                                    spacing: Theme.small-gap;
+                                    Label { text: row.title; font-weight: 650; }
+                                    Label { text: row.endpoint; color: Theme.subtle; }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: Theme.small-gap;
+                                        if row.terminal: Button {
+                                            text: root.text.open-terminal;
+                                            enabled: !root.busy && !root.commands-open;
+                                            clicked => { root.connection-requested(index, 0); }
+                                        }
+                                        if row.files: Button {
+                                            text: root.text.open-files;
+                                            enabled: !root.busy && !root.commands-open;
+                                            clicked => { root.connection-requested(index, 1); }
+                                        }
+                                        if row.desktop: Button {
+                                            text: root.text.open-desktop;
+                                            enabled: !root.busy && !root.commands-open;
+                                            clicked => { root.connection-requested(index, 2); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.page == 1: VerticalLayout {
+                        spacing: Theme.small-gap;
+                        PageTitle { text: root.text.workspace; }
+                        if root.tab-labels.length == 0: VerticalLayout {
+                            alignment: start;
+                            spacing: Theme.small-gap;
+                            Label { text: root.text.no-panes; }
+                            Button {
+                                text: root.text.open-connection;
+                                enabled: !root.commands-open;
+                                clicked => { root.page = 0; }
+                            }
+                        }
+                        if root.tab-labels.length > 0: ScrollView {
+                            height: Theme.touch-height;
+                            HorizontalLayout {
+                                spacing: Theme.small-gap;
+                                for title[index] in root.tab-labels: Button {
+                                    text: title;
+                                    primary: index == root.active-tab;
+                                    enabled: !root.commands-open;
+                                    clicked => { root.tab-selected(index); }
+                                }
+                            }
+                        }
+                        if root.compact && root.pane-labels.length > 1: ComboBox {
+                            model: root.pane-labels;
+                            current-index <=> root.active-pane;
+                            selected => { root.pane-selected(root.pane-ids[self.current-index]); }
+                        }
+                        if root.tab-labels.length > 0: ScrollView {
+                            height: Theme.touch-height;
+                            HorizontalLayout {
+                                spacing: Theme.small-gap;
+                                for label[index] in [root.text.split-right, root.text.split-below, root.text.close-pane, root.text.close-tab]: Button {
+                                    text: label;
+                                    enabled: !root.busy && !root.commands-open;
+                                    clicked => {
+                                        if index == 0 || index == 1 { root.split-requested(index); }
+                                        if index == 2 { root.close-pane(); }
+                                        if index == 3 { root.close-tab(); }
+                                    }
+                                }
+                            }
+                        }
+                        pane-area := Rectangle {
+                            vertical-stretch: 1;
+                            for item in root.panes: Rectangle {
+                                x: item.x-ratio * parent.width;
+                                y: item.y-ratio * parent.height;
+                                width: max(1px, item.width-ratio * parent.width - 3px);
+                                height: max(1px, item.height-ratio * parent.height - 3px);
+                                background: Theme.panel;
+                                border-color: item.active ? Theme.accent : Theme.line;
+                                border-width: item.active ? 2px : 1px;
+                                border-radius: Theme.radius;
+                                VerticalLayout {
+                                    padding: Theme.small-gap;
+                                    alignment: start;
+                                    Button {
+                                        text: item.title;
+                                        enabled: !root.commands-open;
+                                        clicked => { root.pane-selected(item.id); }
+                                    }
+                                    Label { text: root.text.preview-session; color: Theme.subtle; }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.page == 2: VerticalLayout {
+                        spacing: Theme.small-gap;
+                        PageTitle { text: root.text.activity; }
+                        if root.sessions.length == 0: VerticalLayout {
+                            alignment: start;
+                            spacing: Theme.small-gap;
+                            Label { text: root.text.no-activity; }
+                            Button {
+                                text: root.text.open-connection;
+                                clicked => { root.page = 0; }
+                            }
+                        }
+                        if root.confirming >= 0: VerticalLayout {
+                            spacing: Theme.small-gap;
+                            Label { text: root.confirmation; }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: Theme.small-gap;
+                                Button { text: root.text.cancel; clicked => { root.confirming = -1; } }
+                                Button { text: root.text.end-session; clicked => { root.end-session(root.confirming); } }
+                            }
+                        }
+                        ListView {
+                            for item[index] in root.sessions: Rectangle {
+                                background: Theme.panel;
+                                border-radius: Theme.radius;
+                                height: 116px;
+                                VerticalLayout {
+                                    spacing: Theme.small-gap;
+                                    padding: Theme.small-gap;
+                                    Label { text: item.title; font-weight: 650; }
+                                    Label { text: item.status; color: Theme.subtle; }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: Theme.small-gap;
+                                        Button { text: root.text.reattach; enabled: !root.commands-open; clicked => { root.reattach(index); } }
+                                        Button { text: root.text.end-session; enabled: !root.commands-open; clicked => { root.end-requested(index); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.page == 3: VerticalLayout {
+                        alignment: start;
+                        spacing: Theme.small-gap;
+                        PageTitle { text: root.text.settings; }
+                        Label { text: root.text.language; }
+                        ComboBox {
+                            accessible-label: root.text.language;
+                            model: root.language-labels;
+                            current-index <=> root.selected-language;
+                            enabled: !root.busy && !root.commands-open;
+                            selected => { root.language-selected(self.current-index); }
+                        }
+                        Button {
+                            text: root.text.legal;
+                            enabled: !root.commands-open;
+                            clicked => { root.legal-open = !root.legal-open; }
+                        }
+                        if root.legal-open: VerticalLayout {
+                            spacing: Theme.small-gap;
+                            Label { text: root.text.about-copyright; }
+                            Label { text: root.text.license-text; }
+                            TextEdit {
+                                read-only: true;
+                                accessible-label: root.text.license-text;
+                                text: root.license;
+                                preferred-height: 240px;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.page == 3 && root.legal-open: Label {
+                text: root.text.about-warranty;
+                color: Theme.subtle;
+            }
+
+            if root.status != "" || root.busy: Rectangle {
+                background: Theme.panel;
+                VerticalLayout {
+                    padding: Theme.small-gap;
+                    Label {
+                        text: root.busy ? root.text.working : root.status;
+                        color: root.busy ? Theme.subtle : Theme.danger;
+                    }
+                }
+            }
+        }
+
+        command-overlay := Rectangle {
+            visible: root.commands-open;
+            x: (parent.width - self.width) / 2;
+            y: Theme.touch-height + Theme.gap;
+            width: min(parent.width - Theme.gap * 2, 544px);
+            height: min(parent.height - self.y - Theme.gap, 400px);
+            background: Theme.surface;
+            border-color: Theme.accent;
+            border-width: 1px;
+            border-radius: Theme.radius;
+
+            VerticalLayout {
+                padding: Theme.gap;
+                spacing: Theme.small-gap;
+                command-input := LineEdit {
+                    placeholder-text: root.text.search-commands;
+                    accessible-label: root.text.search-commands;
+                    edited(value) => {
+                        root.command-index = 0;
+                        root.filter-commands(value);
+                    }
+                    accepted => {
+                        if root.command-labels.length > 0 { root.activate-command(root.command-index); }
+                    }
+                }
+                if root.command-labels.length == 0: Label { text: root.text.no-commands; }
+                ListView {
+                    for label[index] in root.command-labels: Button {
+                        text: label;
+                        primary: index == root.command-index;
+                        clicked => { root.activate-command(index); }
+                    }
+                }
+                Button { text: root.text.cancel; clicked => { root.close-commands(); } }
+            }
+        }
+    }
+}

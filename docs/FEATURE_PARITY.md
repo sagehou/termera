@@ -32,7 +32,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Serial | validating | Platform device access and configuration |
 | Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
 | WSL | planned | Windows only |
-| Workspace tabs and arbitrary split panes | planned | Independent session lifecycle |
+| Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md) |
 | Broadcast input | planned | Explicit target selection and safety |
 | Search and selection | validating | Terminal engine integration |
 | Shell integration and smart completion | planned | Shell-specific adapters |
