@@ -4,6 +4,10 @@ This is a scope and acceptance inventory based on the public uniTerm README and 
 
 Status: `planned`, `validating`, `in-progress`, `verified`, or `deferred`.
 
+## Platform support policy
+
+Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.md](PLATFORM_CAPABILITIES.md) for the capability-by-platform matrix and limitations. A platform feature is only marked verified after platform-specific acceptance tests pass.
+
 ## Platforms
 
 | Capability | Target | Status |
