@@ -1,6 +1,6 @@
 # Roadmap
 
-Work is ordered by dependency and priority. GitHub issue numbers are permanent; issue titles use `[P01]` through `[P23]` plus `[P10A]` for localization to show the recommended execution order.
+Work is ordered by dependency and priority. GitHub issue numbers are permanent; issue titles use `[P01]` through `[P23]` plus `[P10A]` for localization and `[P10B]` for product UX/platform specification to show the recommended execution order.
 
 See [Execution order and dependency map](EXECUTION_ORDER.md) for the complete ordered list, hard prerequisites, parallel tracks, fallback rules, and lightweight CI policy.
 
@@ -9,12 +9,12 @@ See [Execution order and dependency map](EXECUTION_ORDER.md) for the complete or
 - P01–P06: engineering bootstrap, dependency/license review, baseline measurements, Slint, Ghostty VT, and remote-desktop rendering proofs.
 - P07–P09: Rust workspace, session lifecycle, and persistence can progress while independent M0 proofs are running.
 - P10A: shared locale detection and translation foundation.
-- P10B: product UX specification and platform capability matrix.
+- P10B: product UX specification and platform capability matrix; starts in parallel with P01.
 - P10: native shell implementation follows these shared foundations.
 - P10: Native shell integrates the locale service and supports runtime language switching.
 - P13: shared Rust Core + Svelte + Docker Web proof can proceed once the core session interfaces exist.
 
-M0 is evidence-driven, but **not a global development freeze**. Independent Rust core work can begin after P01. Production adoption of a particular UI, terminal, or remote-desktop implementation waits only for its relevant proof and licensing decision.
+P01 engineering bootstrap and P10B product UX specification start in parallel. M0 is evidence-driven, but **not a global development freeze**. Independent Rust core work can begin after P01. Production adoption of a particular UI, terminal, or remote-desktop implementation waits only for its relevant proof and licensing decision.
 
 **Exit:** all critical decisions have reproducible evidence or a documented fallback. A failure in one optional protocol/platform must not block unrelated product work.
 
