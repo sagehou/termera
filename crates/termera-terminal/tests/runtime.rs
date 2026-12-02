@@ -161,6 +161,30 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
             .unwrap();
         assert_eq!(encoded, expected);
     }
+    peer.write_all(b"\x1b[?2048h").await.unwrap();
+    let mut geometry = vec![0; b"\x1b[48;24;80;432;720t".len()];
+    timeout(LIMIT, peer.read_exact(&mut geometry))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(geometry, b"\x1b[48;24;80;432;720t");
+    runtime
+        .input(
+            owner,
+            id,
+            TerminalInput::Resize {
+                columns: 100,
+                rows: 30,
+            },
+        )
+        .await
+        .unwrap();
+    let mut geometry = vec![0; b"\x1b[48;30;100;540;900t".len()];
+    timeout(LIMIT, peer.read_exact(&mut geometry))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(geometry, b"\x1b[48;30;100;540;900t");
     drop(view);
 
     manager.send_input(owner, id, b"ping").unwrap();
@@ -182,7 +206,7 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
     let mut view = runtime.attach(owner, id).unwrap();
     let frame = latest(&mut view, "last frame").await;
     assert!(frame.state.alternate_screen());
-    assert_eq!(frame.state.cols, 80);
+    assert_eq!(frame.state.cols, 100);
     manager.shutdown().await.unwrap();
     runtime.shutdown().unwrap();
 }

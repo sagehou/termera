@@ -88,6 +88,7 @@ pub struct Screen {
     terminal: Terminal,
     synchronized_since: Option<Instant>,
     dirty: bool,
+    cell_size: [u32; 2],
 }
 
 impl Screen {
@@ -98,6 +99,7 @@ impl Screen {
             terminal,
             synchronized_since: None,
             dirty: true,
+            cell_size: [9, 18],
         })
     }
 
@@ -119,11 +121,25 @@ impl Screen {
         cell_width: u32,
         cell_height: u32,
     ) -> Result<Vec<u8>, Error> {
+        let state = self.terminal.state()?;
+        if (state.cols, state.rows) == (columns, rows)
+            && self.cell_size == [cell_width, cell_height]
+        {
+            // The fixed-size viewport normally sees repeated layout notifications.
+            return Ok(Vec::new());
+        }
         let replies = self
             .terminal
             .resize(columns, rows, cell_width, cell_height)?;
+        self.cell_size = [cell_width, cell_height];
         self.dirty = true;
         Ok(replies)
+    }
+
+    pub fn scroll(&mut self, delta: i32, prompts: bool) -> Result<(), Error> {
+        self.terminal.scroll(delta, prompts)?;
+        self.dirty = true;
+        Ok(())
     }
 
     /// Use as the wakeup deadline if no more terminal bytes arrive.
@@ -236,6 +252,37 @@ mod tests {
         assert_eq!(image.pixels, [[0, 255, 0, 255]]);
         screen.ingest(b"\x1b_Ga=d,d=A\x1b\\", now).unwrap();
         assert!(screen.viewport(now).unwrap().unwrap().images.is_empty());
+    }
+
+    #[test]
+    fn scrollback_uses_the_viewport_cursor_and_preserves_active_output() {
+        let now = Instant::now();
+        let mut screen = Screen::new(12, 4, Limits::default()).unwrap();
+        screen.ingest(b"oldest\r\n", now).unwrap();
+        screen.ingest(&b"middle\r\n".repeat(32), now).unwrap();
+        screen.ingest(b"latest", now).unwrap();
+        assert!(
+            screen
+                .viewport(now)
+                .unwrap()
+                .unwrap()
+                .state
+                .cursor_visible()
+        );
+        screen.scroll(-100, false).unwrap();
+        let history = screen.viewport(now).unwrap().unwrap();
+        assert_eq!(
+            history.rows[0]
+                .glyphs
+                .iter()
+                .map(|cell| cell.text.as_str())
+                .collect::<String>(),
+            "oldest"
+        );
+        assert!(!history.state.cursor_visible());
+        screen.scroll(100, false).unwrap();
+        let active = screen.viewport(now).unwrap().unwrap();
+        assert!(active.state.cursor_visible());
     }
 
     #[test]

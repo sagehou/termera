@@ -6,17 +6,21 @@ on:
       - '.github/workflows/terminal-runtime.yml'
       - 'Cargo.lock'
       - 'crates/termera-native/**'
+      - 'crates/termera-protocols/**'
       - 'crates/termera-session/**'
       - 'crates/termera-terminal/**'
+      - 'crates/termera-test-fixtures/**'
       - 'proofs/ghostty-vt/**'
   push:
-    branches: [main]
+    branches: [main, dev/p12-terminal]
     paths:
       - '.github/workflows/terminal-runtime.yml'
       - 'Cargo.lock'
       - 'crates/termera-native/**'
+      - 'crates/termera-protocols/**'
       - 'crates/termera-session/**'
       - 'crates/termera-terminal/**'
+      - 'crates/termera-test-fixtures/**'
       - 'proofs/ghostty-vt/**'
 
 permissions:

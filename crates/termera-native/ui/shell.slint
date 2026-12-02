@@ -136,6 +136,8 @@ export component ShellWindow inherits Window {
     callback terminal-special-key(int, string);
     callback terminal-focus(int, bool);
     callback terminal-pointer(int, float, float);
+    callback terminal-scroll(int, int, bool);
+    callback terminal-resize(int, int, int);
 
     changed compact => { root.workspace-resized(); }
     changed page => { root.workspace-resized(); }
@@ -373,6 +375,10 @@ export component ShellWindow inherits Window {
                                     Label { text: root.text.preview-session; color: Theme.subtle; }
                                     for terminal-frame in item.terminal-frames: ScrollView {
                                         vertical-stretch: 1;
+                                        property <int> fit-columns: min(400, max(1, floor(self.visible-width / 9px)));
+                                        property <int> fit-rows: min(200, max(1, floor(self.visible-height / 18px)));
+                                        changed fit-columns => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
+                                        changed fit-rows => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
                                         content-width: max(self.visible-width, terminal-frame.columns * 9px);
                                         content-height: max(self.visible-height, terminal-frame.rows.length * 18px);
                                         TerminalViewport {
@@ -384,6 +390,13 @@ export component ShellWindow inherits Window {
                                                 height: parent.height;
                                                 enabled: item.active && !root.commands-open;
                                                 clicked => { root.terminal-pointer(item.id, self.mouse-x / 1px, self.mouse-y / 1px); }
+                                                scroll-event(event) => {
+                                                    if event.delta-y != 0px {
+                                                        root.terminal-scroll(item.id, event.delta-y > 0px ? -3 : 3, false);
+                                                        return accept;
+                                                    }
+                                                    return reject;
+                                                }
                                             }
                                         }
                                     }

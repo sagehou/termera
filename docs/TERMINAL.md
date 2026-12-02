@@ -12,6 +12,8 @@ The Slint renderer composites decoded Kitty RGB and RGBA placements in layer and
 
 **Capture input** focuses the terminal's native text input. The view forwards committed text, basic terminal keys and pointer presses through an owner-scoped queue. `Ctrl+Alt+Home` returns focus to the capture button. The desktop paste shortcut routes through Ghostty's paste policy and honors bracketed-paste mode. The SSH integration fixture exercises the same parser and input queue against the P11 connector.
 
+The grid fits the pane's available dimensions. Ghostty reflows text and emits in-band size reports for sessions using DEC mode 2048. The mouse wheel scrolls retained output. The cursor is shown at its current viewport position when visible.
+
 ## Checks
 
 ```sh
@@ -24,4 +26,4 @@ SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features ter
 SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --smoke
 ```
 
-Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, Unicode and a Kitty RGB placement and verify that the workspace reattaches to its original session. The Rust tests verify terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. Configured SSH in the native shell, fuller key and mouse coverage, resize, scrollback, selection, and recording are tracked in #10.
+Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, Unicode and a Kitty RGB placement and verify that the workspace reattaches to its original session. The Rust tests verify terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. Configured SSH in the native shell, fuller key and mouse coverage, out-of-band PTY resize, selection, and recording are tracked in #10.

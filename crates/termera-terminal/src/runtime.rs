@@ -45,6 +45,8 @@ pub enum TerminalInput {
     Focus(bool),
     Interrupt,
     MousePress { x: f32, y: f32 },
+    Resize { columns: u16, rows: u16 },
+    Scroll { delta: i32, prompts: bool },
 }
 
 impl TerminalInput {
@@ -395,6 +397,10 @@ async fn apply_input(
         TerminalInput::Focus(active) => screen.engine().focus(active),
         TerminalInput::Interrupt => Ok(vec![3]),
         TerminalInput::MousePress { x, y } => screen.engine().mouse_press(x, y, 9, 18),
+        TerminalInput::Resize { columns, rows } => screen.resize(columns, rows, 9, 18),
+        TerminalInput::Scroll { delta, prompts } => {
+            screen.scroll(delta, prompts).map(|()| Vec::new())
+        }
     };
     let bytes = match bytes {
         Ok(bytes) => bytes,

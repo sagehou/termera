@@ -61,6 +61,13 @@ unsafe extern "C" {
     pub fn termera_vt_state(vt: *mut c_void, state: *mut State) -> i32;
     pub fn termera_vt_dec_mode(vt: *mut c_void, mode: u16, enabled: *mut bool) -> i32;
     pub fn termera_vt_frame(vt: *mut c_void, output: *mut Cell, capacity: usize) -> i32;
+    pub fn termera_vt_viewport_cursor(
+        vt: *mut c_void,
+        x: *mut u16,
+        y: *mut u16,
+        visible: *mut bool,
+    ) -> i32;
+    pub fn termera_vt_scroll(vt: *mut c_void, delta: i32, prompts: u8) -> i32;
     pub fn termera_vt_pwd(vt: *mut c_void, bytes: *mut u8, cap: usize, len: *mut usize) -> i32;
     pub fn termera_vt_link(
         vt: *mut c_void,

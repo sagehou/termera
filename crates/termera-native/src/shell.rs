@@ -450,7 +450,11 @@ fn send_terminal_input(window: &ShellWindow, state: &Gui, pane_id: i32, event: T
             .into_iter()
             .find(|pane| {
                 pane.pane.id == pane_id as u32
-                    && (pane.active || matches!(&event, TerminalInput::Focus(false)))
+                    && (pane.active
+                        || matches!(
+                            &event,
+                            TerminalInput::Focus(false) | TerminalInput::Resize { .. }
+                        ))
             })
         else {
             return;
@@ -640,6 +644,24 @@ fn bind(window: &ShellWindow, state: &Gui) {
         });
         bind!(on_terminal_pointer, |window, state, pane, x, y| {
             send_terminal_input(&window, state, pane, TerminalInput::MousePress { x, y });
+        });
+        bind!(on_terminal_scroll, |window, state, pane, delta, prompts| {
+            send_terminal_input(
+                &window,
+                state,
+                pane,
+                TerminalInput::Scroll { delta, prompts },
+            );
+        });
+        bind!(on_terminal_resize, |window, state, pane, columns, rows| {
+            if let (Ok(columns), Ok(rows)) = (u16::try_from(columns), u16::try_from(rows)) {
+                send_terminal_input(
+                    &window,
+                    state,
+                    pane,
+                    TerminalInput::Resize { columns, rows },
+                );
+            }
         });
     }
 }

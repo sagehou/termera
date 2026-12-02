@@ -290,14 +290,30 @@ impl Terminal {
     }
 
     pub(crate) fn copy_frame(&mut self) -> Result<Frame, Error> {
-        let state = self.state()?;
+        let mut state = self.state()?;
         check_dimensions(state.cols, state.rows, 1, 1)?;
         let mut cells = vec![Cell::default(); usize::from(state.cols) * usize::from(state.rows)];
         // SAFETY: The C function writes at most `cells.len()` checked-layout cells.
         status(unsafe {
             ffi::termera_vt_frame(self.handle.as_ptr(), cells.as_mut_ptr(), cells.len())
         })?;
+        let mut viewport_cursor = false;
+        // SAFETY: The render state is current and the pointers refer to writable scalars.
+        status(unsafe {
+            ffi::termera_vt_viewport_cursor(
+                self.handle.as_ptr(),
+                &mut state.cursor_x,
+                &mut state.cursor_y,
+                &mut viewport_cursor,
+            )
+        })?;
+        state.cursor_visible &= u8::from(viewport_cursor);
         Ok(Frame { state, cells })
+    }
+
+    pub fn scroll(&mut self, delta: i32, prompts: bool) -> Result<(), Error> {
+        // SAFETY: The terminal handle is exclusive and the bridge copies the scalar offset.
+        status(unsafe { ffi::termera_vt_scroll(self.handle.as_ptr(), delta, u8::from(prompts)) })
     }
 
     pub fn working_directory(&self) -> Result<String, Error> {
@@ -375,7 +391,7 @@ impl Terminal {
 
     pub fn image_count(&mut self) -> Result<usize, Error> {
         let mut count = 0;
-        // SAFETY: The bridge owns and frees its image iterator during this call.
+        // SAFETY: The terminal and its render iterator are exclusive during the call.
         status(unsafe { ffi::termera_vt_image_count(self.handle.as_ptr(), &mut count) })?;
         Ok(count)
     }

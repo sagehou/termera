@@ -240,6 +240,27 @@ GhosttyResult termera_vt_frame(Vt *vt, VtCell *output, size_t capacity) {
     return i == capacity ? GHOSTTY_SUCCESS : GHOSTTY_INVALID_VALUE;
 }
 
+GhosttyResult termera_vt_viewport_cursor(Vt *vt, uint16_t *x, uint16_t *y, bool *visible) {
+    TRY(ghostty_render_state_get(vt->render, GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_HAS_VALUE, visible));
+    if (*visible) {
+        TRY(ghostty_render_state_get(vt->render, GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_X, x));
+        TRY(ghostty_render_state_get(vt->render, GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_Y, y));
+    }
+    return GHOSTTY_SUCCESS;
+}
+
+GhosttyResult termera_vt_scroll(Vt *vt, int32_t delta, uint8_t prompts) {
+    GhosttyTerminalScrollViewport behavior = {0};
+    if (prompts) {
+        behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT;
+        behavior.value.delta_prompt = delta;
+    } else {
+        behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
+        behavior.value.delta = delta;
+    }
+    return ghostty_terminal_scroll_viewport(vt->terminal, behavior);
+}
+
 GhosttyResult termera_vt_pwd(const Vt *vt, uint8_t *bytes, size_t cap, size_t *len) {
     GhosttyString pwd;
     TRY(ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_PWD, &pwd));
