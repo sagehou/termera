@@ -11,6 +11,8 @@
 
 The **Commands** button is available from every destination. Search results distinguish actions, saved profiles and running sessions. Each result shows its target. Choosing a profile opens its available capabilities. Choosing a running session focuses an attached pane or reattaches a detached session. Resource actions operate on the focused pane and name the target when an action affects anything outside it.
 
+Connection groups organize profiles. A profile describes the target and offers the capabilities that its providers report. A workspace pane can show a live session or a saved resource such as a file path, query draft or AI conversation. Activity lists live and recently completed work by owner and target.
+
 ## Connect and establish trust
 
 1. Choose **Create connection**, select a protocol and enter the endpoint and optional group. Field errors remain next to the field. Select a credential from the secure store, or choose to provide one at connect time. Save the profile independently of network availability.
@@ -41,13 +43,14 @@ Quick commands open in a local draft addressed to the focused terminal. Send the
 | Containers and Kubernetes | Choose the runtime or cluster and namespace, then a resource. Logs open a bounded stream and Exec opens a session for that resource. Confirm removal or restart with the exact context and resource name. Keep per-resource outcomes for batch actions. Permission errors preserve the selection. |
 | AI and MCP | Select a provider and explicitly attach context to a conversation. Review the tool, target, arguments and permission requested before approving an operation that requires consent. Denial returns to the conversation. Activity records the tool, target and outcome with secrets redacted. Enable or revoke an MCP server in Settings. |
 | Remote desktop | Connect to the named host, choose fit or actual size, and explicitly capture input. Expose **Release input** and clipboard direction controls. Release capture on focus loss or disconnect. Reconnect to the same target after checking session ownership and permissions. |
+| Monitoring and network tools | Choose the local or remote target. Confirm the interface and duration before starting a privileged capture. Before applying a firewall change, show the proposed rule, target and effect for confirmation. Activity records the outcome. A permission error retains the draft and offers the platform access step where available. |
 
 ## Client behavior
 
 | Client | Layout and input |
 |---|---|
 | Windows, macOS, Linux | Keep keyboard focus visible when resizing or moving a window. Recalculate display scale on monitor changes and restore windows inside the available display. Every drag operation has a menu or keyboard equivalent. Use platform editing shortcuts and show their local names. |
-| Android | On a phone, show one pane at a time with a pane switcher. A wider tablet can display splits. Preserve the selected pane across rotation and keep the active input above the IME. Back dismisses the keyboard, overlay or active view in that order. After foregrounding, read session state from the manager. If Android ended the process, present the saved layout with explicit reconnect actions. Use the system file picker and request permissions at the point of use. |
+| Android | Below 720 dp of available width, show one pane at a time with a pane switcher. At wider sizes, show the split layout when each pane meets its minimum size. Keep interactive touch targets at least 48 dp. Preserve the selected pane across rotation and keep the active input above the IME. Back dismisses the keyboard, overlay or active view in that order. After foregrounding, read session state from the manager. If Android ended the process, present the saved layout with explicit reconnect actions. Use the system file picker and request permissions at the point of use. |
 | Docker-hosted Web | Navigation and reload recover only resources belonging to the authenticated user and tenant. Reauthenticate after expiry before reattaching. Uploads use a browser picker and downloads use browser delivery. Clipboard access follows browser permissions. Present server-side resources under their server identity. |
 
 Target availability and restrictions are tracked per capability and platform. The Slint, terminal, remote-desktop and dependency proofs supply evidence for changes to those claims. [Platform capability matrix](PLATFORM_CAPABILITIES.md) · [Feature parity matrix](FEATURE_PARITY.md)
@@ -71,4 +74,4 @@ Target availability and restrictions are tracked per capability and platform. Th
 | Partial failure | Preserve successful results, show the status of each failed item, and scope retries to the user's selected items. |
 | Timeout or unknown outcome | Show the last confirmed state. Offer a status refresh before repeating a write or destructive operation. |
 
-For [#25](https://github.com/sagehou/termera/issues/25), review these flows in a keyboard-only desktop session, with an Android keyboard open, and after a Web reload. Record device or browser evidence against the corresponding proof before promoting a platform capability.
+P10 implements the native shell and checks keyboard navigation and focus recovery. P13 checks Web reload and session reattachment. P23 records installed-app accessibility, IME and display behavior for the release targets. [Native shell](https://github.com/sagehou/termera/issues/7) · [Web proof](https://github.com/sagehou/termera/issues/23) · [Release tests](https://github.com/sagehou/termera/issues/20)
