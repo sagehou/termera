@@ -107,7 +107,7 @@ jobs:
           git diff --exit-code -- Cargo.lock
       - name: Verify APK and native entry point
         run: |
-          apk=target/debug/apk/termera_native.apk
+          apk=target/debug/apk/termera-native.apk
           lib=target/aarch64-linux-android/debug/libtermera_native.so
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/native-apk.txt"
