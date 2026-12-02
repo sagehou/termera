@@ -6,6 +6,17 @@ Termera is a cross-platform infrastructure workstation for engineers and operato
 
 It is not merely an SSH client and is not a visual clone of any existing product.
 
+## Internationalization and language behavior
+
+- The application is localized from the first user-facing screen, including onboarding, menus, settings, dialogs, notifications, validation, accessibility labels, and errors.
+- On first launch, use the operating system's preferred language list on native clients and the browser's preferred language list on Web.
+- Locale resolution order: explicit user choice > system/browser preferred languages > English fallback.
+- Provide a visible language setting with a `System default` option. An explicit choice persists and overrides environment detection; choosing System default clears the override and re-detects the environment.
+- Apply language changes immediately without restarting the application.
+- Use BCP 47 language tags and script-aware matching. Do not infer language from IP address or geolocation.
+- Initial complete UI locales: English and Simplified Chinese. The architecture must support adding Traditional Chinese, Japanese, Korean, German, French, Spanish, Portuguese, and Russian without redesign.
+- Never translate terminal output, remote host messages, SQL results/errors, command text, paths, connection names, or other user/server data automatically.
+
 ## Product principles
 
 1. **One workspace, many operational contexts.** Users can move between connections, terminals, files, databases, infrastructure resources, and AI assistance without juggling unrelated tools.
