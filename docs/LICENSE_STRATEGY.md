@@ -1,10 +1,10 @@
 # License strategy
 
-## Recommendation
+## Approved project direction
 
-**Recommended source-code license: Apache License 2.0.**
+**Termera source-code license: Apache License 2.0 (accepted by repository owner).**
 
-**Recommended Slint framework license for distributed desktop, Android, and Web applications: Slint Royalty-free Desktop, Mobile, and Web Applications License, with the required Slint attribution.**
+**Slint framework license: Royalty-free Desktop, Mobile, and Web Applications License, with required Slint attribution (accepted in principle; written confirmation is a release/distribution gate).**
 
 This is the best fit for Termera's current direction if the project intends to remain a permissively licensed open-source project while retaining the option of commercial distribution and forks.
 
@@ -35,6 +35,8 @@ The repository's Apache-2.0 license governs Termera's own source code. It does n
 
 ## Conditions before committing LICENSE
 
+The repository owner has accepted Apache-2.0 for Termera source and the Slint Royalty-free route in principle. This is not permission to add LICENSE or distribute binaries yet. The remaining conditions below are mandatory.
+
 1. Obtain written confirmation from Slint that the Royalty-free license applies to Termera's exact distribution model, including desktop, Android, and the Docker-hosted Web client.
 2. Confirm whether external contributors, maintainers, CI users, and people doing UI design/testing need individual Slint licenses under the current pricing terms. Do not assume the public wording is self-explanatory.
 3. Confirm the Slint attribution method required for native applications and Web deployment.
@@ -62,4 +64,4 @@ If Slint's Royalty-free terms are unsuitable, the alternatives are:
 - GitHub repository licensing guidance: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository
 - Apache-2.0 and GPL compatibility: https://www.apache.org/licenses/GPL-compatibility
 
-This is an engineering recommendation, not legal advice. The final license selection should be made by the repository owner after reviewing the actual license texts and, for Slint, receiving written clarification where required.
+This is an engineering recommendation, not legal advice. The repository owner has selected the recommended direction. Slint's written clarification and dependency review remain mandatory before adding LICENSE or distributing builds.
