@@ -83,3 +83,16 @@ Termera will establish its own information architecture, visual language, naviga
 **Status:** Accepted
 
 M0 must produce reproducible build, licensing, platform, terminal, rendering, and performance evidence. A prototype that merely launches is not sufficient. Any unresolved critical blocker requires an explicit scope or architecture decision before M1.
+
+
+## ADR-010: Shared internationalization and environment-aware locale selection
+
+**Status:** Accepted
+
+Termera uses BCP 47 locale identifiers and a shared locale service for native and Web clients. Resolution order is explicit user preference, native OS/browser preferred language list, then English. Users can select System default or a specific locale, and changes apply immediately.
+
+Chinese locale matching must distinguish Simplified and Traditional scripts. Language is never inferred from IP/geolocation. UI translations use one canonical source with reproducible Rust/Slint and Svelte adapters. Initial complete UI locales are English and Simplified Chinese; the architecture supports additional locales.
+
+Terminal output, remote host data, SQL content, paths, identifiers, and user-generated data are not automatically translated.
+
+The translation resource format/toolchain is selected during #24 after a short compatibility proof against Slint and Svelte; it must not result in manually maintained duplicate translation catalogs.
