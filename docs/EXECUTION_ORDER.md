@@ -79,7 +79,7 @@ P10A and P10B are deliberately placed before the native shell, not at the end of
 ## M0 is not a global development freeze
 
 The following require a decision before production distribution or final integration:
-- Slint written confirmation for the accepted Royalty-free route and developer/tester/CI eligibility. Termera's Apache-2.0 source-license direction is accepted; adding LICENSE remains gated on this confirmation and dependency review.
+- Dependency compatibility review for GPL-3.0-only, including Slint's GPLv3 option, third-party libraries, assets, and binary source-distribution obligations. The root LICENSE is already present; no Royalty-free confirmation is required.
 - Ghostty VT license, pinned version, packaging and required terminal compatibility.
 - Native rendering path for remote desktop protocols.
 - Secure Web service boundary and tenant model.
