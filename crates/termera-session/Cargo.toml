@@ -7,3 +7,8 @@ publish.workspace = true
 
 [dependencies]
 termera-domain.workspace = true
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "rt", "sync", "time"] }
+tokio-util = { version = "=0.7.20", default-features = false }
+
+[dev-dependencies]
+tokio = { version = "=1.54.1", features = ["net", "test-util"] }
