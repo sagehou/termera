@@ -50,11 +50,15 @@ On Debian 12 x64 with the pinned SDK, `cargo-apk` and OpenJDK 17, commit `995458
 
 The first Windows x64 and Linux x64 CI window runs passed at `7d90e37`. Both logged 18 tree row reads and 32 table row reads during the 100,000-row fixtures and reached row `99999`. Each captured both cell grids and the table at 1080×700. [Windows smoke](https://github.com/sagehou/termera/actions/runs/46812474886/job/143225884764) · [Linux smoke](https://github.com/sagehou/termera/actions/runs/46812474886/job/143225884858)
 
-The macOS desktop window smoke passed at `a12ebfc`. [macOS smoke](https://github.com/sagehou/termera/actions/runs/46813226764/job/143228390678)
+The macOS ARM64 desktop window smoke passed at `a12ebfc` with the same row read counts. [macOS smoke](https://github.com/sagehou/termera/actions/runs/46813226764/job/143228390678)
 
 Debian 12 x86_64 with Xvfb 21.1.7, Winit software and Rust 1.100.1 passed three local debug window smokes. Snapshot durations were 133.62–135.90 ms for 80×24, 165.90–195.68 ms for the table, and 130.04–137.44 ms for 200×60. The same smoke passed at the Winit X11 2× scale override, producing 2160×1400 snapshots. An X11 client exercised Unicode clipboard round-trip, in-window text drag-and-drop, light/dark mode, the terminal context menu, inspector window reuse and window resize. One process snapshot from that exercise reported 49,016 KiB RSS and 45,677 KiB PSS. Frame presentation, GPU use and comparable release-build baselines require the platform benchmark procedure.
 
 The Linux `--features gpu` build passed the same smoke twice, once with FemtoVG on Mesa software OpenGL and once with `winit-software`. Physical GPU and compositor behavior remain device checks.
+
+In the same Linux container, the debug window built at `a12ebfc` was sampled while jumping between the start and end of the table. After one warm-up pair, an XTest client sent 10 alternating End/Home pairs and measured from key injection to the first `XGetImage` readback whose table rows changed. The client sampled a 225×29 region at `(274, 160)` with 1 ms between checks. The 20 timings had a median of 39.97 ms, nearest-rank p95 of 43.82 ms, and range of 38.81–54.36 ms. These measurements include virtual X11 input and polling overhead. [Raw measurements](table-x11-debug.csv)
+
+The isolated IBus session listed the libpinyin engine but could not activate it. System CJK composition and pre-edit cancellation still need a desktop IME session. The smoke verifies that committed Unicode text reaches the focused field exactly once.
 
 | Target | Test boundary |
 |---|---|
@@ -64,7 +68,7 @@ The Linux `--features gpu` build passed the same smoke twice, once with FemtoVG 
 | Android ARM64 | Build in the Android Actions job. Install and run on an ARM64 emulator and physical device for lifecycle and input checks. |
 | Windows ARM64 and Linux ARM64 | Build when native runners are available. Record target architecture separately from the x64 results. |
 
-P04 owns the manual native UI checks and any renderer or widget fallback. P03 owns reference-app comparison on physical hardware. Production adoption follows the interaction, device and performance evidence listed in #3. [Performance issue / #21](https://github.com/sagehou/termera/issues/21) · [Platform scope](../../../PLATFORM_CAPABILITIES.md)
+P04 owns the manual native UI checks and any renderer or widget fallback. P03 owns reference-app comparison on physical hardware. **Conditional GO for further proof integration.** Keep production adoption open until the native input, accessibility and Android runtime checks pass. [Performance issue / #21](https://github.com/sagehou/termera/issues/21) · [Platform scope](../../../PLATFORM_CAPABILITIES.md)
 
 ## Evaluation dependencies
 
