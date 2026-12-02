@@ -3,3 +3,26 @@
 //! The application API used in-process by the native client.
 
 pub use termera_core::{Application, AvailableConnection, domain};
+
+/// The current desktop locale preferences in descending order.
+#[cfg(not(target_os = "android"))]
+pub fn preferred_languages() -> Vec<String> {
+    sys_locale::get_locales().collect()
+}
+
+/// Read the ordered tags from Android's application LocaleList.
+pub fn android_preferred_languages(language_tags: &str) -> impl Iterator<Item = &str> {
+    language_tags.split(',').filter(|tag| !tag.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_android_application_locale_order() {
+        let languages = android_preferred_languages("de-DE,zh-Hans-CN,en-GB").collect::<Vec<_>>();
+        assert_eq!(languages, ["de-DE", "zh-Hans-CN", "en-GB"]);
+        assert_eq!(android_preferred_languages("").count(), 0);
+    }
+}
