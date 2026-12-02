@@ -25,7 +25,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Feature | Status | Notes |
 |---|---|---|
-| SSH | planned | Auth methods, host keys, jump hosts, agent forwarding, tunnels |
+| SSH | in-progress | Password, private key, local agent and keyboard-interactive authentication with strict host-key verification. [Provider checks](SSH.md) |
 | Telnet | planned | Legacy device support |
 | Mosh | validating | UDP transport and roaming behavior |
 | Raw TCP | planned | Raw byte stream |
@@ -37,7 +37,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Search and selection | validating | Terminal engine integration |
 | Shell integration and smart completion | planned | Shell-specific adapters |
 | Session logging and recording | planned | Redaction and storage controls |
-| SSH jump hosts and tunnels | planned | Local, remote, dynamic forwarding |
+| SSH jump hosts and tunnels | in-progress | Pinned jump routes, local and remote TCP forwarding, SOCKS5 CONNECT. [Provider checks](SSH.md) |
 
 ## File operations
 

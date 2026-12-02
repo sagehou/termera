@@ -13,7 +13,7 @@ BOUNDARIES = {
     "core": {"domain"},
     "domain": set(),
     "native": {"core", "domain"} | ADAPTERS,
-    "protocols": {"domain", "security"},
+    "protocols": {"domain", "security", "session"},
     "security": {"domain"},
     "server": {"core", "domain"} | ADAPTERS,
     "session": {"domain"},
