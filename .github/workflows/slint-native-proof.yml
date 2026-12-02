@@ -1,0 +1,84 @@
+name: Slint native proof
+
+on:
+  pull_request:
+    paths:
+      - proofs/slint-native/**
+      - .github/workflows/slint-native-proof.yml
+      - rust-toolchain.toml
+  push:
+    branches: [main]
+    paths:
+      - proofs/slint-native/**
+      - .github/workflows/slint-native-proof.yml
+      - rust-toolchain.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: proofs/slint-native
+
+jobs:
+  desktop:
+    name: Desktop smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    env:
+      SLINT_BACKEND: winit-software
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Load pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Install Linux native prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 xvfb xauth
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check compilation
+        run: cargo check --locked
+      - name: Lint proof targets
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test lazy rows and fixed cell grids
+        run: cargo test --locked
+      - name: Exercise Linux window under Xvfb
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s '-screen 0 1280x800x24' cargo run --locked -- --smoke
+      - name: Exercise window
+        if: runner.os != 'Linux'
+        run: cargo run --locked -- --smoke
+
+  android:
+    name: Android ARM64 build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Load Rust and Android target
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-linux-android
+      - name: Install Android build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          cargo install cargo-apk --version 0.10.0 --locked
+      - name: Build evaluation APK
+        run: |
+          cargo fetch --locked --target aarch64-linux-android
+          CARGO_NET_OFFLINE=true cargo apk build --target aarch64-linux-android --lib
+          git diff --exit-code -- Cargo.lock

@@ -1,0 +1,36 @@
+[package]
+name = "termera-slint-proof"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+# Keep the evaluation dependencies out of the application workspace.
+[workspace]
+resolver = "3"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+gpu = ["slint/renderer-femtovg"]
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "renderer-software", "accessibility"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[package.metadata.android]
+package = "org.termera.slintproof"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 36
+
+[package.metadata.android.application]
+label = "Termera Native Proof"

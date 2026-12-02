@@ -1,0 +1,63 @@
+# Slint native proof
+
+[P04 / #3](https://github.com/sagehou/termera/issues/3) evaluates Slint 1.19.1 with the repository's Rust 1.100.1 toolchain. [Evaluation source](../../../../proofs/slint-native) · [Slint release](https://github.com/slint-ui/slint/releases/tag/v1.19.1) · [GPLv3 decision](../../../DECISIONS.md#adr-011-gpl-30-only-for-termera-and-slint-gplv3)
+
+## Build and run
+
+The proof has its own Cargo manifest and lockfile. Desktop uses Winit with X11/Wayland support on Linux, the software renderer and AccessKit. The `gpu` feature adds FemtoVG. Android uses NativeActivity and an ARM64 `.so`.
+
+On Debian or Ubuntu, install `pkg-config`, `libfontconfig1-dev` and the runtime dependencies for your X11 or Wayland session. Windows needs the Rust MSVC linker tools. macOS needs the Xcode command-line tools.
+
+```sh
+cd proofs/slint-native
+cargo test --locked
+cargo build --locked --release
+cargo run --locked --release
+```
+
+Use `SLINT_BACKEND=winit-software cargo run --locked -- --smoke` to test the visible desktop window and close it automatically. In PowerShell, set `$env:SLINT_BACKEND = 'winit-software'` before running Cargo. The smoke exercises both dividers through Slint pointer events, compact layout and split restoration, committed CJK text, F6 tab switching, the 100,000-row table jump and the two grid sizes. It logs row requests and snapshot durations. A snapshot includes rendering and readback, so record input-to-first-present frame timing separately using the platform instrument.
+
+Use `SLINT_BACKEND=winit-femtovg cargo run --locked --features gpu` to exercise the GPU path, then rerun with `SLINT_BACKEND=winit-software` on the same build. Document backend selection, driver, logical and physical resolution, and behavior on a real 100% and 200% scaling setup. On Wayland, let the compositor place the window.
+
+## Manual desktop checks
+
+| Interaction | Procedure |
+|---|---|
+| Layout and windows | Open Split view, drag both dividers and resize below 660 logical pixels. Navigate between Connections and Workspace, then expand and check that both dividers restore. Use Layout to nudge and reset the dividers with the keyboard. Open the inspector twice, check that it reuses the window, then close the main window and confirm clean exit. |
+| Tree and table | Press Tab to focus a list, use Up/Down, Home/End and Enter. Collapse and expand a group and verify its leaves and the selection. Open Table and jump to row `99999`. Run the same scroll workload on 100k rows and record process memory and frame time. |
+| Keyboard and IME | Toggle tabs with F6 with focus in both the input and the list. Type and compose `中文測試` with a platform IME, cancel a composition, then commit once and compare exact text. Open and close Layout, check focus restoration and repeat after switching windows. |
+| Clipboard and drag | Copy and paste the fixture text via OS shortcuts. Select a resource in the tree, drag its label into the input and check the copied text. Inspect the right-click terminal context menu. Test cross-application drag with external synthetic text separately for each backend. |
+| Accessibility and scaling | Inspect the tree and table, selected tab and input name with Narrator/UIA and VoiceOver/Accessibility Inspector. Navigate without a mouse. Check on X11 and Wayland with the desktop screen reader where available. Move between displays with different scale factors and switch between light and dark mode. |
+
+## Android
+
+Use Android SDK Platform 36 and Build Tools 36.0.0, NDK r27c (`27.2.12479018`) and `cargo-apk` 0.10.0. The proof sets min SDK 26 and target SDK 36. Set `ANDROID_NDK_ROOT` to the pinned NDK directory. Build before connecting a phone or ARM64 emulator.
+
+```sh
+cd proofs/slint-native
+rustup target add aarch64-linux-android
+cargo install cargo-apk --version 0.10.0 --locked
+cargo fetch --locked --target aarch64-linux-android
+CARGO_NET_OFFLINE=true cargo apk build --target aarch64-linux-android --lib
+CARGO_NET_OFFLINE=true cargo apk run --target aarch64-linux-android --lib
+```
+
+On the emulator and the physical device, touch the Connections list and tabs, rotate while the input is focused, and exercise soft and hardware keyboards. Background and foreground the proof with an active composition. Record which UI state survives a configuration change or process recreation. The inspector action is desktop-only. Android accessibility, clipboard behavior, and activity restoration need device results.
+
+## Platform evidence
+
+| Target | Test boundary |
+|---|---|
+| Linux x64 | Run the Winit software smoke on X11 (Xvfb in CI). Repeat on native X11 and Wayland for IME, clipboard, scaled displays and compositor behavior. |
+| Windows x64 | Run the software smoke in the Windows Actions job. Inspect Narrator/UIA, system IME, clipboard, and display scaling on a desktop session. |
+| macOS ARM64 | Run the software smoke in the macOS Actions job. Inspect VoiceOver, system IME, clipboard and display scaling on a desktop session. |
+| Android ARM64 | Build in the Android Actions job. Install and run on an ARM64 emulator and physical device for lifecycle and input checks. |
+| Windows ARM64 and Linux ARM64 | Build when native runners are available. Record target architecture separately from the x64 results. |
+
+P04 owns the manual native UI checks and any renderer or widget fallback. P03 owns reference-app comparison on physical hardware. Production adoption follows the interaction, device and performance evidence listed in #3. [Performance issue / #21](https://github.com/sagehou/termera/issues/21) · [Platform scope](../../../PLATFORM_CAPABILITIES.md)
+
+## Evaluation dependencies
+
+Slint and `slint-build` use the GPLv3 option. The proof's fixtures and cell glyphs were authored for this repository. Fonts use the platform. Fluent widgets retain the applicable upstream resource notices. The pinned Android packager is a build tool under `MIT OR Apache-2.0`. Record the actual link inputs and package contents before conveying any evaluation binaries. [Slint file-level notices](https://github.com/slint-ui/slint/blob/v1.19.1/REUSE.toml) · [Android packager](https://crates.io/crates/cargo-apk/0.10.0) · [P02 review](https://github.com/sagehou/termera/pull/28)
+
+On 2026-12-02, `cargo metadata --offline --locked --format-version 1 --filter-platform` for `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-apple-darwin` and `aarch64-linux-android` identified 497 unique registry package/version pairs across the proof graphs. The OSV query for those pairs returned seven maintenance notices for `bincode`, `chrono`, `pin-utils`, `ttf-parser`, `zbus_names`, `zvariant`, and `zvariant_derive`. P04 uses synthetic data and system fonts. Review those transitive dependencies with the chosen production backend and features in #7. [OSV](https://osv.dev/) · [Native application / #7](https://github.com/sagehou/termera/issues/7)
