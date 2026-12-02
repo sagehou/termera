@@ -13,7 +13,7 @@
 
 Use `Get-FileHash -Algorithm SHA256 <file>` on Windows, `shasum -a 256 <file>` on macOS, and `sha256sum <file>` on Linux. Record physical hardware, RAM, GPU and driver, OS build, screen scale and refresh rate, and power mode in the [report template](../BENCHMARK_TEMPLATE.md). Repeat the same scenarios on the same physical host and settings for both products. Use each scenario's supported subset for a proof build and state any measured limitation. [Quality gates](../../../QUALITY.md)
 
-On Linux, start the exact pinned uniTerm release in the benchmark user's desktop session before recording samples. The x64 archive requires the system `libwebkit2gtk-4.1.so.0` loader dependency (`libwebkit2gtk-4.1-0` on Debian/Ubuntu). Record the session type and WebKitGTK package version. Check that the app opens and that process accounting includes every app-owned WebKit helper.
+On Linux, start the exact pinned uniTerm release in the benchmark user's desktop session before recording samples. Install the system WebKitGTK 4.1 runtime with its helper executables (`libwebkit2gtk-4.1-0` on Debian/Ubuntu). Record the session type and WebKitGTK package version. Check that the app opens and that process accounting includes every app-owned WebKit helper.
 
 ## Workloads
 
@@ -79,5 +79,5 @@ Verify the sampler with `python3 -B -m unittest discover -s scripts/benchmarks`.
 
 - Verified the Linux x64 archive SHA-256 against the pinned release. Its payload is a 64-bit x86-64 ELF executable. The Windows, macOS and Android hashes above are publisher metadata.
 - Four Linux sampler tests passed. Three CLI runs with synthetic scope membership and live parent/worker `smaps_rollup` entries accounted for both processes in all nine samples.
-- Debian 12 x64 launch rehearsal with Xvfb at `1280×800`: the verified uniTerm binary initially reported missing WebKitGTK. With the WebKitGTK runtime available, it exited with status 1 before mapping its window and emitted no diagnostic. The rehearsal produced zero reference-app samples. Launch and helper accounting still need a physical Linux desktop session.
+- Debian 12 x64 launch rehearsal with Xvfb at `1280×800`: the verified uniTerm binary initially reported missing WebKitGTK. When its shared libraries were available through a temporary directory, an isolated D-Bus session reached WebKit initialization. It then reported that the absolute system path to `WebKitNetworkProcess` was missing and exited before creating a window. The rehearsal produced zero reference-app samples. Launch and helper accounting still need a physical Linux desktop session with the WebKitGTK runtime installed.
 - The development environment is a headless Linux container. Collect physical Windows, macOS, Linux and Android samples using this procedure and compare the Slint and VT proofs when available. No memory or startup target has been frozen. The `60 MB` and `30%` hypotheses in the quality gates remain open.
