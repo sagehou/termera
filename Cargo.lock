@@ -6212,6 +6212,7 @@ dependencies = [
  "sys-locale",
  "termera-core",
  "termera-i18n",
+ "termera-session",
  "termera-storage",
  "termera-terminal",
  "tokio",

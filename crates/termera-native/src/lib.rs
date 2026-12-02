@@ -4,7 +4,7 @@
 
 #[cfg(feature = "shell")]
 mod shell;
-#[cfg(all(feature = "terminal", not(target_os = "android")))]
+#[cfg(feature = "terminal")]
 mod terminal;
 pub mod workspace;
 

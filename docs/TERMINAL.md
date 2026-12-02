@@ -6,6 +6,8 @@ The `termera-terminal` crate owns the Ghostty VT adapter, styled viewport and se
 
 The viewport publishes at most one frame every 16 ms per session. Idle sessions wake on data or a pending frame deadline. Synchronized output waits for release or one second. The renderer receives coalesced background spans and positioned graphemes, including width-two cells and their cursor coordinates. The runtime retains the most recent frame for each active session within the existing 32-session limit. The engine keeps the P05 history and image budgets. Tests feed 10 and 30 virtual terminals and check each engine's grid memory.
 
+Run `cargo run --locked -p termera-native --features terminal` to preview the live viewport in the workspace. The shell feeds fixture bytes through the session manager. Only visible panes subscribe to viewport updates. Closing a pane or tab leaves the parser running. Activity reattaches the session or ends its transport.
+
 ## Checks
 
 ```sh
@@ -14,6 +16,7 @@ cargo test --locked --manifest-path proofs/ghostty-vt/Cargo.toml
 cargo test --locked -p termera-terminal --features runtime
 cargo test --locked -p termera-native --features shell-tests,terminal
 SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --terminal-smoke
+SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --smoke
 ```
 
-Run the window check under Xvfb on a headless Linux host. It exercises a reusable Slint viewport with ANSI truecolor and Unicode fixture data. The Rust integration test verifies terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. Workspace binding, interactive input, resize, scrolling, clipboard policy, image composition and recording are tracked in #10.
+Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor and Unicode rendering and verify that the workspace reattaches to its original session. The Rust integration test verifies terminal replies, user input, cross-owner rejection, and resumed rendering after a view was detached. Live SSH integration, interactive input, resize, scrollback, clipboard policy, image composition and recording are tracked in #10.

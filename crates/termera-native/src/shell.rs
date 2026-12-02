@@ -6,26 +6,28 @@ use std::{
     num::NonZeroU16,
     path::Path,
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 #[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
+#[cfg(not(feature = "terminal"))]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use termera_i18n::{FluentArgs, Translations};
 use termera_storage::SqliteStore;
 
+#[cfg(not(feature = "terminal"))]
+use crate::domain::{CapabilityFuture, SessionProvider, SessionStart, SessionState};
+#[cfg(feature = "terminal")]
+use crate::terminal::PreviewTerminals;
 use crate::{
     Application, AvailableConnection,
     domain::{
-        Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error,
-        LocalePreference, Owner, RequestContext, SessionId, SessionProvider, SessionStart,
-        SessionState, TenantId, UserId,
+        Capability, ConnectionId, ConnectionProfile, ConnectionTarget, Error, LocalePreference,
+        Owner, RequestContext, SessionId, TenantId, UserId,
     },
     workspace::{SplitDirection, Workspace},
 };
@@ -46,6 +48,8 @@ struct Shell {
     split: Option<SplitDirection>,
     confirmation: Option<SessionId>,
     commands: Vec<Command>,
+    #[cfg(feature = "terminal")]
+    terminals: PreviewTerminals,
 }
 
 enum Command {
@@ -178,23 +182,36 @@ impl Shell {
                 .position(|item| item.active)
                 .map_or(-1, |index| index as i32),
         );
-        window.set_panes(model(
-            self.workspace
-                .pane_layout(window.get_compact())
-                .into_iter()
-                .map(|item| {
-                    let [x_ratio, y_ratio, width_ratio, height_ratio] = item.bounds;
-                    PaneRow {
-                        id: item.pane.id as i32,
-                        title: self.session_name(item.pane.session),
-                        x_ratio,
-                        y_ratio,
-                        width_ratio,
-                        height_ratio,
-                        active: item.active,
-                    }
-                }),
-        ));
+        let visible_panes = self.workspace.pane_layout(window.get_compact());
+        #[cfg(feature = "terminal")]
+        self.terminals.keep_views(|id| {
+            window.get_page() == WINDOW_WORKSPACE
+                && visible_panes.iter().any(|item| item.pane.session == id)
+        });
+        window.set_panes(model(visible_panes.into_iter().map(|item| {
+            let [x_ratio, y_ratio, width_ratio, height_ratio] = item.bounds;
+            #[cfg(feature = "terminal")]
+            let terminal_frames = if window.get_page() == WINDOW_WORKSPACE
+                && self.workspace.sessions().any(|(session, _)| {
+                    session.id == item.pane.session && session.capability == Capability::Terminal
+                }) {
+                self.terminals.view(self.owner, item.pane.session)
+            } else {
+                ModelRc::default()
+            };
+            #[cfg(not(feature = "terminal"))]
+            let terminal_frames = ModelRc::default();
+            PaneRow {
+                id: item.pane.id as i32,
+                title: self.session_name(item.pane.session),
+                x_ratio,
+                y_ratio,
+                width_ratio,
+                height_ratio,
+                active: item.active,
+                terminal_frames,
+            }
+        })));
         window.set_sessions(model(self.workspace.sessions().map(|(session, views)| {
             ActivityRow {
                 title: self.profile_name(session.connection_id),
@@ -530,7 +547,10 @@ fn bind(window: &ShellWindow, state: &Gui) {
         window.set_confirming(-1);
         with_action(&window, state, |shell| {
             let id = shell.confirmation.take().ok_or(Error::NotFound)?;
-            shell.workspace.end_session(id)
+            shell.workspace.end_session(id)?;
+            #[cfg(feature = "terminal")]
+            shell.terminals.close(shell.owner, id);
+            Ok(())
         });
     });
     bind!(on_create_connection, |window, state, name, host| {
@@ -562,16 +582,22 @@ fn bind(window: &ShellWindow, state: &Gui) {
     });
 }
 
+pub(super) fn preview_capabilities(target: &ConnectionTarget) -> &'static [Capability] {
+    match target {
+        ConnectionTarget::LocalShell => &[Capability::Terminal],
+        ConnectionTarget::Ssh { .. } => &[Capability::Terminal, Capability::FileTransfer],
+        ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
+    }
+}
+
+#[cfg(not(feature = "terminal"))]
 #[derive(Default)]
 struct PreviewSessions(AtomicU64);
 
+#[cfg(not(feature = "terminal"))]
 impl SessionProvider for PreviewSessions {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
-        match target {
-            ConnectionTarget::LocalShell => &[Capability::Terminal],
-            ConnectionTarget::Ssh { .. } => &[Capability::Terminal, Capability::FileTransfer],
-            ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
-        }
+        preview_capabilities(target)
     }
 
     fn start<'a>(
@@ -602,9 +628,19 @@ fn launch(
     languages: impl Fn() -> Vec<String> + 'static,
     smoke: bool,
 ) -> Result<(), Box<dyn StdError>> {
+    #[cfg(feature = "terminal")]
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_time()
+        .build()?;
+    #[cfg(not(feature = "terminal"))]
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     let store = Arc::new(SqliteStore::open(database, runtime.handle().clone())?);
-    let app = Application::new(store, Arc::new(PreviewSessions::default()));
+    #[cfg(feature = "terminal")]
+    let (terminals, sessions) = PreviewTerminals::new(runtime.handle().clone())?;
+    #[cfg(not(feature = "terminal"))]
+    let sessions: Arc<dyn SessionProvider> = Arc::new(PreviewSessions::default());
+    let app = Application::new(store, sessions);
     let owner = Owner {
         tenant_id: TenantId::new(1)?,
         user_id: UserId::new(1)?,
@@ -627,6 +663,8 @@ fn launch(
         split: None,
         confirmation: None,
         commands: Vec::new(),
+        #[cfg(feature = "terminal")]
+        terminals,
     };
     if smoke {
         let session = runtime.block_on(async {
@@ -650,11 +688,21 @@ fn launch(
     let state = Rc::new(RefCell::new(shell));
     state.borrow().render(&window);
     bind(&window, &state);
-    if smoke {
+    let result = if smoke {
         run_smoke(&window, &state)
     } else {
-        Ok(window.run()?)
+        window.run().map_err(Into::into)
+    };
+    #[cfg(feature = "terminal")]
+    {
+        let manager = state.borrow().terminals.manager().clone();
+        let shutdown = runtime.block_on(manager.shutdown());
+        result?;
+        shutdown?;
+        Ok(())
     }
+    #[cfg(not(feature = "terminal"))]
+    result
 }
 
 #[cfg(not(target_os = "android"))]
@@ -714,6 +762,19 @@ fn run_smoke(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>>
 }
 
 async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>> {
+    #[cfg(feature = "terminal")]
+    let terminal_id = {
+        let id = state
+            .borrow()
+            .workspace
+            .sessions()
+            .next()
+            .ok_or("missing preview session")?
+            .0
+            .id;
+        check_terminal_pane(window, state, id).await?;
+        id
+    };
     #[cfg(all(feature = "shell-tests", not(target_os = "android")))]
     assert!(
         i_slint_backend_testing::ElementHandle::find_by_accessible_label(
@@ -737,9 +798,13 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
             .map(|(_, views)| views),
         Some(0)
     );
+    #[cfg(feature = "terminal")]
+    assert!(state.borrow().terminals.view_ready(terminal_id).is_none());
     window.invoke_reattach(0);
     assert_eq!(window.get_page(), WINDOW_WORKSPACE);
     assert_eq!(state.borrow().workspace.tabs().count(), 1);
+    #[cfg(feature = "terminal")]
+    check_terminal_pane(window, state, terminal_id).await?;
     let system_label = window.get_text().workspace;
     save_language(window, state, 2)
         .ok_or("unable to change the language")?
@@ -768,6 +833,43 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
         frame.width(),
         frame.height()
     );
+    Ok(())
+}
+
+#[cfg(feature = "terminal")]
+async fn check_terminal_pane(
+    window: &ShellWindow,
+    state: &Gui,
+    id: SessionId,
+) -> Result<(), Box<dyn StdError>> {
+    use slint::Model;
+
+    let mut ready = state
+        .borrow()
+        .terminals
+        .view_ready(id)
+        .ok_or("missing terminal view")?;
+    let (elapsed, deadline) = tokio::sync::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_secs(5), move || {
+        let _ = elapsed.send(());
+    });
+    tokio::select! {
+        displayed = ready.wait_for(|shown| *shown) => { displayed?; }
+        _ = deadline => return Err("terminal viewport timed out".into()),
+    }
+    let pane = window
+        .get_panes()
+        .row_data(0)
+        .ok_or("missing workspace pane")?;
+    let terminal = pane
+        .terminal_frames
+        .row_data(0)
+        .ok_or("missing rendered terminal viewport")?;
+    let row = terminal
+        .rows
+        .row_data(0)
+        .ok_or("missing first terminal row")?;
+    assert!(row.glyphs.iter().any(|glyph| glyph.content == "界"));
     Ok(())
 }
 

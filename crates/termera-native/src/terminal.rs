@@ -1,21 +1,195 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+
+#[cfg(not(target_os = "android"))]
 use std::{
     cell::Cell,
     error::Error as StdError,
-    rc::Rc,
     time::{Duration, Instant},
 };
 
-use slint::{Color, ComponentHandle};
-use termera_terminal::{Screen, Viewport, ghostty::Limits};
+#[cfg(not(target_os = "android"))]
+use slint::ComponentHandle;
+use slint::{Color, Model, ModelRc, VecModel};
+use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
+#[cfg(not(target_os = "android"))]
+use termera_terminal::{Screen, ghostty::Limits};
+use termera_terminal::{TerminalRuntime, Viewport};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    runtime::Handle,
+    sync::{oneshot, watch},
+};
 
+use super::domain::{
+    Capability, CapabilityFuture, ConnectionProfile, ConnectionTarget, Error, Owner, Session,
+    SessionId, SessionState,
+};
+#[cfg(not(target_os = "android"))]
+use super::shell::TerminalProofWindow;
 use super::shell::{
-    TerminalBackground, TerminalFrame, TerminalGlyph, TerminalProofWindow, TerminalRow, model,
+    TerminalBackground, TerminalFrame, TerminalGlyph, TerminalRow, model, preview_capabilities,
 };
 
 const FIXTURE: &str =
     "\x1b[?2027h\x1b[1;38;2;240;245;250;48;2;24;64;92m e\u{301}界👩\u{200d}💻 \x1b[0m";
+
+struct PreviewConnector;
+
+impl Connector for PreviewConnector {
+    fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
+        preview_capabilities(target)
+    }
+
+    fn connect<'a>(
+        &'a self,
+        session: Session,
+        _: &'a ConnectionProfile,
+        mode: ConnectMode,
+    ) -> CapabilityFuture<'a, Box<dyn Transport>> {
+        Box::pin(async move {
+            if mode == ConnectMode::Resume {
+                return Err(Error::Unsupported);
+            }
+            let (stream, mut fixture) = tokio::io::duplex(4096);
+            tokio::spawn(async move {
+                if session.capability == Capability::Terminal
+                    && fixture.write_all(FIXTURE.as_bytes()).await.is_err()
+                {
+                    return;
+                }
+                let mut input = [0; 4096];
+                while let Ok(size) = fixture.read(&mut input).await {
+                    if size == 0 || fixture.write_all(&input[..size]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            Ok(Box::new(stream) as Box<dyn Transport>)
+        })
+    }
+}
+
+pub(super) struct PreviewTerminals {
+    engine: Rc<TerminalRuntime>,
+    manager: Arc<SessionManager>,
+    runtime: Handle,
+    views: RefCell<BTreeMap<SessionId, TerminalView>>,
+}
+
+struct TerminalView {
+    frames: Rc<VecModel<TerminalFrame>>,
+    _stop: oneshot::Sender<()>,
+    ready: watch::Receiver<bool>,
+}
+
+impl PreviewTerminals {
+    pub(super) fn new(runtime: Handle) -> std::io::Result<(Self, Arc<SessionManager>)> {
+        let engine = Rc::new(TerminalRuntime::new()?);
+        let connector = engine.connector(Arc::new(PreviewConnector));
+        let manager = Arc::new(SessionManager::new(
+            runtime.clone(),
+            Arc::new(connector),
+            SessionPolicy::default(),
+        ));
+        Ok((
+            Self {
+                engine,
+                manager: manager.clone(),
+                runtime,
+                views: RefCell::new(BTreeMap::new()),
+            },
+            manager,
+        ))
+    }
+
+    pub(super) fn manager(&self) -> &Arc<SessionManager> {
+        &self.manager
+    }
+
+    pub(super) fn close(&self, owner: Owner, id: SessionId) {
+        let manager = self.manager.clone();
+        self.runtime.spawn(async move {
+            let _ = manager.close(owner, id).await;
+        });
+    }
+
+    pub(super) fn keep_views(&self, visible: impl Fn(SessionId) -> bool) {
+        self.views.borrow_mut().retain(|id, _| visible(*id));
+    }
+
+    pub(super) fn view_ready(&self, id: SessionId) -> Option<watch::Receiver<bool>> {
+        self.views.borrow().get(&id).map(|view| view.ready.clone())
+    }
+
+    pub(super) fn view(&self, owner: Owner, id: SessionId) -> ModelRc<TerminalFrame> {
+        let mut views = self.views.borrow_mut();
+        if let Some(view) = views.get(&id) {
+            return view.frames.clone().into();
+        }
+        let Ok(subscription) = self.manager.subscribe(owner, id) else {
+            return ModelRc::default();
+        };
+        let engine = Rc::downgrade(&self.engine);
+        let frames = Rc::new(VecModel::default());
+        let target = frames.clone();
+        let (stop, stopped) = oneshot::channel();
+        let (shown, ready) = watch::channel(false);
+        let observe = async move {
+            let mut states = subscription.state;
+            loop {
+                match states.current().state {
+                    SessionState::Active => break,
+                    SessionState::Closing | SessionState::Closed | SessionState::Failed(_) => {
+                        return;
+                    }
+                    _ => {
+                        if states.recv().await.is_none() {
+                            return;
+                        }
+                    }
+                }
+            }
+            let Some(mut source) = engine
+                .upgrade()
+                .and_then(|engine| engine.attach(owner, id).ok())
+            else {
+                return;
+            };
+            loop {
+                let viewport = source.borrow_and_update().clone();
+                if let Some(viewport) = viewport {
+                    if target.row_count() == 0 {
+                        target.push(frame(&viewport));
+                        shown.send_replace(true);
+                    } else {
+                        target.set_row_data(0, frame(&viewport));
+                    }
+                }
+                if source.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        if slint::spawn_local(async move {
+            tokio::select! { _ = stopped => {}, _ = observe => {} }
+        })
+        .is_err()
+        {
+            return ModelRc::default();
+        }
+        views.insert(
+            id,
+            TerminalView {
+                frames: frames.clone(),
+                _stop: stop,
+                ready,
+            },
+        );
+        frames.into()
+    }
+}
 
 fn terminal_color([r, g, b]: [u8; 3]) -> Color {
     Color::from_rgb_u8(r, g, b)
@@ -23,6 +197,7 @@ fn terminal_color([r, g, b]: [u8; 3]) -> Color {
 
 fn frame(viewport: &Viewport) -> TerminalFrame {
     TerminalFrame {
+        columns: i32::from(viewport.state.cols),
         rows: model(viewport.rows.iter().map(|row| TerminalRow {
             backgrounds: model(row.backgrounds.iter().map(|run| TerminalBackground {
                 column: i32::from(run.column),
@@ -43,6 +218,7 @@ fn frame(viewport: &Viewport) -> TerminalFrame {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn fixture_frame() -> Result<TerminalFrame, Box<dyn StdError>> {
     let now = Instant::now();
     let mut screen = Screen::new(36, 10, Limits::default())?;
@@ -53,6 +229,7 @@ fn fixture_frame() -> Result<TerminalFrame, Box<dyn StdError>> {
     Ok(frame(&viewport))
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
     let window = TerminalProofWindow::new()?;
     window.set_frame(fixture_frame()?);
@@ -87,10 +264,9 @@ pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
-    use slint::Model;
 
     #[test]
     fn slint_rows_preserve_wide_cells_and_the_owned_cursor() {

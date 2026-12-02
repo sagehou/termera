@@ -2,6 +2,7 @@
 
 import { Button, ComboBox, LineEdit, ListView, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
+import { TerminalFrame, TerminalViewport } from "terminal.slint";
 
 export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalProofWindow, TerminalRow } from "terminal.slint";
 
@@ -56,6 +57,7 @@ export struct PaneRow {
     width-ratio: float,
     height-ratio: float,
     active: bool,
+    terminal-frames: [TerminalFrame],
 }
 
 export struct ActivityRow {
@@ -128,6 +130,7 @@ export component ShellWindow inherits Window {
     callback activate-command(int);
 
     changed compact => { root.workspace-resized(); }
+    changed page => { root.workspace-resized(); }
 
     public function show-commands() {
         root.commands-open = true;
@@ -360,6 +363,16 @@ export component ShellWindow inherits Window {
                                         clicked => { root.pane-selected(item.id); }
                                     }
                                     Label { text: root.text.preview-session; color: Theme.subtle; }
+                                    for terminal-frame in item.terminal-frames: ScrollView {
+                                        vertical-stretch: 1;
+                                        content-width: max(self.visible-width, terminal-frame.columns * 9px);
+                                        content-height: max(self.visible-height, terminal-frame.rows.length * 18px);
+                                        TerminalViewport {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            frame: terminal-frame;
+                                        }
+                                    }
                                 }
                             }
                         }
