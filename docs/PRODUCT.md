@@ -1,0 +1,54 @@
+# Product definition
+
+## Product
+
+Termera is a cross-platform infrastructure workstation for engineers and operators. It unifies remote access, terminals, file operations, remote desktops, databases, containers, Kubernetes, network tools, monitoring, and AI-assisted operations.
+
+It is not merely an SSH client and is not a visual clone of any existing product.
+
+## Product principles
+
+1. **One workspace, many operational contexts.** Users can move between connections, terminals, files, databases, infrastructure resources, and AI assistance without juggling unrelated tools.
+2. **Native-first.** Desktop and mobile interfaces use native rendering, not a browser runtime as the application shell.
+3. **Local-first security.** Connection definitions and user data remain under user control. Secrets use platform secure storage where available.
+4. **Predictable resource use.** Long-running sessions, terminal buffers, logs, query results, and caches have explicit limits and lifecycles.
+5. **Operational safety.** Destructive actions are visible, auditable, and protected by configurable confirmation policies.
+6. **Extensible protocols.** Protocol implementations sit behind capability interfaces and do not leak UI assumptions into the core.
+7. **Consistent cross-platform behavior.** Shared domain behavior with platform-specific adapters where necessary.
+
+## Primary users
+
+- System administrators and infrastructure engineers.
+- Developers working across remote hosts and environments.
+- Database and container operators.
+- Platform engineers using Kubernetes and cloud services.
+- Engineers using AI agents to assist with operational workflows.
+
+## Product areas
+
+- Connection and credential management.
+- Terminal sessions and multi-pane workspaces.
+- File browsing and transfer.
+- Remote desktop.
+- Database clients.
+- Container and Kubernetes management.
+- Host monitoring and network toolbox.
+- AI assistant, tool execution, Skills, and MCP.
+- Secure sync, import/export, themes, localization, and automation.
+
+## Non-goals
+
+- Copying the layout, visual design, wording, icons, or interaction details of uniTerm or any other application.
+- Building a general-purpose web browser.
+- Bundling database servers, SSH servers, or cloud infrastructure.
+- Running privileged or destructive operations without explicit user policy.
+- Promising feature parity for platforms or protocols before technical validation.
+
+## Success criteria
+
+- All features in the parity matrix are implemented or explicitly documented as unsupported with a product decision.
+- Core sessions remain stable when views are switched, hidden, or destroyed.
+- Native UI has materially lower idle and multi-session memory use than the measured reference application.
+- Desktop and Android use the shared Rust core.
+- Web uses the same domain services without sharing native UI rendering code.
+- Configuration import/export and migration are tested, documented, and non-destructive.
