@@ -2,16 +2,29 @@
 
 Work is ordered by dependency. Issues are numbered in the same order. The roadmap is capability-based, not calendar-based.
 
-## M0 — Foundations and risk retirement
+## M0 — Engineering gate: feasibility, evidence, and risk retirement
 
-- Product, architecture, security, and compatibility specifications.
-- Slint native app proof on Windows, macOS, Linux, Android.
-- Ghostty VT adapter proof, terminal protocol matrix, license and packaging review.
-- Rust workspace, CI, formatting, linting, test infrastructure.
-- Memory/performance baselines and repeatable benchmark harness.
-- Web service skeleton and Svelte client proof.
+M0 is complete only when every critical architectural assumption has reproducible evidence and an explicit go/no-go decision. A compiling demo alone is not sufficient.
 
-**Exit:** all critical platform, licensing, terminal, and packaging risks are documented with go/no-go decisions.
+| Workstream | Issue | Required evidence |
+|---|---:|---|
+| Governance, pinned toolchain, CI | #1 | Required checks run on PRs; build matrix and artifact retention work |
+| Dependency, license, supply-chain review | #2 | SBOM/license inventory, Slint license decision, native dependency and platform matrix |
+| Slint native UI proof | #3 | Real workspace interaction, IME, accessibility, virtualization and target platform builds |
+| Ghostty VT proof | #4 | Version-pinned C ABI adapter, terminal fixture matrix, rendering proof, packaging and performance |
+| Reference performance baseline | #21 | Repeatable uniTerm baseline and Termera proof measurements on fixed hardware |
+| Remote desktop rendering feasibility | #22 | RDP/VNC/SPICE/X11 integration decisions with at least one rendering/input proof per viable protocol |
+| Web service architecture proof | #23 | Rust service + Svelte client + WebSocket session proof in Docker, with security boundaries documented |
+
+### M0 rules
+
+- Do not start broad feature implementation while a critical UI, terminal, license, or platform blocker remains unresolved.
+- Pin exact versions and build tools for every native dependency. Do not ship unreleased or moving-branch dependencies.
+- Compare performance using equivalent workloads and the full process tree. Do not adopt targets from vendor benchmark claims.
+- Any feature that cannot be validated must have a documented fallback, scope decision, and impact on the feature parity matrix.
+- All decisions must be recorded in `docs/DECISIONS.md`; test evidence and benchmark reports must be committed under `docs/evidence/m0/`.
+
+**M0 exit:** Slint licensing and platform support are cleared; the terminal engine passes the agreed compatibility gate or has an approved fallback; Web and remote-desktop integration paths are proven; reproducible performance baselines exist; all critical risks have owners and decisions. Only then is M1 authorized.
 
 ## M1 — Core application
 
@@ -60,7 +73,7 @@ Work is ordered by dependency. Issues are numbered in the same order. The roadma
 
 ## M6 — Web, sync and release
 
-- Rust server API, authentication, tenant isolation and Svelte client.
+- Production Rust server API, authentication, tenant isolation and Svelte client.
 - Encrypted sync and configuration migration.
 - Packaging, signing, updater, release automation and documentation.
 - Performance, memory, reliability, accessibility and security regression.
