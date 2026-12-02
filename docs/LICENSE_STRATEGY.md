@@ -1,67 +1,62 @@
 # License strategy
 
-## Approved project direction
+## Approved decision
 
-**Termera source-code license: Apache License 2.0 (accepted by repository owner).**
+**Termera source code: GNU General Public License v3.0 only (SPDX: `GPL-3.0-only`).**
 
-**Slint framework license: Royalty-free Desktop, Mobile, and Web Applications License, with required Slint attribution (accepted in principle; written confirmation is a release/distribution gate).**
+**Slint framework: GNU GPLv3 option.**
 
-This is the best fit for Termera's current direction if the project intends to remain a permissively licensed open-source project while retaining the option of commercial distribution and forks.
+The repository owner has selected GPL-3.0-only for Termera. The root `LICENSE` file now contains the unmodified GNU GPL version 3 text. This project does not grant "or later" rights.
 
-### Why Apache-2.0 for Termera source
+Slint's official licensing documentation states that the Slint framework can be used under GPLv3 at no cost for open-source applications on desktop, mobile, Web, and embedded platforms. Slint also explains that an application's own files may use GPL-compatible licenses. Termera chooses to use GPL-3.0-only consistently for its own code.
 
-- Permissive use, modification, redistribution, and commercial use.
-- Explicit patent grant and contributor patent provisions.
-- Clear NOTICE and attribution mechanism for third-party notices.
-- Compatible with the MIT-licensed Ghostty VT dependency.
-- Allows downstream forks and integrations without imposing source disclosure on their entire product.
+## Why GPL-3.0-only
 
-MIT is also viable, but Apache-2.0 provides a more explicit patent grant, which is useful for a project integrating networking, protocol, and infrastructure functionality.
+- It is an explicit, established open-source license supported by Slint.
+- It avoids the Royalty-free route's attribution and developer-seat ambiguity.
+- It provides strong copyleft: distributed modified versions and combined derivative applications remain under GPLv3-compatible terms.
+- It permits commercial activity, including selling copies, support, or services, while preserving recipients' GPL rights.
+- It is compatible with common permissive dependencies such as MIT and Apache-2.0, subject to the exact dependency terms and preservation of notices.
 
-### Why Slint Royalty-free rather than GPLv3
+## Consequences and obligations
 
-Slint currently offers three licensing routes:
-- GPLv3 for applications distributed as GPLv3-compatible open-source works.
-- Royalty-free for desktop, mobile, and Web applications, including proprietary applications, subject to Slint attribution.
-- Paid commercial licensing for proprietary use cases and embedded systems.
+1. **Source distribution:** when conveying object-code builds, provide the Corresponding Source or a GPLv3-compliant equivalent source access/offer.
+2. **Notices:** preserve copyright, license, warranty-disclaimer, and third-party notices.
+3. **Interactive UI:** provide the appropriate legal notices required by GPLv3 section 5(d), including a visible way to view the license.
+4. **Dependencies:** audit direct/transitive Rust crates, native libraries, fonts, icons, generated assets, and bundled tools. Do not include dependencies whose terms are incompatible with GPL-3.0-only.
+5. **Contributions:** contributions to Termera are submitted under GPL-3.0-only unless a separate contributor agreement or explicit exception is adopted. Contributors retain copyright in their contributions.
+6. **No proprietary relicensing by default:** the project does not grant downstream users permission to distribute a combined Termera derivative under a proprietary license.
+7. **Web deployment:** GPL-3.0-only is not AGPL. Running a modified server for users over a network, without conveying a copy, does not by itself trigger GPLv3 source-conveyance obligations. If network-use source disclosure is desired later, consider AGPL-3.0 as a separate project decision.
 
-Using Slint under GPLv3 would require distributed Termera application binaries to be under GPLv3. That is a poor fit if we want Termera source under Apache-2.0 and want downstream users to retain permissive redistribution options.
+## Slint
 
-The Slint Royalty-free license is specifically offered for desktop, mobile, and Web applications and allows the application source to use a permissive license such as Apache-2.0. It requires the prescribed Slint attribution. It does not cover embedded systems, which are not currently in Termera's target scope.
+Use the Slint framework under the GPLv3 option documented by the upstream project. No Royalty-free license or paid developer seat is required for this GPLv3 use, according to Slint's published licensing model.
 
-### Important distinction
+Slint's repository contains multiple license categories. The framework, documentation, examples, and third-party assets may not all share the same license. Review the actual license metadata for every Slint component or asset that is copied or redistributed. Preserve its required notices.
 
-The repository's Apache-2.0 license governs Termera's own source code. It does not replace or remove the separate license obligations for Slint or other third-party dependencies. The distributed application must include the required third-party notices and Slint attribution.
+## Repository files and implementation requirements
 
-## Conditions before committing LICENSE
+- `LICENSE`: full GNU GPL version 3 text (present).
+- Source files: use SPDX identifier `GPL-3.0-only`.
+- `THIRD_PARTY_NOTICES.md`: add before the first distributable build, listing bundled dependencies/assets and their original licenses.
+- Application About / Legal screen: display copyright, warranty disclaimer, GPL rights notice, and a direct way to view the full license, satisfying GPLv3 section 5(d).
+- Release artifacts: publish matching source revision and build instructions alongside binaries.
 
-The repository owner has accepted Apache-2.0 for Termera source and the Slint Royalty-free route in principle. This is not permission to add LICENSE or distribute binaries yet. The remaining conditions below are mandatory.
+## Review checklist before first distribution
 
-1. Obtain written confirmation from Slint that the Royalty-free license applies to Termera's exact distribution model, including desktop, Android, and the Docker-hosted Web client.
-2. Confirm whether external contributors, maintainers, CI users, and people doing UI design/testing need individual Slint licenses under the current pricing terms. Do not assume the public wording is self-explanatory.
-3. Confirm the Slint attribution method required for native applications and Web deployment.
-4. Complete the dependency inventory and verify all selected dependencies are compatible with Apache-2.0 distribution.
-5. Decide whether any future embedded deployment is in scope. If it is, revisit Slint licensing before implementation.
-
-If Slint's Royalty-free terms are unsuitable, the alternatives are:
-- Use Slint under GPLv3 and distribute Termera under GPL-3.0-only (after confirming the full dependency and distribution model).
-- Purchase an appropriate Slint commercial license if permissive source licensing without attribution or proprietary distribution becomes a requirement.
-- Re-evaluate the UI framework only if neither Slint licensing route is acceptable.
-
-## Proposed repository files after approval
-
-- `LICENSE`: Apache License 2.0.
-- `NOTICE`: Termera copyright and third-party attributions as required.
-- `THIRD_PARTY_NOTICES.md`: shipped dependency and asset license summary.
-- Slint attribution in the native About dialog and Web About/Credits page, following Slint's current license terms.
+- [ ] Complete the dependency and asset inventory in #2.
+- [ ] Confirm all bundled dependencies are GPLv3-compatible.
+- [ ] Add third-party notices and preserve upstream notices.
+- [ ] Implement the GPL legal-notice screen in the native and Web interfaces.
+- [ ] Ensure each binary release has a corresponding source revision and build instructions.
+- [ ] Review platform-specific installation information obligations, including GPLv3 section 6 where applicable.
 
 ## Official references
 
-- Slint licensing FAQ: https://slint.dev/faqs
-- Slint license file: https://github.com/slint-ui/slint/blob/master/LICENSE.md
-- Slint pricing and licensing comparison: https://slint.dev/pricing
-- Slint translation guide: https://docs.slint.dev/latest/docs/slint/guide/development/translations/
-- GitHub repository licensing guidance: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository
-- Apache-2.0 and GPL compatibility: https://www.apache.org/licenses/GPL-compatibility
+- Slint license overview: https://github.com/slint-ui/slint/blob/master/LICENSE.md
+- Slint GPLv3 text: https://github.com/slint-ui/slint/blob/master/LICENSES/GPL-3.0-only.txt
+- GNU GPLv3: https://www.gnu.org/licenses/gpl-3.0.html
+- SPDX identifier: https://spdx.org/licenses/GPL-3.0-only.html
+- GPL FAQ: https://www.gnu.org/licenses/gpl-faq.html
 
-This is an engineering recommendation, not legal advice. The repository owner has selected the recommended direction. Slint's written clarification and dependency review remain mandatory before adding LICENSE or distributing builds.
+This document records the project's licensing choice and engineering obligations. It is not legal advice.
