@@ -18,14 +18,16 @@ Slint is the native UI framework for desktop and Android. It avoids a WebView ap
 
 Before production adoption, validate required widgets, accessibility, CJK text input/IME, drag-and-drop, window management, GPU fallbacks, Android integration, and the applicable license.
 
-### Licensing decision required in M0
+### Licensing selection
 
-Slint publishes GPLv3, Royalty-Free Desktop/Mobile/Web, and paid commercial licensing options. The Royalty-Free license requires the prescribed Slint attribution (AboutSlint widget or public attribution badge) and excludes embedded systems. The pricing page also states that individual users involved in design, development, or testing need a license. Before adoption, obtain written clarification from Slint on how this applies to Termera's contributors, CI, external PR authors, and the Royalty-Free route. Record the chosen license, required notices, and developer-seat interpretation.
+Termera uses Slint under its GPLv3 option. The repository owner selected GPL-3.0-only for Termera's own source code, and the root LICENSE file is present. Slint's official license overview states that its framework is available under GPLv3 at no cost for open-source applications on desktop, mobile, Web, and embedded platforms.
+
+No Royalty-free attribution route or paid Slint developer-seat clarification is required for this selected GPLv3 path. The dependency review in #2 must still inspect file-level licenses for Slint tools, examples, documentation, and third-party assets that Termera actually copies or redistributes.
 
 Official references:
 - https://github.com/slint-ui/slint/blob/master/LICENSE.md
-- https://slint.dev/agreements/slint-royalty-free-license.pdf
-- https://slint.dev/pricing
+- https://github.com/slint-ui/slint/blob/master/LICENSES/GPL-3.0-only.txt
+- https://www.gnu.org/licenses/gpl-3.0.html
 
 ## ADR-003: Separate Svelte Web client
 
@@ -98,35 +100,28 @@ Terminal output, remote host data, SQL content, paths, identifiers, and user-gen
 The translation resource format/toolchain is selected during #24 after a short compatibility proof against Slint and Svelte; it must not result in manually maintained duplicate translation catalogs.
 
 
-## ADR-011: Apache-2.0 source license with Slint Royalty-free application license
+## ADR-011: GPL-3.0-only for Termera and Slint GPLv3
 
-**Status:** Accepted by repository owner; Slint written confirmation required before adding LICENSE or distributing builds
+**Status:** Accepted by repository owner; implemented in the repository LICENSE file.
 
-Recommendation:
-- License Termera's own source code under Apache-2.0.
-- Use Slint's Royalty-free Desktop, Mobile, and Web Applications License for distributed native and Web applications, with the attribution required by that license.
-- Maintain third-party notices and a dependency/license inventory.
+- Termera's own source code is licensed under **GNU GPL version 3 only** (SPDX: `GPL-3.0-only`).
+- Slint is used under its **GNU GPLv3** licensing option.
+- The project does not offer an "or later" grant. The selected SPDX identifier is `GPL-3.0-only`.
+- The full license text is in the repository root `LICENSE`.
+- New Termera source files should carry an SPDX header identifying `GPL-3.0-only`.
+- Distributed binaries must be accompanied by the Corresponding Source or a GPLv3-compliant source offer/access method.
+- Interactive application interfaces must provide the appropriate legal notices required by GPLv3 section 5(d): copyright notice, no-warranty notice, statement of GPL rights, and a way to view the license.
+- Third-party dependencies retain their own licenses. Maintain a complete dependency and asset inventory, preserve notices, and verify GPLv3 compatibility before distribution.
+- Apache-2.0 and MIT dependencies may be included in a GPLv3-covered combined work where their terms are compatible; this does not relicense the original upstream dependency itself.
+- This is not AGPL. Merely operating a modified Termera Web service for users over a network does not, by itself, trigger GPLv3 source-conveyance obligations. If network-use source disclosure becomes a product requirement, revisit AGPL-3.0.
 
-Rationale:
-- Apache-2.0 is permissive, includes an express patent grant, and is suitable for downstream integrations.
-- Slint's GPLv3 route requires distributed application binaries to be GPLv3. That would constrain the intended permissive distribution model.
-- Slint's Royalty-free route is explicitly available for desktop, mobile, and Web applications, permits open-source or proprietary application source, and requires Slint attribution. Embedded systems are excluded and are not currently a target.
+Rationale: Slint's official repository explicitly offers the framework under GPLv3 at no cost for open-source applications on desktop, mobile, Web, and embedded targets. Slint also states that application developers may choose GPLv3-compatible terms. This avoids the Royalty-free license's attribution and developer-seat ambiguity for this project.
 
-Before adding LICENSE:
-1. Obtain written Slint clarification for the exact distribution model and the pricing page's individual-user licensing language (developers, designers, testers, external contributors, and CI).
-2. Confirm required attribution placement for native and Web builds.
-3. Complete the dependency inventory and review transitive/native dependencies and assets.
-4. Confirm embedded deployment is not in scope under this license.
-
-If Royalty-free terms are not acceptable, either distribute Termera under GPL-3.0-only with Slint GPLv3, or acquire a suitable commercial Slint license. Revisit the framework only if neither route is acceptable.
-
-This is a technical licensing recommendation, not legal advice. The repository owner must approve the final license.
-
-References:
-- https://slint.dev/faqs
+Official references:
 - https://github.com/slint-ui/slint/blob/master/LICENSE.md
-- https://slint.dev/pricing
-- https://www.apache.org/licenses/GPL-compatibility
+- https://github.com/slint-ui/slint/blob/master/LICENSES/GPL-3.0-only.txt
+- https://www.gnu.org/licenses/gpl-3.0.html
+- https://spdx.org/licenses/GPL-3.0-only.html
 
 ## ADR-012: Platform-specific capability matrix
 
