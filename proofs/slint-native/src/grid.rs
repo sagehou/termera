@@ -124,11 +124,8 @@ fn draw_terminal(frame: &termera_ghostty_vt::Frame) -> SharedPixelBuffer<Rgb8Pix
     let mut scanlines = pixels.make_mut_slice().chunks_exact_mut(width as usize);
     for (y, row) in frame.rows().enumerate() {
         for (cell_y, scanline) in scanlines.by_ref().take(CELL_HEIGHT as usize).enumerate() {
-            for (x, (pixels, cell)) in scanline
-                .chunks_exact_mut(CELL_WIDTH as usize)
-                .zip(row)
-                .enumerate()
-            {
+            let (cells, _) = scanline.as_chunks_mut::<{ CELL_WIDTH as usize }>();
+            for (x, (pixels, cell)) in cells.iter_mut().zip(row).enumerate() {
                 let [r, g, b] = cell.background;
                 pixels.fill(Rgb8Pixel { r, g, b });
                 // The proof reuses the four original bitmap glyphs. P12 owns font shaping.
