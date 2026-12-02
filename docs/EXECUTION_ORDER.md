@@ -1,6 +1,6 @@
 # Execution order and dependency map
 
-This document is the authoritative order for the 24 implementation issues.
+This document is the authoritative order for the 25 implementation issues.
 
 ## How numbering works
 
@@ -40,7 +40,11 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 
 ## Parallel workstreams
 
-### Start immediately after P01
+### Start in parallel from day one
+- P01 engineering bootstrap.
+- P10B (#25) product UX and platform capability specification.
+
+### Start as soon as the P01 toolchain baseline is available
 - P02 licensing/dependency review.
 - P03 reference performance baseline.
 - P04 Slint proof.
@@ -75,7 +79,7 @@ P10A and P10B are deliberately placed before the native shell, not at the end of
 ## M0 is not a global development freeze
 
 The following require a decision before production distribution or final integration:
-- Slint license and attribution route.
+- Slint written confirmation for the accepted Royalty-free route and developer/tester/CI eligibility. Termera's Apache-2.0 source-license direction is accepted; adding LICENSE remains gated on this confirmation and dependency review.
 - Ghostty VT license, pinned version, packaging and required terminal compatibility.
 - Native rendering path for remote desktop protocols.
 - Secure Web service boundary and tenant model.
