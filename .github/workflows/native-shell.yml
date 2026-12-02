@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: [ubuntu-24.04, windows-2025, macos-15-intel]
     env:
       SLINT_BACKEND: winit-software
     steps:
@@ -54,6 +54,11 @@ jobs:
       - name: Exercise the native window on desktop
         if: runner.os != 'Linux'
         run: cargo run --locked -p termera-native --features shell-tests -- --smoke
+      - name: Check the Apple Silicon target
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo check --locked -p termera-native --features shell --target aarch64-apple-darwin
 
   android:
     name: Native shell Android ARM64
