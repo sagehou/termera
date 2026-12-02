@@ -4,7 +4,7 @@ This document is the authoritative order for the 24 implementation issues.
 
 ## How numbering works
 
-GitHub issue numbers are permanent and cannot be changed. Each issue title therefore carries a project priority prefix `[P01]` through `[P23]`, plus the cross-cutting P10A localization foundation. Follow the P-number, not the GitHub issue ID, when choosing the next task.
+GitHub issue numbers are permanent and cannot be changed. Each issue title therefore carries a project priority prefix `[P01]` through `[P23]`, plus P10A localization and P10B product UX/platform specification. Follow the P-number, not the GitHub issue ID, when choosing the next task.
 
 The order is a priority sequence, **not a single-file waterfall**. Start an issue as soon as its listed hard prerequisites are ready. Parallel tracks are intentional. A proof-of-concept or licensing question must not stop independent Rust core, storage, benchmark, or protocol work.
 
@@ -22,6 +22,7 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 | P08 | [#6](https://github.com/sagehou/termera/issues/6) | Session lifecycle, cancellation, bounded streams | #5 |
 | P09 | [#8](https://github.com/sagehou/termera/issues/8) | SQLite, secret storage abstraction, migration | #5 |
 | P10A | [#24](https://github.com/sagehou/termera/issues/24) | Shared i18n, locale detection, runtime switching | #5; UI integration in #7 and #23 |
+| P10B | [#25](https://github.com/sagehou/termera/issues/25) | Product UX specification and platform capability matrix | None; update with evidence from #2, #3, #4, #22 |
 | P10 | [#7](https://github.com/sagehou/termera/issues/7) | Native shell and independent Termera design system | #3, #5, #24 |
 | P11 | [#9](https://github.com/sagehou/termera/issues/9) | SSH, authentication, host keys, jump hosts, tunnels | #5, #6 |
 | P12 | [#10](https://github.com/sagehou/termera/issues/10) | Terminal renderer, input, tabs, split workspace | #4, #6, #7 |
@@ -49,7 +50,8 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 ### After P05
 - P08 session lifecycle and P09 storage can proceed in parallel.
 - P10A localization foundation can proceed once the shared domain preference model is available.
-- P10 native shell can proceed once P04, P07, and P10A are ready.
+- P10B product UX/platform specification can start immediately and run alongside P07–P10A.
+- P10 native shell can proceed once P04, P07, P10A, and P10B have defined its core workflows.
 - P13 Web proof can proceed once P07 and P08 are ready.
 
 ### Feature implementation
@@ -66,9 +68,9 @@ Once the shared core and relevant capability interfaces exist, these tracks can 
 
 A protocol/provider is not a blocker for unrelated providers. For example, WSLC does not block Docker/Kubernetes; SPICE does not block RDP; ZMODEM does not block local/SFTP file management.
 
-## Localization is a cross-cutting foundation
+## Localization and product UX are cross-cutting foundations
 
-P10A is deliberately placed before the native shell, not at the end of the project. The locale service and translation pipeline must be established before UI components proliferate. #7 and #23 integrate it into Slint and Svelte. #18 expands translation coverage and adds further locales. Localization must not block UI-independent protocol/core work.
+P10A and P10B are deliberately placed before the native shell, not at the end of the project. The locale service and translation pipeline must be established before UI components proliferate. #7 and #23 integrate it into Slint and Svelte. #18 expands translation coverage and adds further locales. #25 defines the original workflows and platform boundaries that #7 implements. Localization must not block UI-independent protocol/core work.
 
 ## M0 is not a global development freeze
 
