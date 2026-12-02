@@ -83,6 +83,19 @@ Tenant isolation, server-side secret handling, audit logs, and deployment harden
 - Import/export is explicit, versioned, and supports encrypted bundles.
 - Logs redact credentials and sensitive payloads by default.
 
+## Internationalization
+
+- Use BCP 47 tags as the canonical locale identifiers.
+- A shared locale service resolves explicit user preference first, then native OS preferred languages or browser `navigator.languages`, then English.
+- Matching is deterministic: exact locale, then language/script fallback, then English. For Chinese, distinguish Simplified (`zh-Hans`) and Traditional (`zh-Hant`) script variants; do not treat all `zh` variants as interchangeable.
+- Persist the user's explicit locale override in application preferences. `System default` is represented as no override and is re-evaluated on startup.
+- Runtime locale changes update all visible UI surfaces without restarting.
+- Use one canonical translation source and reproducible generated/runtime adapters for Rust/Slint and Svelte/TypeScript. Translation resources must not be duplicated manually.
+- Translation messages support interpolation, pluralization, translator comments, and locale-aware date/number formatting.
+- Initial complete UI translations are English and Simplified Chinese. Additional locales can be added independently.
+- Protocol payloads, terminal output, remote errors, SQL content, paths, identifiers, and user-generated text are not translated.
+- Pseudo-localization and missing-key checks are part of localization validation.
+
 ## Observability
 
 Structured logs, tracing spans, metrics for session state and queue pressure, and opt-in diagnostics. Do not collect terminal contents or credentials as telemetry.
