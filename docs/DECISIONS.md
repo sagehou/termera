@@ -128,3 +128,11 @@ Official references:
 **Status:** Accepted
 
 Termera targets Windows, macOS, Linux, Android, and server-backed Web, but individual capabilities are not assumed to be universally available. The platform capability matrix is authoritative for intended support and must be updated with evidence from technical proofs and implementation tests.
+
+## ADR-013: Native remote desktop frames in Slint
+
+**Status:** Conditional go for native frame and input integration
+
+Use an owned framebuffer between a Rust session and Slint. Apply damage rectangles to the framebuffer, keep one pending complete image for the UI and map input through the displayed image geometry. Start with CPU pixel buffers and the software renderer. FemtoVG can upload the same buffers when its backend is available. Keep direct texture ownership and partial GPU uploads for a measured production follow-up.
+
+VNC is the first proven frame source. Evaluate IronRDP's decoded output against the same boundary. Evaluate SPICE display, input and audio channels with their native library and packaging constraints. Keep X11 forwarding separate. [P06 evidence and provider decisions](evidence/m0/remote-desktop/README.md)
