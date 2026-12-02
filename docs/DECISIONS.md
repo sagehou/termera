@@ -100,7 +100,7 @@ The translation resource format/toolchain is selected during #24 after a short c
 
 ## ADR-011: Apache-2.0 source license with Slint Royalty-free application license
 
-**Status:** Recommended; repository owner approval required before adding LICENSE
+**Status:** Accepted by repository owner; Slint written confirmation required before adding LICENSE or distributing builds
 
 Recommendation:
 - License Termera's own source code under Apache-2.0.
