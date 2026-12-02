@@ -3,7 +3,7 @@ name: Rust CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, verify/p11-ssh]
 
 permissions:
   contents: read
