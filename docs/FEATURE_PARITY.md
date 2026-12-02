@@ -115,7 +115,7 @@ Database scope includes connection profiles, schema/tree navigation, query edito
 | Encrypted sync via Git, WebDAV, SFTP, S3, SMB | planned |
 | Themes, terminal themes, custom backgrounds | planned |
 | Custom keybindings | planned |
-| Internationalization (initially English and Simplified Chinese) | planned |
+| Internationalization: system/browser locale detection, explicit override, runtime switching, BCP 47/script-aware fallback, shared translation resources | planned | Initial complete UI locales: English and Simplified Chinese; additional locales added through the same workflow |
 | History, quick commands, notes, command send | planned |
 | Updater and signed releases | planned |
 | Multi-tenant Web deployment | planned |
