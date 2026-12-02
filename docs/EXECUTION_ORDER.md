@@ -1,0 +1,97 @@
+# Execution order and dependency map
+
+This document is the authoritative order for the 23 implementation issues.
+
+## How numbering works
+
+GitHub issue numbers are permanent and cannot be changed. Each issue title therefore carries a project priority prefix `[P01]` through `[P23]`. Follow the P-number, not the GitHub issue ID, when choosing the next task.
+
+The order is a priority sequence, **not a single-file waterfall**. Start an issue as soon as its listed hard prerequisites are ready. Parallel tracks are intentional. A proof-of-concept or licensing question must not stop independent Rust core, storage, benchmark, or protocol work.
+
+## Ordered issue list
+
+| Priority | GitHub issue | Work | Hard prerequisites |
+|---:|---:|---|---|
+| P01 | [#1](../issues/1) | Engineering bootstrap, pinned Rust toolchain, minimal CI | None |
+| P02 | [#2](../issues/2) | Dependency, license, and platform review | #1 |
+| P03 | [#21](../issues/21) | uniTerm baseline and Termera benchmark harness | #1 |
+| P04 | [#3](../issues/3) | Slint native UI capability proof | #1 |
+| P05 | [#4](../issues/4) | Ghostty VT adapter and terminal compatibility proof | #1; Slint rendering subtask also uses #3 |
+| P06 | [#22](../issues/22) | Native remote-desktop frame/input proof | #1, #3 |
+| P07 | [#5](../issues/5) | Rust workspace, domain model, capability interfaces | #1 |
+| P08 | [#6](../issues/6) | Session lifecycle, cancellation, bounded streams | #5 |
+| P09 | [#8](../issues/8) | SQLite, secret storage abstraction, migration | #5 |
+| P10 | [#7](../issues/7) | Native shell and independent Termera design system | #3, #5 |
+| P11 | [#9](../issues/9) | SSH, authentication, host keys, jump hosts, tunnels | #5, #6, #8 |
+| P12 | [#10](../issues/10) | Terminal renderer, input, tabs, split workspace | #4, #6, #7, #9 |
+| P13 | [#23](../issues/23) | Shared Rust Core + Svelte + Docker Web proof | #5, #6 |
+| P14 | [#11](../issues/11) | Production Web service and Svelte client | #5, #6, #23 |
+| P15 | [#13](../issues/13) | File transfer and file manager | #8, #9; ZMODEM additionally uses #10 |
+| P16 | [#14](../issues/14) | Database provider framework and workbench | #5, #8 |
+| P17 | [#15](../issues/15) | Docker, Kubernetes, and additional container providers | #5, #6, #8 |
+| P18 | [#17](../issues/17) | Monitoring, network toolbox, firewall operations | #5, #6; SSH-based tools additionally use #9 |
+| P19 | [#12](../issues/12) | RDP, VNC, SPICE, X11 | #5, #6, #22, #7 |
+| P20 | [#16](../issues/16) | AI Agent, Skills, MCP, operational tools | #5, #6; integrations added as providers become available |
+| P21 | [#18](../issues/18) | Sync, import/export, themes, localization | #7, #8; sync transports added as #13 providers land |
+| P22 | [#19](../issues/19) | Full performance, reliability, security regression | #21 baseline; extend incrementally from #6 onward |
+| P23 | [#20](../issues/20) | Release readiness and verified platform/feature matrix | All implementation and validation issues |
+
+## Parallel workstreams
+
+### Start immediately after P01
+- P02 licensing/dependency review.
+- P03 reference performance baseline.
+- P04 Slint proof.
+- P05 Ghostty VT adapter and protocol fixtures.
+- P07 Rust workspace/domain model.
+
+### After P05
+- P08 session lifecycle and P09 storage can proceed in parallel.
+- P10 native shell can proceed once P04 and P07 are ready.
+- P13 Web proof can proceed once P07 and P08 are ready.
+
+### Feature implementation
+Once the shared core and relevant capability interfaces exist, these tracks can run in parallel:
+- Terminal and SSH: P11–P12.
+- Web: P13–P14.
+- Files: P15.
+- Databases: P16.
+- Containers/Kubernetes: P17.
+- Monitoring/network: P18.
+- Remote desktop: P19.
+- AI: P20, adding tools incrementally as providers become available.
+- Sync and UX: P21.
+
+A protocol/provider is not a blocker for unrelated providers. For example, WSLC does not block Docker/Kubernetes; SPICE does not block RDP; ZMODEM does not block local/SFTP file management.
+
+## M0 is not a global development freeze
+
+The following require a decision before production distribution or final integration:
+- Slint license and attribution route.
+- Ghostty VT license, pinned version, packaging and required terminal compatibility.
+- Native rendering path for remote desktop protocols.
+- Secure Web service boundary and tenant model.
+
+However, these decisions do **not** block the UI-independent Rust workspace, session state machine, storage schema, baseline benchmarks, or mock-based Web/API work.
+
+If a proof fails:
+1. Record the result and affected capability.
+2. Select a fallback for that capability only.
+3. Update the architecture decision and feature matrix.
+4. Continue unrelated work.
+
+Do not hold the whole project because one optional protocol or platform is unresolved.
+
+## CI policy: intentionally lightweight
+
+Required on normal pull requests:
+- `cargo fmt --all -- --check`
+- `cargo check --workspace`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo test --workspace`
+
+Keep the default workflow small and deterministic. Do not run full OS × architecture matrices, Android emulators, performance benchmarks, long soak tests, mutation tests, or full integration stacks on every PR. Use focused platform smoke builds when native code changes, and run expensive performance/soak checks manually or on a schedule. Dependency/license review is owned by P02 and should not be duplicated by a complex CI pipeline.
+
+## Definition of ready to start M1 feature work
+
+M1 core work may start after P01. It does not wait for every M0 proof. Production adoption of a specific framework or native library waits only for the relevant proof and license decision. The final M0 review consolidates the evidence; it is not a single gate that blocks all parallel work.
