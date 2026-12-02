@@ -48,6 +48,8 @@ On Debian 12 x64 with the pinned SDK, `cargo-apk` and OpenJDK 17, commit `995458
 
 ## Platform evidence
 
+All four platform jobs passed at `44acd22`: desktop window smoke on Windows x64, macOS ARM64 and Linux x64, and Android ARM64 APK build, signature, manifest and entry-point verification. [Platform CI](https://github.com/sagehou/termera/actions/runs/46814815531)
+
 The first Windows x64 and Linux x64 CI window runs passed at `7d90e37`. Both logged 18 tree row reads and 32 table row reads during the 100,000-row fixtures and reached row `99999`. Each captured both cell grids and the table at 1080×700. [Windows smoke](https://github.com/sagehou/termera/actions/runs/46812474886/job/143225884764) · [Linux smoke](https://github.com/sagehou/termera/actions/runs/46812474886/job/143225884858)
 
 The macOS ARM64 desktop window smoke passed at `a12ebfc` with the same row read counts. [macOS smoke](https://github.com/sagehou/termera/actions/runs/46813226764/job/143228390678)
