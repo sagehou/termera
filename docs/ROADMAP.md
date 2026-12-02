@@ -1,13 +1,14 @@
 # Roadmap
 
-Work is ordered by dependency and priority. GitHub issue numbers are permanent; issue titles use `[P01]` through `[P23]` to show the recommended execution order.
+Work is ordered by dependency and priority. GitHub issue numbers are permanent; issue titles use `[P01]` through `[P23]` plus `[P10A]` for localization to show the recommended execution order.
 
 See [Execution order and dependency map](EXECUTION_ORDER.md) for the complete ordered list, hard prerequisites, parallel tracks, fallback rules, and lightweight CI policy.
 
 ## M0 — Engineering foundations and risk retirement
 
 - P01–P06: engineering bootstrap, dependency/license review, baseline measurements, Slint, Ghostty VT, and remote-desktop rendering proofs.
-- P07–P10A: Rust workspace, session lifecycle, persistence, and shared i18n foundation can progress while independent M0 proofs are running.
+- P07–P09: Rust workspace, session lifecycle, and persistence can progress while independent M0 proofs are running.
+- P10A: shared locale detection and translation foundation.
 - P10: Native shell integrates the locale service and supports runtime language switching.
 - P13: shared Rust Core + Svelte + Docker Web proof can proceed once the core session interfaces exist.
 
