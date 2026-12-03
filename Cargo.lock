@@ -2997,10 +2997,12 @@ name = "termera-files"
 version = "0.1.0"
 dependencies = [
  "cap-std",
+ "getrandom 0.4.3",
  "rustix",
  "tempfile",
  "termera-domain",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]

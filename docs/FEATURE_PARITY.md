@@ -48,7 +48,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | SMB | validating |
 | WebDAV | planned |
 | S3-compatible storage | planned |
-| Local filesystem | in-progress | Owner-scoped directory pages and bounded reads on desktop. [File providers](FILES.md) |
+| Local filesystem | in-progress | Owner-scoped directory pages, bounded reads and local copy with cancellation on desktop. [File providers](FILES.md) |
 | WSL filesystem | planned |
 | ZMODEM | validating |
 | Dual-pane file manager, batch operations, preview and editor | planned |

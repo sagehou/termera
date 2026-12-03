@@ -16,7 +16,8 @@ use termera_domain::{
     files::{FileKind, FileName, FilePath, FileProvider, MAX_READ_BYTES},
 };
 use termera_files::LocalFiles;
-use tokio::runtime::Handle;
+use tokio::{runtime::Handle, sync::watch};
+use tokio_util::sync::CancellationToken;
 
 fn owner(tenant: u128) -> Owner {
     Owner {
@@ -114,6 +115,55 @@ async fn reads_only_the_requested_range_and_rejects_another_owner() {
             .read_range(request(1), &file("nested"), 0, limit)
             .await,
         Err(Error::InvalidInput)
+    );
+}
+
+#[tokio::test]
+async fn a_large_local_copy_publishes_complete_bytes_and_refuses_overwrite() {
+    let directory = tempfile::tempdir().unwrap();
+    let size = 2 * 1024 * 1024 + 17;
+    let expected = (0..size).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+    fs::write(directory.path().join("source"), &expected).unwrap();
+    fs::create_dir(directory.path().join("out")).unwrap();
+    let provider = LocalFiles::open(directory.path(), owner(1), Handle::current()).unwrap();
+    let source = file("source");
+    let copy = file("out").join(FileName::new("复制").unwrap());
+    let cancel = CancellationToken::new();
+    let (progress, state) = watch::channel(0);
+    assert_eq!(
+        provider
+            .copy_new_file(request(2), &source, &copy, &cancel, progress.clone())
+            .await,
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        provider
+            .copy_new_file(request(1), &source, &copy, &cancel, progress.clone())
+            .await,
+        Ok(size as u64)
+    );
+    assert_eq!(*state.borrow(), size as u64);
+    assert_eq!(
+        fs::read(directory.path().join("out/复制")).unwrap(),
+        expected
+    );
+    assert_eq!(
+        provider
+            .copy_new_file(request(1), &source, &copy, &cancel, progress.clone())
+            .await,
+        Err(Error::Conflict)
+    );
+    cancel.cancel();
+    assert_eq!(
+        provider
+            .copy_new_file(request(1), &source, &file("cancelled"), &cancel, progress)
+            .await,
+        Err(Error::Cancelled)
+    );
+    assert!(!directory.path().join("cancelled").exists());
+    assert_eq!(
+        fs::read_dir(directory.path().join("out")).unwrap().count(),
+        1
     );
 }
 

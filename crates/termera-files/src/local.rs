@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod copy;
+
 use std::{
     io::{self, Read, Seek, SeekFrom},
     num::NonZeroU32,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, TryLockError},
     time::Instant,
 };
 
 use cap_std::{
     ambient_authority,
-    fs::{Dir, DirEntry, OpenOptions, ReadDir},
+    fs::{Dir, DirEntry, File, OpenOptions},
 };
 use termera_domain::{
     CapabilityFuture, Error, Owner, RequestContext,
@@ -22,6 +24,7 @@ use termera_domain::{
 use tokio::{
     runtime::Handle,
     sync::{OwnedSemaphorePermit, Semaphore},
+    task::JoinHandle,
     time::timeout_at,
 };
 
@@ -76,7 +79,9 @@ impl FileProvider for LocalFiles {
             Ok(Box::new(LocalDirectory {
                 work: self.work.clone(),
                 entries: Arc::new(Mutex::new(PageState {
-                    reader: entries,
+                    reader: Box::new(
+                        entries.map(|entry| entry.map_err(file_error).and_then(file_entry)),
+                    ),
                     pending: None,
                     error: None,
                     exhausted: false,
@@ -114,6 +119,16 @@ fn read_file_range(
     offset: u64,
     limit: NonZeroU32,
 ) -> Result<Vec<u8>, Error> {
+    let mut file = open_regular(root, path)?;
+    file.seek(SeekFrom::Start(offset)).map_err(file_error)?;
+    let mut bytes = Vec::new();
+    file.take(u64::from(limit.get()))
+        .read_to_end(&mut bytes)
+        .map_err(file_error)?;
+    Ok(bytes)
+}
+
+fn open_regular(root: &Dir, path: &Path) -> Result<File, Error> {
     if !root.metadata(path).map_err(file_error)?.is_file() {
         return Err(Error::InvalidInput);
     }
@@ -125,16 +140,11 @@ fn read_file_range(
         // Keep a replacement FIFO from blocking open while checking the actual handle.
         options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
     }
-    let mut file = root.open_with(path, &options).map_err(file_error)?;
+    let file = root.open_with(path, &options).map_err(file_error)?;
     if !file.metadata().map_err(file_error)?.is_file() {
         return Err(Error::InvalidInput);
     }
-    file.seek(SeekFrom::Start(offset)).map_err(file_error)?;
-    let mut bytes = Vec::new();
-    file.take(u64::from(limit.get()))
-        .read_to_end(&mut bytes)
-        .map_err(file_error)?;
-    Ok(bytes)
+    Ok(file)
 }
 
 fn relative(path: &FilePath) -> PathBuf {
@@ -165,6 +175,17 @@ impl Work {
         request: RequestContext<'_>,
         work: impl FnOnce() -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
+        let job = self.start(request, work)?;
+        let result = self.wait(request.deadline(), job).await;
+        request.check()?;
+        result
+    }
+
+    fn start<T: Send + 'static>(
+        &self,
+        request: RequestContext<'_>,
+        work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+    ) -> Result<JoinHandle<Result<T, Error>>, Error> {
         self.check(request)?;
         let limit = self
             .slots
@@ -172,23 +193,27 @@ impl Work {
             .try_acquire_owned()
             .map_err(|_| Error::ResourceExhausted)?;
         let deadline = request.deadline();
-        let read = self.runtime.spawn_blocking(move || {
+        Ok(self.runtime.spawn_blocking(move || {
             let _limit = limit;
             if Instant::now() >= deadline {
                 return Err(Error::DeadlineExceeded);
             }
             work()
-        });
+        }))
+    }
+
+    async fn wait<T>(
+        &self,
+        deadline: Instant,
+        job: JoinHandle<Result<T, Error>>,
+    ) -> Result<T, Error> {
         let wait = {
             let _entered = self.runtime.enter();
-            timeout_at(deadline.into(), read)
+            timeout_at(deadline.into(), job)
         };
-        let result = wait
-            .await
+        wait.await
             .map_err(|_| Error::DeadlineExceeded)?
-            .map_err(|_| Error::Internal)?;
-        request.check()?;
-        result
+            .map_err(|_| Error::Internal)?
     }
 }
 
@@ -199,7 +224,7 @@ struct LocalDirectory {
 }
 
 struct PageState {
-    reader: ReadDir,
+    reader: Box<dyn Iterator<Item = Result<FileEntry, Error>> + Send>,
     pending: Option<DirectoryPage>,
     error: Option<Error>,
     exhausted: bool,
@@ -207,11 +232,11 @@ struct PageState {
 
 impl PageState {
     fn fill_page(&mut self) -> Result<(), Error> {
-        if let Some(error) = self.error {
-            return Err(error);
-        }
         if self.pending.is_some() {
             return Ok(());
+        }
+        if let Some(error) = self.error {
+            return Err(error);
         }
         let mut entries = Vec::new();
         for _ in 0..PAGE_ENTRIES {
@@ -222,12 +247,15 @@ impl PageState {
                 self.exhausted = true;
                 break;
             };
-            match entry.map_err(file_error).and_then(file_entry) {
+            match entry {
                 Ok(entry) => entries.push(entry),
                 Err(Error::NotFound) => {}
                 Err(error) => {
                     self.error = Some(error);
-                    return Err(error);
+                    if entries.is_empty() {
+                        return Err(error);
+                    }
+                    break;
                 }
             }
         }
@@ -248,7 +276,13 @@ impl DirectoryReader for LocalDirectory {
             let state = self.entries.clone();
             self.work
                 .perform(request, move || {
-                    state.lock().map_err(|_| Error::Internal)?.fill_page()
+                    state
+                        .try_lock()
+                        .map_err(|error| match error {
+                            TryLockError::WouldBlock => Error::ResourceExhausted,
+                            TryLockError::Poisoned(_) => Error::Internal,
+                        })?
+                        .fill_page()
                 })
                 .await?;
             // A cancelled wait leaves the fetched page available to the owner.
@@ -289,7 +323,35 @@ fn file_error(error: io::Error) -> Error {
     match error.kind() {
         io::ErrorKind::NotFound => Error::NotFound,
         io::ErrorKind::PermissionDenied => Error::PermissionDenied,
+        io::ErrorKind::AlreadyExists => Error::Conflict,
+        io::ErrorKind::Unsupported => Error::Unsupported,
         io::ErrorKind::InvalidInput | io::ErrorKind::NotADirectory => Error::InvalidInput,
         _ => Error::Unavailable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_partial_page_is_delivered_before_its_enumeration_error() {
+        let entry = FileEntry {
+            name: FileName::new("readable").unwrap(),
+            kind: FileKind::File,
+            size: Some(1),
+        };
+        let mut state = PageState {
+            reader: Box::new([Ok(entry.clone()), Err(Error::PermissionDenied)].into_iter()),
+            pending: None,
+            error: None,
+            exhausted: false,
+        };
+        state.fill_page().unwrap();
+        state.fill_page().unwrap();
+        let page = state.pending.take().unwrap();
+        assert_eq!(page.entries, [entry]);
+        assert!(page.has_more);
+        assert_eq!(state.fill_page(), Err(Error::PermissionDenied));
     }
 }
