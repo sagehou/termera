@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod capability;
+pub mod files;
 mod id;
 mod model;
 mod ssh;
