@@ -16,7 +16,7 @@ Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.m
 | macOS Apple Silicon / Intel | Desktop | planned |
 | Linux x64 / ARM64 | Desktop | planned |
 | Android | Mobile | planned |
-| Docker Web | Server + browser | planned |
+| Docker Web | Server + browser | validating. [Shared-core proof](evidence/m0/web/README.md) |
 | iOS / HarmonyOS | Future evaluation | deferred |
 
 ## Terminal and sessions
