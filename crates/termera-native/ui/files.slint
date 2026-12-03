@@ -39,6 +39,13 @@ export struct FilesSftpStrings {
     download: string,
 }
 
+export struct FilesEntryStrings {
+    create: string,
+    rename: string,
+    delete: string,
+    name: string,
+}
+
 export component FilesSftpForm inherits Rectangle {
     in property <FilesSftpStrings> strings;
     in property <string> profile;
@@ -275,9 +282,236 @@ export component FilesSftpForm inherits Rectangle {
     }
 }
 
+component EntryNameField inherits VerticalLayout {
+    in property <int> action: 1;
+    in property <string> placeholder;
+    in property <bool> interactive: true;
+    in property <bool> busy: false;
+    in-out property <string> value;
+
+    callback submitted();
+
+    changed action => {
+        if root.interactive {
+            input.focus();
+        }
+    }
+
+    input := LineEdit {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        text <=> root.value;
+        placeholder-text: root.placeholder;
+        accessible-label: root.placeholder;
+        enabled: root.interactive && !root.busy;
+        init => {
+            if root.interactive {
+                self.focus();
+            }
+        }
+        accepted => {
+            root.submitted();
+        }
+    }
+}
+
+export component FilesEntryForm inherits Rectangle {
+    in property <FilesEntryStrings> strings;
+    in property <int> action: 0;
+    in property <string> label;
+    in property <string> cancel-label;
+    in property <string> working-label;
+    in property <bool> busy: false;
+    in property <bool> compact: false;
+    in property <bool> interactive: true;
+    in-out property <string> name;
+
+    callback confirm(string);
+    callback cancel();
+
+    private property <bool> needs-name: root.action == 1 || root.action == 2;
+    private property <bool> is-delete: root.action == 3;
+    private property <string> confirm-label: root.action == 1 ? root.strings.create
+        : (root.action == 2 ? root.strings.rename : root.strings.delete);
+    private property <bool> can-submit: root.interactive && !root.busy
+        && (!root.needs-name || !root.name.is-empty);
+
+    background: Theme.panel;
+    border-color: root.is-delete ? Theme.danger : Theme.accent;
+    border-width: 1px;
+    border-radius: Theme.radius;
+
+    changed action => {
+        if root.is-delete && root.interactive && !root.busy {
+            cancel-button.focus();
+        }
+    }
+
+    function submit() {
+        if !root.can-submit {
+            return;
+        }
+        root.confirm(root.name);
+    }
+
+    function cancel-form() {
+        if !root.interactive || root.busy {
+            return;
+        }
+        root.cancel();
+    }
+
+    FocusScope {
+        enabled: root.interactive;
+        key-pressed(event) => {
+            if event.text == Key.Escape && root.interactive {
+                if !root.busy {
+                    root.cancel-form();
+                }
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: Theme.small-gap + 4px;
+            spacing: Theme.small-gap;
+
+            if !root.label.is-empty: Text {
+                min-width: 0px;
+                text: root.label;
+                color: Theme.foreground;
+                font-weight: 650;
+                wrap: word-wrap;
+            }
+
+            if root.needs-name: EntryNameField {
+                action: root.action;
+                placeholder: root.strings.name;
+                interactive: root.interactive;
+                busy: root.busy;
+                value <=> root.name;
+                submitted => {
+                    root.submit();
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: Theme.small-gap;
+
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.busy ? root.working-label : "";
+                    color: Theme.subtle;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.small-gap;
+
+                    cancel-button := Button {
+                        text: root.cancel-label;
+                        min-height: root.compact ? Theme.touch-height : 36px;
+                        enabled: root.interactive && !root.busy;
+                        init => {
+                            if root.is-delete && root.interactive && !root.busy {
+                                self.focus();
+                            }
+                        }
+                        clicked => {
+                            root.cancel-form();
+                        }
+                    }
+
+                    Button {
+                        text: root.confirm-label;
+                        primary: !root.is-delete;
+                        min-height: root.compact ? Theme.touch-height : 36px;
+                        enabled: root.can-submit;
+                        clicked => {
+                            root.submit();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component PaneActionSegment inherits Rectangle {
+    in property <string> label;
+    in property <bool> action-enabled: true;
+    in property <bool> destructive: false;
+    in property <bool> compact: false;
+
+    callback triggered();
+
+    private property <bool> active-state: root.action-enabled && (scope.has-focus || touch.has-hover);
+
+    min-height: root.compact ? 42px : 30px;
+    background: root.active-state ? Theme.surface : transparent;
+    border-width: (root.action-enabled && scope.has-focus) ? 1px : 0px;
+    border-color: root.destructive ? Theme.danger : Theme.accent;
+    border-radius: Theme.radius - 2px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.action-enabled;
+    accessible-action-default => {
+        if root.action-enabled {
+            root.triggered();
+        }
+    }
+
+    scope := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.action-enabled;
+        key-pressed(event) => {
+            if root.action-enabled && (event.text == " " || event.text == Key.Return) {
+                root.triggered();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.small-gap + 2px;
+        padding-right: Theme.small-gap + 2px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: !root.action-enabled ? Theme.subtle
+                : (root.destructive ? Theme.danger
+                    : (root.active-state ? Theme.accent : Theme.foreground));
+            opacity: root.action-enabled ? 1.0 : 0.45;
+            font-size: 13px;
+            font-weight: root.active-state ? 650 : 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            wrap: no-wrap;
+        }
+    }
+
+    touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.action-enabled;
+        clicked => {
+            root.triggered();
+        }
+    }
+}
+
 component FilePane inherits Rectangle {
     in property <string> pane-label;
     in property <FileStrings> strings;
+    in property <FilesEntryStrings> entry-strings;
     in property <string> copy-label;
     in property <[FileRow]> rows;
     in property <string> path;
@@ -289,9 +523,11 @@ component FilePane inherits Rectangle {
     in property <bool> active: false;
     in property <bool> compact: false;
     in property <bool> busy: false;
+    in property <bool> copying: false;
     in property <bool> interactive: true;
     in property <bool> copy-available: false;
     in property <bool> allow-directory-copy: false;
+    in property <bool> can-rename: false;
     in property <int> focus-revision: 0;
 
     callback activate();
@@ -302,6 +538,7 @@ component FilePane inherits Rectangle {
     callback refresh();
     callback load-more();
     callback copy-to-other();
+    callback entry-request(int);
 
     private property <length> row-height: root.compact ? Theme.touch-height : 40px;
     private property <bool> has-selection: root.selected >= 0 && root.selected < root.rows.length;
@@ -309,6 +546,9 @@ component FilePane inherits Rectangle {
     private property <bool> can-open-selection: !root.busy && root.selected-is-directory;
     private property <bool> can-copy-selection: !root.busy && root.copy-available && root.has-selection
         && (root.allow-directory-copy || !root.selected-is-directory);
+    private property <bool> can-create-entry: !root.busy && !root.copying;
+    private property <bool> can-rename-selection: !root.busy && !root.copying && root.can-rename && root.has-selection;
+    private property <bool> can-delete-selection: !root.busy && !root.copying && root.has-selection;
 
     min-width: 0px;
     preferred-width: 0px;
@@ -558,6 +798,85 @@ component FilePane inherits Rectangle {
             }
         }
 
+        ScrollView {
+            height: root.compact ? Theme.touch-height : 36px;
+
+            HorizontalLayout {
+                alignment: start;
+
+                Rectangle {
+                    min-height: root.compact ? 46px : 34px;
+                    background: Theme.canvas;
+                    border-color: Theme.line;
+                    border-width: 1px;
+                    border-radius: Theme.radius;
+
+                    HorizontalLayout {
+                        padding: 2px;
+                        spacing: 2px;
+                        alignment: start;
+
+                        PaneActionSegment {
+                            label: root.entry-strings.create;
+                            action-enabled: root.interactive && root.can-create-entry;
+                            compact: root.compact;
+                            triggered => {
+                                root.activate();
+                                if root.can-create-entry {
+                                    root.entry-request(1);
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                width: 1px;
+                                height: root.compact ? 22px : 16px;
+                                background: Theme.line;
+                            }
+                        }
+
+                        PaneActionSegment {
+                            label: root.entry-strings.rename;
+                            action-enabled: root.interactive && root.can-rename-selection;
+                            compact: root.compact;
+                            triggered => {
+                                root.activate();
+                                if root.can-rename-selection {
+                                    root.entry-request(2);
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                width: 1px;
+                                height: root.compact ? 22px : 16px;
+                                background: Theme.line;
+                            }
+                        }
+
+                        PaneActionSegment {
+                            label: root.entry-strings.delete;
+                            action-enabled: root.interactive && root.can-delete-selection;
+                            destructive: true;
+                            compact: root.compact;
+                            triggered => {
+                                root.activate();
+                                if root.can-delete-selection {
+                                    root.entry-request(3);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         content-box := Rectangle {
             vertical-stretch: 1;
             min-height: 96px;
@@ -647,6 +966,33 @@ component FilePane inherits Rectangle {
                     if event.text == Key.Return && root.can-open-selection {
                         root.activate();
                         root.navigate(root.selected);
+                        return accept;
+                    }
+                    if event.modifiers.shift && !event.modifiers.alt
+                        && (event.modifiers.control || event.modifiers.meta)
+                        && (event.text == "n" || event.text == "N") {
+                        if root.can-create-entry {
+                            root.activate();
+                            root.entry-request(1);
+                        }
+                        return accept;
+                    }
+                    if !event.modifiers.shift && !event.modifiers.alt
+                        && !event.modifiers.control && !event.modifiers.meta
+                        && event.text == Key.F2 {
+                        if root.can-rename-selection {
+                            root.activate();
+                            root.entry-request(2);
+                        }
+                        return accept;
+                    }
+                    if !event.modifiers.shift && !event.modifiers.alt
+                        && !event.modifiers.control && !event.modifiers.meta
+                        && event.text == Key.Delete {
+                        if root.can-delete-selection {
+                            root.activate();
+                            root.entry-request(3);
+                        }
                         return accept;
                     }
                     return reject;
@@ -839,6 +1185,7 @@ component FilePane inherits Rectangle {
 
 export component FileWorkspace inherits Rectangle {
     in property <FileStrings> file-strings;
+    in property <FilesEntryStrings> entry-strings;
     in property <FilesSftpStrings> sftp-strings;
     in property <bool> left-mounted: true;
     in property <bool> sftp-connected: false;
@@ -852,6 +1199,8 @@ export component FileWorkspace inherits Rectangle {
     in property <bool> right-has-more: false;
     in property <bool> left-can-up: false;
     in property <bool> right-can-up: false;
+    in property <bool> left-can-rename: false;
+    in property <bool> right-can-rename: false;
     in-out property <int> left-selected: -1;
     in-out property <int> right-selected: -1;
     in property <bool> busy: false;
@@ -892,6 +1241,7 @@ export component FileWorkspace inherits Rectangle {
     callback refresh(int);
     callback load-more(int);
     callback copy-to-other(int);
+    callback entry-request(int, int);
     callback cancel-copy();
     callback clear-queue();
 
@@ -1050,6 +1400,7 @@ export component FileWorkspace inherits Rectangle {
                     horizontal-stretch: 1;
                     pane-label: root.file-strings.left-pane;
                     strings: root.file-strings;
+                    entry-strings: root.entry-strings;
                     copy-label: root.left-copy-label;
                     rows: root.left-rows;
                     path: root.left-path;
@@ -1061,9 +1412,11 @@ export component FileWorkspace inherits Rectangle {
                     active: root.active-side == 0;
                     compact: root.compact;
                     busy: root.busy;
+                    copying: root.copying;
                     interactive: root.interactive;
                     copy-available: root.left-mounted && root.copy-available;
                     allow-directory-copy: root.allow-directory-copy;
+                    can-rename: root.left-can-rename;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 0; }
                     focus-changed(focused) => { root.left-focused-state = focused; }
@@ -1073,12 +1426,14 @@ export component FileWorkspace inherits Rectangle {
                     refresh => { root.refresh(0); }
                     load-more => { root.load-more(0); }
                     copy-to-other => { root.copy-to-other(0); }
+                    entry-request(action) => { root.entry-request(0, action); }
                 }
 
                 if !root.left-mounted || !root.compact || root.active-side == 1: FilePane {
                     horizontal-stretch: 1;
                     pane-label: root.file-strings.right-pane;
                     strings: root.file-strings;
+                    entry-strings: root.entry-strings;
                     copy-label: root.right-copy-label;
                     rows: root.right-rows;
                     path: root.right-path;
@@ -1090,9 +1445,11 @@ export component FileWorkspace inherits Rectangle {
                     active: !root.left-mounted || root.active-side == 1;
                     compact: root.compact;
                     busy: root.busy;
+                    copying: root.copying;
                     interactive: root.interactive;
                     copy-available: root.left-mounted && root.copy-available;
                     allow-directory-copy: root.allow-directory-copy;
+                    can-rename: root.right-can-rename;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 1; }
                     focus-changed(focused) => { root.right-focused-state = focused; }
@@ -1102,6 +1459,7 @@ export component FileWorkspace inherits Rectangle {
                     refresh => { root.refresh(1); }
                     load-more => { root.load-more(1); }
                     copy-to-other => { root.copy-to-other(1); }
+                    entry-request(action) => { root.entry-request(1, action); }
                 }
             }
 

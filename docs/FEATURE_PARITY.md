@@ -48,13 +48,13 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Feature | Status | Notes |
 |---|---|---|
-| SFTP | in-progress | The desktop Files page browses saved SSH endpoints and queues uploads and downloads. Uploads require the OpenSSH hard-link extension. The provider also supports basic remote changes. [File providers](FILES.md) |
+| SFTP | in-progress | The desktop Files page browses saved SSH endpoints, queues uploads and downloads and supports folder creation, rename and single-entry deletion. Uploads require the OpenSSH hard-link extension. [File providers](FILES.md) |
 | SCP | planned |
 | FTP / FTPS | planned |
 | SMB | validating |
 | WebDAV | planned |
 | S3-compatible storage | planned |
-| Local filesystem | in-progress | Rooted browsing, bounded reads, cancellable copy, directory creation and deletion on desktop. Linux and macOS provide no-overwrite rename. [File providers](FILES.md) |
+| Local filesystem | in-progress | Desktop Files supports rooted browsing, cancellable copy, folder creation and single-entry deletion. Linux and macOS provide no-overwrite rename. The provider also supports bounded reads. [File providers](FILES.md) |
 | WSL filesystem | planned |
 | ZMODEM | validating |
 | Dual-pane file manager | in-progress | The desktop shell browses a selected local root and an optional SFTP connection. Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |

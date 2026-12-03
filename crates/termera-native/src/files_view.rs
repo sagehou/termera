@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[path = "files_view/entry.rs"]
+mod entry;
 #[path = "files_view/sftp.rs"]
 mod sftp;
 
@@ -33,6 +35,7 @@ const MAX_VISIBLE_ENTRIES: usize = 4096;
 
 pub(super) struct Browser {
     runtime: Handle,
+    shutdown: CancellationToken,
     root: Option<(PathBuf, Arc<LocalFiles>)>,
     sftp: sftp::State,
     panes: [Pane; 2],
@@ -40,6 +43,7 @@ pub(super) struct Browser {
     active_copy: Option<ActiveCopy>,
     pending_copies: VecDeque<CopyJob>,
     failed_copy: Option<(CopyJob, Error)>,
+    entry_change: Option<entry::Pending>,
     notice: Option<&'static str>,
     #[cfg(feature = "shell-tests")]
     finished: watch::Sender<u64>,
@@ -134,6 +138,7 @@ impl Browser {
     pub(super) fn new(runtime: Handle, keys: Arc<dyn HostKeyStore>) -> Self {
         Self {
             runtime,
+            shutdown: CancellationToken::new(),
             root: None,
             sftp: sftp::State::new(keys),
             panes: Default::default(),
@@ -141,6 +146,7 @@ impl Browser {
             active_copy: None,
             pending_copies: VecDeque::new(),
             failed_copy: None,
+            entry_change: None,
             notice: None,
             #[cfg(feature = "shell-tests")]
             finished: watch::channel(0).0,
@@ -152,7 +158,11 @@ impl Browser {
         if let Some(copy) = &self.active_copy {
             copy.cancel.cancel();
         }
-        self.sftp.shutdown.cancel();
+        self.shutdown.cancel();
+    }
+
+    fn browsing_blocked(&self) -> bool {
+        self.busy || self.entry_change.is_some()
     }
 
     fn disconnect_sftp(&mut self) {
@@ -287,6 +297,7 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
             .into(),
     );
     window.set_files_busy(files.busy);
+    entry::render(window, shell);
     render_transfers(window, shell);
     let mut rows = files.panes.iter().map(|pane| {
         model(pane.entries.iter().map(|entry| {
@@ -382,11 +393,22 @@ fn render_transfers(window: &ShellWindow, shell: &Shell) {
     let last_failure = files.failed_copy.as_ref().map(|(_, error)| *error);
     let notice = files.notice.or_else(|| last_failure.map(error_notice));
     window.set_files_retry_available(
-        files.notice.is_none() && files.failed_copy.is_some() && files.queue_has_space(),
+        files.notice.is_none()
+            && files.entry_change.is_none()
+            && files.failed_copy.is_some()
+            && files.queue_has_space(),
     );
-    window.set_files_notice_error(
-        notice.is_some_and(|key| !matches!(key, "files-copy-complete" | "files-copy-cancelled")),
-    );
+    window.set_files_notice_error(notice.is_some_and(|key| {
+        !matches!(
+            key,
+            "files-copy-complete"
+                | "files-copy-cancelled"
+                | "files-entry-created"
+                | "files-entry-renamed"
+                | "files-entry-deleted"
+                | "files-entry-refresh",
+        )
+    }));
     window.set_files_notice(notice.map_or_else(SharedString::default, |key| shell.message(key)));
 }
 
@@ -485,7 +507,7 @@ fn browse_request(owner: Owner) -> RequestContext<'static> {
 fn mount(window: &ShellWindow, gui: &Gui, path: PathBuf) {
     let (owner, runtime, remote) = {
         let shell = gui.borrow();
-        if shell.files.busy {
+        if shell.files.browsing_blocked() {
             return;
         }
         (
@@ -526,7 +548,7 @@ fn mount(window: &ShellWindow, gui: &Gui, path: PathBuf) {
 fn navigate(window: &ShellWindow, gui: &Gui, side: usize, path: FilePath) {
     let (owner, source) = {
         let shell = gui.borrow();
-        if shell.files.busy {
+        if shell.files.browsing_blocked() {
             return;
         }
         let Some(source) = shell.files.source_at(side) else {
@@ -557,6 +579,8 @@ pub(super) fn select_sftp(window: &ShellWindow, gui: &Gui, id: ConnectionId) {
     };
     window.set_files_sftp_user(username.as_deref().unwrap_or_default().into());
     shell.files.sftp.profile = Some(item.profile.clone());
+    shell.files.entry_change = None;
+    window.set_files_entry_name(SharedString::default());
     shell.files.notice = None;
     window.set_files_edit_root(false);
     window.set_status(SharedString::default());
@@ -582,10 +606,11 @@ fn open_sftp(window: &ShellWindow, gui: &Gui, user: &str, password: &str, pin: &
             }
         };
         let owner = shell.owner;
+        let shutdown = shell.files.shutdown.clone();
+        let stop = shutdown.child_token();
         let sftp = &mut shell.files.sftp;
-        let stop = sftp.shutdown.child_token();
         sftp.attempt = Some(stop.clone());
-        (login, owner, sftp.keys.clone(), sftp.shutdown.clone(), stop)
+        (login, owner, sftp.keys.clone(), shutdown, stop)
     };
     run(
         window,
@@ -603,7 +628,7 @@ fn open_sftp(window: &ShellWindow, gui: &Gui, user: &str, password: &str, pin: &
 fn next_page(window: &ShellWindow, gui: &Gui, side: usize) {
     let (owner, mut reader) = {
         let mut shell = gui.borrow_mut();
-        if shell.files.busy {
+        if shell.files.browsing_blocked() {
             return;
         }
         let Some(reader) = shell.files.panes[side].reader.take() else {
@@ -644,7 +669,7 @@ fn enqueue_copy(window: &ShellWindow, gui: &Gui, side: usize) {
     {
         let mut shell = gui.borrow_mut();
         let files = &mut shell.files;
-        if files.busy || !files.queue_has_space() {
+        if files.browsing_blocked() || !files.queue_has_space() {
             return;
         }
         let Some(copy) = files.selected_copy(side) else {
@@ -793,6 +818,17 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
     on!(on_files_sftp_connect, |window, gui, user, password, pin| {
         open_sftp(&window, gui, user.as_str(), password.as_str(), pin.as_str());
     });
+    on!(on_files_entry_request, |window, gui, side, action| {
+        if let Ok(side @ 0..=1) = usize::try_from(side) {
+            entry::request(&window, gui, side, action);
+        }
+    });
+    on!(on_files_entry_confirm, |window, gui, name| {
+        entry::confirm(&window, gui, name.as_str());
+    });
+    on!(on_files_entry_cancel, |window, gui| {
+        entry::cancel(&window, gui);
+    });
     on!(on_files_sftp_cancel, |window, gui| {
         let mut shell = gui.borrow_mut();
         if let Some(attempt) = &shell.files.sftp.attempt {
@@ -806,7 +842,7 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
     on!(on_files_sftp_disconnect, |window, gui| {
         {
             let mut shell = gui.borrow_mut();
-            if shell.files.busy || shell.files.sftp.mounted.is_none() {
+            if shell.files.browsing_blocked() || shell.files.sftp.mounted.is_none() {
                 return;
             }
             shell.files.disconnect_sftp();
@@ -820,7 +856,7 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
             return;
         };
         let mut shell = gui.borrow_mut();
-        if shell.files.busy || row >= shell.files.panes[side].entries.len() {
+        if shell.files.browsing_blocked() || row >= shell.files.panes[side].entries.len() {
             return;
         }
         shell.files.panes[side].selection = Some(row);
@@ -880,7 +916,7 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
         {
             let mut shell = gui.borrow_mut();
             let files = &mut shell.files;
-            if !files.queue_has_space() {
+            if files.browsing_blocked() || !files.queue_has_space() {
                 return;
             }
             let Some((copy, _)) = files.failed_copy.take() else {
@@ -909,6 +945,19 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
 }
 
 #[cfg(feature = "shell-tests")]
+async fn applied(finished: &mut watch::Receiver<u64>) -> Result<(), Box<dyn std::error::Error>> {
+    let (elapsed, deadline) = tokio::sync::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_secs(8), move || {
+        let _ = elapsed.send(());
+    });
+    tokio::select! {
+        changed = finished.changed() => { changed?; }
+        _ = deadline => return Err("file action timed out".into()),
+    }
+    Ok(())
+}
+
+#[cfg(feature = "shell-tests")]
 pub(super) async fn smoke(
     window: &ShellWindow,
     gui: &Gui,
@@ -916,20 +965,6 @@ pub(super) async fn smoke(
     use std::fs;
 
     use slint::Model;
-
-    async fn applied(
-        finished: &mut watch::Receiver<u64>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let (elapsed, deadline) = tokio::sync::oneshot::channel();
-        slint::Timer::single_shot(Duration::from_secs(8), move || {
-            let _ = elapsed.send(());
-        });
-        tokio::select! {
-            changed = finished.changed() => { changed?; }
-            _ = deadline => return Err("file action timed out".into()),
-        }
-        Ok(())
-    }
 
     let fixture = tempfile::tempdir()?;
     fs::create_dir(fixture.path().join("source"))?;
@@ -977,6 +1012,8 @@ pub(super) async fn smoke(
     window.invoke_files_copy(0);
     assert!(window.get_files_copying());
     assert!(!window.get_files_busy());
+    window.invoke_files_entry_request(0, 1);
+    assert_eq!(window.get_files_entry_action(), 0);
 
     window.invoke_files_select(0, file_row("file-1"));
     for _ in 0..=MAX_PENDING_COPIES {
@@ -1042,6 +1079,8 @@ pub(super) async fn smoke(
         fs::read(fixture.path().join("destination/sample.txt"))?,
         payload
     );
+    entry::smoke(window, fixture.path(), &mut finished).await?;
+
     let profile_id = ConnectionId::new(100)?;
     let (app, owner) = {
         let shell = gui.borrow();

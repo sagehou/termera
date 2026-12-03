@@ -5,8 +5,8 @@ import { Theme } from "tokens.slint";
 import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
 
 export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
-import { FileRow, FileStrings, FilesSftpForm, FilesSftpStrings, FileWorkspace } from "files.slint";
-export { FileRow, FileStrings, FilesSftpStrings } from "files.slint";
+import { FileRow, FileStrings, FilesEntryForm, FilesEntryStrings, FilesSftpForm, FilesSftpStrings, FileWorkspace } from "files.slint";
+export { FileRow, FileStrings, FilesEntryStrings, FilesSftpStrings } from "files.slint";
 
 export struct ShellStrings {
     commands: string,
@@ -117,7 +117,13 @@ export component ShellWindow inherits Window {
     in property <bool> terminal-links-enabled;
     in property <bool> files-supported;
     in property <FileStrings> file-strings;
+    in property <FilesEntryStrings> files-entry-text;
     in property <FilesSftpStrings> files-sftp-text;
+    in property <int> files-entry-action: 0;
+    in property <string> files-entry-label;
+    in-out property <string> files-entry-name;
+    in property <bool> files-left-can-rename;
+    in property <bool> files-right-can-rename;
     in property <string> files-title;
     in property <string> files-unmounted;
     in property <string> files-open-folder;
@@ -158,7 +164,8 @@ export component ShellWindow inherits Window {
     private property <int> files-unmounted-focus: 0;
     private property <int> files-sftp-clear-revision: 0;
     private property <bool> files-has-sftp: !root.files-sftp-peer.is-empty;
-    private property <bool> files-show-folder-action: root.files-mounted && !root.files-edit-root && !root.files-sftp-open;
+    private property <bool> files-entry-open: root.files-entry-action >= 1 && root.files-entry-action <= 3;
+    private property <bool> files-show-folder-action: root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open;
     private property <bool> files-show-choose-ssh: !root.files-has-sftp && !root.files-sftp-open && !root.files-sftp-text.choose.is-empty;
     in-out property <int> terminal-link-revision;
     in-out property <string> terminal-link;
@@ -213,6 +220,9 @@ export component ShellWindow inherits Window {
     callback files-up(int);
     callback files-more(int);
     callback files-copy(int);
+    callback files-entry-request(int, int);
+    callback files-entry-confirm(string);
+    callback files-entry-cancel();
     callback files-cancel();
     callback files-clear-queue();
     callback files-retry();
@@ -225,22 +235,22 @@ export component ShellWindow inherits Window {
         root.terminal-link-revision += 1;
         root.terminal-link = "";
         root.workspace-resized();
-        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.commands-open {
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.commands-open {
             root.files-focus-request += 1;
         }
     }
     changed files-mounted => {
-        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.commands-open {
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.commands-open {
             root.files-focus-request += 1;
         }
     }
     changed files-local-mounted => {
-        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.commands-open {
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.commands-open {
             root.files-focus-request += 1;
         }
     }
     changed files-edit-root => {
-        if root.page == 4 && !root.files-edit-root && !root.files-sftp-open && !root.commands-open {
+        if root.page == 4 && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -249,7 +259,7 @@ export component ShellWindow inherits Window {
         }
     }
     changed files-sftp-open => {
-        if root.page == 4 && !root.files-sftp-open && !root.files-edit-root && !root.commands-open {
+        if root.page == 4 && !root.files-sftp-open && !root.files-edit-root && !root.files-entry-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -258,7 +268,16 @@ export component ShellWindow inherits Window {
         }
     }
     changed files-sftp-peer => {
-        if root.page == 4 && !root.files-edit-root && !root.files-sftp-open && !root.commands-open {
+        if root.page == 4 && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.commands-open {
+            if root.files-mounted {
+                root.files-focus-request += 1;
+            } else {
+                root.files-unmounted-focus += 1;
+            }
+        }
+    }
+    changed files-entry-action => {
+        if root.page == 4 && !root.files-entry-open && !root.files-edit-root && !root.files-sftp-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -314,6 +333,12 @@ export component ShellWindow inherits Window {
                 return accept;
             }
             if !root.commands-open && root.page == 4 && event.text == Key.Escape {
+                if root.files-entry-open {
+                    if !root.files-busy {
+                        root.files-entry-cancel();
+                    }
+                    return accept;
+                }
                 if root.files-edit-root && !root.files-busy {
                     root.files-edit-root = false;
                     return accept;
@@ -748,13 +773,13 @@ export component ShellWindow inherits Window {
                             if root.files-show-choose-ssh: Button {
                                 text: root.files-sftp-text.choose;
                                 min-height: 36px;
-                                enabled: !root.files-sftp-connecting && !root.commands-open;
+                                enabled: !root.files-sftp-connecting && !root.files-entry-open && !root.commands-open;
                                 clicked => { root.page = 0; }
                             }
                             if root.files-has-sftp: Button {
                                 text: root.files-sftp-text.disconnect;
                                 min-height: 36px;
-                                enabled: !root.files-busy && !root.files-sftp-connecting && !root.commands-open;
+                                enabled: !root.files-busy && !root.files-sftp-connecting && !root.files-entry-open && !root.commands-open;
                                 clicked => { root.files-sftp-disconnect(); }
                             }
                         }
@@ -793,13 +818,13 @@ export component ShellWindow inherits Window {
                                     if root.files-show-choose-ssh: Button {
                                         text: root.files-sftp-text.choose;
                                         min-height: Theme.touch-height;
-                                        enabled: !root.files-sftp-connecting && !root.commands-open;
+                                        enabled: !root.files-sftp-connecting && !root.files-entry-open && !root.commands-open;
                                         clicked => { root.page = 0; }
                                     }
                                     if root.files-has-sftp: Button {
                                         text: root.files-sftp-text.disconnect;
                                         min-height: Theme.touch-height;
-                                        enabled: !root.files-busy && !root.files-sftp-connecting && !root.commands-open;
+                                        enabled: !root.files-busy && !root.files-sftp-connecting && !root.files-entry-open && !root.commands-open;
                                         clicked => { root.files-sftp-disconnect(); }
                                     }
                                 }
@@ -895,6 +920,23 @@ export component ShellWindow inherits Window {
                                 root.files-sftp-cancel();
                             }
                         }
+                        if root.files-entry-open: FilesEntryForm {
+                            strings: root.files-entry-text;
+                            action: root.files-entry-action;
+                            label: root.files-entry-label;
+                            cancel-label: root.text.cancel;
+                            working-label: root.file-strings.working;
+                            busy: root.files-busy;
+                            compact: root.compact;
+                            interactive: !root.commands-open;
+                            name <=> root.files-entry-name;
+                            confirm(value) => {
+                                root.files-entry-confirm(value);
+                            }
+                            cancel => {
+                                root.files-entry-cancel();
+                            }
+                        }
                         if !root.files-notice.is-empty || root.files-retry-available: Rectangle {
                             background: Theme.panel;
                             border-color: (root.files-notice-error || (root.files-notice.is-empty && root.files-retry-available))
@@ -923,9 +965,9 @@ export component ShellWindow inherits Window {
                                         Button {
                                             text: root.files-retry-label;
                                             min-height: 36px;
-                                            enabled: !root.commands-open;
+                                            enabled: !root.files-entry-open && !root.commands-open;
                                             clicked => {
-                                                if root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.commands-open {
+                                                if root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.commands-open {
                                                     root.files-focus-request += 1;
                                                 }
                                                 root.files-retry();
@@ -950,9 +992,9 @@ export component ShellWindow inherits Window {
                                     Button {
                                         text: root.files-retry-label;
                                         min-height: Theme.touch-height;
-                                        enabled: !root.commands-open;
+                                        enabled: !root.files-entry-open && !root.commands-open;
                                         clicked => {
-                                            if root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.commands-open {
+                                            if root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.commands-open {
                                                 root.files-focus-request += 1;
                                             }
                                             root.files-retry();
@@ -961,7 +1003,7 @@ export component ShellWindow inherits Window {
                                 }
                             }
                         }
-                        if !root.files-mounted && !root.files-edit-root && !root.files-sftp-open: Rectangle {
+                        if !root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open: Rectangle {
                             background: Theme.panel;
                             border-color: Theme.line;
                             border-width: 1px;
@@ -1006,6 +1048,7 @@ export component ShellWindow inherits Window {
                             min-width: 0px;
                             compact: root.compact;
                             file-strings: root.file-strings;
+                            entry-strings: root.files-entry-text;
                             sftp-strings: root.files-sftp-text;
                             left-mounted: root.files-local-mounted;
                             sftp-connected: root.files-has-sftp;
@@ -1017,10 +1060,12 @@ export component ShellWindow inherits Window {
                             right-has-more: root.files-right-more;
                             left-can-up: root.files-left-up;
                             right-can-up: root.files-right-up;
+                            left-can-rename: root.files-left-can-rename;
+                            right-can-rename: root.files-right-can-rename;
                             left-selected <=> root.files-left-selected;
                             right-selected <=> root.files-right-selected;
-                            busy: root.files-busy && !root.files-sftp-connecting;
-                            interactive: !root.commands-open && !root.files-sftp-open;
+                            busy: root.files-busy && !root.files-sftp-connecting && !root.files-entry-open;
+                            interactive: !root.commands-open && !root.files-sftp-open && !root.files-edit-root && !root.files-entry-open;
                             copy-available: root.files-copy-available;
                             copying: root.files-copying;
                             cancel-requested: root.files-cancel-requested;
@@ -1035,6 +1080,7 @@ export component ShellWindow inherits Window {
                             refresh(side) => { root.files-refresh(side); }
                             load-more(side) => { root.files-more(side); }
                             copy-to-other(side) => { root.files-copy(side); }
+                            entry-request(side, action) => { root.files-entry-request(side, action); }
                             cancel-copy => { root.files-cancel(); }
                             clear-queue => { root.files-clear-queue(); }
                         }

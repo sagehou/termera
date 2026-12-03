@@ -28,6 +28,8 @@ On a saved SSH connection, choose **Open files** to open an SFTP session in the 
 
 Browse the right pane with or without a local folder. With a local folder open on the left, **Upload** and **Download** use the same bounded transfer queue as local copies. **Disconnect SFTP** cancels the active copy to or from that connection and removes its waiting copies. [SFTP file provider](FILES.md#sftp-browsing-transfers-and-changes)
 
+In either pane, choose **New folder**, or select an entry and choose **Rename** or **Delete**. With the file list focused, Ctrl+Shift+N or Cmd+Shift+N opens the new folder form, F2 opens rename for the selected entry, and Delete opens the confirmation. Deleting an entry asks for confirmation. A folder must be empty before it can be deleted. Rename requires an unused name. Local rename is available on Linux and macOS, and SFTP rename is available wherever the desktop Files page runs. A file change refreshes any pane showing that directory. Finish or cancel an active transfer before making a change.
+
 ## Checks
 
 ```sh
@@ -35,6 +37,6 @@ cargo test --locked -p termera-native --features shell-tests
 cargo run --locked -p termera-native --features shell-tests -- --smoke
 ```
 
-The tests cover nested split placement, compact view, detachment and reattachment, owner scope, accessible navigation and keyboard focus. The smoke shows a native window, switches between Simplified Chinese and the system language, and reads the saved preference back from SQLite. It opens a disposable file root, pages through a directory, fills and clears the copy queue, verifies that queued copies finish after switching pages, and exercises retry and overwrite conflicts. It also opens the SFTP form from a saved SSH profile and verifies that invalid or missing trust leaves the connection closed. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
+The tests cover nested split placement, compact view, detachment and reattachment, owner scope, accessible navigation and keyboard focus. The smoke shows a native window, switches between Simplified Chinese and the system language, and reads the saved preference back from SQLite. It opens a disposable file root, pages through a directory, fills and clears the copy queue, verifies that queued copies finish after switching pages, and exercises retry and overwrite conflicts. It checks filename validation, refresh in both panes, rename conflicts, delete confirmation and protection for non-empty folders. It also opens the SFTP form from a saved SSH profile and verifies that invalid or missing trust leaves the connection closed. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
 
 The shell uses Slint 1.19.1 and the platform backends validated in P04. The `shell-tests` feature adds the matching Slint test backend for accessibility probes. Android uses `jni` 0.22.4, also used by the P04 Android backend. [Slint platform proof](https://github.com/sagehou/termera/pull/30) · [GPLv3 dependency review](https://github.com/sagehou/termera/pull/28)

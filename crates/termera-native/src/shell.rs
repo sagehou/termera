@@ -1590,6 +1590,82 @@ mod tests {
         );
     }
 
+    #[test]
+    fn compact_file_actions_target_the_visible_pane_and_accept_keyboard_input() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
+        window.set_text(ShellStrings {
+            cancel: "Cancel".into(),
+            ..Default::default()
+        });
+        window.set_file_strings(FileStrings {
+            right_pane: "Right pane".into(),
+            ..Default::default()
+        });
+        window.set_files_entry_text(FilesEntryStrings {
+            create: "New folder".into(),
+            rename: "Rename".into(),
+            delete: "Delete".into(),
+            name: "Name".into(),
+        });
+        window.set_files_right_rows(model([FileRow {
+            name: "remote.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_files_mounted(true);
+        window.set_files_local_mounted(true);
+        window.set_files_right_can_rename(true);
+        window.set_page(WINDOW_FILES);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(360.0, 660.0));
+
+        let control = |label| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .expect("file control")
+        };
+        control("Right pane").invoke_accessible_default_action();
+        let requested = Rc::new(std::cell::Cell::new(None));
+        let recorded = requested.clone();
+        window.on_files_entry_request(move |side, action| recorded.set(Some((side, action))));
+        let rename = control("Rename");
+        assert_eq!(rename.accessible_enabled(), Some(false));
+        rename.invoke_accessible_default_action();
+        assert_eq!(requested.get(), None);
+        control("New folder").invoke_accessible_default_action();
+        assert_eq!(requested.get(), Some((1, 1)));
+
+        window.set_files_right_selected(0);
+        let press = |key: Key| {
+            window
+                .window()
+                .dispatch_event_with_result(WindowEvent::KeyPressed { text: key.into() })
+                .unwrap();
+        };
+        press(Key::F2);
+        assert_eq!(requested.get(), Some((1, 2)));
+
+        let confirmed = Rc::new(RefCell::new(None));
+        let recorded = confirmed.clone();
+        window.on_files_entry_confirm(move |name| *recorded.borrow_mut() = Some(name));
+        window.set_files_entry_name("renamed.txt".into());
+        window.set_files_entry_action(2);
+        control("Name");
+        press(Key::Return);
+        assert_eq!(confirmed.borrow().as_deref(), Some("renamed.txt"));
+
+        let cancelled = Rc::new(std::cell::Cell::new(false));
+        let recorded = cancelled.clone();
+        window.on_files_entry_cancel(move || recorded.set(true));
+        window.set_files_entry_action(3);
+        window.set_files_entry_label("Delete remote.txt?".into());
+        press(Key::Escape);
+        assert!(cancelled.get());
+    }
+
     #[cfg(feature = "terminal")]
     #[test]
     fn osc8_browser_targets_require_absolute_http_and_no_embedded_credentials() {

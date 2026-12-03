@@ -23,7 +23,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) struct State {
     pub keys: Arc<dyn HostKeyStore>,
-    pub shutdown: CancellationToken,
     pub profile: Option<ConnectionProfile>,
     pub attempt: Option<CancellationToken>,
     pub mounted: Option<Mounted>,
@@ -38,7 +37,6 @@ impl State {
     pub fn new(keys: Arc<dyn HostKeyStore>) -> Self {
         Self {
             keys,
-            shutdown: CancellationToken::new(),
             profile: None,
             attempt: None,
             mounted: None,
