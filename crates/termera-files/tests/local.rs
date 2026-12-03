@@ -20,18 +20,33 @@ use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 fn owner(tenant: u128) -> Owner {
+    owner_for(tenant, 1)
+}
+
+fn owner_for(tenant: u128, user: u128) -> Owner {
     Owner {
         tenant_id: TenantId::new(tenant).unwrap(),
-        user_id: UserId::new(1).unwrap(),
+        user_id: UserId::new(user).unwrap(),
     }
 }
 
 fn request(tenant: u128) -> RequestContext<'static> {
+    request_for(tenant, 1)
+}
+
+fn request_for(tenant: u128, user: u128) -> RequestContext<'static> {
     RequestContext::new(
-        owner(tenant),
+        owner_for(tenant, user),
         Instant::now() + Duration::from_secs(5),
         &|| false,
     )
+}
+
+fn expired_request(tenant: u128) -> RequestContext<'static> {
+    let deadline = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or_else(Instant::now);
+    RequestContext::new(owner(tenant), deadline, &|| false)
 }
 
 fn file(name: impl Into<OsString>) -> FilePath {
@@ -212,6 +227,104 @@ async fn symlinks_are_listed_and_resolved_only_within_the_selected_root() {
             .unwrap(),
         b"selected"
     );
+}
+
+#[tokio::test]
+async fn open_listings_are_bounded_and_released_with_their_reader() {
+    // The provider allows eight concurrently open directory listings.
+    const OPEN_LISTINGS: usize = 8;
+
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join("entry"), b"sample").unwrap();
+    let provider = LocalFiles::open(directory.path(), owner(1), Handle::current()).unwrap();
+    let mut readers = Vec::with_capacity(OPEN_LISTINGS);
+    for _ in 0..OPEN_LISTINGS {
+        readers.push(
+            provider
+                .open_directory(request(1), &FilePath::default())
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(
+        provider
+            .open_directory(request(1), &FilePath::default())
+            .await
+            .err(),
+        Some(Error::ResourceExhausted)
+    );
+
+    let released = readers.pop().expect("a listing is open");
+    drop(released);
+    let mut reopened = provider
+        .open_directory(request(1), &FilePath::default())
+        .await
+        .unwrap();
+    let page = reopened.next_page(request(1)).await.unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].name.as_os_str(), "entry");
+    assert!(!page.has_more);
+}
+
+#[tokio::test]
+async fn another_user_in_the_same_tenant_is_not_found() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join("shared"), b"data").unwrap();
+    let provider = LocalFiles::open(directory.path(), owner(1), Handle::current()).unwrap();
+    // Every path below exists; only the requesting user differs.
+    assert_eq!(
+        provider
+            .open_directory(request_for(1, 2), &FilePath::default())
+            .await
+            .err(),
+        Some(Error::NotFound)
+    );
+    let mut reader = provider
+        .open_directory(request(1), &FilePath::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        reader.next_page(request_for(1, 2)).await,
+        Err(Error::NotFound)
+    );
+    assert_eq!(reader.next_page(request(1)).await.unwrap().entries.len(), 1);
+    let limit = NonZeroU32::new(4).unwrap();
+    assert_eq!(
+        provider
+            .read_range(request_for(1, 2), &file("shared"), 0, limit)
+            .await,
+        Err(Error::NotFound)
+    );
+}
+
+#[tokio::test]
+async fn expired_requests_fail_with_deadline_exceeded() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join("entry"), b"data").unwrap();
+    let provider = LocalFiles::open(directory.path(), owner(1), Handle::current()).unwrap();
+    assert_eq!(
+        provider
+            .open_directory(expired_request(1), &FilePath::default())
+            .await
+            .err(),
+        Some(Error::DeadlineExceeded)
+    );
+    let limit = NonZeroU32::new(4).unwrap();
+    assert_eq!(
+        provider
+            .read_range(expired_request(1), &file("entry"), 0, limit)
+            .await,
+        Err(Error::DeadlineExceeded)
+    );
+    let mut reader = provider
+        .open_directory(request(1), &FilePath::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        reader.next_page(expired_request(1)).await,
+        Err(Error::DeadlineExceeded)
+    );
+    assert_eq!(reader.next_page(request(1)).await.unwrap().entries.len(), 1);
 }
 
 #[cfg(target_os = "linux")]

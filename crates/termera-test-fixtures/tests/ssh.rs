@@ -5,8 +5,11 @@ mod server;
 
 use std::{
     net::SocketAddr,
-    num::NonZeroU16,
-    sync::{Arc, Mutex, atomic::Ordering},
+    num::{NonZeroU16, NonZeroU32},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -15,10 +18,11 @@ use termera_domain::{
     Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error,
     HostKeyStore, Owner, RequestContext, SecretRef, SessionProvider, SessionState, SshEndpoint,
     SshFingerprint, TenantId, UserId,
+    files::{FileKind, FileName, FilePath, FileProvider, FileReader},
 };
 use termera_protocols::ssh::{
-    Authentication, Challenge, ChallengeResponder, JumpHost, SshOptions, SshProvider, TunnelMode,
-    format_fingerprint, inspect_host_key, parse_fingerprint,
+    Authentication, Challenge, ChallengeResponder, JumpHost, SftpFiles, SshOptions, SshProvider,
+    TunnelMode, format_fingerprint, inspect_host_key, parse_fingerprint,
 };
 use termera_security::{SecretBytes, SecretStore};
 use termera_session::{SessionManager, SessionPolicy, StateStream};
@@ -31,7 +35,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use server::{CHALLENGE, PASSWORD, Server, USER, key};
+use server::{CHALLENGE, PASSWORD, SFTP_FILE_SIZE, Server, USER, key, sftp_file_range};
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 const PAYLOAD: &[u8] = b"fixture payload";
@@ -154,6 +158,123 @@ async fn expect_echo(stream: &mut (impl AsyncRead + AsyncWrite + Unpin)) {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn sftp_pages_and_ranges_use_the_owned_host_key_and_password() {
+    let server = Server::start_with_sftp().await;
+    let harness = Harness::new();
+    let secret = harness.credential(1, PASSWORD);
+    let provider = SftpFiles::new(
+        harness.provider.clone(),
+        owner(1),
+        profile(server.address, Some(secret)),
+        SshOptions::default(),
+        &harness.stop,
+    )
+    .unwrap();
+    let root = FilePath::default();
+    assert!(matches!(
+        provider.open_directory(request(owner(2)), &root).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        provider.open_directory(request(owner(1)), &root).await,
+        Err(Error::SshHostUnknown)
+    ));
+    harness.trust(server.address, server.pin).await;
+
+    let mut directory = provider
+        .open_directory(request(owner(1)), &root)
+        .await
+        .unwrap();
+    let checks = AtomicUsize::new(0);
+    let cancelled = || checks.fetch_add(1, Ordering::Relaxed) != 0;
+    let cancelled_wait = RequestContext::new(owner(1), Instant::now() + TEST_TIMEOUT, &cancelled);
+    assert_eq!(
+        directory.next_page(cancelled_wait).await,
+        Err(Error::Cancelled)
+    );
+    let first = directory.next_page(request(owner(1))).await.unwrap();
+    assert_eq!(first.entries.len(), 128);
+    assert!(first.has_more);
+    assert!(
+        first
+            .entries
+            .iter()
+            .all(|entry| entry.kind == FileKind::File)
+    );
+    assert_eq!(
+        directory.next_page(request(owner(2))).await,
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        directory
+            .next_page(request(owner(1)))
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        22
+    );
+    assert!(
+        !directory
+            .next_page(request(owner(1)))
+            .await
+            .unwrap()
+            .has_more
+    );
+    assert!(
+        !directory
+            .next_page(request(owner(1)))
+            .await
+            .unwrap()
+            .has_more
+    );
+
+    let path = root.join(FileName::new("entry-0").unwrap());
+    let limit = NonZeroU32::new(6).unwrap();
+    let mut file = provider.open_read(request(owner(1)), &path).await.unwrap();
+    assert_eq!(file.size(), Some(SFTP_FILE_SIZE as u64));
+    assert_eq!(
+        file.read_range(request(owner(1)), 0, limit).await.unwrap(),
+        sftp_file_range(0, 6)
+    );
+    assert_eq!(
+        file.read_range(request(owner(1)), 6, limit).await.unwrap(),
+        sftp_file_range(6, 6)
+    );
+    assert!(
+        file.read_range(request(owner(1)), SFTP_FILE_SIZE as u64, limit)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(server.authenticated_passwords.load(Ordering::Relaxed), 2);
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let destination = tempfile::tempdir().unwrap();
+        let local =
+            termera_files::LocalFiles::open(destination.path(), owner(1), Handle::current())
+                .unwrap();
+        let (progress, copied) = tokio::sync::watch::channel(0);
+        assert_eq!(
+            local
+                .receive_new_file(request(owner(1)), &path, &mut file, &harness.stop, progress)
+                .await,
+            Ok(SFTP_FILE_SIZE as u64)
+        );
+        assert_eq!(*copied.borrow(), SFTP_FILE_SIZE as u64);
+        assert_eq!(
+            std::fs::read(destination.path().join("entry-0")).unwrap(),
+            sftp_file_range(0, SFTP_FILE_SIZE)
+        );
+    }
+    harness.stop.cancel();
+    assert_eq!(
+        file.read_range(request(owner(1)), 0, limit).await,
+        Err(Error::Cancelled)
+    );
 }
 
 #[tokio::test]

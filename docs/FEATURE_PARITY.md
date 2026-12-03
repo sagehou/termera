@@ -43,7 +43,8 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Feature | Status |
 |---|---|
-| SFTP / SCP | planned |
+| SFTP | in-progress | Owner-scoped browsing, range reads and downloads. [File providers](FILES.md) |
+| SCP | planned |
 | FTP / FTPS | planned |
 | SMB | validating |
 | WebDAV | planned |

@@ -22,9 +22,19 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
+#[path = "server/sftp.rs"]
+mod sftp;
+
 pub(super) const USER: &str = "fixture";
 pub(super) const PASSWORD: &str = "disposable-fixture-password";
 pub(super) const CHALLENGE: &str = "disposable-code";
+pub(super) const SFTP_FILE_SIZE: usize = 2 * 1024 * 1024 + 17;
+
+pub(super) fn sftp_file_range(start: usize, length: usize) -> Vec<u8> {
+    (start..start.saturating_add(length).min(SFTP_FILE_SIZE))
+        .map(|index| (index % 251) as u8)
+        .collect()
+}
 
 pub(super) fn key() -> PrivateKey {
     PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()
@@ -48,6 +58,18 @@ pub(super) struct Server {
 
 impl Server {
     pub async fn start(client_key: Option<PublicKey>, direct_target: Option<SocketAddr>) -> Self {
+        Self::listen(client_key, direct_target, false).await
+    }
+
+    pub async fn start_with_sftp() -> Self {
+        Self::listen(None, None, true).await
+    }
+
+    async fn listen(
+        client_key: Option<PublicKey>,
+        direct_target: Option<SocketAddr>,
+        sftp: bool,
+    ) -> Self {
         let host_key = key();
         let pin = fingerprint(host_key.public_key());
         let config = Arc::new(server::Config {
@@ -79,6 +101,7 @@ impl Server {
                             authenticated_passwords: auth_count.clone(),
                             forwarded_connections: channel_count.clone(),
                             redirect: None, forwards: JoinSet::new(), echo_channel: None,
+                            sftp, sftp_channel: None,
                         };
                         sessions.spawn(async move {
                             let (mut relay, server_io) = io::duplex(64 * 1024);
@@ -124,6 +147,8 @@ struct Handler {
     redirect: Option<(u32, JoinHandle<()>)>,
     forwards: JoinSet<()>,
     echo_channel: Option<ChannelId>,
+    sftp: bool,
+    sftp_channel: Option<Channel<server::Msg>>,
 }
 
 impl Drop for Handler {
@@ -198,6 +223,9 @@ impl server::Handler for Handler {
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
         self.echo_channel = Some(channel.id());
+        if self.sftp {
+            self.sftp_channel = Some(channel);
+        }
         reply.accept().await;
         Ok(())
     }
@@ -234,11 +262,15 @@ impl server::Handler for Handler {
         name: &str,
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        if name == "sftp" {
-            session.channel_success(id)
-        } else {
-            session.channel_failure(id)
+        if name != "sftp" {
+            return session.channel_failure(id);
         }
+        session.channel_success(id)?;
+        if let Some(channel) = self.sftp_channel.take() {
+            self.echo_channel = None;
+            russh_sftp::server::run(channel.into_stream(), sftp::Directory::default()).await;
+        }
+        Ok(())
     }
 
     async fn data(

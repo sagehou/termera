@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
+    ffi::OsString,
     io::{Read, Write},
+    num::NonZeroU32,
     path::Path,
     time::Instant,
 };
@@ -9,7 +11,7 @@ use std::{
 use cap_std::fs::{Dir, File, OpenOptions};
 use termera_domain::{
     Error, RequestContext,
-    files::{FilePath, MAX_READ_BYTES},
+    files::{FilePath, FileReader, MAX_READ_BYTES},
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -50,6 +52,71 @@ impl LocalFiles {
         })?;
         self.work.wait(deadline, job).await
     }
+
+    /// Publish a remote file as a new local file after receiving its declared size.
+    pub async fn receive_new_file(
+        &self,
+        request: RequestContext<'_>,
+        destination: &FilePath,
+        source: &mut dyn FileReader,
+        cancel: &CancellationToken,
+        progress: watch::Sender<u64>,
+    ) -> Result<u64, Error> {
+        let size = source.size().ok_or(Error::Unsupported)?;
+        if destination.components().is_empty() {
+            return Err(Error::InvalidInput);
+        }
+        let root = self.root.clone();
+        let destination = relative(destination);
+        let stop = cancel.child_token();
+        let _cancel_on_drop = stop.clone().drop_guard();
+        let cancelled = || stop.is_cancelled() || request.check() == Err(Error::Cancelled);
+        let request = RequestContext::new(request.owner(), request.deadline(), &cancelled);
+        let (mut stage, mut file) = self
+            .work
+            .perform(request, move || {
+                StagingFile::at_destination(&root, &destination)
+            })
+            .await?;
+        let mut copied = 0;
+        while copied < size {
+            let limit = (size - copied).min(u64::from(MAX_READ_BYTES)) as u32;
+            let limit = NonZeroU32::new(limit).ok_or(Error::Internal)?;
+            let bytes = tokio::select! {
+                biased;
+                _ = stop.cancelled() => return Err(Error::Cancelled),
+                bytes = source.read_range(request, copied, limit) => bytes?,
+            };
+            if bytes.is_empty() || bytes.len() > limit.get() as usize {
+                return Err(Error::Unavailable);
+            }
+            let count = bytes.len() as u64;
+            (stage, file) = self
+                .work
+                .perform(request, move || {
+                    file.write_all(&bytes).map_err(file_error)?;
+                    Ok((stage, file))
+                })
+                .await?;
+            copied += count;
+            progress.send_replace(copied);
+        }
+        let deadline = request.deadline();
+        let publish_stop = stop.clone();
+        let job = self.work.start(request, move || {
+            stage.publish(file, || {
+                if publish_stop.is_cancelled() {
+                    Err(Error::Cancelled)
+                } else if Instant::now() >= deadline {
+                    Err(Error::DeadlineExceeded)
+                } else {
+                    Ok(())
+                }
+            })
+        })?;
+        self.work.wait(deadline, job).await?;
+        Ok(copied)
+    }
 }
 
 fn copy_new(
@@ -60,22 +127,10 @@ fn copy_new(
     progress: &watch::Sender<u64>,
 ) -> Result<u64, Error> {
     check()?;
-    let name = destination.file_name().ok_or(Error::InvalidInput)?;
-    let parent_path = destination
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let parent = root.open_dir(parent_path).map_err(file_error)?;
-    match parent.symlink_metadata(name) {
-        Ok(_) => return Err(Error::Conflict),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(file_error(error)),
-    }
-
+    let (staging, mut output) = StagingFile::at_destination(root, destination)?;
     let input = open_regular(root, source)?;
     let length = input.metadata().map_err(file_error)?.len();
     let mut input = input.take(length);
-    let (staging, mut output) = StagingFile::new(&parent)?;
     let mut buffer = vec![0; MAX_READ_BYTES as usize];
     let mut copied = 0;
     loop {
@@ -91,23 +146,30 @@ fn copy_new(
     if copied != length {
         return Err(Error::Unavailable);
     }
-    output.sync_all().map_err(file_error)?;
-    drop(output);
-    check()?;
-    // A competing creator can win until this atomic operation.
-    parent
-        .hard_link(&staging.name, &parent, name)
-        .map_err(file_error)?;
+    staging.publish(output, check)?;
     Ok(copied)
 }
 
-struct StagingFile<'a> {
-    parent: &'a Dir,
+struct StagingFile {
+    parent: Dir,
     name: String,
+    destination: OsString,
 }
 
-impl<'a> StagingFile<'a> {
-    fn new(parent: &'a Dir) -> Result<(Self, File), Error> {
+impl StagingFile {
+    fn at_destination(root: &Dir, destination: &Path) -> Result<(Self, File), Error> {
+        let name = destination.file_name().ok_or(Error::InvalidInput)?;
+        let parent_path = destination
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let parent = root.open_dir(parent_path).map_err(file_error)?;
+        match parent.symlink_metadata(name) {
+            Ok(_) => return Err(Error::Conflict),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(file_error(error)),
+        }
+        let destination = name.to_owned();
         let mut bytes = [0; 16];
         getrandom::fill(&mut bytes).map_err(|_| Error::Unavailable)?;
         let name = format!(".termera-copy-{:032x}", u128::from_be_bytes(bytes));
@@ -119,11 +181,28 @@ impl<'a> StagingFile<'a> {
             options.mode(0o600);
         }
         let file = parent.open_with(&name, &options).map_err(file_error)?;
-        Ok((Self { parent, name }, file))
+        Ok((
+            Self {
+                parent,
+                name,
+                destination,
+            },
+            file,
+        ))
+    }
+
+    fn publish(self, output: File, check: impl Fn() -> Result<(), Error>) -> Result<(), Error> {
+        output.sync_all().map_err(file_error)?;
+        drop(output);
+        check()?;
+        // A competing creator can win until this atomic operation.
+        self.parent
+            .hard_link(&self.name, &self.parent, &self.destination)
+            .map_err(file_error)
     }
 }
 
-impl Drop for StagingFile<'_> {
+impl Drop for StagingFile {
     fn drop(&mut self) {
         let _ = self.parent.remove_file(&self.name);
     }
@@ -197,5 +276,60 @@ mod tests {
         );
         assert_eq!(fs::read(target).unwrap(), b"concurrent file");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_short_remote_source_leaves_no_partial_destination() {
+        use termera_domain::{CapabilityFuture, TenantId, UserId, files::FileName};
+
+        struct ShortFile;
+
+        impl FileReader for ShortFile {
+            fn size(&self) -> Option<u64> {
+                Some(7)
+            }
+
+            fn read_range<'a>(
+                &'a mut self,
+                _: RequestContext<'a>,
+                offset: u64,
+                _: NonZeroU32,
+            ) -> CapabilityFuture<'a, Vec<u8>> {
+                Box::pin(async move {
+                    Ok(if offset == 0 {
+                        b"short".to_vec()
+                    } else {
+                        Vec::new()
+                    })
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let owner = termera_domain::Owner {
+            tenant_id: TenantId::new(1).unwrap(),
+            user_id: UserId::new(1).unwrap(),
+        };
+        let local =
+            LocalFiles::open(directory.path(), owner, tokio::runtime::Handle::current()).unwrap();
+        let request = RequestContext::new(
+            owner,
+            Instant::now() + std::time::Duration::from_secs(5),
+            &|| false,
+        );
+        let path = FilePath::default().join(FileName::new("destination").unwrap());
+        let (progress, staged) = watch::channel(0);
+        let result = local
+            .receive_new_file(
+                request,
+                &path,
+                &mut ShortFile,
+                &CancellationToken::new(),
+                progress,
+            )
+            .await;
+        assert_eq!(result, Err(Error::Unavailable));
+        assert_eq!(*staged.borrow(), 5);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 }
