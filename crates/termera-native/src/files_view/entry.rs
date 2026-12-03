@@ -11,7 +11,7 @@ use crate::domain::{
 use super::super::FilesEntryStrings;
 
 use super::{
-    Browser, FileSource, Gui, Shell, ShellWindow, browse_request, error_notice, read_pane,
+    Browser, FileSource, Gui, Notice, Shell, ShellWindow, browse_request, error_notice, read_pane,
     render_transfers, run, visible_label,
 };
 
@@ -25,7 +25,7 @@ pub(super) struct Pending {
 enum Edit {
     Create,
     Rename(FileName),
-    Delete(FileName, FileKind),
+    Delete(Vec<(FileName, FileKind)>),
 }
 
 enum Operation {
@@ -79,19 +79,24 @@ impl Operation {
 }
 
 impl Pending {
-    fn operation(&self, name: &str) -> Result<Operation, Error> {
+    fn operations(&self, name: &str) -> Result<Vec<Operation>, Error> {
         Ok(match &self.edit {
-            Edit::Create => Operation::Create(self.directory.join(FileName::new(name)?)),
-            Edit::Rename(original) => Operation::Rename(
+            Edit::Create => vec![Operation::Create(self.directory.join(FileName::new(name)?))],
+            Edit::Rename(original) => vec![Operation::Rename(
                 self.directory.join(original.clone()),
                 self.directory.join(FileName::new(name)?),
-            ),
-            Edit::Delete(original, FileKind::Directory) => {
-                Operation::RemoveDirectory(self.directory.join(original.clone()))
-            }
-            Edit::Delete(original, _) => {
-                Operation::RemoveFile(self.directory.join(original.clone()))
-            }
+            )],
+            Edit::Delete(entries) => entries
+                .iter()
+                .map(|(name, kind)| {
+                    let path = self.directory.join(name.clone());
+                    if *kind == FileKind::Directory {
+                        Operation::RemoveDirectory(path)
+                    } else {
+                        Operation::RemoveFile(path)
+                    }
+                })
+                .collect(),
         })
     }
 
@@ -104,15 +109,28 @@ impl Pending {
     }
 
     fn label(&self, shell: &Shell) -> SharedString {
-        let (key, name) = match &self.edit {
+        let mut args = FluentArgs::new();
+        let key = match &self.edit {
             Edit::Create => return SharedString::default(),
             Edit::Rename(name) => return visible_label(&name.as_os_str().to_string_lossy()),
-            Edit::Delete(name, FileKind::Directory) => ("files-entry-delete-folder", name),
-            Edit::Delete(name, _) => ("files-entry-delete-file", name),
+            Edit::Delete(entries) => match entries.as_slice() {
+                [(name, kind)] => {
+                    args.set(
+                        "name",
+                        visible_label(&name.as_os_str().to_string_lossy()).to_string(),
+                    );
+                    if *kind == FileKind::Directory {
+                        "files-entry-delete-folder"
+                    } else {
+                        "files-entry-delete-file"
+                    }
+                }
+                _ => {
+                    args.set("count", entries.len() as i32);
+                    "files-entry-delete-batch"
+                }
+            },
         };
-        let mut args = FluentArgs::new();
-        let name = visible_label(&name.as_os_str().to_string_lossy());
-        args.set("name", name.as_str());
         shell
             .text
             .message(key, Some(&args))
@@ -163,11 +181,24 @@ pub(super) fn request(window: &ShellWindow, gui: &Gui, side: usize, action: i32)
         return;
     };
     let pane = &files.panes[side];
-    let selected = pane.selection.and_then(|index| pane.entries.get(index));
-    let edit = match (action, selected) {
-        (1, _) => Edit::Create,
-        (2, Some(entry)) if source.can_rename() => Edit::Rename(entry.name.clone()),
-        (3, Some(entry)) => Edit::Delete(entry.name.clone(), entry.kind),
+    let edit = match action {
+        1 => Edit::Create,
+        2 if source.can_rename() => {
+            let Some(index) = pane.selection.single() else {
+                return;
+            };
+            Edit::Rename(pane.entries[index].name.clone())
+        }
+        3 => {
+            let entries: Vec<_> = pane
+                .distinct_selection()
+                .map(|entry| (entry.name.clone(), entry.kind))
+                .collect();
+            if entries.is_empty() {
+                return;
+            }
+            Edit::Delete(entries)
+        }
         _ => return,
     };
     let initial_name = match &edit {
@@ -202,7 +233,7 @@ pub(super) fn cancel(window: &ShellWindow, gui: &Gui) {
 }
 
 pub(super) fn confirm(window: &ShellWindow, gui: &Gui, name: &str) {
-    let (pending, operation, affected, shutdown, owner) = {
+    let (pending, operations, affected, shutdown, owner) = {
         let mut shell = gui.borrow_mut();
         let files = &mut shell.files;
         if files.busy || files.active_copy.is_some() {
@@ -214,15 +245,15 @@ pub(super) fn confirm(window: &ShellWindow, gui: &Gui, name: &str) {
         if !pending.matches(files, pending.side) {
             files.entry_change = None;
             window.set_files_entry_name(SharedString::default());
-            files.notice = Some(error_notice(Error::NotFound));
+            files.notice = Some(error_notice(Error::NotFound).into());
             render(window, &shell);
             render_transfers(window, &shell);
             return;
         }
-        let operation = match pending.operation(name) {
+        let operations = match pending.operations(name) {
             Ok(operation) => operation,
             Err(_) => {
-                files.notice = Some("files-entry-invalid-name");
+                files.notice = Some("files-entry-invalid-name".into());
                 render_transfers(window, &shell);
                 return;
             }
@@ -230,7 +261,7 @@ pub(super) fn confirm(window: &ShellWindow, gui: &Gui, name: &str) {
         let affected = [pending.matches(files, 0), pending.matches(files, 1)];
         (
             files.entry_change.take().unwrap(),
-            operation,
+            operations,
             affected,
             files.shutdown.clone(),
             shell.owner,
@@ -242,22 +273,40 @@ pub(super) fn confirm(window: &ShellWindow, gui: &Gui, name: &str) {
         async move {
             shutdown
                 .run_until_cancelled(async move {
-                    let result = operation
-                        .apply(&pending.source, browse_request(owner))
-                        .await;
+                    let total = operations.len();
+                    let request = browse_request(owner);
+                    let mut completed = 0;
+                    let mut failure = None;
+                    let mut refresh = total > 1;
+                    for operation in operations {
+                        if let Err(stopped) = request.check() {
+                            failure = Some(stopped);
+                            break;
+                        }
+                        match operation.apply(&pending.source, request).await {
+                            Ok(()) => {
+                                completed += 1;
+                                refresh = true;
+                            }
+                            Err(error) => {
+                                failure.get_or_insert(error);
+                                refresh |= matches!(
+                                    error,
+                                    Error::NotFound | Error::DeadlineExceeded | Error::Unavailable
+                                );
+                            }
+                        }
+                    }
+
                     let mut panes = [None, None];
-                    if result.is_ok()
-                        || matches!(
-                            result,
-                            Err(Error::NotFound | Error::DeadlineExceeded | Error::Unavailable)
-                        )
-                    {
+                    if refresh {
+                        let request = browse_request(owner);
                         for (needed, pane) in affected.into_iter().zip(&mut panes) {
                             if needed {
                                 *pane = Some(
                                     read_pane(
                                         pending.source.provider(),
-                                        browse_request(owner),
+                                        request,
                                         pending.directory.clone(),
                                     )
                                     .await,
@@ -265,33 +314,44 @@ pub(super) fn confirm(window: &ShellWindow, gui: &Gui, name: &str) {
                             }
                         }
                     }
-                    (pending, result, panes)
+                    (pending, completed, total, failure, panes)
                 })
                 .await
                 .ok_or(Error::Cancelled)
         },
-        |window, files, (pending, result, panes)| {
+        |window, files, (pending, completed, total, failure, panes)| {
             let mut refresh_failed = false;
             for (pane, updated) in files.panes.iter_mut().zip(panes) {
                 match updated {
                     Some(Ok(updated)) => *pane = updated,
                     Some(Err(_)) => {
-                        pane.selection = None;
+                        pane.selection = Default::default();
                         pane.reader = None;
                         refresh_failed = true;
                     }
                     None => {}
                 }
             }
+            if total > 1 {
+                files.notice = Some(Notice::BatchDelete {
+                    deleted: completed,
+                    total,
+                    error: failure,
+                    refresh_failed,
+                });
+                window.set_files_entry_name(SharedString::default());
+                return;
+            }
+
             let retry_name = !matches!(pending.edit, Edit::Delete(..));
-            files.notice = Some(match result {
-                Ok(()) if refresh_failed => "files-entry-refresh",
-                Ok(()) => pending.completed(),
-                Err(Error::Conflict) if retry_name => "files-entry-name-taken",
-                Err(Error::InvalidInput) if retry_name => "files-entry-invalid-name",
-                Err(error) => error_notice(error),
-            });
-            if retry_name && matches!(result, Err(Error::Conflict | Error::InvalidInput)) {
+            files.notice = Some(Notice::Message(match failure {
+                None if refresh_failed => "files-entry-refresh",
+                None => pending.completed(),
+                Some(Error::Conflict) if retry_name => "files-entry-name-taken",
+                Some(Error::InvalidInput) if retry_name => "files-entry-invalid-name",
+                Some(error) => error_notice(error),
+            }));
+            if retry_name && matches!(failure, Some(Error::Conflict | Error::InvalidInput)) {
                 files.entry_change = Some(pending);
             } else {
                 window.set_files_entry_name(SharedString::default());

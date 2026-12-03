@@ -28,7 +28,7 @@ Use `open_read` for repeated range reads through the same handle. The adapter pr
 
 The adapter supports directory creation, SFTP v3 rename, file removal and empty-directory removal. Rename relies on the server honoring the SFTP v3 no-overwrite contract. Remote filesystem permissions are enforced by the server. Transfer resume remains P15 work.
 
-The desktop Files pane connects to one saved SSH profile at a time. Uploads and downloads share the local copy queue. The desktop pane exposes directory creation, rename and confirmed deletion of single entries. Use the native connections list to select the SFTP endpoint and supply verified host trust for a new endpoint. [Native file workspace](NATIVE_SHELL.md#files)
+The desktop Files pane connects to one saved SSH profile at a time. Uploads and downloads share the local copy queue. The desktop pane exposes directory creation, single-entry rename, and confirmed deletion of one or more entries. It uses the same non-recursive operations for single and batch deletion. Use the native connections list to select the SFTP endpoint and supply verified host trust for a new endpoint. [Native file workspace](NATIVE_SHELL.md#files)
 
 ## Dependency and verification
 

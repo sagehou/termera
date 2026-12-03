@@ -48,18 +48,19 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Feature | Status | Notes |
 |---|---|---|
-| SFTP | in-progress | The desktop Files page browses saved SSH endpoints, queues uploads and downloads and supports folder creation, rename and single-entry deletion. Uploads require the OpenSSH hard-link extension. [File providers](FILES.md) |
+| SFTP | in-progress | The desktop Files page browses saved SSH endpoints, queues uploads and downloads and supports folder creation, single-entry rename and confirmed batch deletion. Uploads require the OpenSSH hard-link extension. [File providers](FILES.md) |
 | SCP | planned |
 | FTP / FTPS | planned |
 | SMB | validating |
 | WebDAV | planned |
 | S3-compatible storage | planned |
-| Local filesystem | in-progress | Desktop Files supports rooted browsing, cancellable copy, folder creation and single-entry deletion. Linux and macOS provide no-overwrite rename. The provider also supports bounded reads. [File providers](FILES.md) |
+| Local filesystem | in-progress | Desktop Files supports rooted browsing, cancellable copy, folder creation and confirmed batch deletion. Linux and macOS provide no-overwrite rename. The provider also supports bounded reads. [File providers](FILES.md) |
 | WSL filesystem | planned |
 | ZMODEM | validating |
 | Dual-pane file manager | in-progress | The desktop shell browses a selected local root and an optional SFTP connection. Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |
 | Transfer queue | in-progress | Desktop local copies, SFTP uploads and SFTP downloads run in order with a bounded queue, progress, cancellation and retry. [Native file workspace](NATIVE_SHELL.md#files) |
-| Batch operations, preview and editor | planned |
+| Batch operations | in-progress | Desktop Files supports per-pane multiselect, queued copy/upload/download of regular files, and confirmed deletion of files or empty folders. [Native file workspace](NATIVE_SHELL.md#files) |
+| Preview and editor | planned |
 
 ## Remote desktop
 

@@ -165,7 +165,13 @@ files-invalid-path = Enter an absolute folder path.
 files-not-found = The file or folder is unavailable.
 files-destination-exists = A file with this name already exists in the destination.
 files-copy-cancelled = Copy cancelled.
-files-copy-complete = File copied.
+files-copy-complete = Transfers complete.
+files-copy-queue-capacity =
+    { $count ->
+        [0] The transfer queue is full.
+        [one] The transfer queue can accept one more file.
+       *[other] The transfer queue can accept { $count } more files.
+    }
 files-timed-out = The file operation timed out.
 files-sftp-host-unknown = Enter the verified SSH host fingerprint.
 files-sftp-host-mismatch = The SSH host fingerprint does not match.
@@ -181,6 +187,11 @@ files-entry-created = Folder created.
 files-entry-renamed = Entry renamed.
 files-entry-deleted = Entry deleted.
 files-entry-refresh = Change saved. Refresh the folder to update the list.
+files-entry-delete-batch = Delete { $count } items? Only empty folders can be deleted.
+files-entry-batch-deleted = Deleted { $deleted } items.
+files-entry-batch-refresh = Deleted { $deleted } items. Refresh the folder to update the list.
+files-entry-batch-partial = Deleted { $deleted } of { $total } items. { $reason }
+files-entry-batch-partial-refresh = Deleted { $deleted } of { $total } items. { $reason } Refresh the folder to check the result.
 files-left = Left pane
 files-right = Right pane
 files-entries = Folder entries
@@ -210,3 +221,7 @@ files-entry-create = New folder
 files-entry-rename = Rename
 files-entry-delete = Delete
 files-entry-name = Name
+files-multi-select = Multi-select
+files-select-all = Select all
+files-clear-selection = Clear selection
+files-selected = { $count } selected

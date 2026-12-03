@@ -150,7 +150,12 @@ files-invalid-path = 请输入文件夹的绝对路径。
 files-not-found = 文件或文件夹不可用。
 files-destination-exists = 目标位置已有同名文件。
 files-copy-cancelled = 已取消复制。
-files-copy-complete = 文件已复制。
+files-copy-complete = 传输已完成。
+files-copy-queue-capacity =
+    { $count ->
+        [0] 传输队列已满。
+       *[other] 传输队列还能接收 { $count } 个文件。
+    }
 files-timed-out = 文件操作超时。
 files-sftp-host-unknown = 请输入已核验的 SSH 主机指纹。
 files-sftp-host-mismatch = SSH 主机指纹不匹配。
@@ -166,6 +171,11 @@ files-entry-created = 已创建文件夹。
 files-entry-renamed = 已重命名。
 files-entry-deleted = 已删除。
 files-entry-refresh = 更改已保存。刷新文件夹以更新列表。
+files-entry-delete-batch = 删除 { $count } 项？仅可删除空文件夹。
+files-entry-batch-deleted = 已删除 { $deleted } 项。
+files-entry-batch-refresh = 已删除 { $deleted } 项。刷新文件夹以更新列表。
+files-entry-batch-partial = 已删除 { $deleted } 项，共 { $total } 项。{ $reason }
+files-entry-batch-partial-refresh = 已删除 { $deleted } 项，共 { $total } 项。{ $reason } 刷新文件夹以核对结果。
 files-left = 左栏
 files-right = 右栏
 files-entries = 文件夹内容
@@ -195,3 +205,7 @@ files-entry-create = 新建文件夹
 files-entry-rename = 重命名
 files-entry-delete = 删除
 files-entry-name = 名称
+files-multi-select = 多选
+files-select-all = 全选
+files-clear-selection = 清除选择
+files-selected = 已选 { $count } 项

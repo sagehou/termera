@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "shell-tests")]
+#[path = "files_view/batch_smoke.rs"]
+mod batch_smoke;
 #[path = "files_view/entry.rs"]
 mod entry;
+#[path = "files_view/selection.rs"]
+mod selection;
 #[path = "files_view/sftp.rs"]
 mod sftp;
 
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     future::Future,
     num::NonZeroU64,
     path::{Path, PathBuf},
@@ -26,7 +31,11 @@ use crate::domain::{
     files::{DirectoryPage, DirectoryReader, FileEntry, FileKind, FilePath, FileProvider},
 };
 
-use super::{FileRow, FileStrings, FilesSftpStrings, Gui, Shell, ShellWindow, WINDOW_FILES, model};
+use super::{
+    FileRow, FileStrings, FilesSelectionStrings, FilesSftpStrings, Gui, Shell, ShellWindow,
+    WINDOW_FILES, model,
+};
+use selection::Selection;
 
 const BROWSE_TIMEOUT: Duration = Duration::from_secs(20);
 const COPY_TIMEOUT: Duration = Duration::from_secs(300);
@@ -44,11 +53,30 @@ pub(super) struct Browser {
     pending_copies: VecDeque<CopyJob>,
     failed_copy: Option<(CopyJob, Error)>,
     entry_change: Option<entry::Pending>,
-    notice: Option<&'static str>,
+    notice: Option<Notice>,
     #[cfg(feature = "shell-tests")]
     finished: watch::Sender<u64>,
 }
 
+#[derive(Clone, Copy)]
+enum Notice {
+    Message(&'static str),
+    CopyCapacity(usize),
+    BatchDelete {
+        deleted: usize,
+        total: usize,
+        error: Option<Error>,
+        refresh_failed: bool,
+    },
+}
+
+impl From<&'static str> for Notice {
+    fn from(key: &'static str) -> Self {
+        Self::Message(key)
+    }
+}
+
+#[derive(Clone)]
 enum FileSource {
     Local(Arc<LocalFiles>),
     Sftp(Arc<SftpFiles>),
@@ -131,7 +159,19 @@ struct Pane {
     path: FilePath,
     entries: Vec<FileEntry>,
     reader: Option<Box<dyn DirectoryReader>>,
-    selection: Option<usize>,
+    selection: Selection,
+}
+
+impl Pane {
+    fn selected_entries(&self) -> impl Iterator<Item = &FileEntry> {
+        self.selection.rows().map(|row| &self.entries[row])
+    }
+
+    fn distinct_selection(&self) -> impl Iterator<Item = &FileEntry> {
+        let mut names = HashSet::new();
+        self.selected_entries()
+            .filter(move |&entry| names.insert(entry.name.as_os_str()))
+    }
 }
 
 impl Browser {
@@ -194,29 +234,37 @@ impl Browser {
             .map(|(_, provider)| FileSource::Local(provider.clone()))
     }
 
-    fn selected_copy(&self, side: usize) -> Option<CopyJob> {
+    fn copy_jobs(&self, side: usize) -> Option<impl Iterator<Item = CopyJob> + '_> {
         let target_pane = 1 - side;
         let from = &self.panes[side];
         let to = &self.panes[target_pane];
-        let entry = from.entries.get(from.selection?)?;
         let source = self.source_at(side)?;
         let destination = self.source_at(target_pane)?;
-        if entry.kind != FileKind::File || (source.same_as(&destination) && from.path == to.path) {
+        if from.selection.len() == 0
+            || from
+                .selected_entries()
+                .any(|entry| entry.kind != FileKind::File)
+            || (source.same_as(&destination) && from.path == to.path)
+        {
             return None;
         }
-        Some(CopyJob {
-            from: source,
-            to: destination,
+        Some(from.distinct_selection().map(move |entry| CopyJob {
+            from: source.clone(),
+            to: destination.clone(),
             source: from.path.join(entry.name.clone()),
             destination: to.path.join(entry.name.clone()),
             target_directory: to.path.clone(),
             target_pane,
             size: entry.size.and_then(NonZeroU64::new),
-        })
+        }))
+    }
+
+    fn copy_slots(&self) -> usize {
+        MAX_PENDING_COPIES + usize::from(self.active_copy.is_none()) - self.pending_copies.len()
     }
 
     fn queue_has_space(&self) -> bool {
-        self.pending_copies.len() < MAX_PENDING_COPIES
+        self.copy_slots() > 0
     }
 }
 
@@ -262,6 +310,11 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
         copy_to_other: shell.message("files-copy-to-other"),
         cancel: shell.message("files-cancel-copy"),
         working: shell.message("files-loading"),
+    });
+    window.set_files_selection_text(FilesSelectionStrings {
+        multi_select: shell.message("files-multi-select"),
+        select_all: shell.message("files-select-all"),
+        clear: shell.message("files-clear-selection"),
     });
     window.set_files_local_mounted(files.root.is_some());
     window.set_files_mounted(files.root.is_some() || files.sftp.mounted.is_some());
@@ -348,17 +401,36 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     window.set_files_right_more(right.reader.is_some());
     window.set_files_left_up(!left.path.components().is_empty());
     window.set_files_right_up(!right.path.components().is_empty());
-    render_selection(window, files);
+    render_selection(window, shell);
 }
 
-fn render_selection(window: &ShellWindow, files: &Browser) {
+fn render_selection(window: &ShellWindow, shell: &Shell) {
+    let files = &shell.files;
     let [left, right] = &files.panes;
-    window.set_files_left_selected(left.selection.map_or(-1, |row| row as i32));
-    window.set_files_right_selected(right.selection.map_or(-1, |row| row as i32));
-    window.set_files_copy_available(
-        files.queue_has_space()
-            && (files.selected_copy(0).is_some() || files.selected_copy(1).is_some()),
-    );
+    let count_label = |count: i32| {
+        if count == 0 {
+            return SharedString::default();
+        }
+        let mut arguments = FluentArgs::new();
+        arguments.set("count", count);
+        shell
+            .text
+            .message("files-selected", Some(&arguments))
+            .expect("embedded translations")
+            .into()
+    };
+    let left_count = left.selection.len() as i32;
+    let right_count = right.selection.len() as i32;
+    window.set_files_left_selected(left.selection.cursor.map_or(-1, |row| row as i32));
+    window.set_files_right_selected(right.selection.cursor.map_or(-1, |row| row as i32));
+    window.set_files_left_selection(model(left.selection.mask(left.entries.len())));
+    window.set_files_right_selection(model(right.selection.mask(right.entries.len())));
+    window.set_files_left_selection_count(left_count);
+    window.set_files_right_selection_count(right_count);
+    window.set_files_left_selection_label(count_label(left_count));
+    window.set_files_right_selection_label(count_label(right_count));
+    window.set_files_left_copy_available(files.queue_has_space() && files.copy_jobs(0).is_some());
+    window.set_files_right_copy_available(files.queue_has_space() && files.copy_jobs(1).is_some());
 }
 
 fn render_transfers(window: &ShellWindow, shell: &Shell) {
@@ -391,25 +463,60 @@ fn render_transfers(window: &ShellWindow, shell: &Shell) {
     window.set_files_retry_label(shell.message("files-retry-copy"));
 
     let last_failure = files.failed_copy.as_ref().map(|(_, error)| *error);
-    let notice = files.notice.or_else(|| last_failure.map(error_notice));
+    let notice = files
+        .notice
+        .or_else(|| last_failure.map(|error| Notice::Message(error_notice(error))));
     window.set_files_retry_available(
         files.notice.is_none()
             && files.entry_change.is_none()
             && files.failed_copy.is_some()
             && files.queue_has_space(),
     );
-    window.set_files_notice_error(notice.is_some_and(|key| {
-        !matches!(
-            key,
-            "files-copy-complete"
-                | "files-copy-cancelled"
-                | "files-entry-created"
-                | "files-entry-renamed"
-                | "files-entry-deleted"
-                | "files-entry-refresh",
-        )
-    }));
-    window.set_files_notice(notice.map_or_else(SharedString::default, |key| shell.message(key)));
+    let (message, error) = match notice {
+        Some(Notice::Message(key)) => (
+            shell.message(key),
+            !matches!(
+                key,
+                "files-copy-complete"
+                    | "files-copy-cancelled"
+                    | "files-entry-created"
+                    | "files-entry-renamed"
+                    | "files-entry-deleted"
+                    | "files-entry-refresh"
+            ),
+        ),
+        Some(Notice::CopyCapacity(available)) => {
+            let mut args = FluentArgs::new();
+            args.set("count", available as i32);
+            (translate("files-copy-queue-capacity", &args), true)
+        }
+        Some(Notice::BatchDelete {
+            deleted,
+            total,
+            error,
+            refresh_failed,
+        }) => {
+            let mut args = FluentArgs::new();
+            args.set("deleted", deleted as i32);
+            let key = if let Some(error) = error {
+                args.set("total", total as i32);
+                args.set("reason", shell.message(error_notice(error)).to_string());
+                if refresh_failed {
+                    "files-entry-batch-partial-refresh"
+                } else {
+                    "files-entry-batch-partial"
+                }
+            } else if refresh_failed {
+                "files-entry-batch-refresh"
+            } else {
+                "files-entry-batch-deleted"
+            };
+            (translate(key, &args), error.is_some())
+        }
+        None => (SharedString::default(), false),
+    };
+    window.set_files_notice_error(error);
+    window.set_files_notice(message);
 }
 
 fn retryable_copy_error(error: Error) -> bool {
@@ -464,11 +571,11 @@ fn run<T: Send + 'static>(
         match result {
             Ok(value) => complete(&window, &mut shell.files, value),
             Err(error) => {
-                shell.files.notice = Some(match (connecting, error) {
+                shell.files.notice = Some(Notice::Message(match (connecting, error) {
                     (true, Error::InvalidInput) => "files-sftp-invalid-login",
                     (true, Error::Cancelled) => "files-sftp-connect-cancelled",
                     _ => error_notice(error),
-                });
+                }));
             }
         }
         render(&window, &shell);
@@ -480,7 +587,7 @@ fn run<T: Send + 'static>(
         let mut shell = gui.borrow_mut();
         shell.files.sftp.attempt = None;
         shell.files.busy = false;
-        shell.files.notice = Some(error_notice(Error::Unavailable));
+        shell.files.notice = Some(error_notice(Error::Unavailable).into());
         render(window, &shell);
     }
 }
@@ -496,7 +603,7 @@ async fn read_pane(
         path,
         entries,
         reader: has_more.then_some(reader),
-        selection: None,
+        selection: Selection::default(),
     })
 }
 
@@ -600,7 +707,7 @@ fn open_sftp(window: &ShellWindow, gui: &Gui, user: &str, password: &str, pin: &
         let login = match sftp::Login::new(profile, user, password, pin) {
             Ok(login) => login,
             Err(_) => {
-                shell.files.notice = Some("files-sftp-invalid-login");
+                shell.files.notice = Some("files-sftp-invalid-login".into());
                 render_transfers(window, &shell);
                 return;
             }
@@ -648,7 +755,7 @@ fn next_page(window: &ShellWindow, gui: &Gui, side: usize) {
             let page = match page {
                 Ok(page) => page,
                 Err(error) => {
-                    files.notice = Some(error_notice(error));
+                    files.notice = Some(error_notice(error).into());
                     if matches!(error, Error::DeadlineExceeded | Error::ResourceExhausted) {
                         pane.reader = Some(reader);
                     }
@@ -659,7 +766,7 @@ fn next_page(window: &ShellWindow, gui: &Gui, side: usize) {
                 (pane.entries.len() + page.entries.len()).saturating_sub(MAX_VISIBLE_ENTRIES);
             pane.entries.drain(..discard);
             pane.entries.extend(page.entries);
-            pane.selection = None;
+            pane.selection.discard_prefix(discard);
             pane.reader = page.has_more.then_some(reader);
         },
     );
@@ -669,19 +776,31 @@ fn enqueue_copy(window: &ShellWindow, gui: &Gui, side: usize) {
     {
         let mut shell = gui.borrow_mut();
         let files = &mut shell.files;
-        if files.browsing_blocked() || !files.queue_has_space() {
+        if files.browsing_blocked() {
             return;
         }
-        let Some(copy) = files.selected_copy(side) else {
+        let available = files.copy_slots();
+        let Some(jobs) = files.copy_jobs(side) else {
             return;
         };
-        files.pending_copies.push_back(copy);
+        let jobs: Vec<_> = jobs.take(available + 1).collect();
+        if jobs.len() > available {
+            files.notice = Some(Notice::CopyCapacity(available));
+            render_transfers(window, &shell);
+            return;
+        }
+
+        files.pending_copies.extend(jobs);
         if files.active_copy.is_none() {
             files.notice = None;
             files.failed_copy = None;
+        } else {
+            if matches!(files.notice, Some(Notice::CopyCapacity(_))) {
+                files.notice = None;
+            }
+            render_transfers(window, &shell);
+            render_selection(window, &shell);
         }
-        render_transfers(window, &shell);
-        render_selection(window, &shell.files);
     }
     start_next_copy(window, gui);
 }
@@ -710,7 +829,7 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
         });
         let runtime = files.runtime.clone();
         render_transfers(window, &shell);
-        render_selection(window, &shell.files);
+        render_selection(window, &shell);
         (copy, shell.owner, runtime, cancel)
     };
 
@@ -783,14 +902,17 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
                         && files.failed_copy.is_none()
                         && files.notice.is_none()
                     {
-                        files.notice = Some("files-copy-complete");
+                        files.notice = Some("files-copy-complete".into());
                     }
                 }
                 Ok((copy, Err(error), _)) => {
                     files.failed_copy = retryable_copy_error(error).then_some((copy, error));
-                    files.notice = files.failed_copy.is_none().then(|| error_notice(error));
+                    files.notice = files
+                        .failed_copy
+                        .is_none()
+                        .then(|| error_notice(error).into());
                 }
-                Err(_) => files.notice = Some(error_notice(Error::Internal)),
+                Err(_) => files.notice = Some(error_notice(Error::Internal).into()),
             }
             render(&window, &shell);
             #[cfg(feature = "shell-tests")]
@@ -859,10 +981,24 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
         if shell.files.browsing_blocked() || row >= shell.files.panes[side].entries.len() {
             return;
         }
-        shell.files.panes[side].selection = Some(row);
-        shell.files.panes[1 - side].selection = None;
-        render_selection(&window, &shell.files);
+        shell.files.panes[side].selection.select(row);
+        render_selection(&window, &shell);
     });
+    on!(
+        on_files_change_selection,
+        |window, gui, side, row, action| {
+            let Ok(side @ 0..=1) = usize::try_from(side) else {
+                return;
+            };
+            let mut shell = gui.borrow_mut();
+            if shell.files.browsing_blocked() {
+                return;
+            }
+            let pane = &mut shell.files.panes[side];
+            pane.selection.change(action, row, pane.entries.len());
+            render_selection(&window, &shell);
+        }
+    );
     on!(on_files_navigate, |window, gui, side, row| {
         let (Ok(side @ 0..=1), Ok(row)) = (usize::try_from(side), usize::try_from(row)) else {
             return;
@@ -925,15 +1061,18 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
             files.pending_copies.push_back(copy);
             files.notice = None;
             render_transfers(&window, &shell);
-            render_selection(&window, &shell.files);
+            render_selection(&window, &shell);
         }
         start_next_copy(&window, gui);
     });
     on!(on_files_clear_queue, |window, gui| {
         let mut shell = gui.borrow_mut();
         shell.files.pending_copies.clear();
+        if matches!(shell.files.notice, Some(Notice::CopyCapacity(_))) {
+            shell.files.notice = None;
+        }
         render_transfers(&window, &shell);
-        render_selection(&window, &shell.files);
+        render_selection(&window, &shell);
     });
     on!(on_files_cancel, |window, gui| {
         let shell = gui.borrow();
@@ -966,6 +1105,8 @@ pub(super) async fn smoke(
 
     use slint::Model;
 
+    batch_smoke::run(window, gui).await?;
+
     let fixture = tempfile::tempdir()?;
     fs::create_dir(fixture.path().join("source"))?;
     fs::create_dir(fixture.path().join("destination"))?;
@@ -996,9 +1137,17 @@ pub(super) async fn smoke(
     applied(&mut finished).await?;
     assert_eq!(window.get_files_left_rows().row_count(), 128);
     assert!(window.get_files_left_more());
+    window.invoke_files_select(0, 0);
+    let first_name = window.get_files_left_rows().row_data(0).unwrap().name;
     window.invoke_files_more(0);
     applied(&mut finished).await?;
     assert_eq!(window.get_files_left_rows().row_count(), 140);
+    assert_eq!(
+        window.get_files_left_rows().row_data(0).unwrap().name,
+        first_name
+    );
+    assert_eq!(window.get_files_left_selection().row_data(0), Some(true));
+    assert_eq!(window.get_files_left_selection_count(), 1);
 
     let file_row = |name| {
         window
@@ -1008,7 +1157,7 @@ pub(super) async fn smoke(
             .expect("fixture file") as i32
     };
     window.invoke_files_select(0, file_row("sample.txt"));
-    assert!(window.get_files_copy_available());
+    assert!(window.get_files_left_copy_available());
     window.invoke_files_copy(0);
     assert!(window.get_files_copying());
     assert!(!window.get_files_busy());
@@ -1020,12 +1169,12 @@ pub(super) async fn smoke(
         window.invoke_files_copy(0);
     }
     assert_eq!(gui.borrow().files.pending_copies.len(), MAX_PENDING_COPIES);
-    assert!(!window.get_files_copy_available());
+    assert!(!window.get_files_left_copy_available());
     assert!(!window.get_files_queue_label().is_empty());
     window.invoke_files_clear_queue();
     assert!(window.get_files_queue_label().is_empty());
     assert!(window.get_files_copying());
-    assert!(window.get_files_copy_available());
+    assert!(window.get_files_left_copy_available());
 
     window.invoke_files_copy(0);
     assert!(!window.get_files_queue_label().is_empty());
@@ -1051,7 +1200,8 @@ pub(super) async fn smoke(
     {
         let mut shell = gui.borrow_mut();
         let files = &mut shell.files;
-        files.failed_copy = Some((files.selected_copy(0).unwrap(), Error::Cancelled));
+        let copy = files.copy_jobs(0).unwrap().next().unwrap();
+        files.failed_copy = Some((copy, Error::Cancelled));
         files.notice = None;
         render_transfers(window, &shell);
     }

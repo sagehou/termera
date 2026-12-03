@@ -5,8 +5,8 @@ import { Theme } from "tokens.slint";
 import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
 
 export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
-import { FileRow, FileStrings, FilesEntryForm, FilesEntryStrings, FilesSftpForm, FilesSftpStrings, FileWorkspace } from "files.slint";
-export { FileRow, FileStrings, FilesEntryStrings, FilesSftpStrings } from "files.slint";
+import { FileRow, FileSelectionAction, FileStrings, FilesEntryForm, FilesEntryStrings, FilesSelectionStrings, FilesSftpForm, FilesSftpStrings, FileWorkspace } from "files.slint";
+export { FileRow, FileSelectionAction, FileStrings, FilesEntryStrings, FilesSelectionStrings, FilesSftpStrings } from "files.slint";
 
 export struct ShellStrings {
     commands: string,
@@ -118,6 +118,7 @@ export component ShellWindow inherits Window {
     in property <bool> files-supported;
     in property <FileStrings> file-strings;
     in property <FilesEntryStrings> files-entry-text;
+    in property <FilesSelectionStrings> files-selection-text;
     in property <FilesSftpStrings> files-sftp-text;
     in property <int> files-entry-action: 0;
     in property <string> files-entry-label;
@@ -155,9 +156,16 @@ export component ShellWindow inherits Window {
     in property <bool> files-right-more;
     in property <bool> files-left-up;
     in property <bool> files-right-up;
-    in-out property <int> files-left-selected: -1;
-    in-out property <int> files-right-selected: -1;
-    in property <bool> files-copy-available;
+    in property <int> files-left-selected: -1;
+    in property <int> files-right-selected: -1;
+    in property <[bool]> files-left-selection;
+    in property <[bool]> files-right-selection;
+    in property <int> files-left-selection-count;
+    in property <int> files-right-selection-count;
+    in property <string> files-left-selection-label;
+    in property <string> files-right-selection-label;
+    in property <bool> files-left-copy-available;
+    in property <bool> files-right-copy-available;
     in-out property <bool> files-edit-root;
     in-out property <string> files-root-input;
     private property <int> files-focus-request: 0;
@@ -215,6 +223,7 @@ export component ShellWindow inherits Window {
     callback files-sftp-cancel();
     callback files-sftp-disconnect();
     callback files-select(int, int);
+    callback files-change-selection(int, int, FileSelectionAction);
     callback files-navigate(int, int);
     callback files-refresh(int);
     callback files-up(int);
@@ -1049,6 +1058,7 @@ export component ShellWindow inherits Window {
                             compact: root.compact;
                             file-strings: root.file-strings;
                             entry-strings: root.files-entry-text;
+                            selection-strings: root.files-selection-text;
                             sftp-strings: root.files-sftp-text;
                             left-mounted: root.files-local-mounted;
                             sftp-connected: root.files-has-sftp;
@@ -1062,11 +1072,18 @@ export component ShellWindow inherits Window {
                             right-can-up: root.files-right-up;
                             left-can-rename: root.files-left-can-rename;
                             right-can-rename: root.files-right-can-rename;
-                            left-selected <=> root.files-left-selected;
-                            right-selected <=> root.files-right-selected;
+                            left-selected: root.files-left-selected;
+                            right-selected: root.files-right-selected;
+                            left-selection: root.files-left-selection;
+                            right-selection: root.files-right-selection;
+                            left-selection-count: root.files-left-selection-count;
+                            right-selection-count: root.files-right-selection-count;
+                            left-selection-label: root.files-left-selection-label;
+                            right-selection-label: root.files-right-selection-label;
+                            left-copy-available: root.files-left-copy-available;
+                            right-copy-available: root.files-right-copy-available;
                             busy: root.files-busy && !root.files-sftp-connecting && !root.files-entry-open;
                             interactive: !root.commands-open && !root.files-sftp-open && !root.files-edit-root && !root.files-entry-open;
-                            copy-available: root.files-copy-available;
                             copying: root.files-copying;
                             cancel-requested: root.files-cancel-requested;
                             copy-progress: root.files-copying ? root.files-copy-label : "";
@@ -1075,6 +1092,7 @@ export component ShellWindow inherits Window {
                             clear-queue-label: root.files-clear-queue-label;
                             focus-request: root.files-focus-request;
                             select-row(side, row) => { root.files-select(side, row); }
+                            change-selection(side, row, action) => { root.files-change-selection(side, row, action); }
                             navigate(side, row) => { root.files-navigate(side, row); }
                             go-up(side) => { root.files-up(side); }
                             refresh(side) => { root.files-refresh(side); }
