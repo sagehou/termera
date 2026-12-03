@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod changes;
+mod upload;
+
 use std::{collections::VecDeque, future::Future, num::NonZeroU32, sync::Arc, time::Duration};
 
 use russh_sftp::{
     client::{Config, RawSftpSession, error::Error as SftpError},
+    extensions::{FSYNC, HARDLINK},
     protocol::{
         File, FileAttributes, FileType, OpenFlags, SftpHandle, SftpString, StatusCode, VERSION,
     },
@@ -72,11 +76,13 @@ impl SftpFiles {
             .clone()
             .try_acquire_owned()
             .map_err(|_| Error::ResourceExhausted)?;
-        let session = within(&stop, request, async {
-            let route = self
-                .ssh
-                .connect(self.owner, &self.profile, &self.options, &stop)
-                .await?;
+        let (session, hardlink, fsync) = within(&stop, request, async {
+            // Keep the SSH key exchange state off the caller's async stack.
+            let route = Box::pin(
+                self.ssh
+                    .connect(self.owner, &self.profile, &self.options, &stop),
+            )
+            .await?;
             let channel = route.open_sftp(&stop).await?;
             let session = RawSftpSession::new_with_config(
                 ScopedIo::new(channel, stop.clone()),
@@ -89,12 +95,22 @@ impl SftpFiles {
             if agreed.version != VERSION {
                 return Err(Error::Unsupported);
             }
-            Ok(session)
+            let hardlink = agreed
+                .extensions
+                .get(HARDLINK)
+                .is_some_and(|value| value == "1");
+            let fsync = agreed
+                .extensions
+                .get(FSYNC)
+                .is_some_and(|value| value == "1");
+            Ok((session, hardlink, fsync))
         })
         .await?;
         Ok(Peer {
             session,
             stop,
+            hardlink,
+            fsync,
             _guard: guard,
             _permit: permit,
         })
@@ -148,6 +164,8 @@ impl Drop for SftpFiles {
 struct Peer {
     session: RawSftpSession,
     stop: CancellationToken,
+    hardlink: bool,
+    fsync: bool,
     _guard: DropGuard,
     _permit: OwnedSemaphorePermit,
 }

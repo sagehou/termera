@@ -82,10 +82,17 @@ impl LocalFiles {
         while copied < size {
             let limit = (size - copied).min(u64::from(MAX_READ_BYTES)) as u32;
             let limit = NonZeroU32::new(limit).ok_or(Error::Internal)?;
+            let read = {
+                let _entered = self.work.runtime.enter();
+                tokio::time::timeout_at(
+                    request.deadline().into(),
+                    source.read_range(request, copied, limit),
+                )
+            };
             let bytes = tokio::select! {
                 biased;
                 _ = stop.cancelled() => return Err(Error::Cancelled),
-                bytes = source.read_range(request, copied, limit) => bytes?,
+                bytes = read => bytes.map_err(|_| Error::DeadlineExceeded)??,
             };
             if bytes.is_empty() || bytes.len() > limit.get() as usize {
                 return Err(Error::Unavailable);
@@ -330,6 +337,57 @@ mod tests {
             .await;
         assert_eq!(result, Err(Error::Unavailable));
         assert_eq!(*staged.borrow(), 5);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_stalled_remote_source_observes_the_transfer_deadline() {
+        use std::{future::pending, time::Duration};
+
+        use termera_domain::{CapabilityFuture, Owner, TenantId, UserId, files::FileName};
+
+        struct StalledFile;
+
+        impl FileReader for StalledFile {
+            fn size(&self) -> Option<u64> {
+                Some(1)
+            }
+
+            fn read_range<'a>(
+                &'a mut self,
+                _: RequestContext<'a>,
+                _: u64,
+                _: NonZeroU32,
+            ) -> CapabilityFuture<'a, Vec<u8>> {
+                Box::pin(pending())
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let owner = Owner {
+            tenant_id: TenantId::new(1).unwrap(),
+            user_id: UserId::new(1).unwrap(),
+        };
+        let local =
+            LocalFiles::open(directory.path(), owner, tokio::runtime::Handle::current()).unwrap();
+        let request =
+            RequestContext::new(owner, Instant::now() + Duration::from_millis(250), &|| {
+                false
+            });
+        let path = FilePath::default().join(FileName::new("destination").unwrap());
+        let (progress, _) = watch::channel(0);
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            local.receive_new_file(
+                request,
+                &path,
+                &mut StalledFile,
+                &CancellationToken::new(),
+                progress,
+            ),
+        )
+        .await;
+        assert_eq!(result.unwrap(), Err(Error::DeadlineExceeded));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 }

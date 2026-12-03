@@ -8,21 +8,25 @@ Open `termera_files::LocalFiles` with the owner and the absolute directory selec
 
 The reader fetches at most 128 entries per request. It keeps a fetched page if the request is dropped or cancelled before delivery. If enumeration fails partway through a page, the reader delivers the entries it gathered and returns the error on the following call. Drop the reader to release its directory handle. Reopen it to refresh the current directory or recover from an enumeration error. Listings follow the filesystem's iteration order. A concurrent directory edit can affect later pages.
 
-Read operations return up to 64 KiB from a regular file. File and directory requests run on a blocking worker with the caller's deadline and four concurrent worker slots per provider. Each provider admits eight open directory readers. A blocked filesystem call may finish after the requesting task returns.
+Read operations return up to 64 KiB from a regular file. File and directory requests run on a blocking worker with the caller's deadline and four concurrent worker slots per provider. Each provider admits eight open directory and file readers in total. Use `open_read` to keep a file handle across successive reads even if the pathname changes. A blocked filesystem call may finish after the requesting task returns.
 
-## Local copy
+## Local changes and copy
 
 `LocalFiles::copy_new_file` stages a regular file in 64 KiB chunks inside the destination directory. The caller can observe coalesced byte progress and cancel via the supplied token. The operation deletes staging data when a transfer fails or is cancelled. The destination becomes visible when the completed file is published with a hard link, which detects a competing creator. The destination filesystem must support hard links. On Unix the new file uses mode `0600`.
 
-The local adapter builds on Linux, macOS and Windows. The provider contract is available to Android. Android scoped storage, rename and delete, and the transfer queue remain P15 work. [Platform capability matrix](PLATFORM_CAPABILITIES.md)
+The local adapter builds on Linux, macOS and Windows. It creates individual directories, removes files and removes empty directories relative to the selected root. On Linux and macOS, `rename_new` uses the filesystem's atomic no-overwrite operation through the opened parent directories. Unix directory creation uses mode `0700`. Android scoped storage and the transfer queue remain P15 work. [Platform capability matrix](PLATFORM_CAPABILITIES.md)
 
-## SFTP browsing and downloads
+## SFTP browsing, transfers and changes
 
 `termera_protocols::ssh::SftpFiles` uses the registered SSH provider, its owner-scoped credentials, and the same host key and jump policy as a terminal connection. It negotiates SFTP v3 and opens a single remote directory reader or regular-file reader per connection. The account's initial directory supplies the path origin. The server and remote account enforce access and symlink permissions.
 
 The provider admits up to eight concurrent remote operations or open readers. Replies are capped at 256 KiB. Directory pages return up to 128 entries. Dropping a pending page request preserves its outstanding reply for the next call, and dropping the reader or cancelling the provider releases the SSH route. Each SFTP operation has a five-second response limit and also observes the caller's deadline.
 
-Use `open_read` for repeated range reads through the same handle. The adapter preserves raw filename bytes on Unix. It omits names that cannot be represented as safe path components on the current platform. A file with a known size can be downloaded through `LocalFiles::receive_new_file`. It stages the bytes using the same publication method as local copy, confirms the expected byte count, and discards the staging file on a premature EOF or cancellation. SFTP uploads, remote mutations, and transfer resume remain P15 work.
+Use `open_read` for repeated range reads through the same handle. The adapter preserves raw filename bytes on Unix. It omits names that cannot be represented as safe path components on the current platform. A file with a known size can be downloaded through `LocalFiles::receive_new_file`. It stages the bytes using the same publication method as local copy, confirms the expected byte count, and discards the staging file on a premature EOF or cancellation. The local adapter also enforces its deadline while waiting for the source to respond.
+
+`upload_new_file` transfers 32 KiB chunks to a temporary sibling at mode `0600`. It publishes the complete file with the OpenSSH `hardlink@openssh.com` extension, which rejects an existing destination. Servers that omit that extension report the upload as unsupported. When the server advertises `fsync@openssh.com`, the client flushes the staged bytes before publication. Cancellation discards the staged name while the connection is usable. The adapter also schedules bounded cleanup if the caller drops an active upload. If the connection fails during an in-flight mutation, check the remote directory for the final result and any remaining staging file before retrying.
+
+The adapter supports directory creation, SFTP v3 rename, file removal and empty-directory removal. Rename relies on the server honoring the SFTP v3 no-overwrite contract. Remote filesystem permissions are enforced by the server. Transfer resume remains P15 work.
 
 ## Dependency and verification
 
@@ -36,4 +40,4 @@ cargo test --locked -p termera-test-fixtures --test ssh sftp_pages_and_ranges
 cargo clippy --locked -p termera-files --all-targets -- -D warnings
 ```
 
-The tests cover component validation, cancellation and retry, directory pagination, regular-file ranges, cross-owner denial, containment of symlinks, and complete publication, cancellation and overwrite conflicts during local copies. A loopback SSH peer exercises host trust, binary SFTP transfers and a 2 MiB download into a disposable local root. Linux CI also runs an independent OpenSSH SFTP server to verify a round trip for a raw filename. Its executable defaults to `/usr/lib/openssh/sftp-server`. Set `TERMERA_OPENSSH_SFTP_SERVER` to override that path when running `cargo test --locked -p termera-test-fixtures --test ssh interoperates_with_openssh_sftp_server -- --ignored`.
+The tests cover component validation, cancellation and retry, directory pagination, regular-file ranges, cross-owner denial, containment of symlinks, and complete publication, cancellation and overwrite conflicts during local copies. A loopback SSH peer exercises host trust, binary SFTP transfers and a 2 MiB download into a disposable local root. The local tests also check root-relative mutations, no-overwrite rename, and cleanup when a remote source stalls. Linux CI runs an independent OpenSSH SFTP server to verify raw filenames, uploads, cleanup after cancellation and short sources, creation modes, rename and deletion. Its executable defaults to `/usr/lib/openssh/sftp-server`. Set `TERMERA_OPENSSH_SFTP_SERVER` to override that path when running `cargo test --locked -p termera-test-fixtures --test ssh interoperates_with_openssh_sftp_server -- --ignored`.

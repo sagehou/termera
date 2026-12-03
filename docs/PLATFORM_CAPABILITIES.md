@@ -39,6 +39,8 @@ Legend:
 
 ## Platform-specific principles
 
+P15 adds the rooted desktop adapter and SFTP v3 transfer support. Local no-overwrite rename uses the Linux and macOS filesystem APIs. The SFTP adapter gates uploads on the server's OpenSSH hard-link extension. [File provider checks](FILES.md)
+
 ### Windows
 - Support Windows x64 first; ARM64 is a target but must be validated for all native dependencies.
 - WSL and Windows-specific credential, PTY, serial, firewall, and system integration use dedicated adapters.

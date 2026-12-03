@@ -3155,6 +3155,7 @@ dependencies = [
 name = "termera-protocols"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "russh",
  "russh-sftp",
  "termera-domain",

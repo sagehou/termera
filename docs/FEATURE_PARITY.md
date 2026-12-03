@@ -41,15 +41,15 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 ## File operations
 
-| Feature | Status |
-|---|---|
-| SFTP | in-progress | Owner-scoped browsing, range reads and downloads. [File providers](FILES.md) |
+| Feature | Status | Notes |
+|---|---|---|
+| SFTP | in-progress | Owner-scoped browsing, range reads, downloads, uploads on servers with the OpenSSH hard-link extension and basic remote changes. [File providers](FILES.md) |
 | SCP | planned |
 | FTP / FTPS | planned |
 | SMB | validating |
 | WebDAV | planned |
 | S3-compatible storage | planned |
-| Local filesystem | in-progress | Owner-scoped directory pages, bounded reads and local copy with cancellation on desktop. [File providers](FILES.md) |
+| Local filesystem | in-progress | Rooted browsing, bounded reads, cancellable copy, directory creation and deletion on desktop. Linux and macOS provide no-overwrite rename. [File providers](FILES.md) |
 | WSL filesystem | planned |
 | ZMODEM | validating |
 | Dual-pane file manager, batch operations, preview and editor | planned |

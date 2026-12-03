@@ -351,3 +351,114 @@ async fn native_filenames_round_trip_without_utf8() {
         b"bytes"
     );
 }
+
+#[tokio::test]
+async fn mutations_are_owner_scoped_and_directory_removal_is_nonrecursive() {
+    let directory = tempfile::tempdir().unwrap();
+    let provider = LocalFiles::open(directory.path(), owner(1), Handle::current()).unwrap();
+    let folder = file("working");
+    assert_eq!(
+        provider.create_directory(request(2), &folder).await,
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        provider.create_directory(expired_request(1), &folder).await,
+        Err(Error::DeadlineExceeded)
+    );
+    provider
+        .create_directory(request(1), &folder)
+        .await
+        .unwrap();
+    assert_eq!(
+        provider.create_directory(request(1), &folder).await,
+        Err(Error::Conflict)
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = fs::metadata(directory.path().join("working"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+
+    let entry = folder.join(FileName::new("data").unwrap());
+    fs::write(directory.path().join("working/data"), b"kept").unwrap();
+    assert!(
+        provider
+            .remove_directory(request(1), &folder)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        provider.remove_file(request_for(1, 2), &entry).await,
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        fs::read(directory.path().join("working/data")).unwrap(),
+        b"kept"
+    );
+    assert_eq!(
+        provider
+            .remove_directory(request(1), &FilePath::default())
+            .await,
+        Err(Error::InvalidInput)
+    );
+    provider.remove_file(request(1), &entry).await.unwrap();
+    provider
+        .remove_directory(request(1), &folder)
+        .await
+        .unwrap();
+    assert!(!directory.path().join("working").exists());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn rename_preserves_a_competing_destination_and_stays_under_the_root() {
+    use std::os::unix::fs::symlink;
+    use termera_domain::files::FileReader;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("root");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("source"), b"source").unwrap();
+    fs::write(root.join("occupied"), b"occupied").unwrap();
+    symlink("..", root.join("outside")).unwrap();
+
+    let provider = LocalFiles::open(&root, owner(1), Handle::current()).unwrap();
+    let source = file("source");
+    let occupied = file("occupied");
+    assert_eq!(
+        provider.rename_new(request(1), &source, &occupied).await,
+        Err(Error::Conflict)
+    );
+    assert_eq!(fs::read(root.join("occupied")).unwrap(), b"occupied");
+    let outside = file("outside").join(FileName::new("escape").unwrap());
+    assert!(
+        provider
+            .rename_new(request(1), &source, &outside)
+            .await
+            .is_err()
+    );
+    assert!(!directory.path().join("escape").exists());
+
+    let mut open_file = provider.open_read(request(1), &source).await.unwrap();
+    assert_eq!(open_file.size(), Some(6));
+    provider
+        .rename_new(request(1), &source, &file("moved"))
+        .await
+        .unwrap();
+    fs::write(root.join("source"), b"replacement").unwrap();
+    let limit = NonZeroU32::new(6).unwrap();
+    assert_eq!(
+        open_file.read_range(request_for(1, 2), 0, limit).await,
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        open_file.read_range(request(1), 0, limit).await.unwrap(),
+        b"source"
+    );
+    assert_eq!(fs::read(root.join("moved")).unwrap(), b"source");
+}
