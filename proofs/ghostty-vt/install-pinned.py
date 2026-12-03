@@ -30,8 +30,8 @@ def fetch(cache, base, artifact):
     if not path.is_file():
         partial = path.with_suffix(".partial")
         subprocess.run(
-            ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
-             "--max-time", "180", f"{base}/{name}", "-o", partial],
+            ["curl", "--fail", "--silent", "--show-error", "--location",
+             "--retry", "3", "--retry-all-errors", "--max-time", "180", f"{base}/{name}", "-o", partial],
             check=True, timeout=240,
         )
         partial.replace(path)
