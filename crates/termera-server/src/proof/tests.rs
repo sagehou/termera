@@ -179,3 +179,29 @@ async fn one_subscriber_can_resume_and_abandoned_sessions_expire() {
         SessionState::Closed
     );
 }
+
+#[tokio::test]
+async fn server_shutdown_reclaims_a_session_with_an_attached_stream() {
+    let (proof, owner, _, _, _) = fixture();
+    let open = proof
+        .open(
+            owner,
+            v1::OpenSession {
+                connection_id: CONNECTION,
+                capability: "terminal",
+            },
+        )
+        .await
+        .unwrap();
+    let (id, lease) = proof.lookup(owner, &open.id).unwrap();
+    let _attachment = lease.claim().unwrap();
+    proof.stop.cancel();
+    proof.tasks.close();
+    timeout(HTTP_TIMEOUT, proof.tasks.wait()).await.unwrap();
+    assert!(lease.stop.is_cancelled());
+    assert!(proof.lookup(owner, &open.id).is_err());
+    assert_eq!(
+        proof.sessions.snapshot(owner, id).unwrap().state,
+        SessionState::Closed
+    );
+}
