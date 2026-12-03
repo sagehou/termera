@@ -24,6 +24,10 @@ On Linux, macOS and Windows, open **Files** and enter an absolute folder path. B
 
 Select a regular file and choose **Copy to other pane** when the other pane shows a different folder. Copies run in the order submitted and publish completed files. The current copy shows progress and can be cancelled. Up to 16 more copies can wait while you browse or switch workspaces. Each queued copy retains its original folder and destination. **Clear queue** removes waiting copies. **Retry copy** starts the last retryable copy from the beginning. [File providers](FILES.md)
 
+On a saved SSH connection, choose **Open files** to open an SFTP session in the right pane. Files uses the profile's host and port. To create a profile on a nondefault port, enter `host:2222` or `[2001:db8::1]:2222` in the Host field. Enter the SSH username and a password, or leave the password blank to use a password reference already backed by the desktop credential store. A password entered in Files remains in memory for that SFTP session. On first use, enter the SHA256 host fingerprint obtained through a trusted channel. Files saves the fingerprint after verifying the offered key and reuses existing trust for that endpoint. Host-key changes require separate verification. [SSH host trust](SSH.md#host-trust-and-authentication)
+
+Browse the right pane with or without a local folder. With a local folder open on the left, **Upload** and **Download** use the same bounded transfer queue as local copies. **Disconnect SFTP** cancels the active copy to or from that connection and removes its waiting copies. [SFTP file provider](FILES.md#sftp-browsing-transfers-and-changes)
+
 ## Checks
 
 ```sh
@@ -31,6 +35,6 @@ cargo test --locked -p termera-native --features shell-tests
 cargo run --locked -p termera-native --features shell-tests -- --smoke
 ```
 
-The tests cover nested split placement, compact view, detachment and reattachment, owner scope, accessible navigation and keyboard focus. The smoke shows a native window, switches between Simplified Chinese and the system language, and reads the saved preference back from SQLite. It opens a disposable file root, pages through a directory, fills and clears the copy queue, verifies that queued copies finish after switching pages, and exercises retry and overwrite conflicts. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
+The tests cover nested split placement, compact view, detachment and reattachment, owner scope, accessible navigation and keyboard focus. The smoke shows a native window, switches between Simplified Chinese and the system language, and reads the saved preference back from SQLite. It opens a disposable file root, pages through a directory, fills and clears the copy queue, verifies that queued copies finish after switching pages, and exercises retry and overwrite conflicts. It also opens the SFTP form from a saved SSH profile and verifies that invalid or missing trust leaves the connection closed. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
 
 The shell uses Slint 1.19.1 and the platform backends validated in P04. The `shell-tests` feature adds the matching Slint test backend for accessibility probes. Android uses `jni` 0.22.4, also used by the P04 Android backend. [Slint platform proof](https://github.com/sagehou/termera/pull/30) · [GPLv3 dependency review](https://github.com/sagehou/termera/pull/28)

@@ -6647,6 +6647,8 @@ dependencies = [
  "termera-core",
  "termera-files",
  "termera-i18n",
+ "termera-protocols",
+ "termera-security",
  "termera-session",
  "termera-storage",
  "termera-terminal",

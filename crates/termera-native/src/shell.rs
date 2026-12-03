@@ -178,7 +178,8 @@ impl Shell {
                 title: item.profile.name().into(),
                 endpoint,
                 terminal: item.capabilities.contains(&Capability::Terminal),
-                files: item.capabilities.contains(&Capability::FileTransfer),
+                files: window.get_files_supported()
+                    && matches!(item.profile.target(), ConnectionTarget::Ssh { .. }),
                 desktop: item.capabilities.contains(&Capability::RemoteDesktop),
             }
         })));
@@ -334,6 +335,13 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
     if window.get_busy() {
         return;
     }
+    if capability == Capability::FileTransfer {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        files_view::select_sftp(window, state, id);
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        state.borrow().report(window, Error::Unsupported);
+        return;
+    }
     let (app, owner) = {
         let state = state.borrow();
         (state.app.clone(), state.owner)
@@ -361,26 +369,50 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
     }
 }
 
+fn connection_target(address: &str) -> Result<ConnectionTarget, Error> {
+    let address = address.trim();
+    if address.is_empty() {
+        return Ok(ConnectionTarget::LocalShell);
+    }
+    let default_port = NonZeroU16::new(22).expect("SSH port");
+    let parse_port = |port: &str| port.parse::<NonZeroU16>().map_err(|_| Error::InvalidInput);
+    let (host, port) = if let Some(bracketed) = address.strip_prefix('[') {
+        let (host, suffix) = bracketed.split_once(']').ok_or(Error::InvalidInput)?;
+        host.parse::<std::net::Ipv6Addr>()
+            .map_err(|_| Error::InvalidInput)?;
+        let port = if suffix.is_empty() {
+            default_port
+        } else {
+            parse_port(suffix.strip_prefix(':').ok_or(Error::InvalidInput)?)?
+        };
+        (host, port)
+    } else if let Some((host, port)) = address.split_once(':')
+        && !port.contains(':')
+    {
+        (host, parse_port(port)?)
+    } else {
+        (address, default_port)
+    };
+    Ok(ConnectionTarget::Ssh {
+        host: host.into(),
+        port,
+        username: None,
+    })
+}
+
 fn create(window: &ShellWindow, state: &Gui, name: SharedString, host: SharedString) {
     if window.get_busy() {
         return;
     }
-    let target = if host.trim().is_empty() {
-        ConnectionTarget::LocalShell
-    } else {
-        ConnectionTarget::Ssh {
-            host: host.trim().into(),
-            port: NonZeroU16::new(22).expect("SSH port"),
-            username: None,
-        }
-    };
     let mut bytes = [0; 16];
     if getrandom::fill(&mut bytes).is_err() {
         state.borrow().report(window, Error::Internal);
         return;
     }
-    let profile = ConnectionId::new(u128::from_le_bytes(bytes))
-        .and_then(|id| ConnectionProfile::new(id, name.trim().into(), target, None));
+    let profile = connection_target(&host).and_then(|target| {
+        let id = ConnectionId::new(u128::from_le_bytes(bytes))?;
+        ConnectionProfile::new(id, name.trim().into(), target, None)
+    });
     let Ok(profile) = profile else {
         window.set_status(state.borrow().message("shell-invalid-connection"));
         return;
@@ -874,7 +906,7 @@ fn bind(window: &ShellWindow, state: &Gui) {
 pub(super) fn preview_capabilities(target: &ConnectionTarget) -> &'static [Capability] {
     match target {
         ConnectionTarget::LocalShell => &[Capability::Terminal],
-        ConnectionTarget::Ssh { .. } => &[Capability::Terminal, Capability::FileTransfer],
+        ConnectionTarget::Ssh { .. } => &[Capability::Terminal],
         ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
     }
 }
@@ -925,7 +957,7 @@ fn launch(
     ))]
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
-        .enable_time()
+        .enable_all()
         .build()?;
     #[cfg(not(any(
         feature = "terminal",
@@ -939,7 +971,7 @@ fn launch(
     let (terminals, sessions) = PreviewTerminals::new(runtime.handle().clone())?;
     #[cfg(not(feature = "terminal"))]
     let sessions: Arc<dyn SessionProvider> = Arc::new(PreviewSessions::default());
-    let app = Application::new(store, sessions);
+    let app = Application::new(store.clone(), sessions);
     let owner = Owner {
         tenant_id: TenantId::new(1)?,
         user_id: UserId::new(1)?,
@@ -969,7 +1001,7 @@ fn launch(
         confirmation: None,
         commands: Vec::new(),
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        files: files_view::Browser::new(runtime.handle().clone()),
+        files: files_view::Browser::new(runtime.handle().clone(), store),
         #[cfg(feature = "terminal")]
         terminals,
     };
@@ -1421,6 +1453,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saved_ssh_endpoints_preserve_ipv6_and_explicit_ports() {
+        assert_eq!(connection_target(" "), Ok(ConnectionTarget::LocalShell));
+        for (address, host, port) in [
+            ("server.example", "server.example", 22),
+            ("server.example:2222", "server.example", 2222),
+            ("2001:db8::3", "2001:db8::3", 22),
+            ("[2001:db8::3]:2223", "2001:db8::3", 2223),
+        ] {
+            assert_eq!(
+                connection_target(address),
+                Ok(ConnectionTarget::Ssh {
+                    host: host.into(),
+                    port: NonZeroU16::new(port).unwrap(),
+                    username: None,
+                })
+            );
+        }
+        for address in [
+            "server.example:0",
+            "server.example:",
+            "[::1]:x",
+            "[server.example]:22",
+        ] {
+            assert_eq!(connection_target(address), Err(Error::InvalidInput));
+        }
+    }
+
+    #[test]
     fn files_switch_between_dual_pane_and_compact_navigation() {
         i_slint_backend_testing::init_no_event_loop();
         let window = ShellWindow::new().unwrap();
@@ -1440,6 +1500,7 @@ mod tests {
             name: "right.txt".into(),
             ..Default::default()
         }]));
+        window.set_files_local_mounted(true);
         window.set_files_mounted(true);
         window.show().unwrap();
         window
@@ -1514,6 +1575,19 @@ mod tests {
             .expect("compact retry action")
             .invoke_accessible_default_action();
         assert!(retried.get());
+
+        window.set_files_sftp_peer("Example SSH".into());
+        window.set_files_local_mounted(false);
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "right.txt")
+                .next()
+                .is_some()
+        );
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "left.txt")
+                .next()
+                .is_none()
+        );
     }
 
     #[cfg(feature = "terminal")]

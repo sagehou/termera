@@ -48,7 +48,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Feature | Status | Notes |
 |---|---|---|
-| SFTP | in-progress | Owner-scoped browsing, range reads, downloads, uploads on servers with the OpenSSH hard-link extension and basic remote changes. [File providers](FILES.md) |
+| SFTP | in-progress | The desktop Files page browses saved SSH endpoints and queues uploads and downloads. Uploads require the OpenSSH hard-link extension. The provider also supports basic remote changes. [File providers](FILES.md) |
 | SCP | planned |
 | FTP / FTPS | planned |
 | SMB | validating |
@@ -57,8 +57,8 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Local filesystem | in-progress | Rooted browsing, bounded reads, cancellable copy, directory creation and deletion on desktop. Linux and macOS provide no-overwrite rename. [File providers](FILES.md) |
 | WSL filesystem | planned |
 | ZMODEM | validating |
-| Dual-pane file manager | in-progress | The desktop shell browses a selected local root and copies files between panes. Compact mode switches between panes. [Native file workspace](NATIVE_SHELL.md#files) |
-| Transfer queue | in-progress | Desktop local copies run in order, with a bounded queue, progress, cancellation and retry. [Native file workspace](NATIVE_SHELL.md#files) |
+| Dual-pane file manager | in-progress | The desktop shell browses a selected local root and an optional SFTP connection. Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |
+| Transfer queue | in-progress | Desktop local copies, SFTP uploads and SFTP downloads run in order with a bounded queue, progress, cancellation and retry. [Native file workspace](NATIVE_SHELL.md#files) |
 | Batch operations, preview and editor | planned |
 
 ## Remote desktop
