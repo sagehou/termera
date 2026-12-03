@@ -5,6 +5,7 @@
 
 mod archive;
 mod database;
+mod host_keys;
 mod profiles;
 mod workspace;
 

@@ -14,7 +14,7 @@ BOUNDARIES = {
     "domain": set(),
     "i18n": {"domain"},
     "native": {"core", "domain"} | ADAPTERS,
-    "protocols": {"domain", "security"},
+    "protocols": {"domain", "security", "session"},
     "security": {"domain"},
     "server": {"core", "domain"} | ADAPTERS,
     "session": {"domain"},
