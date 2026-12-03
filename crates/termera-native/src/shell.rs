@@ -2072,6 +2072,222 @@ mod tests {
         assert_eq!(toggle_button.accessible_checked(), Some(false));
     }
 
+    #[test]
+    fn compact_file_preview_switches_edit_mode_and_restores_pane_focus() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
+        window.set_file_strings(FileStrings {
+            left_pane: "Left pane".into(),
+            right_pane: "Right pane".into(),
+            entries: "Folder entries".into(),
+            go_up: "Parent folder".into(),
+            open: "Open folder".into(),
+            refresh: "Refresh".into(),
+            copy_to_other: "Copy to other pane".into(),
+            working: "Loading files…".into(),
+            ..Default::default()
+        });
+        window.set_files_entry_text(FilesEntryStrings {
+            create: "New folder".into(),
+            rename: "Rename".into(),
+            delete: "Delete".into(),
+            name: "Name".into(),
+        });
+        window.set_files_preview_strings(FilesPreviewStrings {
+            preview: "Preview".into(),
+            close: "Close preview".into(),
+            edit: "Edit a copy".into(),
+            save: "Save copy".into(),
+            discard: "Discard draft".into(),
+            name: "New file name".into(),
+            content: "File content".into(),
+        });
+        window.set_files_left_rows(model([FileRow {
+            name: "left.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_files_right_rows(model([FileRow {
+            name: "notes.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_files_local_mounted(true);
+        window.set_files_mounted(true);
+        window.set_files_right_can_rename(true);
+        window.set_page(WINDOW_FILES);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(320.0, 660.0));
+        assert!(window.get_compact());
+
+        let item = |label| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap_or_else(|| panic!("missing element {label}"))
+        };
+        let press = |key: Key| {
+            window
+                .window()
+                .dispatch_event_with_result(WindowEvent::KeyPressed { text: key.into() })
+                .unwrap();
+        };
+
+        pointer_click(&window, &item("Right pane"));
+        window.set_files_right_selected(0);
+        window.set_files_right_selection(model([true]));
+        window.set_files_right_selection_count(1);
+
+        // At 320px width, Preview, Rename, and Delete all fit within the viewport unclipped.
+        for label in ["Preview", "Rename", "Delete"] {
+            let element = item(label);
+            let origin = element.absolute_position();
+            let size = element.size();
+            assert!(origin.x >= 0.0 && origin.x + size.width <= 320.0, "{label}");
+        }
+
+        let requested = Rc::new(std::cell::Cell::new(None));
+        let req_recorded = requested.clone();
+        window.on_files_preview_request(move |side| req_recorded.set(Some(side)));
+        let closed = Rc::new(std::cell::Cell::new(0));
+        let close_recorded = closed.clone();
+        window.on_files_preview_close(move || close_recorded.set(close_recorded.get() + 1));
+        let saved = Rc::new(RefCell::new(None));
+        let save_recorded = saved.clone();
+        window.on_files_preview_save(move |name, content| {
+            *save_recorded.borrow_mut() = Some((name, content));
+        });
+
+        assert_eq!(item("Preview").accessible_enabled(), Some(false));
+        window.set_files_right_can_preview(true);
+        assert_eq!(item("Preview").accessible_enabled(), Some(true));
+        window.set_files_copying(true);
+        assert_eq!(item("Preview").accessible_enabled(), Some(false));
+        window.set_files_copying(false);
+        window.set_files_busy(true);
+        assert_eq!(item("Preview").accessible_enabled(), Some(false));
+        window.set_files_busy(false);
+
+        pointer_click(&window, &item("Preview"));
+        assert_eq!(requested.take(), Some(1));
+
+        // Loading state allows Escape / Close preview to cancel, while Edit a copy stays disabled.
+        window.set_files_preview_title("notes.txt".into());
+        window.set_files_preview_ready(false);
+        window.set_files_preview_open(true);
+        window.set_files_busy(true);
+        assert_eq!(item("Edit a copy").accessible_enabled(), Some(false));
+        assert_eq!(item("Close preview").accessible_enabled(), Some(true));
+        press(Key::Escape);
+        assert_eq!(closed.take(), 1);
+
+        // Ready read-only state exposes read-only TextEdit with filename as the sole title.
+        window.set_files_busy(false);
+        window.set_files_preview_content("line one\n".into());
+        window.set_files_preview_ready(true);
+        item("notes.txt");
+        let editor = item("File content");
+        assert_eq!(editor.accessible_read_only(), Some(true));
+        assert_eq!(editor.accessible_value().as_deref(), Some("line one\n"));
+
+        // Edit a copy starts a draft. Escape and page changes preserve it.
+        pointer_click(&window, &item("Edit a copy"));
+        assert!(window.get_files_preview_editing());
+        assert_eq!(item("File content").accessible_read_only(), Some(false));
+        assert_eq!(item("Save copy").accessible_enabled(), Some(false));
+        item("File content").set_accessible_value("draft text\n");
+        item("New file name").set_accessible_value("notes-copy.txt");
+        assert_eq!(item("Save copy").accessible_enabled(), Some(true));
+
+        press(Key::Escape);
+        assert_eq!(closed.take(), 0);
+        assert!(window.get_files_preview_editing());
+        assert_eq!(window.get_files_preview_name(), "notes-copy.txt");
+        assert_eq!(window.get_files_preview_content(), "draft text\n");
+
+        window.set_page(3);
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "File content")
+                .next()
+                .is_none()
+        );
+        window.set_page(WINDOW_FILES);
+        assert!(window.get_files_preview_editing());
+        assert_eq!(
+            item("New file name").accessible_value().as_deref(),
+            Some("notes-copy.txt")
+        );
+        assert_eq!(
+            item("File content").accessible_value().as_deref(),
+            Some("draft text\n")
+        );
+
+        // Language switch updates labels while preserving the in-memory draft, and Discard restores original text.
+        window.set_files_preview_strings(FilesPreviewStrings {
+            preview: "预览".into(),
+            close: "关闭预览".into(),
+            edit: "编辑副本".into(),
+            save: "保存副本".into(),
+            discard: "放弃草稿".into(),
+            name: "新文件名".into(),
+            content: "文件内容".into(),
+        });
+        assert!(window.get_files_preview_editing());
+        pointer_click(&window, &item("放弃草稿"));
+        assert!(!window.get_files_preview_editing());
+        assert_eq!(window.get_files_preview_name(), "");
+        assert_eq!(window.get_files_preview_content(), "line one\n");
+        assert_eq!(item("文件内容").accessible_read_only(), Some(true));
+
+        // Re-entering edit mode submits (name, content) and disables Save/Discard/Escape while saving.
+        pointer_click(&window, &item("编辑副本"));
+        item("文件内容").set_accessible_value("saved copy\n");
+        item("新文件名").set_accessible_value("copy-zh.txt");
+        pointer_click(&window, &item("保存副本"));
+        assert_eq!(
+            saved
+                .borrow()
+                .as_ref()
+                .map(|(n, c)| (n.as_str(), c.as_str())),
+            Some(("copy-zh.txt", "saved copy\n"))
+        );
+
+        window.set_files_busy(true);
+        assert_eq!(item("保存副本").accessible_enabled(), Some(false));
+        assert_eq!(item("放弃草稿").accessible_enabled(), Some(false));
+        press(Key::Escape);
+        assert_eq!(closed.take(), 0);
+
+        // Closing preview restores active Right pane and list keyboard focus in both compact and wide F6 modes.
+        let selected = Rc::new(std::cell::Cell::new(None));
+        let sel_recorded = selected.clone();
+        window.on_files_select(move |side, row| sel_recorded.set(Some((side, row))));
+        window.set_files_busy(false);
+        window.set_files_preview_editing(false);
+        window.set_files_preview_open(false);
+        item("notes.txt");
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "left.txt")
+                .next()
+                .is_none()
+        );
+        press(Key::DownArrow);
+        assert_eq!(selected.take(), Some((1, 0)));
+
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+        assert!(!window.get_compact());
+        press(Key::F6);
+        press(Key::F6);
+        window.set_files_preview_open(true);
+        press(Key::Escape);
+        assert_eq!(closed.take(), 1);
+        window.set_files_preview_open(false);
+        press(Key::DownArrow);
+        assert_eq!(selected.take(), Some((1, 0)));
+    }
+
     #[cfg(feature = "terminal")]
     #[test]
     fn osc8_browser_targets_require_absolute_http_and_no_embedded_credentials() {

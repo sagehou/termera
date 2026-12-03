@@ -5,6 +5,11 @@
 mod batch_smoke;
 #[path = "files_view/entry.rs"]
 mod entry;
+#[path = "files_view/preview.rs"]
+mod preview;
+#[cfg(feature = "shell-tests")]
+#[path = "files_view/preview_smoke.rs"]
+mod preview_smoke;
 #[path = "files_view/selection.rs"]
 mod selection;
 #[path = "files_view/sftp.rs"]
@@ -53,6 +58,7 @@ pub(super) struct Browser {
     pending_copies: VecDeque<CopyJob>,
     failed_copy: Option<(CopyJob, Error)>,
     entry_change: Option<entry::Pending>,
+    preview: Option<preview::Preview>,
     notice: Option<Notice>,
     #[cfg(feature = "shell-tests")]
     finished: watch::Sender<u64>,
@@ -187,6 +193,7 @@ impl Browser {
             pending_copies: VecDeque::new(),
             failed_copy: None,
             entry_change: None,
+            preview: None,
             notice: None,
             #[cfg(feature = "shell-tests")]
             finished: watch::channel(0).0,
@@ -202,7 +209,7 @@ impl Browser {
     }
 
     fn browsing_blocked(&self) -> bool {
-        self.busy || self.entry_change.is_some()
+        self.busy || self.entry_change.is_some() || self.preview.is_some()
     }
 
     fn disconnect_sftp(&mut self) {
@@ -232,6 +239,29 @@ impl Browser {
         self.root
             .as_ref()
             .map(|(_, provider)| FileSource::Local(provider.clone()))
+    }
+
+    fn shows_folder(&self, side: usize, source: &FileSource, directory: &FilePath) -> bool {
+        &self.panes[side].path == directory
+            && self
+                .source_at(side)
+                .is_some_and(|pane| pane.same_as(source))
+    }
+
+    fn apply_refreshed_panes(&mut self, refreshed: [Option<Result<Pane, Error>>; 2]) -> bool {
+        let mut refresh_failed = false;
+        for (pane, updated) in self.panes.iter_mut().zip(refreshed) {
+            match updated {
+                Some(Ok(updated)) => *pane = updated,
+                Some(Err(_)) => {
+                    pane.selection = Selection::default();
+                    pane.reader = None;
+                    refresh_failed = true;
+                }
+                None => {}
+            }
+        }
+        refresh_failed
     }
 
     fn copy_jobs(&self, side: usize) -> Option<impl Iterator<Item = CopyJob> + '_> {
@@ -351,6 +381,7 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     );
     window.set_files_busy(files.busy);
     entry::render(window, shell);
+    preview::render(window, shell);
     render_transfers(window, shell);
     let mut rows = files.panes.iter().map(|pane| {
         model(pane.entries.iter().map(|entry| {
@@ -431,6 +462,7 @@ fn render_selection(window: &ShellWindow, shell: &Shell) {
     window.set_files_right_selection_label(count_label(right_count));
     window.set_files_left_copy_available(files.queue_has_space() && files.copy_jobs(0).is_some());
     window.set_files_right_copy_available(files.queue_has_space() && files.copy_jobs(1).is_some());
+    preview::render_availability(window, files);
 }
 
 fn render_transfers(window: &ShellWindow, shell: &Shell) {
@@ -462,13 +494,18 @@ fn render_transfers(window: &ShellWindow, shell: &Shell) {
     window.set_files_clear_queue_label(shell.message("files-clear-queue"));
     window.set_files_retry_label(shell.message("files-retry-copy"));
 
-    let last_failure = files.failed_copy.as_ref().map(|(_, error)| *error);
+    let last_failure = files
+        .failed_copy
+        .as_ref()
+        .filter(|_| files.preview.is_none())
+        .map(|(_, error)| *error);
     let notice = files
         .notice
         .or_else(|| last_failure.map(|error| Notice::Message(error_notice(error))));
     window.set_files_retry_available(
         files.notice.is_none()
             && files.entry_change.is_none()
+            && files.preview.is_none()
             && files.failed_copy.is_some()
             && files.queue_has_space(),
     );
@@ -483,6 +520,8 @@ fn render_transfers(window: &ShellWindow, shell: &Shell) {
                     | "files-entry-renamed"
                     | "files-entry-deleted"
                     | "files-entry-refresh"
+                    | "files-preview-saved"
+                    | "files-preview-saved-refresh"
             ),
         ),
         Some(Notice::CopyCapacity(available)) => {
@@ -607,6 +646,21 @@ async fn read_pane(
     })
 }
 
+async fn refresh_folder(
+    source: &FileSource,
+    directory: &FilePath,
+    affected: [bool; 2],
+    request: RequestContext<'_>,
+) -> [Option<Result<Pane, Error>>; 2] {
+    let mut panes = [None, None];
+    for (needed, pane) in affected.into_iter().zip(&mut panes) {
+        if needed {
+            *pane = Some(read_pane(source.provider(), request, directory.clone()).await);
+        }
+    }
+    panes
+}
+
 fn browse_request(owner: Owner) -> RequestContext<'static> {
     RequestContext::new(owner, Instant::now() + BROWSE_TIMEOUT, &|| false)
 }
@@ -675,6 +729,11 @@ fn navigate(window: &ShellWindow, gui: &Gui, side: usize, path: FilePath) {
 
 pub(super) fn select_sftp(window: &ShellWindow, gui: &Gui, id: ConnectionId) {
     let mut shell = gui.borrow_mut();
+    if shell.files.preview.is_some() {
+        drop(shell);
+        window.set_page(WINDOW_FILES);
+        return;
+    }
     if shell.files.busy {
         return;
     }
@@ -940,6 +999,17 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
     on!(on_files_sftp_connect, |window, gui, user, password, pin| {
         open_sftp(&window, gui, user.as_str(), password.as_str(), pin.as_str());
     });
+    on!(on_files_preview_request, |window, gui, side| {
+        if let Ok(side @ 0..=1) = usize::try_from(side) {
+            preview::open(&window, gui, side);
+        }
+    });
+    on!(on_files_preview_close, |window, gui| {
+        preview::close(&window, gui);
+    });
+    on!(on_files_preview_save, |window, gui, name, content| {
+        preview::save(&window, gui, name.as_str(), content.as_str());
+    });
     on!(on_files_entry_request, |window, gui, side, action| {
         if let Ok(side @ 0..=1) = usize::try_from(side) {
             entry::request(&window, gui, side, action);
@@ -1105,6 +1175,7 @@ pub(super) async fn smoke(
 
     use slint::Model;
 
+    preview_smoke::run(window, gui).await?;
     batch_smoke::run(window, gui).await?;
 
     let fixture = tempfile::tempdir()?;

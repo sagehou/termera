@@ -11,7 +11,7 @@ use crate::domain::{
 use super::super::FilesEntryStrings;
 
 use super::{
-    Browser, FileSource, Gui, Notice, Shell, ShellWindow, browse_request, error_notice, read_pane,
+    FileSource, Gui, Notice, Shell, ShellWindow, browse_request, error_notice, refresh_folder,
     render_transfers, run, visible_label,
 };
 
@@ -137,13 +137,6 @@ impl Pending {
             .expect("embedded translations")
             .into()
     }
-
-    fn matches(&self, files: &Browser, side: usize) -> bool {
-        files.panes[side].path == self.directory
-            && files
-                .source_at(side)
-                .is_some_and(|source| source.same_as(&self.source))
-    }
 }
 
 pub(super) fn render(window: &ShellWindow, shell: &Shell) {
@@ -242,7 +235,7 @@ pub(super) fn confirm(window: &ShellWindow, gui: &Gui, name: &str) {
         let Some(pending) = files.entry_change.as_ref() else {
             return;
         };
-        if !pending.matches(files, pending.side) {
+        if !files.shows_folder(pending.side, &pending.source, &pending.directory) {
             files.entry_change = None;
             window.set_files_entry_name(SharedString::default());
             files.notice = Some(error_notice(Error::NotFound).into());
@@ -258,7 +251,8 @@ pub(super) fn confirm(window: &ShellWindow, gui: &Gui, name: &str) {
                 return;
             }
         };
-        let affected = [pending.matches(files, 0), pending.matches(files, 1)];
+        let affected =
+            [0, 1].map(|side| files.shows_folder(side, &pending.source, &pending.directory));
         (
             files.entry_change.take().unwrap(),
             operations,
@@ -298,40 +292,24 @@ pub(super) fn confirm(window: &ShellWindow, gui: &Gui, name: &str) {
                         }
                     }
 
-                    let mut panes = [None, None];
-                    if refresh {
-                        let request = browse_request(owner);
-                        for (needed, pane) in affected.into_iter().zip(&mut panes) {
-                            if needed {
-                                *pane = Some(
-                                    read_pane(
-                                        pending.source.provider(),
-                                        request,
-                                        pending.directory.clone(),
-                                    )
-                                    .await,
-                                );
-                            }
-                        }
-                    }
+                    let panes = if refresh {
+                        refresh_folder(
+                            &pending.source,
+                            &pending.directory,
+                            affected,
+                            browse_request(owner),
+                        )
+                        .await
+                    } else {
+                        [None, None]
+                    };
                     (pending, completed, total, failure, panes)
                 })
                 .await
                 .ok_or(Error::Cancelled)
         },
         |window, files, (pending, completed, total, failure, panes)| {
-            let mut refresh_failed = false;
-            for (pane, updated) in files.panes.iter_mut().zip(panes) {
-                match updated {
-                    Some(Ok(updated)) => *pane = updated,
-                    Some(Err(_)) => {
-                        pane.selection = Default::default();
-                        pane.reader = None;
-                        refresh_failed = true;
-                    }
-                    None => {}
-                }
-            }
+            let refresh_failed = files.apply_refreshed_panes(panes);
             if total > 1 {
                 files.notice = Some(Notice::BatchDelete {
                     deleted: completed,

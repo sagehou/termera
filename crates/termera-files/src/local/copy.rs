@@ -53,7 +53,7 @@ impl LocalFiles {
         self.work.wait(deadline, job).await
     }
 
-    /// Publish a remote file as a new local file after receiving its declared size.
+    /// Publish a new local file after receiving the declared size.
     pub async fn receive_new_file(
         &self,
         request: RequestContext<'_>,

@@ -30,6 +30,10 @@ The adapter supports directory creation, SFTP v3 rename, file removal and empty-
 
 The desktop Files pane connects to one saved SSH profile at a time. Uploads and downloads share the local copy queue. The desktop pane exposes directory creation, single-entry rename, and confirmed deletion of one or more entries. It uses the same non-recursive operations for single and batch deletion. Use the native connections list to select the SFTP endpoint and supply verified host trust for a new endpoint. [Native file workspace](NATIVE_SHELL.md#files)
 
+## Text preview and copies
+
+The desktop viewer opens one regular file and reads through its original handle with an operation deadline and a 64 KiB byte limit. It accepts UTF-8 text with tabs and line breaks. Drafts stay in memory. Local and SFTP saves reuse the staged publication paths and the server extension checks described above. [Native file workspace](NATIVE_SHELL.md#files)
+
 ## Dependency and verification
 
 The adapter uses `cap-std` and `cap-primitives` 4.0.3 for handle-relative filesystem access. The upstream release supports Linux, macOS and Windows and offers MIT or Apache-2.0 licensing. Version 4.0.3 contains the upstream confinement fix. The OSV query on 2026-12-03 reported no advisory affecting the pinned versions. The Unix file opener reuses the workspace's `rustix` dependency to bound the effect of a path changing to a FIFO during a read. [cap-std release](https://docs.rs/crate/cap-std/4.0.3) · [OSV](https://osv.dev/)

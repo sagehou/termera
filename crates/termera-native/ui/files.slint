@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { Button, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { FilesPreviewStrings } from "files-preview.slint";
 import { Theme } from "tokens.slint";
 
 export enum FileSelectionAction {
@@ -751,6 +752,7 @@ component FilePane inherits Rectangle {
     in property <FilesEntryStrings> entry-strings;
     in property <FilesSelectionStrings> selection-strings;
     in property <string> copy-label;
+    in property <string> preview-label;
     in property <[FileRow]> rows;
     in property <string> path;
     in property <string> status;
@@ -769,6 +771,7 @@ component FilePane inherits Rectangle {
     in property <bool> interactive: true;
     in property <bool> copy-available: false;
     in property <bool> can-rename: false;
+    in property <bool> can-preview: false;
     in property <int> focus-revision: 0;
 
     callback activate();
@@ -781,6 +784,7 @@ component FilePane inherits Rectangle {
     callback load-more();
     callback copy-to-other();
     callback entry-request(int);
+    callback preview-request();
 
     private property <length> row-height: root.compact ? Theme.touch-height : 40px;
     private property <int> row-count: root.rows.length;
@@ -792,6 +796,7 @@ component FilePane inherits Rectangle {
     private property <bool> can-copy-selection: !root.busy && root.copy-available && root.rows.length > 0;
     private property <bool> can-create-entry: !root.busy && !root.copying;
     private property <bool> can-rename-selection: !root.busy && !root.copying && root.can-rename && root.has-single-selection;
+    private property <bool> can-preview-selection: !root.busy && !root.copying && root.can-preview;
     private property <bool> can-delete-selection: !root.busy && !root.copying && root.has-selected-entries;
     private property <bool> can-select-all: !root.busy && root.rows.length > 0 && root.selection-count < root.rows.length;
     private property <bool> can-clear-selection: !root.busy && root.has-selected-entries;
@@ -1062,6 +1067,19 @@ component FilePane inherits Rectangle {
                         root.activate();
                         list-scope.focus();
                         root.go-up();
+                    }
+                }
+
+                if !root.preview-label.is-empty: Button {
+                    text: root.preview-label;
+                    min-height: root.compact ? Theme.touch-height : 36px;
+                    enabled: root.interactive && root.can-preview-selection;
+                    clicked => {
+                        root.activate();
+                        list-scope.focus();
+                        if root.can-preview-selection {
+                            root.preview-request();
+                        }
                     }
                 }
 
@@ -1613,6 +1631,7 @@ component FilePane inherits Rectangle {
 export component FileWorkspace inherits Rectangle {
     in property <FileStrings> file-strings;
     in property <FilesEntryStrings> entry-strings;
+    in property <FilesPreviewStrings> preview-strings;
     in property <FilesSelectionStrings> selection-strings;
     in property <FilesSftpStrings> sftp-strings;
     in property <bool> left-mounted: true;
@@ -1629,6 +1648,8 @@ export component FileWorkspace inherits Rectangle {
     in property <bool> right-can-up: false;
     in property <bool> left-can-rename: false;
     in property <bool> right-can-rename: false;
+    in property <bool> left-can-preview: false;
+    in property <bool> right-can-preview: false;
     in property <int> left-selected: -1;
     in property <int> right-selected: -1;
     in property <[bool]> left-selection;
@@ -1679,6 +1700,7 @@ export component FileWorkspace inherits Rectangle {
     callback load-more(int);
     callback copy-to-other(int);
     callback entry-request(int, int);
+    callback preview-request(int);
     callback cancel-copy();
     callback clear-queue();
 
@@ -1846,6 +1868,7 @@ export component FileWorkspace inherits Rectangle {
                     entry-strings: root.entry-strings;
                     selection-strings: root.selection-strings;
                     copy-label: root.left-copy-label;
+                    preview-label: root.preview-strings.preview;
                     rows: root.left-rows;
                     path: root.left-path;
                     status: root.left-status;
@@ -1864,6 +1887,7 @@ export component FileWorkspace inherits Rectangle {
                     interactive: root.interactive;
                     copy-available: root.left-mounted && root.left-copy-available;
                     can-rename: root.left-can-rename;
+                    can-preview: root.left-mounted && root.left-can-preview;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 0; }
                     focus-changed(focused) => { root.left-focused-state = focused; }
@@ -1875,6 +1899,7 @@ export component FileWorkspace inherits Rectangle {
                     load-more => { root.load-more(0); }
                     copy-to-other => { root.copy-to-other(0); }
                     entry-request(action) => { root.entry-request(0, action); }
+                    preview-request => { root.preview-request(0); }
                 }
 
                 if !root.left-mounted || !root.compact || root.active-side == 1: FilePane {
@@ -1884,6 +1909,7 @@ export component FileWorkspace inherits Rectangle {
                     entry-strings: root.entry-strings;
                     selection-strings: root.selection-strings;
                     copy-label: root.right-copy-label;
+                    preview-label: root.preview-strings.preview;
                     rows: root.right-rows;
                     path: root.right-path;
                     status: root.right-status;
@@ -1902,6 +1928,7 @@ export component FileWorkspace inherits Rectangle {
                     interactive: root.interactive;
                     copy-available: root.left-mounted && root.right-copy-available;
                     can-rename: root.right-can-rename;
+                    can-preview: root.right-can-preview;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 1; }
                     focus-changed(focused) => { root.right-focused-state = focused; }
@@ -1913,6 +1940,7 @@ export component FileWorkspace inherits Rectangle {
                     load-more => { root.load-more(1); }
                     copy-to-other => { root.copy-to-other(1); }
                     entry-request(action) => { root.entry-request(1, action); }
+                    preview-request => { root.preview-request(1); }
                 }
             }
 

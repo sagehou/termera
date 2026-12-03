@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+import { Theme } from "tokens.slint";
+
+export struct FilesPreviewStrings {
+    preview: string,
+    close: string,
+    edit: string,
+    save: string,
+    discard: string,
+    name: string,
+    content: string,
+}
+
+export component FilesPreview inherits Rectangle {
+    in property <FilesPreviewStrings> strings;
+    in property <string> title;
+    in property <string> working-label;
+    in property <bool> ready: false;
+    in property <bool> busy: false;
+    in property <bool> copying: false;
+    in property <bool> compact: false;
+    in property <bool> interactive: true;
+    in property <int> focus-revision: 0;
+    in-out property <string> original-content;
+    in-out property <string> content;
+    in-out property <string> name;
+    in-out property <bool> editing: false;
+
+    callback save-copy(string, string);
+    callback close-preview();
+
+    private property <bool> can-close: root.interactive && (!root.busy || !root.ready);
+    private property <bool> can-edit: root.interactive && root.ready && !root.busy && !root.copying;
+    private property <bool> can-discard: root.interactive && !root.busy;
+    private property <bool> can-save: root.interactive && root.ready && root.editing
+        && !root.busy && !root.copying && !root.name.is-empty;
+
+    min-width: 0px;
+    min-height: 160px;
+    background: Theme.panel;
+    border-color: root.editing ? Theme.accent : Theme.line;
+    border-width: 1px;
+    border-radius: Theme.radius;
+    clip: true;
+    forward-focus: preview-scope;
+
+    init => {
+        if root.interactive && !root.editing {
+            preview-scope.focus();
+        }
+    }
+
+    changed focus-revision => {
+        if root.interactive && !root.editing {
+            preview-scope.focus();
+        }
+    }
+
+    changed editing => {
+        if !root.editing && root.interactive {
+            preview-scope.focus();
+        }
+    }
+
+    function enter-edit() {
+        if !root.can-edit {
+            return;
+        }
+        root.original-content = root.content;
+        root.editing = true;
+    }
+
+    function discard-draft() {
+        if !root.can-discard {
+            return;
+        }
+        root.content = root.original-content;
+        root.name = "";
+        root.editing = false;
+        preview-scope.focus();
+    }
+
+    function submit-save() {
+        if !root.can-save {
+            return;
+        }
+        root.save-copy(root.name, root.content);
+    }
+
+    function request-close() {
+        if !root.can-close {
+            return;
+        }
+        root.close-preview();
+    }
+
+    preview-scope := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.interactive;
+
+        key-pressed(event) => {
+            if !root.interactive {
+                return reject;
+            }
+            if !event.modifiers.shift && !event.modifiers.alt
+                && !event.modifiers.control && !event.modifiers.meta
+                && event.text == Key.Escape {
+                if !root.editing {
+                    root.request-close();
+                }
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: Theme.small-gap;
+            spacing: Theme.small-gap;
+
+            if !root.compact: HorizontalLayout {
+                spacing: Theme.small-gap;
+                alignment: space-between;
+
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.title;
+                    color: Theme.foreground;
+                    font-weight: 650;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: no-wrap;
+                }
+
+                if root.ready && root.busy && !root.working-label.is-empty: Text {
+                    min-width: 0px;
+                    text: root.working-label;
+                    color: Theme.subtle;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                }
+
+                if !root.editing: Button {
+                    text: root.strings.edit;
+                    min-height: 36px;
+                    enabled: root.can-edit;
+                    clicked => { root.enter-edit(); }
+                }
+
+                if !root.editing: Button {
+                    text: root.strings.close;
+                    min-height: 36px;
+                    enabled: root.can-close;
+                    clicked => { root.request-close(); }
+                }
+
+                if root.editing: Button {
+                    text: root.strings.discard;
+                    min-height: 36px;
+                    enabled: root.can-discard;
+                    clicked => { root.discard-draft(); }
+                }
+
+                if root.editing: Button {
+                    text: root.strings.save;
+                    primary: true;
+                    min-height: 36px;
+                    enabled: root.can-save;
+                    clicked => { root.submit-save(); }
+                }
+            }
+
+            if root.compact: VerticalLayout {
+                spacing: Theme.small-gap;
+
+                Text {
+                    min-width: 0px;
+                    text: root.title;
+                    color: Theme.foreground;
+                    font-weight: 650;
+                    overflow: elide;
+                    wrap: no-wrap;
+                }
+
+                if root.ready && root.busy && !root.working-label.is-empty: Text {
+                    min-width: 0px;
+                    text: root.working-label;
+                    color: Theme.subtle;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.small-gap;
+
+                    if !root.editing: Button {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.strings.edit;
+                        min-height: Theme.touch-height;
+                        enabled: root.can-edit;
+                        clicked => { root.enter-edit(); }
+                    }
+
+                    if !root.editing: Button {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.strings.close;
+                        min-height: Theme.touch-height;
+                        enabled: root.can-close;
+                        clicked => { root.request-close(); }
+                    }
+
+                    if root.editing: Button {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.strings.discard;
+                        min-height: Theme.touch-height;
+                        enabled: root.can-discard;
+                        clicked => { root.discard-draft(); }
+                    }
+
+                    if root.editing: Button {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.strings.save;
+                        primary: true;
+                        min-height: Theme.touch-height;
+                        enabled: root.can-save;
+                        clicked => { root.submit-save(); }
+                    }
+                }
+            }
+
+            if root.editing: LineEdit {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text <=> root.name;
+                placeholder-text: root.strings.name;
+                accessible-label: root.strings.name;
+                enabled: root.interactive && !root.busy;
+                init => {
+                    if root.interactive && !root.busy {
+                        self.focus();
+                    }
+                }
+                accepted => {
+                    root.submit-save();
+                }
+            }
+
+            if root.ready: TextEdit {
+                vertical-stretch: 1;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                min-height: 72px;
+                read-only: !root.editing || root.busy;
+                enabled: root.interactive;
+                text <=> root.content;
+                accessible-label: root.strings.content;
+            }
+
+            if !root.ready: Rectangle {
+                vertical-stretch: 1;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                min-height: 72px;
+                background: Theme.canvas;
+                border-color: Theme.line;
+                border-width: 1px;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.gap;
+                    alignment: start;
+
+                    if root.busy && !root.working-label.is-empty: Text {
+                        min-width: 0px;
+                        text: root.working-label;
+                        color: Theme.subtle;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
