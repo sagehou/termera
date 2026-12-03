@@ -27,6 +27,7 @@ Desktop / Android (Slint)             Docker Web (Svelte)
 - `termera-i18n`: language matching, shared catalogs and locale-aware message formatting.
 - `termera-core`: application services and orchestration; no UI dependency.
 - `termera-session`: session lifecycle, reconnect, cancellation, output flow control.
+- `termera-files`: rooted file-provider adapters and bounded directory enumeration.
 - `termera-terminal`: terminal state adapter, input encoding, rendering model, scrollback policies.
 - `termera-storage`: SQLite persistence, migrations, import/export.
 - `termera-security`: secret references, key management, encryption, secure defaults.
@@ -81,6 +82,8 @@ Slint renders the native interface. Platform services provide secure credential 
 The Web client is a separate Svelte application. It communicates with the Rust service using authenticated HTTP APIs and WebSockets. The server is a first-class deployment mode, not a desktop UI embedded in a browser.
 
 Tenant isolation, server-side secret handling, audit logs, and deployment hardening are mandatory before public multi-user deployment.
+
+The Web service composes the shared SQLite store, encrypted vault and SSH connector with the versioned HTTP and WebSocket transport. Operator-issued token digests resolve to a tenant and user on the server. Web-only code is behind the server crate's `web-service` feature. [Web service deployment](WEB_SERVICE.md)
 
 ## Persistence and security
 

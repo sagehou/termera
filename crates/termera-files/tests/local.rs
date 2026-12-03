@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+#![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    fs,
+    num::NonZeroU32,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
+
+use termera_domain::{
+    Error, Owner, RequestContext, TenantId, UserId,
+    files::{FileKind, FileName, FilePath, FileProvider, MAX_READ_BYTES},
+};
+use termera_files::LocalFiles;
+use tokio::{runtime::Handle, sync::watch};
+use tokio_util::sync::CancellationToken;
+
+fn owner(tenant: u128) -> Owner {
+    Owner {
+        tenant_id: TenantId::new(tenant).unwrap(),
+        user_id: UserId::new(1).unwrap(),
+    }
+}
+
+fn request(tenant: u128) -> RequestContext<'static> {
+    RequestContext::new(
+        owner(tenant),
+        Instant::now() + Duration::from_secs(5),
+        &|| false,
+    )
+}
+
+fn file(name: impl Into<OsString>) -> FilePath {
+    FilePath::default().join(FileName::new(name).unwrap())
+}
+
+#[tokio::test]
+async fn a_cancelled_page_can_be_retried_without_losing_entries() {
+    let directory = tempfile::tempdir().unwrap();
+    let names: BTreeSet<OsString> = (0..389)
+        .map(|index| format!("file-{index}").into())
+        .collect();
+    for name in &names {
+        fs::write(directory.path().join(name), b"sample").unwrap();
+    }
+    let provider = LocalFiles::open(directory.path(), owner(1), Handle::current()).unwrap();
+    let mut reader = provider
+        .open_directory(request(1), &FilePath::default())
+        .await
+        .unwrap();
+    assert_eq!(reader.next_page(request(2)).await, Err(Error::NotFound));
+
+    let checkpoints = AtomicUsize::new(0);
+    let cancelled = || checkpoints.fetch_add(1, Ordering::Relaxed) != 0;
+    let interrupted = RequestContext::new(
+        owner(1),
+        Instant::now() + Duration::from_secs(5),
+        &cancelled,
+    );
+    assert_eq!(reader.next_page(interrupted).await, Err(Error::Cancelled));
+
+    let mut observed = BTreeSet::new();
+    loop {
+        let page = reader.next_page(request(1)).await.unwrap();
+        assert!(page.entries.len() <= 128);
+        for entry in page.entries {
+            assert_eq!((entry.kind, entry.size), (FileKind::File, Some(6)));
+            assert!(observed.insert(entry.name.as_os_str().to_owned()));
+        }
+        if !page.has_more {
+            break;
+        }
+    }
+    assert_eq!(observed, names);
+    assert!(!reader.next_page(request(1)).await.unwrap().has_more);
+}
+
+#[tokio::test]
+async fn reads_only_the_requested_range_and_rejects_another_owner() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::create_dir(directory.path().join("nested")).unwrap();
+    fs::write(directory.path().join("nested/数据"), b"0123456789").unwrap();
+    let provider = LocalFiles::open(directory.path(), owner(1), Handle::current()).unwrap();
+    let path = file("nested").join(FileName::new("数据").unwrap());
+    let limit = NonZeroU32::new(3).unwrap();
+    assert_eq!(
+        provider
+            .read_range(request(1), &path, 4, limit)
+            .await
+            .unwrap(),
+        b"456"
+    );
+    assert!(
+        provider
+            .read_range(request(1), &path, 10, limit)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        provider.read_range(request(2), &path, 0, limit).await,
+        Err(Error::NotFound)
+    );
+    let oversized = NonZeroU32::new(MAX_READ_BYTES + 1).unwrap();
+    assert_eq!(
+        provider.read_range(request(1), &path, 0, oversized).await,
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(
+        provider
+            .read_range(request(1), &file("nested"), 0, limit)
+            .await,
+        Err(Error::InvalidInput)
+    );
+}
+
+#[tokio::test]
+async fn a_large_local_copy_publishes_complete_bytes_and_refuses_overwrite() {
+    let directory = tempfile::tempdir().unwrap();
+    let size = 2 * 1024 * 1024 + 17;
+    let expected = (0..size).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+    fs::write(directory.path().join("source"), &expected).unwrap();
+    fs::create_dir(directory.path().join("out")).unwrap();
+    let provider = LocalFiles::open(directory.path(), owner(1), Handle::current()).unwrap();
+    let source = file("source");
+    let copy = file("out").join(FileName::new("复制").unwrap());
+    let cancel = CancellationToken::new();
+    let (progress, state) = watch::channel(0);
+    assert_eq!(
+        provider
+            .copy_new_file(request(2), &source, &copy, &cancel, progress.clone())
+            .await,
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        provider
+            .copy_new_file(request(1), &source, &copy, &cancel, progress.clone())
+            .await,
+        Ok(size as u64)
+    );
+    assert_eq!(*state.borrow(), size as u64);
+    assert_eq!(
+        fs::read(directory.path().join("out/复制")).unwrap(),
+        expected
+    );
+    assert_eq!(
+        provider
+            .copy_new_file(request(1), &source, &copy, &cancel, progress.clone())
+            .await,
+        Err(Error::Conflict)
+    );
+    cancel.cancel();
+    assert_eq!(
+        provider
+            .copy_new_file(request(1), &source, &file("cancelled"), &cancel, progress)
+            .await,
+        Err(Error::Cancelled)
+    );
+    assert!(!directory.path().join("cancelled").exists());
+    assert_eq!(
+        fs::read_dir(directory.path().join("out")).unwrap().count(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlinks_are_listed_and_resolved_only_within_the_selected_root() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("selected");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(fixture.path().join("neighbor")).unwrap();
+    fs::write(fixture.path().join("neighbor/data"), b"separate directory").unwrap();
+    fs::write(root.join("data"), b"selected").unwrap();
+    symlink("data", root.join("inside")).unwrap();
+    symlink("../neighbor", root.join("outside")).unwrap();
+    let provider = LocalFiles::open(&root, owner(1), Handle::current()).unwrap();
+    let mut reader = provider
+        .open_directory(request(1), &FilePath::default())
+        .await
+        .unwrap();
+    let page = reader.next_page(request(1)).await.unwrap();
+    assert!(
+        page.entries
+            .iter()
+            .any(|entry| entry.name.as_os_str() == "outside" && entry.kind == FileKind::Symlink)
+    );
+    assert!(
+        provider
+            .open_directory(request(1), &file("outside"))
+            .await
+            .is_err()
+    );
+    let limit = NonZeroU32::new(64).unwrap();
+    let external = file("outside").join(FileName::new("data").unwrap());
+    assert!(
+        provider
+            .read_range(request(1), &external, 0, limit)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        provider
+            .read_range(request(1), &file("inside"), 0, limit)
+            .await
+            .unwrap(),
+        b"selected"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_filenames_round_trip_without_utf8() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let name = OsString::from_vec(vec![b'x', 0xff]);
+    fs::write(fixture.path().join(&name), b"bytes").unwrap();
+    let provider = LocalFiles::open(fixture.path(), owner(1), Handle::current()).unwrap();
+    let mut reader = provider
+        .open_directory(request(1), &FilePath::default())
+        .await
+        .unwrap();
+    let page = reader.next_page(request(1)).await.unwrap();
+    assert_eq!(page.entries[0].name.as_os_str(), name);
+    let limit = NonZeroU32::new(5).unwrap();
+    assert_eq!(
+        provider
+            .read_range(request(1), &file(name), 0, limit)
+            .await
+            .unwrap(),
+        b"bytes"
+    );
+}

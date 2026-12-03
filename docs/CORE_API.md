@@ -2,13 +2,14 @@
 
 ## Workspace
 
-The workspace has eleven crates. Domain and core use the Rust standard library. The native client calls `termera-native::Application` in-process. The `termera-server::v1::Service` adapter maps requests and responses over the same `termera-core::Application`. [P07 / #5](https://github.com/sagehou/termera/issues/5)
+Domain and core use the Rust standard library. The native client calls `termera-native::Application` in-process. The `termera-server::v1::Service` adapter maps requests and responses over the same `termera-core::Application`. [P07 / #5](https://github.com/sagehou/termera/issues/5)
 
 | Crate | P07 boundary |
 |---|---|
 | `termera-domain` | Typed identifiers, connection profiles, capabilities, ownership, locale override, error codes and session events. |
 | `termera-core` | Save and list profiles, read and write the locale override, and start a session through injected store and provider traits. |
 | `termera-session` | Application-owned session manager, transport cancellation, bounded streams and event sequencing. |
+| `termera-files` | Rooted file-provider adapters. [File provider contract](FILES.md) |
 | `termera-native`, `termera-server` | In-process service API and the v1 transport mapping. |
 | `termera-test-fixtures` | In-memory store and protocol provider, with tests for both client paths. |
 | `termera-terminal`, `termera-storage`, `termera-security`, `termera-protocols`, `termera-ai` | Crate boundaries for the owners of the terminal, persistence, secret store, protocol and AI implementations. |
@@ -24,7 +25,7 @@ The dependency check inspects Cargo's declared and resolved graph. It rejects re
 
 ## Web API v1 mapping
 
-`termera-server::v1` defines typed request, response and event values for the future `/api/v1` transport. The native caller shares the domain behavior and reads Rust types directly.
+`termera-server::v1` defines request, response and event values for the `/api/v1` proof. The native caller shares the domain behavior and reads Rust types directly. [HTTP and WebSocket proof](evidence/m0/web/README.md)
 
 | Operation | v1 contract |
 |---|---|

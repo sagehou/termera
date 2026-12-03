@@ -18,7 +18,7 @@ Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.m
 | macOS Apple Silicon / Intel | Desktop | planned |
 | Linux x64 / ARM64 | Desktop | planned |
 | Android | Mobile | planned |
-| Docker Web | Server + browser | planned |
+| Docker Web | Server + browser | in-progress. [Shared-core proof](evidence/m0/web/README.md) · [Web service](WEB_SERVICE.md) |
 | iOS / HarmonyOS | Future evaluation | deferred |
 
 ## Terminal and sessions
@@ -53,7 +53,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | SMB | validating |
 | WebDAV | planned |
 | S3-compatible storage | planned |
-| Local filesystem | planned |
+| Local filesystem | in-progress | Owner-scoped directory pages, bounded reads and local copy with cancellation on desktop. [File providers](FILES.md) |
 | WSL filesystem | planned |
 | ZMODEM | validating |
 | Dual-pane file manager, batch operations, preview and editor | planned |
@@ -129,6 +129,6 @@ Database scope includes connection profiles, schema/tree navigation, query edito
 | Internationalization: system/browser locale detection, explicit override, runtime switching, BCP 47/script-aware fallback, shared translation resources | in-progress | P10A covers shared English and Simplified Chinese catalogs, preference persistence and switching proofs. [Interface language](I18N.md) |
 | History, quick commands, notes, command send | planned |
 | Updater and signed releases | planned |
-| Multi-tenant Web deployment | planned |
+| Multi-tenant Web deployment | in-progress | Operator-provisioned SSH profiles, owner-scoped sessions and an encrypted server vault. [Web service](WEB_SERVICE.md) |
 
 A row is only `verified` when its acceptance tests run successfully on every platform claimed for that feature.
