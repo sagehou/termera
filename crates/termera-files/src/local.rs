@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod changes;
 mod copy;
 
 use std::{
@@ -18,7 +19,7 @@ use termera_domain::{
     CapabilityFuture, Error, Owner, RequestContext,
     files::{
         DirectoryPage, DirectoryReader, FileEntry, FileKind, FileName, FilePath, FileProvider,
-        MAX_READ_BYTES,
+        FileReader, MAX_READ_BYTES,
     },
 };
 use tokio::{
@@ -30,13 +31,13 @@ use tokio::{
 
 const PAGE_ENTRIES: usize = 128;
 const MAX_BLOCKING_OPERATIONS: usize = 4;
-const MAX_OPEN_LISTINGS: usize = 8;
+const MAX_OPEN_READERS: usize = 8;
 
 /// Local desktop files inside an explicitly selected directory.
 pub struct LocalFiles {
     root: Arc<Dir>,
     work: Arc<Work>,
-    listings: Arc<Semaphore>,
+    readers: Arc<Semaphore>,
 }
 
 impl LocalFiles {
@@ -47,12 +48,45 @@ impl LocalFiles {
         }
         Ok(Self {
             root: Arc::new(Dir::open_ambient_dir(root, ambient_authority()).map_err(file_error)?),
-            listings: Arc::new(Semaphore::new(MAX_OPEN_LISTINGS)),
+            readers: Arc::new(Semaphore::new(MAX_OPEN_READERS)),
             work: Arc::new(Work {
                 owner,
                 runtime,
                 slots: Arc::new(Semaphore::new(MAX_BLOCKING_OPERATIONS)),
             }),
+        })
+    }
+
+    /// Open a file once for successive reads, retaining its original handle.
+    pub async fn open_read(
+        &self,
+        request: RequestContext<'_>,
+        path: &FilePath,
+    ) -> Result<impl FileReader + use<>, Error> {
+        self.work.check(request)?;
+        if path.components().is_empty() {
+            return Err(Error::InvalidInput);
+        }
+        let permit = self
+            .readers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::ResourceExhausted)?;
+        let root = self.root.clone();
+        let path = relative(path);
+        let (file, size) = self
+            .work
+            .perform(request, move || {
+                let file = open_regular(&root, &path)?;
+                let size = file.metadata().map_err(file_error)?.len();
+                Ok((file, size))
+            })
+            .await?;
+        Ok(LocalFile {
+            work: self.work.clone(),
+            file: Arc::new(Mutex::new(file)),
+            size,
+            _permit: permit,
         })
     }
 }
@@ -66,7 +100,7 @@ impl FileProvider for LocalFiles {
         Box::pin(async move {
             self.work.check(request)?;
             let permit = self
-                .listings
+                .readers
                 .clone()
                 .try_acquire_owned()
                 .map_err(|_| Error::ResourceExhausted)?;
@@ -120,12 +154,48 @@ fn read_file_range(
     limit: NonZeroU32,
 ) -> Result<Vec<u8>, Error> {
     let mut file = open_regular(root, path)?;
+    read_at(&mut file, offset, limit)
+}
+
+fn read_at(file: &mut File, offset: u64, limit: NonZeroU32) -> Result<Vec<u8>, Error> {
     file.seek(SeekFrom::Start(offset)).map_err(file_error)?;
     let mut bytes = Vec::new();
     file.take(u64::from(limit.get()))
         .read_to_end(&mut bytes)
         .map_err(file_error)?;
     Ok(bytes)
+}
+
+struct LocalFile {
+    work: Arc<Work>,
+    file: Arc<Mutex<File>>,
+    size: u64,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl FileReader for LocalFile {
+    fn size(&self) -> Option<u64> {
+        Some(self.size)
+    }
+
+    fn read_range<'a>(
+        &'a mut self,
+        request: RequestContext<'a>,
+        offset: u64,
+        limit: NonZeroU32,
+    ) -> CapabilityFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            if limit.get() > MAX_READ_BYTES {
+                return Err(Error::InvalidInput);
+            }
+            let file = self.file.clone();
+            self.work
+                .perform(request, move || {
+                    read_at(&mut *exclusive(&file)?, offset, limit)
+                })
+                .await
+        })
+    }
 }
 
 fn open_regular(root: &Dir, path: &Path) -> Result<File, Error> {
@@ -223,6 +293,13 @@ struct LocalDirectory {
     _permit: OwnedSemaphorePermit,
 }
 
+fn exclusive<T>(slot: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, Error> {
+    slot.try_lock().map_err(|error| match error {
+        TryLockError::WouldBlock => Error::ResourceExhausted,
+        TryLockError::Poisoned(_) => Error::Internal,
+    })
+}
+
 struct PageState {
     reader: Box<dyn Iterator<Item = Result<FileEntry, Error>> + Send>,
     pending: Option<DirectoryPage>,
@@ -275,15 +352,7 @@ impl DirectoryReader for LocalDirectory {
         Box::pin(async move {
             let state = self.entries.clone();
             self.work
-                .perform(request, move || {
-                    state
-                        .try_lock()
-                        .map_err(|error| match error {
-                            TryLockError::WouldBlock => Error::ResourceExhausted,
-                            TryLockError::Poisoned(_) => Error::Internal,
-                        })?
-                        .fill_page()
-                })
+                .perform(request, move || exclusive(&state)?.fill_page())
                 .await?;
             // A cancelled wait leaves the fetched page available to the owner.
             self.entries

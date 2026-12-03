@@ -5,8 +5,11 @@ mod server;
 
 use std::{
     net::SocketAddr,
-    num::NonZeroU16,
-    sync::{Arc, Mutex, atomic::Ordering},
+    num::{NonZeroU16, NonZeroU32},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -15,10 +18,11 @@ use termera_domain::{
     Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error,
     HostKeyStore, Owner, RequestContext, SecretRef, SessionProvider, SessionState, SshEndpoint,
     SshFingerprint, TenantId, UserId,
+    files::{FileKind, FileName, FilePath, FileProvider, FileReader},
 };
 use termera_protocols::ssh::{
-    Authentication, Challenge, ChallengeResponder, JumpHost, SshOptions, SshProvider, TunnelMode,
-    format_fingerprint, inspect_host_key, parse_fingerprint,
+    Authentication, Challenge, ChallengeResponder, JumpHost, SftpFiles, SshOptions, SshProvider,
+    TunnelMode, format_fingerprint, inspect_host_key, parse_fingerprint,
 };
 use termera_security::{SecretBytes, SecretStore};
 use termera_session::{SessionManager, SessionPolicy, StateStream};
@@ -31,7 +35,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use server::{CHALLENGE, PASSWORD, Server, USER, key};
+use server::{CHALLENGE, PASSWORD, SFTP_FILE_SIZE, Server, USER, key, sftp_file_range};
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 const PAYLOAD: &[u8] = b"fixture payload";
@@ -154,6 +158,377 @@ async fn expect_echo(stream: &mut (impl AsyncRead + AsyncWrite + Unpin)) {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn sftp_pages_and_ranges_use_the_owned_host_key_and_password() {
+    let server = Server::start_with_sftp().await;
+    let harness = Harness::new();
+    let secret = harness.credential(1, PASSWORD);
+    let provider = SftpFiles::new(
+        harness.provider.clone(),
+        owner(1),
+        profile(server.address, Some(secret)),
+        SshOptions::default(),
+        &harness.stop,
+    )
+    .unwrap();
+    let root = FilePath::default();
+    assert!(matches!(
+        provider.open_directory(request(owner(2)), &root).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        provider.open_directory(request(owner(1)), &root).await,
+        Err(Error::SshHostUnknown)
+    ));
+    harness.trust(server.address, server.pin).await;
+
+    let mut directory = provider
+        .open_directory(request(owner(1)), &root)
+        .await
+        .unwrap();
+    let checks = AtomicUsize::new(0);
+    let cancelled = || checks.fetch_add(1, Ordering::Relaxed) != 0;
+    let cancelled_wait = RequestContext::new(owner(1), Instant::now() + TEST_TIMEOUT, &cancelled);
+    assert_eq!(
+        directory.next_page(cancelled_wait).await,
+        Err(Error::Cancelled)
+    );
+    let first = directory.next_page(request(owner(1))).await.unwrap();
+    assert_eq!(first.entries.len(), 128);
+    assert!(first.has_more);
+    assert!(
+        first
+            .entries
+            .iter()
+            .all(|entry| entry.kind == FileKind::File)
+    );
+    assert_eq!(
+        directory.next_page(request(owner(2))).await,
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        directory
+            .next_page(request(owner(1)))
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        22
+    );
+    assert!(
+        !directory
+            .next_page(request(owner(1)))
+            .await
+            .unwrap()
+            .has_more
+    );
+    assert!(
+        !directory
+            .next_page(request(owner(1)))
+            .await
+            .unwrap()
+            .has_more
+    );
+
+    let path = root.join(FileName::new("entry-0").unwrap());
+    let limit = NonZeroU32::new(6).unwrap();
+    let mut file = provider.open_read(request(owner(1)), &path).await.unwrap();
+    assert_eq!(file.size(), Some(SFTP_FILE_SIZE as u64));
+    assert_eq!(
+        file.read_range(request(owner(1)), 0, limit).await.unwrap(),
+        sftp_file_range(0, 6)
+    );
+    assert_eq!(
+        file.read_range(request(owner(1)), 6, limit).await.unwrap(),
+        sftp_file_range(6, 6)
+    );
+    assert!(
+        file.read_range(request(owner(1)), SFTP_FILE_SIZE as u64, limit)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(server.authenticated_passwords.load(Ordering::Relaxed), 2);
+    // This fixture negotiates neither the hard-link nor the fsync extension, so
+    // publishing a new upload through the current reader must stay unsupported
+    // and must not touch the remote directory.
+    let (progress, uploaded) = tokio::sync::watch::channel(0);
+    assert_eq!(
+        provider
+            .upload_new_file(
+                request(owner(1)),
+                &root.join(FileName::new("uploaded").unwrap()),
+                &mut file,
+                &harness.stop,
+                progress,
+            )
+            .await,
+        Err(Error::Unsupported)
+    );
+    assert_eq!(*uploaded.borrow(), 0);
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let destination = tempfile::tempdir().unwrap();
+        let local =
+            termera_files::LocalFiles::open(destination.path(), owner(1), Handle::current())
+                .unwrap();
+        let (progress, copied) = tokio::sync::watch::channel(0);
+        assert_eq!(
+            local
+                .receive_new_file(request(owner(1)), &path, &mut file, &harness.stop, progress)
+                .await,
+            Ok(SFTP_FILE_SIZE as u64)
+        );
+        assert_eq!(*copied.borrow(), SFTP_FILE_SIZE as u64);
+        assert_eq!(
+            std::fs::read(destination.path().join("entry-0")).unwrap(),
+            sftp_file_range(0, SFTP_FILE_SIZE)
+        );
+    }
+    harness.stop.cancel();
+    assert_eq!(
+        file.read_range(request(owner(1)), 0, limit).await,
+        Err(Error::Cancelled)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires the OpenSSH sftp-server executable"]
+async fn interoperates_with_openssh_sftp_server() {
+    use std::{
+        fs,
+        os::unix::{ffi::OsStringExt, fs::PermissionsExt},
+        path::PathBuf,
+    };
+
+    let program = std::env::var_os("TERMERA_OPENSSH_SFTP_SERVER").map_or_else(
+        || PathBuf::from("/usr/lib/openssh/sftp-server"),
+        PathBuf::from,
+    );
+    let remote = tempfile::tempdir().unwrap();
+    let name = std::ffi::OsString::from_vec(vec![b'f', 0xff]);
+    let bytes = b"OpenSSH binary filename fixture";
+    fs::write(remote.path().join(&name), bytes).unwrap();
+    let server = Server::start_with_openssh(program, remote.path().to_owned()).await;
+    let harness = Harness::new();
+    harness.trust(server.address, server.pin).await;
+    let secret = harness.credential(1, PASSWORD);
+    let provider = SftpFiles::new(
+        harness.provider.clone(),
+        owner(1),
+        profile(server.address, Some(secret)),
+        SshOptions::default(),
+        &harness.stop,
+    )
+    .unwrap();
+    let root = FilePath::default();
+    let mut reader = provider
+        .open_directory(request(owner(1)), &root)
+        .await
+        .unwrap();
+    let page = reader.next_page(request(owner(1))).await.unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].name.as_os_str(), name);
+    let path = root.join(page.entries[0].name.clone());
+    let limit = NonZeroU32::new(64).unwrap();
+    assert_eq!(
+        provider
+            .read_range(request(owner(1)), &path, 0, limit)
+            .await
+            .unwrap(),
+        bytes
+    );
+    assert!(!reader.next_page(request(owner(1))).await.unwrap().has_more);
+
+    let local = tempfile::tempdir().unwrap();
+    let source = FilePath::default().join(FileName::new("source").unwrap());
+    let destination = FilePath::default().join(FileName::new("uploaded").unwrap());
+    let data = sftp_file_range(0, 2 * 1024 * 1024 + 17);
+    fs::write(local.path().join("source"), &data).unwrap();
+    let local_files =
+        termera_files::LocalFiles::open(local.path(), owner(1), Handle::current()).unwrap();
+    let mut input = local_files
+        .open_read(request(owner(1)), &source)
+        .await
+        .unwrap();
+    let (progress, received) = tokio::sync::watch::channel(0);
+    assert_eq!(
+        provider
+            .upload_new_file(
+                request(owner(1)),
+                &destination,
+                &mut input,
+                &harness.stop,
+                progress.clone()
+            )
+            .await,
+        Ok(data.len() as u64)
+    );
+    let uploaded = remote.path().join("uploaded");
+    assert_eq!(*received.borrow(), data.len() as u64);
+    assert_eq!(fs::read(&uploaded).unwrap(), data);
+    assert_eq!(
+        fs::metadata(&uploaded).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        provider
+            .upload_new_file(
+                request(owner(1)),
+                &destination,
+                &mut input,
+                &harness.stop,
+                progress
+            )
+            .await,
+        Err(Error::Conflict)
+    );
+    assert_eq!(fs::read(uploaded).unwrap(), data);
+
+    enum UploadInterruption {
+        Cancel(CancellationToken),
+        EndOfFile,
+        Stall,
+    }
+
+    struct PartialSource(UploadInterruption);
+
+    impl FileReader for PartialSource {
+        fn size(&self) -> Option<u64> {
+            Some(96 * 1024)
+        }
+
+        fn read_range<'a>(
+            &'a mut self,
+            _: RequestContext<'a>,
+            offset: u64,
+            limit: NonZeroU32,
+        ) -> CapabilityFuture<'a, Vec<u8>> {
+            Box::pin(async move {
+                if offset == 0 {
+                    return Ok(vec![7; limit.get() as usize]);
+                }
+                match &self.0 {
+                    UploadInterruption::Cancel(cancel) => {
+                        cancel.cancel();
+                        Err(Error::Cancelled)
+                    }
+                    UploadInterruption::EndOfFile => Ok(Vec::new()),
+                    UploadInterruption::Stall => std::future::pending().await,
+                }
+            })
+        }
+    }
+
+    let cancel = CancellationToken::new();
+    let mut input = PartialSource(UploadInterruption::Cancel(cancel.clone()));
+    let target = FilePath::default().join(FileName::new("cancelled").unwrap());
+    let (progress, received) = tokio::sync::watch::channel(0);
+    assert_eq!(
+        provider
+            .upload_new_file(request(owner(1)), &target, &mut input, &cancel, progress)
+            .await,
+        Err(Error::Cancelled)
+    );
+    assert_eq!(*received.borrow(), 32 * 1024);
+    assert_eq!(fs::read_dir(remote.path()).unwrap().count(), 2);
+
+    let mut short = PartialSource(UploadInterruption::EndOfFile);
+    let truncated = FilePath::default().join(FileName::new("truncated").unwrap());
+    let (progress, received) = tokio::sync::watch::channel(0);
+    assert_eq!(
+        provider
+            .upload_new_file(
+                request(owner(1)),
+                &truncated,
+                &mut short,
+                &harness.stop,
+                progress
+            )
+            .await,
+        Err(Error::Unavailable)
+    );
+    // The first chunk reached the server before the source ended early; the
+    // destination never appeared and no staging entry survived the attempt.
+    assert_eq!(*received.borrow(), 32 * 1024);
+    assert!(!remote.path().join("truncated").exists());
+    let mut names: Vec<std::ffi::OsString> = fs::read_dir(remote.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec![name.clone(), "uploaded".into()]);
+
+    let mut stalled = PartialSource(UploadInterruption::Stall);
+    let abandoned = root.join(FileName::new("abandoned").unwrap());
+    let (progress, mut received) = tokio::sync::watch::channel(0);
+    let mut upload = Box::pin(provider.upload_new_file(
+        request(owner(1)),
+        &abandoned,
+        &mut stalled,
+        &harness.stop,
+        progress,
+    ));
+    tokio::select! {
+        result = &mut upload => panic!("upload ended before abandonment: {result:?}"),
+        ready = timeout(TEST_TIMEOUT, received.changed()) => ready.unwrap().unwrap(),
+    }
+    assert_eq!(*received.borrow_and_update(), 32 * 1024);
+    assert_eq!(fs::read_dir(remote.path()).unwrap().count(), 3);
+    drop(upload);
+    timeout(TEST_TIMEOUT, async {
+        while fs::read_dir(remote.path()).unwrap().count() != 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!remote.path().join("abandoned").exists());
+
+    let directory = root.join(FileName::new("archive").unwrap());
+    provider
+        .create_directory(request(owner(1)), &directory)
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::metadata(remote.path().join("archive"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        provider
+            .rename_new(request(owner(1)), &destination, &path)
+            .await,
+        Err(Error::Conflict)
+    );
+    let moved = directory.join(FileName::new("saved").unwrap());
+    provider
+        .rename_new(request(owner(1)), &destination, &moved)
+        .await
+        .unwrap();
+    assert!(!remote.path().join("uploaded").exists());
+    assert_eq!(fs::read(remote.path().join("archive/saved")).unwrap(), data);
+    assert!(
+        provider
+            .remove_directory(request(owner(1)), &directory)
+            .await
+            .is_err()
+    );
+    provider
+        .remove_file(request(owner(1)), &moved)
+        .await
+        .unwrap();
+    provider
+        .remove_directory(request(owner(1)), &directory)
+        .await
+        .unwrap();
+    assert_eq!(fs::read_dir(remote.path()).unwrap().count(), 1);
 }
 
 #[tokio::test]

@@ -43,6 +43,8 @@ The [P04 native proof](evidence/m0/slint/README.md) records Slint window and ren
 
 P05 exercises the pinned Ghostty VT adapter with hosted Slint window checks and an Android ARM64 evaluation package. The evidence lists each tested architecture and its follow-up. [P05 platform results](evidence/m0/ghostty/README.md#platform-evidence)
 
+P15 adds the rooted desktop adapter and SFTP v3 transfer support. Local no-overwrite rename uses the Linux and macOS filesystem APIs. The SFTP adapter gates uploads on the server's OpenSSH hard-link extension. [File provider checks](FILES.md)
+
 ### Windows
 - Support Windows x64 first; ARM64 is a target but must be validated for all native dependencies.
 - WSL and Windows-specific credential, PTY, serial, firewall, and system integration use dedicated adapters.

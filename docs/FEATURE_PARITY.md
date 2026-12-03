@@ -46,17 +46,19 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 ## File operations
 
-| Feature | Status |
-|---|---|
-| SFTP / SCP | planned |
+| Feature | Status | Notes |
+|---|---|---|
+| SFTP | in-progress | Owner-scoped browsing, range reads, downloads, uploads on servers with the OpenSSH hard-link extension and basic remote changes. [File providers](FILES.md) |
+| SCP | planned |
 | FTP / FTPS | planned |
 | SMB | validating |
 | WebDAV | planned |
 | S3-compatible storage | planned |
-| Local filesystem | in-progress | Owner-scoped directory pages, bounded reads and local copy with cancellation on desktop. [File providers](FILES.md) |
+| Local filesystem | in-progress | Rooted browsing, bounded reads, cancellable copy, directory creation and deletion on desktop. Linux and macOS provide no-overwrite rename. [File providers](FILES.md) |
 | WSL filesystem | planned |
 | ZMODEM | validating |
-| Dual-pane file manager, batch operations, preview and editor | planned |
+| Dual-pane file manager | in-progress | The desktop shell browses a selected local root and copies files between panes. Compact mode switches between panes. [Native file workspace](NATIVE_SHELL.md#files) |
+| Transfer queue, batch operations, preview and editor | planned |
 
 ## Remote desktop
 

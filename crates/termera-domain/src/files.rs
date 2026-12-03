@@ -82,6 +82,18 @@ pub trait DirectoryReader: Send + Sync {
     ) -> CapabilityFuture<'a, DirectoryPage>;
 }
 
+/// An open regular file. Read calls may return short chunks.
+pub trait FileReader: Send {
+    fn size(&self) -> Option<u64>;
+
+    fn read_range<'a>(
+        &'a mut self,
+        request: RequestContext<'a>,
+        offset: u64,
+        limit: NonZeroU32,
+    ) -> CapabilityFuture<'a, Vec<u8>>;
+}
+
 pub trait FileProvider: Send + Sync {
     fn open_directory<'a>(
         &'a self,
