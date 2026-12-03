@@ -346,7 +346,7 @@ async fn interoperates_with_openssh_sftp_server() {
     let local = tempfile::tempdir().unwrap();
     let source = FilePath::default().join(FileName::new("source").unwrap());
     let destination = FilePath::default().join(FileName::new("uploaded").unwrap());
-    let data = sftp_file_range(0, 256 * 1024 + 17);
+    let data = sftp_file_range(0, 2 * 1024 * 1024 + 17);
     fs::write(local.path().join("source"), &data).unwrap();
     let local_files =
         termera_files::LocalFiles::open(local.path(), owner(1), Handle::current()).unwrap();
