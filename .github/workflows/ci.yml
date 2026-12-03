@@ -21,10 +21,10 @@ jobs:
       - name: Load pinned Rust toolchain
         run: rustup show active-toolchain
 
-      - name: Install Secret Service build dependency and OpenSSH agent fixture
+      - name: Install Secret Service build dependency and OpenSSH fixtures
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdbus-1-dev openssh-client
+          sudo apt-get install -y libdbus-1-dev openssh-client openssh-sftp-server
 
       - name: Cache Cargo dependencies and builds
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -51,6 +51,9 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --locked
+
+      - name: Verify interoperability with OpenSSH SFTP
+        run: cargo test --locked -p termera-test-fixtures --test ssh interoperates_with_openssh_sftp_server -- --ignored
 
       - name: Check Android ARM64 compilation
         run: |

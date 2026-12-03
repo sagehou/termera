@@ -24,5 +24,8 @@ termera-storage = { path = "../termera-storage" }
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util = "=0.7.20"
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tokio = { version = "=1.54.1", features = ["process"] }
+
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dev-dependencies]
 termera-files = { path = "../termera-files" }

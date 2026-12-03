@@ -277,6 +277,52 @@ async fn sftp_pages_and_ranges_use_the_owned_host_key_and_password() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires the OpenSSH sftp-server executable"]
+async fn interoperates_with_openssh_sftp_server() {
+    use std::{fs, os::unix::ffi::OsStringExt, path::PathBuf};
+
+    let program = std::env::var_os("TERMERA_OPENSSH_SFTP_SERVER").map_or_else(
+        || PathBuf::from("/usr/lib/openssh/sftp-server"),
+        PathBuf::from,
+    );
+    let remote = tempfile::tempdir().unwrap();
+    let name = std::ffi::OsString::from_vec(vec![b'f', 0xff]);
+    let bytes = b"OpenSSH binary filename fixture";
+    fs::write(remote.path().join(&name), bytes).unwrap();
+    let server = Server::start_with_openssh(program, remote.path().to_owned()).await;
+    let harness = Harness::new();
+    harness.trust(server.address, server.pin).await;
+    let secret = harness.credential(1, PASSWORD);
+    let provider = SftpFiles::new(
+        harness.provider.clone(),
+        owner(1),
+        profile(server.address, Some(secret)),
+        SshOptions::default(),
+        &harness.stop,
+    )
+    .unwrap();
+    let root = FilePath::default();
+    let mut reader = provider
+        .open_directory(request(owner(1)), &root)
+        .await
+        .unwrap();
+    let page = reader.next_page(request(owner(1))).await.unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].name.as_os_str(), name);
+    let path = root.join(page.entries[0].name.clone());
+    let limit = NonZeroU32::new(64).unwrap();
+    assert_eq!(
+        provider
+            .read_range(request(owner(1)), &path, 0, limit)
+            .await
+            .unwrap(),
+        bytes
+    );
+    assert!(!reader.next_page(request(owner(1))).await.unwrap().has_more);
+}
+
 #[tokio::test]
 async fn unknown_and_changed_host_keys_stop_before_credentials() {
     let server = Server::start(None, None).await;
