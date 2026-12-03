@@ -77,11 +77,12 @@ impl Proof {
     fn check_window(&self) -> Result<(), Box<dyn Error>> {
         let app = &self.window;
         let window = app.window();
-        let size = LogicalSize::new(1080.0, 700.0);
-        // Some hosted desktops show the minimum size before processing the resize request.
-        window.dispatch_event_with_result(WindowEvent::Resized { size })?;
+        let native = window.size().to_logical(window.scale_factor());
         self.snapshot("80x24 grid", true)?;
 
+        let size = LogicalSize::new(native.width.max(960.0), native.height);
+        // Test divider geometry even when the hosted window cannot use the preferred size.
+        window.dispatch_event_with_result(WindowEvent::Resized { size })?;
         let sidebar = app.get_sidebar_width();
         drag_divider(window, LogicalPosition::new(sidebar + 3.0, 100.0))?;
         check(
@@ -119,6 +120,8 @@ impl Proof {
         )?;
         app.set_split_workspace(false);
 
+        // Snapshot only at the actual framebuffer size.
+        window.dispatch_event_with_result(WindowEvent::Resized { size: native })?;
         app.invoke_focus_fixture_input();
         window.dispatch_event_with_result(WindowEvent::KeyPressed {
             text: "測試".into(),
@@ -166,10 +169,10 @@ impl Proof {
     }
 
     fn smoke(self) -> Result<(), Box<dyn Error>> {
+        self.window.show()?;
         self.window
             .window()
-            .set_size(LogicalSize::new(1080.0, 700.0));
-        self.window.show()?;
+            .set_size(LogicalSize::new(960.0, 600.0));
         let outcome = Rc::new(RefCell::new(None));
         let completed = outcome.clone();
         Timer::single_shot(Duration::from_millis(250), move || {
