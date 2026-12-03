@@ -77,7 +77,9 @@ impl Proof {
     fn check_window(&self) -> Result<(), Box<dyn Error>> {
         let app = &self.window;
         let window = app.window();
-        let size = window.size().to_logical(window.scale_factor());
+        let size = LogicalSize::new(1080.0, 700.0);
+        // Some hosted desktops show the minimum size before processing the resize request.
+        window.dispatch_event_with_result(WindowEvent::Resized { size })?;
         self.snapshot("80x24 grid", true)?;
 
         let sidebar = app.get_sidebar_width();
@@ -164,6 +166,9 @@ impl Proof {
     }
 
     fn smoke(self) -> Result<(), Box<dyn Error>> {
+        self.window
+            .window()
+            .set_size(LogicalSize::new(1080.0, 700.0));
         self.window.show()?;
         let outcome = Rc::new(RefCell::new(None));
         let completed = outcome.clone();
