@@ -1103,6 +1103,8 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
     );
     #[cfg(feature = "terminal")]
     check_broadcast(window, state, terminal_id).await?;
+    #[cfg(feature = "terminal")]
+    check_output_load(window, state, terminal_id).await?;
     let frame = window.window().take_snapshot()?;
     assert!(frame.width() > 0 && frame.height() > 0);
     eprintln!(
@@ -1128,6 +1130,91 @@ async fn wait_for_terminal(state: &Gui, id: SessionId) -> Result<(), Box<dyn Std
         displayed = ready.wait_for(|shown| *shown) => { displayed?; }
         _ = deadline => return Err("terminal viewport timed out".into()),
     }
+    Ok(())
+}
+
+#[cfg(feature = "terminal")]
+async fn check_output_load(
+    window: &ShellWindow,
+    state: &Gui,
+    id: SessionId,
+) -> Result<(), Box<dyn StdError>> {
+    use termera_session::CHUNK_BYTES;
+
+    const TRANSFERS: usize = 512;
+    const MARKER: &str = "terminal-output-complete";
+    let (owner, manager, engine, runtime) = {
+        let shell = state.borrow();
+        (
+            shell.owner,
+            shell.terminals.manager().clone(),
+            shell.terminals.engine(),
+            shell.terminals.runtime().clone(),
+        )
+    };
+    let mut frames = engine.attach(owner, id)?;
+    let (started, running) = tokio::sync::oneshot::channel();
+    let (interacted, resume) = tokio::sync::oneshot::channel();
+    let worker = runtime.spawn(async move {
+        let mut chunk = [b'.'; CHUNK_BYTES];
+        chunk[..2].copy_from_slice(b"\r\n");
+        let produce = async {
+            let send = async |bytes: &[u8]| {
+                loop {
+                    match manager.send_input(owner, id, bytes) {
+                        Err(Error::ResourceExhausted) => {
+                            tokio::time::sleep(Duration::from_millis(1)).await
+                        }
+                        result => return result,
+                    }
+                }
+            };
+            for _ in 0..TRANSFERS / 2 {
+                send(&chunk[..]).await?;
+            }
+            let _ = started.send(());
+            resume.await.map_err(|_| Error::Cancelled)?;
+            for _ in 0..TRANSFERS / 2 {
+                send(&chunk[..]).await?;
+            }
+            send(b"\r\nterminal-output-complete").await
+        };
+        tokio::time::timeout(Duration::from_secs(10), produce)
+            .await
+            .map_err(|_| Error::DeadlineExceeded)?
+    });
+
+    let (elapsed, deadline) = tokio::sync::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_secs(12), move || {
+        let _ = elapsed.send(());
+    });
+    let observed = async {
+        running.await?;
+        window.invoke_show_commands();
+        assert!(window.get_search_focused());
+        window.invoke_close_commands();
+        let _ = interacted.send(());
+        frames
+            .wait_for(|frame| {
+                frame.as_ref().is_some_and(|frame| {
+                    frame.rows.iter().any(|row| {
+                        row.glyphs
+                            .iter()
+                            .map(|glyph| glyph.text.as_str())
+                            .collect::<String>()
+                            .contains(MARKER)
+                    })
+                })
+            })
+            .await?;
+        Ok::<_, Box<dyn StdError>>(())
+    };
+    let result = tokio::select! {
+        result = observed => result,
+        _ = deadline => Err("the shell stopped responding during terminal output".into()),
+    };
+    result?;
+    worker.await??;
     Ok(())
 }
 

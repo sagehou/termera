@@ -110,6 +110,10 @@ impl PreviewTerminals {
         &self.manager
     }
 
+    pub(super) fn runtime(&self) -> &Handle {
+        &self.runtime
+    }
+
     pub(super) fn engine(&self) -> Rc<TerminalRuntime> {
         self.engine.clone()
     }

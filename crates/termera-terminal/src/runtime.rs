@@ -419,102 +419,139 @@ async fn drive(
     let (mut output, mut input) = tokio::io::split(source.io);
     let resize_pty = source.resize_pty;
     let (mut manager_input, mut manager_output) = tokio::io::split(manager);
-    let mut output_bytes = [0; CHUNK_BYTES];
-    let mut input_bytes = [0; CHUNK_BYTES];
-    let mut next_frame = Instant::now();
-    loop {
-        tokio::select! {
-            read = output.read(&mut output_bytes) => {
-                let size = read?;
-                if size == 0 {
-                    let now = Instant::now().into_std();
-                    let last_frame = screen.synchronized_deadline().map_or(now, |deadline| deadline.max(now));
-                    let _ = publish(&mut screen, &frames, last_frame)?;
-                    return Ok(());
-                }
-                let bytes = &output_bytes[..size];
-                match screen.ingest(bytes, Instant::now().into_std()) {
-                    Ok(replies) => write(&mut input, &replies).await?,
-                    Err(VtError::ReplyLimit) => {},
-                    Err(_) => return Err(io::ErrorKind::InvalidData.into()),
-                }
-                manager_output.write_all(bytes).await?;
-            }
-            read = manager_input.read(&mut input_bytes) => {
-                let size = read?;
-                if size == 0 { return Ok(()); }
-                write(&mut input, &input_bytes[..size]).await?;
-            }
-            Some(command) = commands.recv() => match command {
-                Command::Input(command) => apply_input(&mut screen, &mut input, resize_pty.as_deref(), command).await?,
-                Command::Search { needle, outcome } => {
-                    if !outcome.is_closed() {
-                        let result = screen.find_next(&needle).map_err(|error| match error {
-                            VtError::SizeLimit => Error::ResourceExhausted,
-                            _ => Error::Unavailable,
-                        });
-                        let _ = outcome.send(result);
+    let (writes, mut outbound) = mpsc::channel(2);
+    let can_resize = resize_pty.is_some();
+    let transmit = async {
+        while let Some(request) = outbound.recv().await {
+            write_request(&mut input, resize_pty.as_deref(), request).await?;
+        }
+        Ok(())
+    };
+    let parse = async {
+        let mut output_bytes = [0; CHUNK_BYTES];
+        let mut input_bytes = [0; CHUNK_BYTES];
+        let mut next_frame = Instant::now();
+        loop {
+            // Reserve capacity for VT replies while user input is backpressured.
+            let accept_input = writes.capacity() > 1;
+            tokio::select! {
+                read = output.read(&mut output_bytes) => {
+                    let size = read?;
+                    if size == 0 {
+                        let now = Instant::now().into_std();
+                        let last_frame = screen.synchronized_deadline().map_or(now, |deadline| deadline.max(now));
+                        let _ = publish(&mut screen, &frames, last_frame)?;
+                        return Ok(());
                     }
-                }
-                Command::Hyperlink { column, row, outcome } => {
-                    if !outcome.is_closed() {
-                        let terminal = screen.engine();
-                        let result = terminal.state().and_then(|grid| {
-                            if column < grid.cols && row < grid.rows {
-                                terminal.hyperlink(column, row)
-                            } else {
-                                Ok(String::new())
-                            }
-                        });
-                        let _ = outcome.send(result
-                            .map(|url| (!url.is_empty()).then_some(url))
-                            .map_err(|_| Error::Unavailable));
+                    let bytes = &output_bytes[..size];
+                    match screen.ingest(bytes, Instant::now().into_std()) {
+                        Ok(replies) => queue_bytes(&writes, replies).await?,
+                        Err(VtError::ReplyLimit) => {},
+                        Err(_) => return Err(io::ErrorKind::InvalidData.into()),
                     }
+                    manager_output.write_all(bytes).await?;
                 }
-                Command::Snapshot(outcome) => {
-                    if !outcome.is_closed() {
-                        let result = screen.engine().snapshot().map_err(|error| match error {
-                            VtError::SizeLimit => Error::ResourceExhausted,
-                            _ => Error::Unavailable,
-                        });
-                        let _ = outcome.send(result);
+                read = manager_input.read(&mut input_bytes), if accept_input => {
+                    let size = read?;
+                    if size == 0 { return Ok(()); }
+                    queue_bytes(&writes, input_bytes[..size].to_vec()).await?;
+                }
+                Some(command) = commands.recv(), if accept_input => match command {
+                    Command::Input(command) => {
+                        if let Some(request) = prepare_input(&mut screen, can_resize, command)? {
+                            writes.send(request).await.map_err(|_| io::ErrorKind::BrokenPipe)?;
+                        }
                     }
-                }
-            },
-            _ = wait_for_frame(screen.next_frame(next_frame.into_std()).map(Instant::from_std)) => {
-                let now = Instant::now();
-                if publish(&mut screen, &frames, now.into_std())? {
-                    next_frame = now + FRAME_INTERVAL;
+                    Command::Search { needle, outcome } => {
+                        if !outcome.is_closed() {
+                            let result = screen.find_next(&needle).map_err(|error| match error {
+                                VtError::SizeLimit => Error::ResourceExhausted,
+                                _ => Error::Unavailable,
+                            });
+                            let _ = outcome.send(result);
+                        }
+                    }
+                    Command::Hyperlink { column, row, outcome } => {
+                        if !outcome.is_closed() {
+                            let terminal = screen.engine();
+                            let result = terminal.state().and_then(|grid| {
+                                if column < grid.cols && row < grid.rows {
+                                    terminal.hyperlink(column, row)
+                                } else {
+                                    Ok(String::new())
+                                }
+                            });
+                            let _ = outcome.send(result
+                                .map(|url| (!url.is_empty()).then_some(url))
+                                .map_err(|_| Error::Unavailable));
+                        }
+                    }
+                    Command::Snapshot(outcome) => {
+                        if !outcome.is_closed() {
+                            let result = screen.engine().snapshot().map_err(|error| match error {
+                                VtError::SizeLimit => Error::ResourceExhausted,
+                                _ => Error::Unavailable,
+                            });
+                            let _ = outcome.send(result);
+                        }
+                    }
+                },
+                _ = writes.reserve_many(2), if !accept_input => {},
+                _ = wait_for_frame(screen.next_frame(next_frame.into_std()).map(Instant::from_std)) => {
+                    let now = Instant::now();
+                    if publish(&mut screen, &frames, now.into_std())? {
+                        next_frame = now + FRAME_INTERVAL;
+                    }
                 }
             }
         }
+    };
+    tokio::select! {
+        result = parse => result,
+        result = transmit => result,
     }
 }
 
-async fn apply_input(
-    screen: &mut Screen,
-    transport: &mut (impl AsyncWrite + Unpin),
-    resize_pty: Option<&PtyResize>,
-    command: InputRequest,
-) -> io::Result<()> {
-    if command.outcome.is_closed() {
-        return Ok(());
+struct WriteRequest {
+    bytes: Vec<u8>,
+    size: Option<PtySize>,
+    outcome: Option<oneshot::Sender<Result<(), Error>>>,
+}
+
+async fn queue_bytes(writes: &mpsc::Sender<WriteRequest>, bytes: Vec<u8>) -> io::Result<()> {
+    if !bytes.is_empty() {
+        writes
+            .send(WriteRequest {
+                bytes,
+                size: None,
+                outcome: None,
+            })
+            .await
+            .map_err(|_| io::ErrorKind::BrokenPipe)?;
     }
-    let pty_change = match (&command.event, resize_pty) {
-        (TerminalInput::Resize { columns, rows }, Some(resize)) => {
+    Ok(())
+}
+
+fn prepare_input(
+    screen: &mut Screen,
+    can_resize: bool,
+    command: InputRequest,
+) -> io::Result<Option<WriteRequest>> {
+    if command.outcome.is_closed() {
+        return Ok(None);
+    }
+    let size = match &command.event {
+        TerminalInput::Resize { columns, rows } if can_resize => {
             let current = screen
                 .engine()
                 .state()
                 .map_err(|_| io::ErrorKind::InvalidData)?;
-            ((current.cols, current.rows) != (*columns, *rows)).then_some((
-                resize,
-                PtySize {
-                    columns: *columns,
-                    rows: *rows,
-                    width_px: u32::from(*columns) * CELL_WIDTH,
-                    height_px: u32::from(*rows) * CELL_HEIGHT,
-                },
-            ))
+            ((current.cols, current.rows) != (*columns, *rows)).then_some(PtySize {
+                columns: *columns,
+                rows: *rows,
+                width_px: u32::from(*columns) * CELL_WIDTH,
+                height_px: u32::from(*rows) * CELL_HEIGHT,
+            })
         }
         _ => None,
     };
@@ -546,15 +583,33 @@ async fn apply_input(
                 Error::InvalidInput
             };
             let _ = command.outcome.send(Err(code));
-            return Ok(());
+            return Ok(None);
         }
     };
-    if let Some((resize, size)) = pty_change
+    if bytes.is_empty() && size.is_none() {
+        let _ = command.outcome.send(Ok(()));
+        return Ok(None);
+    }
+    Ok(Some(WriteRequest {
+        bytes,
+        size,
+        outcome: Some(command.outcome),
+    }))
+}
+
+async fn write_request(
+    transport: &mut (impl AsyncWrite + Unpin),
+    resize_pty: Option<&PtyResize>,
+    request: WriteRequest,
+) -> io::Result<()> {
+    if let (Some(resize), Some(size)) = (resize_pty, request.size)
         && let Err(error) = timeout(WRITE_TIMEOUT, resize(size))
             .await
             .unwrap_or(Err(Error::DeadlineExceeded))
     {
-        let _ = command.outcome.send(Err(error));
+        if let Some(outcome) = request.outcome {
+            let _ = outcome.send(Err(error));
+        }
         return Err(if error == Error::DeadlineExceeded {
             io::ErrorKind::TimedOut
         } else {
@@ -562,16 +617,16 @@ async fn apply_input(
         }
         .into());
     }
-    let result = write(transport, &bytes).await;
-    let _ = command
-        .outcome
-        .send(result.as_ref().map(|_| ()).map_err(|error| {
+    let result = write(transport, &request.bytes).await;
+    if let Some(outcome) = request.outcome {
+        let _ = outcome.send(result.as_ref().map(|_| ()).map_err(|error| {
             if error.kind() == io::ErrorKind::TimedOut {
                 Error::DeadlineExceeded
             } else {
                 Error::Unavailable
             }
         }));
+    }
     result
 }
 
