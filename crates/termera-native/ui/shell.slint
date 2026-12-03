@@ -5,6 +5,8 @@ import { Theme } from "tokens.slint";
 import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
 
 export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
+import { FileRow, FileStrings, FileWorkspace } from "files.slint";
+export { FileRow, FileStrings } from "files.slint";
 
 export struct ShellStrings {
     commands: string,
@@ -113,6 +115,35 @@ export component ShellWindow inherits Window {
     in-out property <int> terminal-search-revision;
     in property <int> terminal-pane-count;
     in property <bool> terminal-links-enabled;
+    in property <bool> files-supported;
+    in property <FileStrings> file-strings;
+    in property <string> files-title;
+    in property <string> files-unmounted;
+    in property <string> files-open-folder;
+    in property <string> files-change-folder;
+    in property <string> files-folder-path;
+    in property <string> files-copy-label;
+    in property <string> files-notice;
+    in property <bool> files-notice-error: false;
+    in property <bool> files-mounted;
+    in property <bool> files-busy;
+    in property <bool> files-copying;
+    in property <float> files-progress;
+    in property <[FileRow]> files-left-rows;
+    in property <[FileRow]> files-right-rows;
+    in property <string> files-left-path;
+    in property <string> files-right-path;
+    in property <bool> files-left-more;
+    in property <bool> files-right-more;
+    in property <bool> files-left-up;
+    in property <bool> files-right-up;
+    in-out property <int> files-left-selected: -1;
+    in-out property <int> files-right-selected: -1;
+    in property <bool> files-copy-available;
+    in-out property <bool> files-edit-root;
+    in-out property <string> files-root-input;
+    private property <int> files-focus-request: 0;
+    private property <int> files-unmounted-focus: 0;
     in-out property <int> terminal-link-revision;
     in-out property <string> terminal-link;
     in-out property <string> terminal-search-result;
@@ -156,6 +187,14 @@ export component ShellWindow inherits Window {
     callback terminal-broadcast(int, bool);
     callback terminal-link-requested(int, int, int);
     callback terminal-link-open-failed();
+    callback files-mount(string);
+    callback files-select(int, int);
+    callback files-navigate(int, int);
+    callback files-refresh(int);
+    callback files-up(int);
+    callback files-more(int);
+    callback files-copy(int);
+    callback files-cancel();
 
     changed compact => { root.workspace-resized(); }
     changed page => {
@@ -165,6 +204,23 @@ export component ShellWindow inherits Window {
         root.terminal-link-revision += 1;
         root.terminal-link = "";
         root.workspace-resized();
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.commands-open {
+            root.files-focus-request += 1;
+        }
+    }
+    changed files-mounted => {
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.commands-open {
+            root.files-focus-request += 1;
+        }
+    }
+    changed files-edit-root => {
+        if root.page == 4 && !root.files-edit-root && !root.commands-open {
+            if root.files-mounted {
+                root.files-focus-request += 1;
+            } else {
+                root.files-unmounted-focus += 1;
+            }
+        }
     }
     changed active-pane-id => {
         root.captured-pane = -1;
@@ -206,6 +262,16 @@ export component ShellWindow inherits Window {
                 root.command-index = max(0, min(root.command-index + 1, root.command-labels.length - 1));
                 return accept;
             }
+            if !root.commands-open && root.page == 4 && event.text == Key.Escape {
+                if root.files-copying {
+                    root.files-cancel();
+                    return accept;
+                }
+                if root.files-edit-root && !root.files-busy {
+                    root.files-edit-root = false;
+                    return accept;
+                }
+            }
             return reject;
         }
 
@@ -240,6 +306,13 @@ export component ShellWindow inherits Window {
                         min-height: Theme.touch-height;
                         enabled: !root.commands-open;
                         clicked => { root.page = index; }
+                    }
+                    if root.files-supported: Button {
+                        text: root.files-title;
+                        primary: root.page == 4;
+                        min-height: Theme.touch-height;
+                        enabled: !root.commands-open;
+                        clicked => { root.page = 4; }
                     }
                 }
             }
@@ -572,6 +645,192 @@ export component ShellWindow inherits Window {
                                 text: root.license;
                                 preferred-height: 240px;
                             }
+                        }
+                    }
+
+                    if root.page == 4 && root.files-supported: VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: Theme.small-gap;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: Theme.small-gap;
+                            PageTitle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                vertical-alignment: center;
+                                text: root.files-title;
+                            }
+                            if root.files-mounted && !root.files-edit-root: Button {
+                                text: root.files-change-folder;
+                                min-height: root.compact ? Theme.touch-height : 36px;
+                                enabled: !root.files-busy && !root.commands-open;
+                                clicked => {
+                                    if root.files-root-input.is-empty {
+                                        root.files-root-input = root.files-left-path;
+                                    }
+                                    root.files-edit-root = true;
+                                }
+                            }
+                        }
+                        if !root.files-mounted && !root.files-edit-root: Rectangle {
+                            background: Theme.panel;
+                            border-color: Theme.line;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+
+                            VerticalLayout {
+                                padding: Theme.gap;
+                                spacing: Theme.small-gap;
+                                alignment: start;
+
+                                Label {
+                                    text: root.files-busy ? root.file-strings.working : root.files-unmounted;
+                                    color: Theme.subtle;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: start;
+
+                                    Button {
+                                        text: root.files-open-folder;
+                                        primary: true;
+                                        min-height: root.compact ? Theme.touch-height : 36px;
+                                        enabled: !root.files-busy && !root.commands-open;
+                                        init => {
+                                            if root.files-unmounted-focus > 0 && !root.commands-open {
+                                                self.focus();
+                                            }
+                                        }
+                                        changed enabled => {
+                                            if self.enabled && root.files-unmounted-focus > 0 && !root.commands-open {
+                                                self.focus();
+                                            }
+                                        }
+                                        clicked => { root.files-edit-root = true; }
+                                    }
+                                }
+                            }
+                        }
+                        if root.files-edit-root: Rectangle {
+                            background: Theme.panel;
+                            border-color: Theme.accent;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+
+                            FocusScope {
+                                enabled: !root.commands-open;
+                                key-pressed(event) => {
+                                    if event.text == Key.Escape && !root.files-busy && !root.commands-open {
+                                        root.files-edit-root = false;
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+
+                                VerticalLayout {
+                                    padding: Theme.small-gap + 4px;
+                                    spacing: Theme.small-gap;
+
+                                    LineEdit {
+                                        min-width: 0px;
+                                        horizontal-stretch: 1;
+                                        text <=> root.files-root-input;
+                                        placeholder-text: root.files-folder-path;
+                                        accessible-label: root.files-folder-path;
+                                        enabled: !root.files-busy && !root.commands-open;
+                                        init => {
+                                            if !root.commands-open {
+                                                self.focus();
+                                            }
+                                        }
+                                        accepted => {
+                                            if !self.text.is-empty && !root.files-busy && !root.commands-open {
+                                                root.files-mount(self.text);
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        spacing: Theme.small-gap;
+
+                                        Label {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            text: (!root.files-mounted && root.files-busy) ? root.file-strings.working : "";
+                                            color: Theme.subtle;
+                                            vertical-alignment: center;
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: end;
+                                            spacing: Theme.small-gap;
+
+                                            Button {
+                                                text: root.text.cancel;
+                                                min-height: root.compact ? Theme.touch-height : 36px;
+                                                enabled: !root.files-busy && !root.commands-open;
+                                                clicked => { root.files-edit-root = false; }
+                                            }
+
+                                            Button {
+                                                text: root.files-open-folder;
+                                                primary: true;
+                                                min-height: root.compact ? Theme.touch-height : 36px;
+                                                enabled: !root.files-root-input.is-empty && !root.files-busy && !root.commands-open;
+                                                clicked => { root.files-mount(root.files-root-input); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !root.files-notice.is-empty: Rectangle {
+                            background: Theme.panel;
+                            border-color: root.files-notice-error ? Theme.danger : Theme.line;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+
+                            VerticalLayout {
+                                padding: Theme.small-gap;
+
+                                Label {
+                                    min-width: 0px;
+                                    text: root.files-notice;
+                                    color: root.files-notice-error ? Theme.danger : Theme.foreground;
+                                }
+                            }
+                        }
+                        if root.files-mounted: FileWorkspace {
+                            vertical-stretch: 1;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            compact: root.compact;
+                            file-strings: root.file-strings;
+                            left-rows: root.files-left-rows;
+                            right-rows: root.files-right-rows;
+                            left-path: root.files-left-path;
+                            right-path: root.files-right-path;
+                            left-has-more: root.files-left-more;
+                            right-has-more: root.files-right-more;
+                            left-can-up: root.files-left-up;
+                            right-can-up: root.files-right-up;
+                            left-selected <=> root.files-left-selected;
+                            right-selected <=> root.files-right-selected;
+                            busy: root.files-busy;
+                            interactive: !root.commands-open;
+                            copy-available: root.files-copy-available;
+                            copy-progress: root.files-copying ? root.files-copy-label : "";
+                            copy-ratio: root.files-copying ? root.files-progress : -1.0;
+                            focus-request: root.files-focus-request;
+                            select-row(side, row) => { root.files-select(side, row); }
+                            navigate(side, row) => { root.files-navigate(side, row); }
+                            go-up(side) => { root.files-up(side); }
+                            refresh(side) => { root.files-refresh(side); }
+                            load-more(side) => { root.files-more(side); }
+                            copy-to-other(side) => { root.files-copy(side); }
+                            cancel-copy => { root.files-cancel(); }
                         }
                     }
                 }

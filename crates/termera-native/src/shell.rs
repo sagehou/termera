@@ -31,6 +31,10 @@ use crate::{
     },
     workspace::{SplitDirection, Workspace},
 };
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[path = "files_view.rs"]
+mod files_view;
 #[cfg(feature = "terminal")]
 use termera_terminal::{
     TerminalInput,
@@ -40,6 +44,7 @@ use termera_terminal::{
 slint::include_modules!();
 
 const WINDOW_WORKSPACE: i32 = 1;
+const WINDOW_FILES: i32 = 4;
 type Gui = Rc<RefCell<Shell>>;
 
 struct Shell {
@@ -53,6 +58,8 @@ struct Shell {
     split: Option<SplitDirection>,
     confirmation: Option<SessionId>,
     commands: Vec<Command>,
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    files: files_view::Browser,
     #[cfg(feature = "terminal")]
     terminals: PreviewTerminals,
 }
@@ -175,6 +182,8 @@ impl Shell {
                 desktop: item.capabilities.contains(&Capability::RemoteDesktop),
             }
         })));
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        files_view::render(window, self);
         self.render_workspace(window);
     }
 
@@ -271,6 +280,9 @@ impl Shell {
         .enumerate()
         {
             push(Command::Page(page as i32), show(key));
+        }
+        if window.get_files_supported() {
+            push(Command::Page(WINDOW_FILES), show("files-title"));
         }
         for item in &self.profiles {
             if let Some(&capability) = item.capabilities.first() {
@@ -634,6 +646,9 @@ fn bind(window: &ShellWindow, state: &Gui) {
         }};
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    files_view::bind(window, state);
+
     bind!(on_connection_requested, |window, state, index, code| {
         let id = state
             .borrow()
@@ -902,12 +917,22 @@ fn launch(
     languages: impl Fn() -> Vec<String> + 'static,
     smoke: bool,
 ) -> Result<(), Box<dyn StdError>> {
-    #[cfg(feature = "terminal")]
+    #[cfg(any(
+        feature = "terminal",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    ))]
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_time()
         .build()?;
-    #[cfg(not(feature = "terminal"))]
+    #[cfg(not(any(
+        feature = "terminal",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    )))]
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     let store = Arc::new(SqliteStore::open(database, runtime.handle().clone())?);
     #[cfg(feature = "terminal")]
@@ -925,6 +950,11 @@ fn launch(
     text.set_pseudo(std::env::var_os("TERMERA_PSEUDO_LOCALE").is_some());
     let profiles = runtime.block_on(app.list_connections(Shell::request(owner)))?;
     let window = ShellWindow::new()?;
+    window.set_files_supported(cfg!(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    )));
     window.set_terminal_links_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
     window.set_license(include_str!("../../../LICENSE").into());
     let mut shell = Shell {
@@ -938,6 +968,8 @@ fn launch(
         split: None,
         confirmation: None,
         commands: Vec::new(),
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        files: files_view::Browser::new(runtime.handle().clone()),
         #[cfg(feature = "terminal")]
         terminals,
     };
@@ -968,6 +1000,8 @@ fn launch(
     } else {
         window.run().map_err(Into::into)
     };
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    state.borrow().files.cancel_transfer();
     #[cfg(feature = "terminal")]
     {
         let manager = state.borrow().terminals.manager().clone();
@@ -1105,6 +1139,11 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
     check_broadcast(window, state, terminal_id).await?;
     #[cfg(feature = "terminal")]
     check_output_load(window, state, terminal_id).await?;
+    #[cfg(all(
+        feature = "shell-tests",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    files_view::smoke(window, state).await?;
     let frame = window.window().take_snapshot()?;
     assert!(frame.width() > 0 && frame.height() > 0);
     eprintln!(
@@ -1380,6 +1419,76 @@ mod tests {
     use slint::platform::{Key, WindowEvent};
 
     use super::*;
+
+    #[test]
+    fn files_switch_between_dual_pane_and_compact_navigation() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
+        window.set_files_title("Files".into());
+        window.set_file_strings(FileStrings {
+            left_pane: "Left pane".into(),
+            right_pane: "Right pane".into(),
+            entries: "Folder entries".into(),
+            ..Default::default()
+        });
+        window.set_files_left_rows(model([FileRow {
+            name: "left.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_files_right_rows(model([FileRow {
+            name: "right.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_files_mounted(true);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+        ElementHandle::find_by_accessible_label(&window, "Files")
+            .next()
+            .expect("files navigation button")
+            .invoke_accessible_default_action();
+        assert_eq!(window.get_page(), WINDOW_FILES);
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "Folder entries").count(),
+            2
+        );
+
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(360.0, 660.0));
+        assert!(window.get_compact());
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "Folder entries").count(),
+            1
+        );
+        ElementHandle::find_by_accessible_label(&window, "Right pane")
+            .next()
+            .expect("compact right pane button")
+            .invoke_accessible_default_action();
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "right.txt")
+                .next()
+                .is_some()
+        );
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "left.txt")
+                .next()
+                .is_none()
+        );
+
+        let selection = Rc::new(std::cell::Cell::new(None));
+        let selected = selection.clone();
+        window.on_files_select(move |side, row| selected.set(Some((side, row))));
+        window
+            .window()
+            .dispatch_event_with_result(WindowEvent::KeyPressed {
+                text: Key::DownArrow.into(),
+            })
+            .unwrap();
+        assert_eq!(selection.get(), Some((1, 0)));
+    }
 
     #[cfg(feature = "terminal")]
     #[test]

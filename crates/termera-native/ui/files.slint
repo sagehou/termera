@@ -1,0 +1,876 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { Button, ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "tokens.slint";
+
+export struct FileRow {
+    name: string,
+    detail: string,
+    directory: bool,
+}
+
+export struct FileStrings {
+    left-pane: string,
+    right-pane: string,
+    path: string,
+    entries: string,
+    directory: string,
+    file: string,
+    empty-directory: string,
+    open: string,
+    go-up: string,
+    refresh: string,
+    load-more: string,
+    copy-to-other: string,
+    cancel: string,
+    working: string,
+}
+
+component FilePane inherits Rectangle {
+    in property <string> pane-label;
+    in property <FileStrings> strings;
+    in property <[FileRow]> rows;
+    in property <string> path;
+    in property <string> status;
+    in property <bool> status-error: false;
+    in property <bool> has-more: false;
+    in property <bool> can-up: false;
+    in-out property <int> selected: -1;
+    in property <bool> active: false;
+    in property <bool> compact: false;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+    in property <bool> copy-available: false;
+    in property <bool> allow-directory-copy: false;
+    in property <int> focus-revision: 0;
+
+    callback activate();
+    callback focus-changed(bool);
+    callback navigate(int);
+    callback select-row(int);
+    callback go-up();
+    callback refresh();
+    callback load-more();
+    callback copy-to-other();
+
+    private property <length> row-height: root.compact ? Theme.touch-height : 40px;
+    private property <bool> has-selection: root.selected >= 0 && root.selected < root.rows.length;
+    private property <bool> selected-is-directory: root.has-selection ? root.rows[root.selected].directory : false;
+    private property <bool> can-open-selection: !root.busy && root.selected-is-directory;
+    private property <bool> can-copy-selection: !root.busy && root.copy-available && root.has-selection
+        && (root.allow-directory-copy || !root.selected-is-directory);
+
+    min-width: 0px;
+    preferred-width: 0px;
+    clip: true;
+    background: Theme.panel;
+    border-color: root.active ? Theme.accent : Theme.line;
+    border-width: root.active ? 2px : 1px;
+    border-radius: Theme.radius;
+
+    function sync-path-tail() {
+        if path-text.preferred-width > path-flick.width {
+            path-flick.content-x = path-flick.width - path-text.preferred-width;
+        } else {
+            path-flick.content-x = 0px;
+        }
+    }
+
+    init => {
+        root.sync-path-tail();
+        if root.active && root.focus-revision > 0 && root.interactive {
+            list-scope.focus();
+        }
+    }
+
+    changed focus-revision => {
+        if root.active && root.focus-revision > 0 && root.interactive {
+            list-scope.focus();
+        }
+    }
+
+    changed path => {
+        viewport.content-y = 0px;
+        root.sync-path-tail();
+    }
+
+    function choose-row(index: int) {
+        if !root.interactive || root.busy || index < 0 || index >= root.rows.length {
+            return;
+        }
+        root.activate();
+        root.selected = index;
+        list-scope.focus();
+        root.select-row(index);
+    }
+
+    function move-selection(target: int) {
+        if !root.interactive || root.busy || root.rows.length <= 0 {
+            return;
+        }
+        let next = max(0, min(root.rows.length - 1, target));
+        root.activate();
+        root.selected = next;
+        if next * root.row-height < -viewport.content-y {
+            viewport.content-y = -next * root.row-height;
+        } else if (next + 1) * root.row-height > -viewport.content-y + viewport.visible-height {
+            viewport.content-y = min(0px, viewport.visible-height - (next + 1) * root.row-height);
+        }
+        root.select-row(next);
+    }
+
+    VerticalLayout {
+        padding: Theme.small-gap;
+        spacing: Theme.small-gap;
+
+        HorizontalLayout {
+            spacing: Theme.small-gap;
+
+            if !root.compact: Rectangle {
+                min-height: 36px;
+                background: root.active ? Theme.surface : Theme.canvas;
+                border-color: root.active ? Theme.accent : Theme.line;
+                border-width: 1px;
+                border-radius: Theme.radius;
+                accessible-role: button;
+                accessible-label: root.pane-label;
+                accessible-description: root.path;
+                accessible-action-default => {
+                    if root.interactive {
+                        root.activate();
+                        list-scope.focus();
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: Theme.small-gap + 2px;
+                    padding-right: Theme.small-gap + 2px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: root.active ? Theme.accent : Theme.line;
+                        }
+                    }
+
+                    Text {
+                        text: root.pane-label;
+                        color: root.active ? Theme.accent : Theme.subtle;
+                        font-weight: root.active ? 650 : 500;
+                        vertical-alignment: center;
+                        wrap: no-wrap;
+                    }
+                }
+
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    enabled: root.interactive;
+                    clicked => {
+                        root.activate();
+                        list-scope.focus();
+                    }
+                }
+            }
+
+            path-box := Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                min-height: root.compact ? 40px : 36px;
+                background: Theme.canvas;
+                border-color: root.active ? Theme.line : Theme.surface;
+                border-width: 1px;
+                border-radius: Theme.radius;
+                clip: true;
+                accessible-role: groupbox;
+                accessible-label: root.strings.path;
+                accessible-description: root.path;
+
+                path-flick := Flickable {
+                    x: Theme.small-gap + 2px;
+                    y: 0px;
+                    width: max(0px, parent.width - (Theme.small-gap + 2px) * 2);
+                    height: parent.height;
+                    interactive: root.interactive && path-text.preferred-width > self.width;
+                    content-width: max(self.width, path-text.preferred-width);
+                    content-height: self.height;
+
+                    changed width => {
+                        root.sync-path-tail();
+                    }
+
+                    path-text := Text {
+                        x: 0px;
+                        y: 0px;
+                        width: max(path-flick.width, self.preferred-width);
+                        height: path-flick.height;
+                        text: root.path;
+                        color: Theme.foreground;
+                        font-family: "monospace";
+                        vertical-alignment: center;
+                        wrap: no-wrap;
+                    }
+
+                    TouchArea {
+                        width: path-flick.content-width;
+                        height: path-flick.height;
+                        enabled: root.interactive;
+                        clicked => {
+                            root.activate();
+                            list-scope.focus();
+                        }
+                    }
+                }
+
+                if path-text.preferred-width > path-flick.width && path-flick.content-x < -2px: Rectangle {
+                    x: 1px;
+                    y: 1px;
+                    width: 22px;
+                    height: max(0px, parent.height - 2px);
+                    background: Theme.canvas;
+                    border-radius: Theme.radius;
+
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "…";
+                        color: Theme.subtle;
+                        font-family: "monospace";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        ScrollView {
+            height: root.compact ? Theme.touch-height : 38px;
+
+            HorizontalLayout {
+                spacing: Theme.small-gap;
+                alignment: start;
+
+                Button {
+                    text: root.strings.go-up;
+                    min-height: root.compact ? Theme.touch-height : 36px;
+                    enabled: root.interactive && !root.busy && root.can-up;
+                    clicked => {
+                        root.activate();
+                        list-scope.focus();
+                        root.go-up();
+                    }
+                }
+
+                Button {
+                    text: root.strings.open;
+                    min-height: root.compact ? Theme.touch-height : 36px;
+                    enabled: root.interactive && root.can-open-selection;
+                    clicked => {
+                        root.activate();
+                        list-scope.focus();
+                        if root.selected-is-directory {
+                            root.navigate(root.selected);
+                        }
+                    }
+                }
+
+                if root.rows.length > 0: Button {
+                    text: root.strings.refresh;
+                    min-height: root.compact ? Theme.touch-height : 36px;
+                    enabled: root.interactive && !root.busy;
+                    clicked => {
+                        root.activate();
+                        list-scope.focus();
+                        root.refresh();
+                    }
+                }
+
+                Button {
+                    text: root.strings.copy-to-other;
+                    primary: root.can-copy-selection;
+                    min-height: root.compact ? Theme.touch-height : 36px;
+                    enabled: root.interactive && root.can-copy-selection;
+                    clicked => {
+                        root.activate();
+                        list-scope.focus();
+                        if root.can-copy-selection {
+                            root.copy-to-other();
+                        }
+                    }
+                }
+            }
+        }
+
+        content-box := Rectangle {
+            vertical-stretch: 1;
+            min-height: 96px;
+            background: Theme.canvas;
+            border-color: list-scope.has-focus ? Theme.accent : Theme.line;
+            border-width: 1px;
+            border-radius: Theme.radius;
+            clip: true;
+
+            list-scope := FocusScope {
+                x: 3px;
+                y: 3px;
+                width: max(0px, parent.width - 6px);
+                height: max(0px, parent.height - 6px);
+                enabled: root.interactive;
+                accessible-role: list;
+                accessible-label: root.strings.entries;
+                accessible-item-count: root.rows.length;
+                accessible-delegate-focus: root.has-selection ? root.selected : (root.rows.length > 0 ? 0 : -1);
+
+                changed has-focus => {
+                    if self.has-focus {
+                        root.activate();
+                    }
+                    root.focus-changed(self.has-focus);
+                }
+
+                key-pressed(event) => {
+                    if !root.interactive {
+                        return reject;
+                    }
+                    if event.modifiers.alt && event.text == Key.UpArrow {
+                        if !root.busy && root.can-up {
+                            root.activate();
+                            root.go-up();
+                        }
+                        return accept;
+                    }
+                    if event.text == Key.Backspace {
+                        if !root.busy && root.can-up {
+                            root.activate();
+                            root.go-up();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                    if event.text == Key.F5
+                        || (!event.modifiers.shift && !event.modifiers.alt
+                            && (event.modifiers.control || event.modifiers.meta)
+                            && (event.text == "r" || event.text == "R")) {
+                        if !root.busy {
+                            root.activate();
+                            root.refresh();
+                        }
+                        return accept;
+                    }
+                    if root.rows.length > 0 && event.text == Key.UpArrow {
+                        root.move-selection(root.selected < 0 ? 0 : root.selected - 1);
+                        return accept;
+                    }
+                    if root.rows.length > 0 && event.text == Key.DownArrow {
+                        root.move-selection(root.selected < 0 ? 0 : root.selected + 1);
+                        return accept;
+                    }
+                    if root.rows.length > 0 && event.text == Key.Home {
+                        root.move-selection(0);
+                        return accept;
+                    }
+                    if root.rows.length > 0 && event.text == Key.End {
+                        root.move-selection(root.rows.length - 1);
+                        return accept;
+                    }
+                    if root.rows.length > 0 && event.text == Key.PageUp {
+                        let step = max(1, floor(viewport.visible-height / root.row-height));
+                        root.move-selection((root.selected < 0 ? 0 : root.selected) - step);
+                        return accept;
+                    }
+                    if root.rows.length > 0 && event.text == Key.PageDown {
+                        let step = max(1, floor(viewport.visible-height / root.row-height));
+                        root.move-selection(root.selected < 0 ? min(root.rows.length - 1, step) : root.selected + step);
+                        return accept;
+                    }
+                    if root.rows.length > 0 && event.text == " " {
+                        root.move-selection(root.selected < 0 ? 0 : root.selected);
+                        return accept;
+                    }
+                    if event.text == Key.Return && root.can-open-selection {
+                        root.activate();
+                        root.navigate(root.selected);
+                        return accept;
+                    }
+                    return reject;
+                }
+
+                viewport := ListView {
+                    width: parent.width;
+                    height: parent.height;
+                    visible: root.rows.length > 0;
+
+                    for row[index] in root.rows: Rectangle {
+                        width: viewport.visible-width;
+                        height: root.row-height;
+                        border-radius: 4px;
+                        background: index == root.selected ? Theme.surface
+                            : (!root.busy && row-touch.has-hover ? Theme.panel : transparent);
+                        border-width: index == root.selected ? 1px : 0px;
+                        border-color: (root.active && list-scope.has-focus) ? Theme.accent : Theme.line;
+                        accessible-role: list-item;
+                        accessible-label: row.name;
+                        accessible-description: row.directory
+                            ? (row.detail.is-empty ? root.strings.directory : root.strings.directory + " · " + row.detail)
+                            : (row.detail.is-empty ? root.strings.file : root.strings.file + " · " + row.detail);
+                        accessible-item-selectable: true;
+                        accessible-item-selected: index == root.selected;
+                        accessible-item-index: index;
+                        accessible-action-default => { root.choose-row(index); }
+
+                        HorizontalLayout {
+                            padding-left: Theme.small-gap;
+                            padding-right: Theme.small-gap + 4px;
+                            spacing: Theme.small-gap;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 3px;
+                                    height: root.compact ? 20px : 16px;
+                                    border-radius: 1px;
+                                    background: index == root.selected ? Theme.accent : transparent;
+                                }
+                            }
+
+                            if row.directory: VerticalLayout {
+                                alignment: center;
+
+                                Rectangle {
+                                    background: Theme.panel;
+                                    border-color: index == root.selected ? Theme.accent : Theme.line;
+                                    border-width: 1px;
+                                    border-radius: 4px;
+
+                                    HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        padding-top: 2px;
+                                        padding-bottom: 2px;
+
+                                        Text {
+                                            text: root.strings.directory;
+                                            color: Theme.accent;
+                                            font-size: 12px;
+                                            font-weight: 650;
+                                            vertical-alignment: center;
+                                            wrap: no-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !row.directory: VerticalLayout {
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 6px;
+                                    height: 6px;
+                                    border-radius: 2px;
+                                    background: index == root.selected ? Theme.subtle : Theme.line;
+                                }
+                            }
+
+                            Text {
+                                min-width: 0px;
+                                horizontal-stretch: 1;
+                                text: row.name;
+                                color: Theme.foreground;
+                                font-weight: row.directory ? 650 : 450;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                wrap: no-wrap;
+                            }
+
+                            if !row.detail.is-empty: Text {
+                                max-width: root.compact ? 112px : 168px;
+                                text: row.detail;
+                                color: Theme.subtle;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                                overflow: elide;
+                                wrap: no-wrap;
+                            }
+                        }
+
+                        row-touch := TouchArea {
+                            width: parent.width;
+                            height: parent.height;
+                            enabled: root.interactive;
+                            clicked => {
+                                root.choose-row(index);
+                            }
+                            double-clicked => {
+                                if !root.interactive || root.busy { return; }
+                                root.activate();
+                                if root.selected != index {
+                                    root.selected = index;
+                                    root.select-row(index);
+                                }
+                                list-scope.focus();
+                                if !root.busy && row.directory {
+                                    root.navigate(index);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.rows.length == 0: VerticalLayout {
+                    width: parent.width;
+                    height: parent.height;
+                    padding: Theme.gap;
+                    spacing: Theme.small-gap;
+                    alignment: start;
+
+                    Text {
+                        text: root.busy ? root.strings.working : root.strings.empty-directory;
+                        color: Theme.subtle;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        alignment: start;
+
+                        Button {
+                            text: root.strings.refresh;
+                            min-height: root.compact ? Theme.touch-height : 36px;
+                            enabled: root.interactive && !root.busy;
+                            clicked => {
+                                root.activate();
+                                list-scope.focus();
+                                root.refresh();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.has-more: Button {
+            text: root.strings.load-more;
+            min-height: root.compact ? Theme.touch-height : 36px;
+            enabled: root.interactive && !root.busy;
+            clicked => {
+                root.activate();
+                list-scope.focus();
+                root.load-more();
+            }
+        }
+
+        if !root.status.is-empty: Rectangle {
+            background: Theme.canvas;
+            border-color: root.status-error ? Theme.danger : Theme.line;
+            border-width: 1px;
+            border-radius: Theme.radius;
+
+            VerticalLayout {
+                padding: Theme.small-gap;
+
+                Text {
+                    min-width: 0px;
+                    text: root.status;
+                    color: root.status-error ? Theme.danger : Theme.subtle;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+export component FileWorkspace inherits Rectangle {
+    in property <FileStrings> file-strings;
+    in property <[FileRow]> left-rows;
+    in property <[FileRow]> right-rows;
+    in property <string> left-path;
+    in property <string> right-path;
+    in property <string> left-status;
+    in property <string> right-status;
+    in property <bool> left-has-more: false;
+    in property <bool> right-has-more: false;
+    in property <bool> left-can-up: false;
+    in property <bool> right-can-up: false;
+    in-out property <int> left-selected: -1;
+    in-out property <int> right-selected: -1;
+    in property <bool> busy: false;
+    in property <bool> interactive: true;
+    in property <bool> copy-available: false;
+    in property <string> copy-progress;
+
+    // View-only layout, state, and accessibility inspection properties.
+    in-out property <int> active-side: 0;
+    in property <bool> compact: false;
+    in property <length> workspace-padding: 0px;
+    in property <bool> allow-directory-copy: false;
+    in property <float> copy-ratio: -1.0;
+    in property <bool> left-error: false;
+    in property <bool> right-error: false;
+    in property <int> focus-request: 0;
+    out property <bool> left-list-focused: (!root.compact || root.active-side == 0) && root.left-focused-state;
+    out property <bool> right-list-focused: (!root.compact || root.active-side == 1) && root.right-focused-state;
+
+    private property <bool> left-focused-state: false;
+    private property <bool> right-focused-state: false;
+    private property <int> focus-revision: 0;
+    private property <bool> cancel-requested: false;
+    private property <bool> same-target-path: !root.left-path.is-empty && root.left-path == root.right-path;
+    private property <bool> can-copy-between-panes: root.copy-available && !root.same-target-path;
+    private property <bool> show-progress-ratio: !root.copy-progress.is-empty
+        && root.copy-ratio >= 0.0 && root.copy-ratio <= 1.0;
+
+    callback navigate(int, int);
+    callback select-row(int, int);
+    callback go-up(int);
+    callback refresh(int);
+    callback load-more(int);
+    callback copy-to-other(int);
+    callback cancel-copy();
+
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    min-width: 280px;
+    min-height: 240px;
+    preferred-width: 960px;
+    preferred-height: 560px;
+    background: Theme.canvas;
+    forward-focus: workspace-keys;
+
+    init => {
+        if root.focus-request > 0 && root.interactive {
+            root.focus-active-pane();
+        }
+    }
+
+    changed focus-request => {
+        if root.focus-request > 0 && root.interactive {
+            root.focus-active-pane();
+        }
+    }
+
+    changed active-side => {
+        if root.compact {
+            if root.active-side == 0 {
+                root.right-focused-state = false;
+            } else {
+                root.left-focused-state = false;
+            }
+        }
+    }
+
+    changed compact => {
+        if root.compact {
+            if root.active-side == 0 {
+                root.right-focused-state = false;
+            } else {
+                root.left-focused-state = false;
+            }
+        }
+    }
+
+    changed copy-progress => {
+        root.cancel-requested = false;
+    }
+
+    changed busy => {
+        if !root.busy {
+            root.cancel-requested = false;
+        }
+    }
+
+    function trigger-cancel() {
+        if !root.interactive || root.copy-progress.is-empty || root.cancel-requested {
+            return;
+        }
+        root.cancel-requested = true;
+        root.focus-active-pane();
+        root.cancel-copy();
+    }
+
+    public function focus-active-pane() {
+        root.focus-revision += 1;
+    }
+
+    public function switch-side(side: int) {
+        root.active-side = side <= 0 ? 0 : 1;
+        root.focus-revision += 1;
+    }
+
+    workspace-keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.interactive;
+
+        key-pressed(event) => {
+            if !root.interactive {
+                return reject;
+            }
+            if event.text == Key.F6 {
+                root.switch-side(root.active-side == 0 ? 1 : 0);
+                return accept;
+            }
+            if !root.copy-progress.is-empty && event.text == Key.Escape {
+                root.trigger-cancel();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: root.workspace-padding;
+            spacing: Theme.small-gap;
+
+            if root.compact: HorizontalLayout {
+                spacing: Theme.small-gap;
+
+                Button {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.file-strings.left-pane;
+                    primary: root.active-side == 0;
+                    min-height: Theme.touch-height;
+                    enabled: root.interactive;
+                    accessible-description: root.left-path;
+                    clicked => { root.switch-side(0); }
+                }
+
+                Button {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.file-strings.right-pane;
+                    primary: root.active-side == 1;
+                    min-height: Theme.touch-height;
+                    enabled: root.interactive;
+                    accessible-description: root.right-path;
+                    clicked => { root.switch-side(1); }
+                }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: Theme.gap;
+
+                if !root.compact || root.active-side == 0: FilePane {
+                    horizontal-stretch: 1;
+                    pane-label: root.file-strings.left-pane;
+                    strings: root.file-strings;
+                    rows: root.left-rows;
+                    path: root.left-path;
+                    status: root.left-status;
+                    status-error: root.left-error;
+                    has-more: root.left-has-more;
+                    can-up: root.left-can-up;
+                    selected <=> root.left-selected;
+                    active: root.active-side == 0;
+                    compact: root.compact;
+                    busy: root.busy;
+                    interactive: root.interactive;
+                    copy-available: root.can-copy-between-panes;
+                    allow-directory-copy: root.allow-directory-copy;
+                    focus-revision: root.focus-revision;
+                    activate => { root.active-side = 0; }
+                    focus-changed(focused) => { root.left-focused-state = focused; }
+                    navigate(row) => { root.navigate(0, row); }
+                    select-row(row) => { root.select-row(0, row); }
+                    go-up => { root.go-up(0); }
+                    refresh => { root.refresh(0); }
+                    load-more => { root.load-more(0); }
+                    copy-to-other => { root.copy-to-other(0); }
+                }
+
+                if !root.compact || root.active-side == 1: FilePane {
+                    horizontal-stretch: 1;
+                    pane-label: root.file-strings.right-pane;
+                    strings: root.file-strings;
+                    rows: root.right-rows;
+                    path: root.right-path;
+                    status: root.right-status;
+                    status-error: root.right-error;
+                    has-more: root.right-has-more;
+                    can-up: root.right-can-up;
+                    selected <=> root.right-selected;
+                    active: root.active-side == 1;
+                    compact: root.compact;
+                    busy: root.busy;
+                    interactive: root.interactive;
+                    copy-available: root.can-copy-between-panes;
+                    allow-directory-copy: root.allow-directory-copy;
+                    focus-revision: root.focus-revision;
+                    activate => { root.active-side = 1; }
+                    focus-changed(focused) => { root.right-focused-state = focused; }
+                    navigate(row) => { root.navigate(1, row); }
+                    select-row(row) => { root.select-row(1, row); }
+                    go-up => { root.go-up(1); }
+                    refresh => { root.refresh(1); }
+                    load-more => { root.load-more(1); }
+                    copy-to-other => { root.copy-to-other(1); }
+                }
+            }
+
+            if !root.copy-progress.is-empty || root.busy: Rectangle {
+                background: Theme.panel;
+                border-color: !root.copy-progress.is-empty ? Theme.accent : Theme.line;
+                border-width: 1px;
+                border-radius: Theme.radius;
+
+                VerticalLayout {
+                    padding: Theme.small-gap;
+                    spacing: Theme.small-gap;
+
+                    HorizontalLayout {
+                        spacing: Theme.small-gap;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: !root.copy-progress.is-empty ? root.copy-progress : root.file-strings.working;
+                            color: !root.copy-progress.is-empty ? Theme.foreground : Theme.subtle;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+
+                        if root.show-progress-ratio: Text {
+                            text: round(clamp(root.copy-ratio, 0.0, 1.0) * 100) + "%";
+                            color: Theme.subtle;
+                            font-family: "monospace";
+                            vertical-alignment: center;
+                            wrap: no-wrap;
+                        }
+
+                        if !root.copy-progress.is-empty: Button {
+                            text: root.file-strings.cancel;
+                            min-height: root.compact ? Theme.touch-height : 36px;
+                            enabled: root.interactive && !root.cancel-requested;
+                            clicked => { root.trigger-cancel(); }
+                        }
+                    }
+
+                    if root.show-progress-ratio: Rectangle {
+                        height: 6px;
+                        background: Theme.surface;
+                        border-radius: 3px;
+                        clip: true;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: root.copy-ratio <= 0.0 ? 0px
+                                : max(6px, parent.width * clamp(root.copy-ratio, 0.0, 1.0));
+                            height: parent.height;
+                            background: Theme.accent;
+                            border-radius: 3px;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

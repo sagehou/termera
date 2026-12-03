@@ -6547,12 +6547,15 @@ dependencies = [
  "slint",
  "slint-build",
  "sys-locale",
+ "tempfile",
  "termera-core",
+ "termera-files",
  "termera-i18n",
  "termera-session",
  "termera-storage",
  "termera-terminal",
  "tokio",
+ "tokio-util",
  "url",
 ]
 
