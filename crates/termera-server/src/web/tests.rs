@@ -16,10 +16,10 @@ const CONNECTION: &str = "00000000000000000000000000000001";
 const OPEN: &str =
     r#"{"connection_id":"00000000000000000000000000000001","capability":"terminal"}"#;
 
-fn fixture() -> (Arc<Proof>, Owner, Owner, String, String) {
+fn fixture() -> (Arc<Web>, Owner, Owner, String, String) {
     let owner = |tenant| Owner {
-        tenant_id: TenantId::new(tenant).unwrap(),
-        user_id: UserId::new(1).unwrap(),
+        tenant_id: termera_core::domain::TenantId::new(tenant).unwrap(),
+        user_id: termera_core::domain::UserId::new(1).unwrap(),
     };
     let (primary, secondary) = (owner(1), owner(2));
     let (first, second) = ("a".repeat(64), "b".repeat(64));
@@ -28,7 +28,7 @@ fn fixture() -> (Arc<Proof>, Owner, Owner, String, String) {
         (secondary, token_digest(&second).unwrap()),
     ]
     .into();
-    let proof = Proof::new(parse_origin(ORIGIN).unwrap(), credentials).unwrap();
+    let proof = fixture::web(parse_origin(ORIGIN).unwrap(), credentials).unwrap();
     (Arc::new(proof), primary, secondary, first, second)
 }
 
@@ -50,6 +50,20 @@ fn request(
 
 async fn dispatch(router: &Router, request: Request<Body>) -> Response {
     router.clone().oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn license_route_serves_the_full_project_license_without_authentication() {
+    let (web, ..) = fixture();
+    let router = router(web, PathBuf::new());
+    let request = Request::builder()
+        .uri("/LICENSE")
+        .body(Body::empty())
+        .unwrap();
+    let response = dispatch(&router, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    assert_eq!(body.as_ref(), include_bytes!("../../../../LICENSE"));
 }
 
 #[test]

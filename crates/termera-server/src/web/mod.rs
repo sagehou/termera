@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-mod fixture;
+#[cfg(any(feature = "web-proof", test))]
+pub mod fixture;
 mod lease;
 mod stream;
 #[cfg(test)]
@@ -10,11 +11,14 @@ use std::{
     collections::BTreeMap,
     env,
     future::{Future, IntoFuture},
-    io::{self, Read},
+    io::{self, Write},
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -30,33 +34,33 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use termera_core::{
     Application,
-    domain::{Error, Owner, RequestContext, SessionId, TenantId, UserId},
+    domain::{Error, Owner, RequestContext, SessionId, Store},
 };
-use termera_session::{MAX_SESSIONS, SessionManager, SessionPolicy};
-use tokio::{net::TcpListener, runtime::Handle, time::timeout};
+use termera_session::{MAX_SESSIONS, SessionManager};
+use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tower_http::services::{ServeDir, ServeFile};
 
 use self::lease::Lease;
 use crate::v1;
 
-const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const RECONNECT_GRACE: Duration = Duration::from_secs(10);
+const MAX_SESSIONS_PER_OWNER: usize = 8;
 const SUBPROTOCOL: &str = "termera.v1";
 const AUTH_PROTOCOL_PREFIX: &str = "termera.auth.";
 
-type Credentials = BTreeMap<Owner, [u8; 32]>;
+pub(crate) type Credentials = BTreeMap<Owner, [u8; 32]>;
 
-pub struct Config {
-    bind: SocketAddr,
-    origin: HeaderValue,
+pub(crate) struct Listener {
+    pub(crate) bind: SocketAddr,
+    pub(crate) origin: HeaderValue,
     bundle: PathBuf,
-    credentials: Credentials,
 }
 
-impl Config {
-    pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
-        let bind: SocketAddr = match env::var("TERMERA_WEB_BIND") {
+impl Listener {
+    pub(crate) fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
+        let bind = match env::var("TERMERA_WEB_BIND") {
             Ok(value) => value.parse()?,
             Err(env::VarError::NotPresent) => SocketAddr::from(([127, 0, 0, 1], 8080)),
             Err(error) => return Err(error.into()),
@@ -70,41 +74,16 @@ impl Config {
                 );
             }
         };
-        let secret_file = PathBuf::from(
-            env::var_os("TERMERA_WEB_TOKEN_DIGEST_FILE")
-                .ok_or_else(|| invalid_config("set TERMERA_WEB_TOKEN_DIGEST_FILE"))?,
-        );
-        let file = std::fs::File::open(secret_file)?;
-        if !file.metadata()?.is_file() {
-            return Err(
-                invalid_config("the proof token digest file must be a regular file").into(),
-            );
-        }
-        let mut contents = String::new();
-        file.take(67).read_to_string(&mut contents)?;
-        let digest = if contents.len() <= 66 {
-            decode_digest(contents.trim_end_matches(['\r', '\n']))
-        } else {
-            None
-        }
-        .ok_or_else(|| {
-            invalid_config("the SHA-256 token digest must contain 64 hexadecimal characters")
-        })?;
-        let owner = Owner {
-            tenant_id: TenantId::new(1)?,
-            user_id: UserId::new(1)?,
-        };
         Ok(Self {
             bind,
             origin: parse_origin(&origin)?,
             bundle: env::var_os("TERMERA_WEB_BUNDLE")
                 .map_or_else(|| PathBuf::from("proofs/i18n-web/dist"), PathBuf::from),
-            credentials: [(owner, digest)].into(),
         })
     }
 }
 
-fn invalid_config(message: &'static str) -> io::Error {
+pub(crate) fn invalid_config(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
@@ -131,7 +110,7 @@ fn token_digest(token: &str) -> Option<[u8; 32]> {
         .then(|| Sha256::digest(token.as_bytes()).into())
 }
 
-fn decode_digest(digest: &str) -> Option<[u8; 32]> {
+pub(crate) fn decode_digest(digest: &str) -> Option<[u8; 32]> {
     if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
@@ -142,7 +121,7 @@ fn decode_digest(digest: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-struct Proof {
+pub(crate) struct Web {
     app: Application,
     sessions: Arc<SessionManager>,
     leases: Mutex<BTreeMap<SessionId, Arc<Lease>>>,
@@ -150,26 +129,30 @@ struct Proof {
     tasks: TaskTracker,
     origin: HeaderValue,
     credentials: Credentials,
+    owner_slots: BTreeMap<Owner, Arc<Semaphore>>,
     id_prefix: String,
+    audit_sequence: Option<AtomicU64>,
 }
 
-impl Proof {
-    fn new(
+impl Web {
+    pub(crate) fn new(
         origin: HeaderValue,
         credentials: Credentials,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let store = Arc::new(fixture::Profiles::new(credentials.keys().copied())?);
-        let sessions = Arc::new(SessionManager::new(
-            Handle::current(),
-            Arc::new(fixture::Echo),
-            SessionPolicy {
-                max_retries: 0,
-                ..Default::default()
-            },
-        ));
+        store: Arc<dyn Store>,
+        sessions: Arc<SessionManager>,
+        production: bool,
+    ) -> Result<Self, io::Error> {
         let mut instance = [0; 16];
         getrandom::fill(&mut instance)
-            .map_err(|_| io::Error::other("cannot create a Web proof instance ID"))?;
+            .map_err(|_| io::Error::other("cannot create a Web instance ID"))?;
+        let owner_slots = if production {
+            credentials
+                .keys()
+                .map(|owner| (*owner, Arc::new(Semaphore::new(MAX_SESSIONS_PER_OWNER))))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         Ok(Self {
             app: Application::new(store, sessions.clone()),
             sessions,
@@ -178,7 +161,9 @@ impl Proof {
             tasks: TaskTracker::new(),
             origin,
             credentials,
+            owner_slots,
             id_prefix: format!("{:032x}-", u128::from_be_bytes(instance)),
+            audit_sequence: production.then(|| AtomicU64::new(0)),
         })
     }
 
@@ -203,6 +188,36 @@ impl Proof {
             .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
             .map(|(_, token)| token);
         self.owner(token)
+    }
+
+    fn audit(
+        &self,
+        event: &'static str,
+        owner: Option<Owner>,
+        session: Option<&str>,
+        outcome: &'static str,
+    ) {
+        let Some(sequence) = &self.audit_sequence else {
+            return;
+        };
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let sequence = sequence.fetch_add(1, Ordering::Relaxed);
+        let entry = serde_json::json!({
+            "time_unix_ms": timestamp.as_millis() as u64,
+            "event_id": format!("{}{sequence}", self.id_prefix),
+            "event": event,
+            "tenant_id": owner.map(|owner| owner.tenant_id.to_string()),
+            "user_id": owner.map(|owner| owner.user_id.to_string()),
+            "session_id": session,
+            "outcome": outcome
+        });
+        let _ = writeln!(io::stderr().lock(), "{entry}");
+    }
+
+    fn record_denial(&self, event: &'static str, owner: Option<Owner>, error: &ApiError) {
+        self.audit(event, owner, None, error.1);
     }
 
     fn request<'a>(
@@ -231,6 +246,12 @@ impl Proof {
         owner: Owner,
         input: v1::OpenSession<'_>,
     ) -> Result<v1::Session, ApiError> {
+        let slot = self
+            .owner_slots
+            .get(&owner)
+            .map(|slots| slots.clone().try_acquire_owned())
+            .transpose()
+            .map_err(|_| Error::ResourceExhausted)?;
         let cancelled = || self.stop.is_cancelled();
         let mut session = v1::Service::new(&self.app)
             .open_session(self.request(owner, &cancelled), input)
@@ -253,19 +274,26 @@ impl Proof {
             return Err(Error::ResourceExhausted.into());
         }
 
-        let proof = self.clone();
+        session.id = format!("{}{id}", self.id_prefix);
+        let wire_id = session.id.clone();
+        let web = self.clone();
         self.tasks.spawn(async move {
+            let _slot = slot;
             tokio::select! {
-                _ = proof.stop.cancelled() => lease.close(),
+                _ = web.stop.cancelled() => lease.close(),
                 _ = lease.expire() => {},
             }
-            let _ = proof.sessions.close(owner, id).await;
-            if let Ok(mut leases) = proof.leases.lock() {
+            let outcome = web
+                .sessions
+                .close(owner, id)
+                .await
+                .map_or_else(Error::code, |_| "closed");
+            if let Ok(mut leases) = web.leases.lock() {
                 leases.remove(&id);
             }
             lease.finished.cancel();
+            web.audit("session.reclaim", Some(owner), Some(&wire_id), outcome);
         });
-        session.id = format!("{}{id}", self.id_prefix);
         Ok(session)
     }
 }
@@ -313,31 +341,38 @@ impl IntoResponse for ApiError {
 }
 
 async fn authenticate(
-    State(proof): State<Arc<Proof>>,
+    State(web): State<Arc<Web>>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    proof.http_owner(&headers)?;
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("auth", None, error))?;
+    web.audit("auth", Some(owner), None, "accepted");
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn connections(
-    State(proof): State<Arc<Proof>>,
+    State(web): State<Arc<Web>>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<v1::Connection>>, ApiError> {
-    let owner = proof.http_owner(&headers)?;
-    let cancelled = || proof.stop.is_cancelled();
-    let connections = v1::Service::new(&proof.app)
-        .list_connections(proof.request(owner, &cancelled))
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("connections.list", None, error))?;
+    let cancelled = || web.stop.is_cancelled();
+    let connections = v1::Service::new(&web.app)
+        .list_connections(web.request(owner, &cancelled))
         .await?;
     Ok(Json(connections))
 }
 
 async fn open_session(
-    State(proof): State<Arc<Proof>>,
+    State(web): State<Arc<Web>>,
     headers: HeaderMap,
     bytes: Result<Bytes, BytesRejection>,
 ) -> Result<(StatusCode, Json<v1::Session>), ApiError> {
-    let owner = proof.http_owner(&headers)?;
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("session.open", None, error))?;
     if headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -351,46 +386,61 @@ async fn open_session(
     }
     let bytes = bytes.map_err(|error| ApiError(error.status(), "invalid_input"))?;
     let input = serde_json::from_slice(&bytes).map_err(|_| Error::InvalidInput)?;
-    Ok((StatusCode::CREATED, Json(proof.open(owner, input).await?)))
+    let session = web
+        .open(owner, input)
+        .await
+        .inspect_err(|error| web.record_denial("session.open", Some(owner), error))?;
+    web.audit("session.open", Some(owner), Some(&session.id), "accepted");
+    Ok((StatusCode::CREATED, Json(session)))
 }
 
 async fn close_session(
-    State(proof): State<Arc<Proof>>,
+    State(web): State<Arc<Web>>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let owner = proof.http_owner(&headers)?;
-    let (_, lease) = proof.lookup(owner, &id)?;
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("session.close", None, error))?;
+    let (_, lease) = web
+        .lookup(owner, &id)
+        .inspect_err(|error| web.record_denial("session.close", Some(owner), error))?;
     lease.close();
     timeout(HTTP_TIMEOUT, lease.finished.cancelled())
         .await
         .map_err(|_| Error::DeadlineExceeded)?;
+    web.audit("session.close", Some(owner), Some(&id), "closed");
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn upgrade(
-    State(proof): State<Arc<Proof>>,
+    State(web): State<Arc<Web>>,
     Path(wire_id): Path<String>,
     headers: HeaderMap,
     socket: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
-    if headers.get(header::ORIGIN) != Some(&proof.origin) {
+    if headers.get(header::ORIGIN) != Some(&web.origin) {
+        web.audit("stream.attach", None, None, "permission_denied");
         return Err(Error::PermissionDenied.into());
     }
-    let owner = proof.owner(
-        socket
-            .requested_protocols()
-            .filter_map(|value| value.to_str().ok())
-            .find_map(|value| value.strip_prefix(AUTH_PROTOCOL_PREFIX)),
-    )?;
+    let owner = web
+        .owner(
+            socket
+                .requested_protocols()
+                .filter_map(|value| value.to_str().ok())
+                .find_map(|value| value.strip_prefix(AUTH_PROTOCOL_PREFIX)),
+        )
+        .inspect_err(|error| web.record_denial("stream.attach", None, error))?;
     let socket = socket.protocols([SUBPROTOCOL]);
     if socket.selected_protocol().is_none() {
         return Err(Error::InvalidInput.into());
     }
-    let (id, lease) = proof.lookup(owner, &wire_id)?;
+    let (id, lease) = web
+        .lookup(owner, &wire_id)
+        .inspect_err(|error| web.record_denial("stream.attach", Some(owner), error))?;
     let attachment = lease.claim()?;
-    let subscription = proof.sessions.subscribe(owner, id)?;
-    let tracked = proof.tasks.token();
+    let subscription = web.sessions.subscribe(owner, id)?;
+    let tracked = web.tasks.token();
     Ok(socket
         .read_buffer_size(8192)
         .write_buffer_size(0)
@@ -400,12 +450,14 @@ async fn upgrade(
         .on_upgrade(move |socket| async move {
             let _tracked = tracked;
             let _attachment = attachment;
-            stream::drive(socket, &proof, &lease, id, &wire_id, subscription).await;
+            web.audit("stream.attach", Some(owner), Some(&wire_id), "accepted");
+            stream::drive(socket, &web, &lease, id, &wire_id, subscription).await;
+            web.audit("stream.detach", Some(owner), Some(&wire_id), "closed");
         }))
 }
 
-fn router(proof: Arc<Proof>, bundle: PathBuf) -> Router {
-    let origin = proof.origin.to_str().expect("validated browser origin");
+fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
+    let origin = web.origin.to_str().expect("validated browser origin");
     let websocket_origin = if let Some(host) = origin.strip_prefix("https://") {
         format!("wss://{host}")
     } else {
@@ -429,10 +481,14 @@ fn router(proof: Arc<Proof>, bundle: PathBuf) -> Router {
                     .unwrap_or_else(|_| ApiError::from(Error::DeadlineExceeded).into_response())
             },
         ))
-        .with_state(proof);
+        .with_state(web);
     Router::new()
         .nest(v1::PATH_PREFIX, api)
         .route("/healthz", get(|| async { "ok\n" }))
+        .route(
+            "/LICENSE",
+            get(|| async { include_str!("../../../../LICENSE") }),
+        )
         .route_service("/", ServeFile::new(bundle.join("workspace.html")))
         .nest_service(
             "/assets",
@@ -460,32 +516,33 @@ fn router(proof: Arc<Proof>, bundle: PathBuf) -> Router {
         ))
 }
 
-pub async fn run(
-    config: Config,
+pub(crate) async fn run(
+    listener: Listener,
+    web: Arc<Web>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if !config.bundle.join("workspace.html").is_file() || !config.bundle.join("assets").is_dir() {
+    if !listener.bundle.join("workspace.html").is_file() || !listener.bundle.join("assets").is_dir()
+    {
         return Err(invalid_config("build the Svelte workspace and set TERMERA_WEB_BUNDLE").into());
     }
-    let proof = Arc::new(Proof::new(config.origin, config.credentials)?);
-    let listener = TcpListener::bind(config.bind).await?;
-    eprintln!("Termera Web proof listening on {}", listener.local_addr()?);
-    let stopped = proof.stop.clone();
-    let service = axum::serve(listener, router(proof.clone(), config.bundle))
+    let socket = TcpListener::bind(listener.bind).await?;
+    eprintln!("Termera Web listening on {}", socket.local_addr()?);
+    let stopped = web.stop.clone();
+    let service = axum::serve(socket, router(web.clone(), listener.bundle))
         .with_graceful_shutdown(stopped.cancelled_owned())
         .into_future();
     tokio::pin!(service);
     let result = tokio::select! {
         result = &mut service => result,
         () = shutdown => {
-            proof.stop.cancel();
+            web.stop.cancel();
             timeout(HTTP_TIMEOUT, &mut service).await.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
         }
     };
-    proof.stop.cancel();
-    proof.tasks.close();
-    proof.sessions.shutdown().await?;
-    timeout(HTTP_TIMEOUT, proof.tasks.wait()).await?;
+    web.stop.cancel();
+    web.tasks.close();
+    web.sessions.shutdown().await?;
+    timeout(HTTP_TIMEOUT, web.tasks.wait()).await?;
     result?;
     Ok(())
 }

@@ -1,13 +1,84 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io, sync::Arc};
 
+use axum::http::HeaderValue;
 use termera_core::domain::{
     Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error,
     LocalePreference, Owner, RequestContext, Session, Store,
 };
-use termera_session::{CHUNK_BYTES, ConnectMode, Connector, Transport};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
+use termera_session::{
+    CHUNK_BYTES, ConnectMode, Connector, SessionManager, SessionPolicy, Transport,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, duplex},
+    runtime::Handle,
+};
+
+use super::{Credentials, Web};
+
+#[cfg(feature = "web-proof")]
+pub struct Config {
+    listener: super::Listener,
+    credentials: Credentials,
+}
+
+#[cfg(feature = "web-proof")]
+impl Config {
+    pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
+        use std::{env, fs::File, io::Read};
+        use termera_core::domain::{TenantId, UserId};
+
+        let path = env::var_os("TERMERA_WEB_TOKEN_DIGEST_FILE")
+            .ok_or_else(|| super::invalid_config("set TERMERA_WEB_TOKEN_DIGEST_FILE"))?;
+        let file = File::open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(
+                super::invalid_config("the proof token digest must be a regular file").into(),
+            );
+        }
+        let mut contents = String::new();
+        file.take(67).read_to_string(&mut contents)?;
+        let digest = if contents.len() <= 66 {
+            super::decode_digest(contents.trim_end_matches(['\r', '\n']))
+        } else {
+            None
+        }
+        .ok_or_else(|| {
+            super::invalid_config("the SHA-256 token digest must contain 64 hexadecimal characters")
+        })?;
+        let owner = Owner {
+            tenant_id: TenantId::new(1)?,
+            user_id: UserId::new(1)?,
+        };
+        Ok(Self {
+            listener: super::Listener::from_env()?,
+            credentials: [(owner, digest)].into(),
+        })
+    }
+}
+
+#[cfg(feature = "web-proof")]
+pub async fn run(
+    config: Config,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let web = web(config.listener.origin.clone(), config.credentials)?;
+    super::run(config.listener, Arc::new(web), shutdown).await
+}
+
+pub(super) fn web(origin: HeaderValue, credentials: Credentials) -> Result<Web, io::Error> {
+    let store = Arc::new(Profiles::new(credentials.keys().copied()).map_err(io::Error::other)?);
+    let sessions = Arc::new(SessionManager::new(
+        Handle::current(),
+        Arc::new(Echo),
+        SessionPolicy {
+            max_retries: 0,
+            ..Default::default()
+        },
+    ));
+    Web::new(origin, credentials, store, sessions, false)
+}
 
 pub(super) struct Profiles(BTreeMap<Owner, ConnectionProfile>);
 
