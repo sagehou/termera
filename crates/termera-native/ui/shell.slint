@@ -123,11 +123,16 @@ export component ShellWindow inherits Window {
     in property <string> files-change-folder;
     in property <string> files-folder-path;
     in property <string> files-copy-label;
+    in property <string> files-queue-label;
+    in property <string> files-clear-queue-label;
+    in property <string> files-retry-label;
     in property <string> files-notice;
     in property <bool> files-notice-error: false;
+    in property <bool> files-retry-available: false;
     in property <bool> files-mounted;
     in property <bool> files-busy;
     in property <bool> files-copying;
+    in property <bool> files-cancel-requested;
     in property <float> files-progress;
     in property <[FileRow]> files-left-rows;
     in property <[FileRow]> files-right-rows;
@@ -195,6 +200,8 @@ export component ShellWindow inherits Window {
     callback files-more(int);
     callback files-copy(int);
     callback files-cancel();
+    callback files-clear-queue();
+    callback files-retry();
 
     changed compact => { root.workspace-resized(); }
     changed page => {
@@ -263,12 +270,14 @@ export component ShellWindow inherits Window {
                 return accept;
             }
             if !root.commands-open && root.page == 4 && event.text == Key.Escape {
-                if root.files-copying {
-                    root.files-cancel();
-                    return accept;
-                }
                 if root.files-edit-root && !root.files-busy {
                     root.files-edit-root = false;
+                    return accept;
+                }
+                if root.files-copying {
+                    if !root.files-cancel-requested {
+                        root.files-cancel();
+                    }
                     return accept;
                 }
             }
@@ -786,19 +795,69 @@ export component ShellWindow inherits Window {
                                 }
                             }
                         }
-                        if !root.files-notice.is-empty: Rectangle {
+                        if !root.files-notice.is-empty || root.files-retry-available: Rectangle {
                             background: Theme.panel;
-                            border-color: root.files-notice-error ? Theme.danger : Theme.line;
+                            border-color: (root.files-notice-error || (root.files-notice.is-empty && root.files-retry-available))
+                                ? Theme.danger : Theme.line;
                             border-width: 1px;
                             border-radius: Theme.radius;
 
                             VerticalLayout {
                                 padding: Theme.small-gap;
+                                spacing: Theme.small-gap;
 
-                                Label {
+                                if !root.compact: HorizontalLayout {
+                                    spacing: Theme.small-gap;
+
+                                    if !root.files-notice.is-empty: Label {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        vertical-alignment: center;
+                                        text: root.files-notice;
+                                        color: root.files-notice-error ? Theme.danger : Theme.foreground;
+                                    }
+
+                                    if root.files-retry-available: VerticalLayout {
+                                        alignment: center;
+
+                                        Button {
+                                            text: root.files-retry-label;
+                                            min-height: 36px;
+                                            enabled: !root.commands-open;
+                                            clicked => {
+                                                if root.files-mounted && !root.files-edit-root && !root.commands-open {
+                                                    root.files-focus-request += 1;
+                                                }
+                                                root.files-retry();
+                                            }
+                                        }
+                                    }
+
+                                    if root.files-notice.is-empty: Rectangle {
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+
+                                if root.compact && !root.files-notice.is-empty: Label {
                                     min-width: 0px;
                                     text: root.files-notice;
                                     color: root.files-notice-error ? Theme.danger : Theme.foreground;
+                                }
+
+                                if root.compact && root.files-retry-available: HorizontalLayout {
+                                    alignment: start;
+
+                                    Button {
+                                        text: root.files-retry-label;
+                                        min-height: Theme.touch-height;
+                                        enabled: !root.commands-open;
+                                        clicked => {
+                                            if root.files-mounted && !root.files-edit-root && !root.commands-open {
+                                                root.files-focus-request += 1;
+                                            }
+                                            root.files-retry();
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -821,8 +880,12 @@ export component ShellWindow inherits Window {
                             busy: root.files-busy;
                             interactive: !root.commands-open;
                             copy-available: root.files-copy-available;
+                            copying: root.files-copying;
+                            cancel-requested: root.files-cancel-requested;
                             copy-progress: root.files-copying ? root.files-copy-label : "";
                             copy-ratio: root.files-copying ? root.files-progress : -1.0;
+                            queue-label: root.files-queue-label;
+                            clear-queue-label: root.files-clear-queue-label;
                             focus-request: root.files-focus-request;
                             select-row(side, row) => { root.files-select(side, row); }
                             navigate(side, row) => { root.files-navigate(side, row); }
@@ -831,6 +894,7 @@ export component ShellWindow inherits Window {
                             load-more(side) => { root.files-more(side); }
                             copy-to-other(side) => { root.files-copy(side); }
                             cancel-copy => { root.files-cancel(); }
+                            clear-queue => { root.files-clear-queue(); }
                         }
                     }
                 }

@@ -604,7 +604,11 @@ export component FileWorkspace inherits Rectangle {
     in property <bool> busy: false;
     in property <bool> interactive: true;
     in property <bool> copy-available: false;
+    in property <bool> copying: false;
+    in property <bool> cancel-requested: false;
     in property <string> copy-progress;
+    in property <string> queue-label;
+    in property <string> clear-queue-label;
 
     // View-only layout, state, and accessibility inspection properties.
     in-out property <int> active-side: 0;
@@ -621,10 +625,8 @@ export component FileWorkspace inherits Rectangle {
     private property <bool> left-focused-state: false;
     private property <bool> right-focused-state: false;
     private property <int> focus-revision: 0;
-    private property <bool> cancel-requested: false;
-    private property <bool> same-target-path: !root.left-path.is-empty && root.left-path == root.right-path;
-    private property <bool> can-copy-between-panes: root.copy-available && !root.same-target-path;
-    private property <bool> show-progress-ratio: !root.copy-progress.is-empty
+    private property <bool> has-queued: !root.queue-label.is-empty;
+    private property <bool> show-progress-ratio: root.copying
         && root.copy-ratio >= 0.0 && root.copy-ratio <= 1.0;
 
     callback navigate(int, int);
@@ -634,6 +636,7 @@ export component FileWorkspace inherits Rectangle {
     callback load-more(int);
     callback copy-to-other(int);
     callback cancel-copy();
+    callback clear-queue();
 
     horizontal-stretch: 1;
     vertical-stretch: 1;
@@ -676,23 +679,20 @@ export component FileWorkspace inherits Rectangle {
         }
     }
 
-    changed copy-progress => {
-        root.cancel-requested = false;
-    }
-
-    changed busy => {
-        if !root.busy {
-            root.cancel-requested = false;
-        }
-    }
-
     function trigger-cancel() {
-        if !root.interactive || root.copy-progress.is-empty || root.cancel-requested {
+        if !root.interactive || !root.copying || root.cancel-requested {
             return;
         }
-        root.cancel-requested = true;
         root.focus-active-pane();
         root.cancel-copy();
+    }
+
+    function trigger-clear-queue() {
+        if !root.interactive || !root.has-queued {
+            return;
+        }
+        root.focus-active-pane();
+        root.clear-queue();
     }
 
     public function focus-active-pane() {
@@ -717,7 +717,7 @@ export component FileWorkspace inherits Rectangle {
                 root.switch-side(root.active-side == 0 ? 1 : 0);
                 return accept;
             }
-            if !root.copy-progress.is-empty && event.text == Key.Escape {
+            if root.copying && event.text == Key.Escape {
                 root.trigger-cancel();
                 return accept;
             }
@@ -773,7 +773,7 @@ export component FileWorkspace inherits Rectangle {
                     compact: root.compact;
                     busy: root.busy;
                     interactive: root.interactive;
-                    copy-available: root.can-copy-between-panes;
+                    copy-available: root.copy-available;
                     allow-directory-copy: root.allow-directory-copy;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 0; }
@@ -801,7 +801,7 @@ export component FileWorkspace inherits Rectangle {
                     compact: root.compact;
                     busy: root.busy;
                     interactive: root.interactive;
-                    copy-available: root.can-copy-between-panes;
+                    copy-available: root.copy-available;
                     allow-directory-copy: root.allow-directory-copy;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 1; }
@@ -815,9 +815,9 @@ export component FileWorkspace inherits Rectangle {
                 }
             }
 
-            if !root.copy-progress.is-empty || root.busy: Rectangle {
+            if root.copying || root.has-queued || root.busy: Rectangle {
                 background: Theme.panel;
-                border-color: !root.copy-progress.is-empty ? Theme.accent : Theme.line;
+                border-color: (root.copying || root.has-queued) ? Theme.accent : Theme.line;
                 border-width: 1px;
                 border-radius: Theme.radius;
 
@@ -825,14 +825,14 @@ export component FileWorkspace inherits Rectangle {
                     padding: Theme.small-gap;
                     spacing: Theme.small-gap;
 
-                    HorizontalLayout {
+                    if root.copying || root.busy: HorizontalLayout {
                         spacing: Theme.small-gap;
 
                         Text {
                             horizontal-stretch: 1;
                             min-width: 0px;
-                            text: !root.copy-progress.is-empty ? root.copy-progress : root.file-strings.working;
-                            color: !root.copy-progress.is-empty ? Theme.foreground : Theme.subtle;
+                            text: root.copying ? root.copy-progress : root.file-strings.working;
+                            color: root.copying ? Theme.foreground : Theme.subtle;
                             vertical-alignment: center;
                             wrap: word-wrap;
                         }
@@ -845,11 +845,15 @@ export component FileWorkspace inherits Rectangle {
                             wrap: no-wrap;
                         }
 
-                        if !root.copy-progress.is-empty: Button {
-                            text: root.file-strings.cancel;
-                            min-height: root.compact ? Theme.touch-height : 36px;
-                            enabled: root.interactive && !root.cancel-requested;
-                            clicked => { root.trigger-cancel(); }
+                        if root.copying: VerticalLayout {
+                            alignment: center;
+
+                            Button {
+                                text: root.file-strings.cancel;
+                                min-height: root.compact ? Theme.touch-height : 36px;
+                                enabled: root.interactive && !root.cancel-requested;
+                                clicked => { root.trigger-cancel(); }
+                            }
                         }
                     }
 
@@ -867,6 +871,30 @@ export component FileWorkspace inherits Rectangle {
                             height: parent.height;
                             background: Theme.accent;
                             border-radius: 3px;
+                        }
+                    }
+
+                    if root.has-queued: HorizontalLayout {
+                        spacing: Theme.small-gap;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: root.queue-label;
+                            color: Theme.subtle;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            Button {
+                                text: root.clear-queue-label;
+                                min-height: root.compact ? Theme.touch-height : 36px;
+                                enabled: root.interactive;
+                                clicked => { root.trigger-clear-queue(); }
+                            }
                         }
                     }
                 }

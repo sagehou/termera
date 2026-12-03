@@ -14,7 +14,7 @@ Read operations return up to 64 KiB from a regular file. File and directory requ
 
 `LocalFiles::copy_new_file` stages a regular file in 64 KiB chunks inside the destination directory. The caller can observe coalesced byte progress and cancel via the supplied token. The operation deletes staging data when a transfer fails or is cancelled. The destination becomes visible when the completed file is published with a hard link, which detects a competing creator. The destination filesystem must support hard links. On Unix the new file uses mode `0600`.
 
-The local adapter builds on Linux, macOS and Windows. It creates individual directories, removes files and removes empty directories relative to the selected root. On Linux and macOS, `rename_new` uses the filesystem's atomic no-overwrite operation through the opened parent directories. Unix directory creation uses mode `0700`. Android scoped storage and the transfer queue remain P15 work. [Platform capability matrix](PLATFORM_CAPABILITIES.md)
+The local adapter builds on Linux, macOS and Windows. It creates individual directories, removes files and removes empty directories relative to the selected root. On Linux and macOS, `rename_new` uses the filesystem's atomic no-overwrite operation through the opened parent directories. Unix directory creation uses mode `0700`. The desktop shell queues local copies and supports cancellation and retry. Android scoped storage remains P15 work. [Platform capability matrix](PLATFORM_CAPABILITIES.md)
 
 ## SFTP browsing, transfers and changes
 

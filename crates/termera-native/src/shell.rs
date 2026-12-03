@@ -1001,7 +1001,7 @@ fn launch(
         window.run().map_err(Into::into)
     };
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    state.borrow().files.cancel_transfer();
+    state.borrow_mut().files.shutdown();
     #[cfg(feature = "terminal")]
     {
         let manager = state.borrow().terminals.manager().clone();
@@ -1488,6 +1488,32 @@ mod tests {
             })
             .unwrap();
         assert_eq!(selection.get(), Some((1, 0)));
+
+        window.set_files_copying(true);
+        window.set_files_copy_label("Copying right.txt".into());
+        window.set_files_queue_label("2 waiting".into());
+        window.set_files_clear_queue_label("Clear queue".into());
+        let cleared = Rc::new(std::cell::Cell::new(false));
+        let notified = cleared.clone();
+        window.on_files_clear_queue(move || notified.set(true));
+        ElementHandle::find_by_accessible_label(&window, "Clear queue")
+            .next()
+            .expect("compact queue action")
+            .invoke_accessible_default_action();
+        assert!(cleared.get());
+
+        window.set_files_notice("Previous copy timed out".into());
+        window.set_files_notice_error(true);
+        window.set_files_retry_label("Retry copy".into());
+        window.set_files_retry_available(true);
+        let retried = Rc::new(std::cell::Cell::new(false));
+        let notified = retried.clone();
+        window.on_files_retry(move || notified.set(true));
+        ElementHandle::find_by_accessible_label(&window, "Retry copy")
+            .next()
+            .expect("compact retry action")
+            .invoke_accessible_default_action();
+        assert!(retried.get());
     }
 
     #[cfg(feature = "terminal")]

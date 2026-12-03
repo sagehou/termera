@@ -22,7 +22,7 @@ On Linux install the Fontconfig and D-Bus development packages. Termera opens it
 
 On Linux, macOS and Windows, open **Files** and enter an absolute folder path. Browse and select entries within that folder. The desktop shows both panes and the compact layout switches between them. Use F6 to switch panes, the arrow keys to select a row and Enter to open a directory.
 
-Select a regular file and choose **Copy to other pane** when the other pane shows a different folder. The copy shows byte progress and can be cancelled. The destination appears after publication. [File providers](FILES.md)
+Select a regular file and choose **Copy to other pane** when the other pane shows a different folder. Copies run in the order submitted and publish completed files. The current copy shows progress and can be cancelled. Up to 16 more copies can wait while you browse or switch workspaces. Each queued copy retains its original folder and destination. **Clear queue** removes waiting copies. **Retry copy** starts the last retryable copy from the beginning. [File providers](FILES.md)
 
 ## Checks
 
@@ -31,6 +31,6 @@ cargo test --locked -p termera-native --features shell-tests
 cargo run --locked -p termera-native --features shell-tests -- --smoke
 ```
 
-The tests cover nested split placement, compact view, detachment and reattachment, owner scope, accessible navigation and keyboard focus. The smoke shows a native window, switches between Simplified Chinese and the system language, and reads the saved preference back from SQLite. It opens a disposable file root, pages through a directory, copies data across panes when the workspace is in the background, and checks an overwrite conflict. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
+The tests cover nested split placement, compact view, detachment and reattachment, owner scope, accessible navigation and keyboard focus. The smoke shows a native window, switches between Simplified Chinese and the system language, and reads the saved preference back from SQLite. It opens a disposable file root, pages through a directory, fills and clears the copy queue, verifies that queued copies finish after switching pages, and exercises retry and overwrite conflicts. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
 
 The shell uses Slint 1.19.1 and the platform backends validated in P04. The `shell-tests` feature adds the matching Slint test backend for accessibility probes. Android uses `jni` 0.22.4, also used by the P04 Android backend. [Slint platform proof](https://github.com/sagehou/termera/pull/30) · [GPLv3 dependency review](https://github.com/sagehou/termera/pull/28)

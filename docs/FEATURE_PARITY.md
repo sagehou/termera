@@ -58,7 +58,8 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | WSL filesystem | planned |
 | ZMODEM | validating |
 | Dual-pane file manager | in-progress | The desktop shell browses a selected local root and copies files between panes. Compact mode switches between panes. [Native file workspace](NATIVE_SHELL.md#files) |
-| Transfer queue, batch operations, preview and editor | planned |
+| Transfer queue | in-progress | Desktop local copies run in order, with a bounded queue, progress, cancellation and retry. [Native file workspace](NATIVE_SHELL.md#files) |
+| Batch operations, preview and editor | planned |
 
 ## Remote desktop
 
