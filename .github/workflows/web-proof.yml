@@ -1,0 +1,74 @@
+name: Web proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/web-proof.yml'
+      - 'Cargo.lock'
+      - 'crates/termera-core/**'
+      - 'crates/termera-domain/**'
+      - 'crates/termera-server/**'
+      - 'crates/termera-session/**'
+      - 'locales/**'
+      - 'proofs/i18n-web/**'
+      - 'proofs/web/**'
+      - 'rust-toolchain.toml'
+  push:
+    branches: [main, dev/p13-web-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.23.0'
+          cache: npm
+          cache-dependency-path: proofs/i18n-web/package-lock.json
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked -p termera-server --features web-proof --all-targets -- -D warnings
+      - run: cargo test --locked -p termera-server --features web-proof
+      - run: python3 -B tools/check_workspace.py
+      - working-directory: proofs/i18n-web
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps --only-shell chromium
+          npm test
+      - name: Build the proof image
+        run: docker build --file proofs/web/Dockerfile --tag termera-web-proof .
+      - name: Check container health, browser workflow, and graceful shutdown
+        run: |
+          test_token="$(openssl rand -hex 32)"
+          echo "::add-mask::$test_token"
+          digest_file="$RUNNER_TEMP/termera-web-proof.digest"
+          printf '%s' "$test_token" | sha256sum | cut -d ' ' -f 1 > "$digest_file"
+          chmod 0444 "$digest_file"
+          trap 'docker rm -f termera-web-test >/dev/null 2>&1 || true; rm -f "$digest_file"' EXIT
+          docker run --detach --name termera-web-test --read-only \
+            --publish 127.0.0.1:8080:8080 \
+            --env TERMERA_WEB_ORIGIN=http://127.0.0.1:8080 \
+            --env TERMERA_WEB_TOKEN_DIGEST_FILE=/run/termera/token-digest \
+            --mount "type=bind,source=$digest_file,target=/run/termera/token-digest,readonly" \
+            termera-web-proof
+          for attempt in $(seq 1 25); do
+            health="$(docker inspect --format '{{.State.Health.Status}}' termera-web-test)"
+            if [[ "$health" == healthy ]]; then break; fi
+            sleep 1
+          done
+          test "$health" = healthy
+          (
+            cd proofs/i18n-web
+            TERMERA_WEB_E2E_TOKEN="$test_token" npx playwright test --config playwright.workspace.config.js
+          )
+          docker stop --timeout 8 termera-web-test
+          test "$(docker inspect --format '{{.State.ExitCode}}' termera-web-test)" = 0

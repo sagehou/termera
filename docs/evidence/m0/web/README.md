@@ -88,6 +88,8 @@ npm --prefix proofs/i18n-web test
 
 The Cargo tests cover authentication, cross-tenant denial, exclusive attachment, bounded request bodies, and lease reclamation with paused time. The dependency checks verify the native and core layers resolve independently of browser tooling. GitHub Actions builds the image from source, verifies container health, exercises Chromium and sends SIGTERM. [Web proof workflow](../../../../.github/workflows/web-proof.yml)
 
+On 2026-12-03, Rust 1.100.1, Node 24.23.0 and Chromium Headless Shell 159 on Linux passed the three browser integration checks. The browser exercised the real Rust service, sent literal Unicode text, reconnected to the same session, and ended it through the interface. A 390-pixel viewport retained the saved language across a reload. The service exited with code 0 on SIGTERM. Five additional browser checks cover keyboard navigation, error announcements and pseudo-localization at 320 pixels. The eight Node tests cover locale matching, input limits, UTF-8 stream decoding and request cancellation.
+
 ## Dependency review
 
 Axum 0.8.9 and tower-http 0.6.11 are MIT-licensed Tokio project crates. The HTTP and WebSocket layers use the locked Hyper and Tungstenite versions. These dependencies apply only to the optional Web proof. The proof reuses the workspace's Tokio, Serde, SHA-256 and OS RNG versions. The Web build reuses the pinned Svelte and Fluent packages from P10A. The OSV query on 2026-12-03 returned no advisory for the pinned Axum 0.8.9, axum-core 0.5.6, tower-http 0.6.11, Hyper 1.13.0, hyper-util 0.1.21, tokio-tungstenite 0.29.0 or Tungstenite 0.29.0 releases. [Axum](https://crates.io/crates/axum/0.8.9) · [Tower HTTP](https://crates.io/crates/tower-http/0.6.11) · [OSV](https://osv.dev/)
