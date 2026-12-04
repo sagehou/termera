@@ -18,12 +18,16 @@ use std::{
 
 use cap_std::fs::{Dir, OpenOptions, OpenOptionsExt};
 use termera_domain::Error;
+use windows_sys::Wdk::Storage::FileSystem::{
+    FILE_RENAME_INFORMATION, FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS,
+    FileRenameInformationEx, NtSetInformationFile,
+};
 use windows_sys::Win32::{
     Foundation::{
         ERROR_HANDLE_EOF, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION,
         ERROR_INVALID_PARAMETER, ERROR_LOCK_VIOLATION, ERROR_MORE_DATA, ERROR_NOT_SUPPORTED,
         ERROR_SHARING_VIOLATION, ERROR_USER_MAPPED_FILE, GENERIC_READ, GENERIC_WRITE, HANDLE,
-        INVALID_HANDLE_VALUE, LocalFree,
+        INVALID_HANDLE_VALUE, LocalFree, RtlNtStatusToDosError,
     },
     Security::{
         Authorization::{
@@ -39,11 +43,12 @@ use windows_sys::Win32::{
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
         FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM,
         FILE_BASIC_INFO, FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STREAM_INFO, FileBasicInfo, FileDispositionInfo,
-        FileRenameInfoEx, FileStreamInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
-        GetFinalPathNameByHandleW, SetFileInformationByHandle, VOLUME_NAME_GUID,
+        FILE_INFO_BY_HANDLE_CLASS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FILE_STREAM_INFO, FileBasicInfo, FileDispositionInfo, FileStreamInfo,
+        GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+        SetFileInformationByHandle, VOLUME_NAME_GUID,
     },
+    System::IO::IO_STATUS_BLOCK,
 };
 
 use super::{copy::temporary_name, file_error, open_parent};
@@ -125,7 +130,7 @@ pub(super) fn replace(
         return Err(Error::Conflict);
     }
     check()?;
-    draft.publish(&parent, name)
+    draft.publish(name)
 }
 
 #[derive(PartialEq, Eq)]
@@ -292,34 +297,46 @@ impl Draft {
         })
     }
 
-    fn publish(mut self, parent: &Dir, name: &OsStr) -> Result<(), Error> {
+    fn publish(mut self, name: &OsStr) -> Result<(), Error> {
         #[repr(C)]
         struct Rename {
             flags: u32,
             parent: HANDLE,
             name_bytes: u32,
-            name: [u16; 256],
+            name: [u16; 257],
         }
-        const _: () = assert!(offset_of!(Rename, name) == offset_of!(FILE_RENAME_INFO, FileName));
-        // These FILE_RENAME_INFORMATION flags allow replacing the open original.
-        const REPLACE_IF_EXISTS: u32 = 1;
-        const POSIX_SEMANTICS: u32 = 2;
+        const _: () =
+            assert!(offset_of!(Rename, name) == offset_of!(FILE_RENAME_INFORMATION, FileName));
         let mut rename = Rename {
-            flags: REPLACE_IF_EXISTS | POSIX_SEMANTICS,
-            parent: parent.as_raw_handle(),
+            flags: FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS,
+            parent: null_mut(),
             name_bytes: 0,
-            name: [0; 256],
+            name: [0; 257],
         };
         for (index, character) in name.encode_wide().enumerate() {
-            if index == rename.name.len() - 1 {
+            if index == 255 {
                 return Err(Error::Unsupported);
             }
             rename.name[index] = character;
             rename.name_bytes += 2;
         }
-        // Commit through the staged file and directory handles to replace an entry
-        // without opening a competing destination through a reparse point.
-        set_info(&self.file, FileRenameInfoEx, &rename).map_err(replacement_error)?;
+        // The native API resolves a simple name beside the open draft.
+        // SAFETY: The synchronous file handle, byte-counted name, and status
+        // output satisfy NtSetInformationFile's rename contract.
+        let status = unsafe {
+            NtSetInformationFile(
+                self.file.as_raw_handle(),
+                &mut IO_STATUS_BLOCK::default(),
+                ptr::from_ref(&rename).cast(),
+                size_of::<FILE_RENAME_INFORMATION>() as u32 + rename.name_bytes,
+                FileRenameInformationEx,
+            )
+        };
+        if status < 0 {
+            // SAFETY: The value is the NTSTATUS from NtSetInformationFile.
+            let code = unsafe { RtlNtStatusToDosError(status) };
+            return Err(replacement_error(io::Error::from_raw_os_error(code as i32)));
+        }
         self.published = true;
         Ok(())
     }
