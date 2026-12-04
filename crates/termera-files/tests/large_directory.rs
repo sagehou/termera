@@ -26,6 +26,8 @@
 //! the event-loop thread, not a performance target. Observed values are printed
 //! as `LARGE_DIRECTORY` lines for the benchmark record.
 
+#![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+
 use std::{
     collections::HashSet,
     fs,
