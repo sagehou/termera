@@ -51,7 +51,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Feature | Status | Notes |
 |---|---|---|
 | SFTP | in-progress | The desktop Files page browses saved SSH endpoints, queues uploads and downloads and supports folder creation, single-entry rename and confirmed batch deletion. Uploads require the OpenSSH hard-link extension. [File providers](FILES.md) |
-| SCP | in-progress | The Rust provider streams single-file uploads and downloads over a verified SSH route using OpenSSH legacy SCP. Remote uploads require atomic hard-link publication. [File providers](FILES.md#legacy-scp-transfers) |
+| SCP | in-progress | Desktop Files queues single-file uploads and downloads from named local and remote paths over a verified SSH route. Remote uploads require atomic hard-link publication. [File providers](FILES.md#legacy-scp-transfers) |
 | FTP / FTPS | planned |
 | SMB | validating |
 | WebDAV | planned |
