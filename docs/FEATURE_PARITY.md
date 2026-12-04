@@ -52,7 +52,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 |---|---|---|
 | SFTP | in-progress | The desktop Files page browses saved SSH endpoints, queues uploads and downloads and supports folder creation, single-entry rename and confirmed batch deletion. Uploads require the OpenSSH hard-link extension. [File providers](FILES.md) |
 | SCP | in-progress | Desktop Files queues single-file uploads and downloads from named local and remote paths over a verified SSH route. Remote uploads require atomic hard-link publication. [File providers](FILES.md#legacy-scp-transfers) |
-| FTP / FTPS | planned |
+| FTP / FTPS | in-progress | The Rust provider reads bounded ranges and `MLSD` pages over explicit FTPS or explicitly selected plain FTP. Explicit FTPS verifies the certificate and hostname before credentials. Uploads and saves wait for a server-specific no-overwrite operation. [File providers](FILES.md#ftp-and-explicit-ftps) |
 | SMB | validating |
 | WebDAV | in-progress | The Rust provider lists an owner-scoped WebDAV collection and reads bounded ranges. Native Files integration and mutations are pending. [File providers](FILES.md#webdav-browsing) |
 | S3-compatible storage | planned |

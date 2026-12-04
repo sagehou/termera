@@ -6823,9 +6823,11 @@ dependencies = [
  "termera-security",
  "termera-session",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "url",
  "webpki-roots",
+ "zeroize",
 ]
 
 [[package]]
