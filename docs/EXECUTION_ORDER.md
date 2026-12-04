@@ -25,7 +25,7 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 | P09 | [#8](https://github.com/sagehou/termera/issues/8) | SQLite, secret storage abstraction, migration | #5 |
 | P10A | [#24](https://github.com/sagehou/termera/issues/24) | Shared i18n, locale detection, runtime switching | #5; UI integration in #7 and #23 |
 | P10B | [#25](https://github.com/sagehou/termera/issues/25) | Product UX specification and platform capability matrix | None; update with evidence from #2, #3, #4, #22 |
-| P10 | [#7](https://github.com/sagehou/termera/issues/7) | Native shell and independent Termera design system | #3, #5, #24 |
+| P10 | [#7](https://github.com/sagehou/termera/issues/7) | Native shell and independent Termera design system | #3, #5, #24, #25 |
 | P11 | [#9](https://github.com/sagehou/termera/issues/9) | SSH, authentication, host keys, jump hosts, tunnels | #5, #6 |
 | P12 | [#10](https://github.com/sagehou/termera/issues/10) | Terminal renderer, input, tabs, split workspace | #4, #6, #7 |
 | P13 | [#23](https://github.com/sagehou/termera/issues/23) | Shared Rust Core + Svelte + Docker Web proof | #5, #6; locale behavior follows #24 |

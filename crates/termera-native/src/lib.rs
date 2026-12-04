@@ -2,6 +2,13 @@
 
 //! The application API used in-process by the native client.
 
+#[cfg(feature = "shell")]
+mod shell;
+pub mod workspace;
+
+#[cfg(all(feature = "shell", not(target_os = "android")))]
+pub use shell::run_desktop;
+
 pub use termera_core::{Application, AvailableConnection, domain};
 
 /// The current desktop locale preferences in descending order.

@@ -38,7 +38,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | VT terminal state and input encoding | validating | Pinned Ghostty adapter, protocol fixtures and Slint viewport proof. [P05 evidence](evidence/m0/ghostty/README.md) |
 | Inline terminal images | validating | Kitty raw RGB placement demonstrated. Slint image composition, Sixel and iTerm2 image rendering are deferred. [Protocol results](evidence/m0/ghostty/README.md#protocol-results) |
 | WSL | planned | Windows only |
-| Workspace tabs and arbitrary split panes | planned | P08 verifies the session lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
+| Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md). The session runtime verifies lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
 | Broadcast input | planned | Explicit target selection and safety |
 | Search and selection | validating | Literal search and selected-text formatting exercised in P05 |
 | Shell integration and smart completion | planned | OSC 7 and 133 metadata exercised in P05. Shell-specific adapters and completion follow. |

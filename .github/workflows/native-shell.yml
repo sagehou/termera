@@ -1,0 +1,123 @@
+name: Native shell
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-shell.yml'
+      - 'Cargo.lock'
+      - 'LICENSE'
+      - 'crates/termera-native/**'
+      - 'crates/termera-i18n/**'
+      - 'locales/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-shell.yml'
+      - 'Cargo.lock'
+      - 'LICENSE'
+      - 'crates/termera-native/**'
+      - 'crates/termera-i18n/**'
+      - 'locales/**'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  desktop:
+    name: Native shell (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15-intel]
+    env:
+      SLINT_BACKEND: winit-software
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install Linux native prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libdbus-1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 xvfb xauth
+      - run: cargo clippy --locked -p termera-native --features shell-tests --all-targets -- -D warnings
+      - run: cargo test --locked -p termera-native --features shell-tests
+      - name: Exercise the native window on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s '-screen 0 1280x900x24' cargo run --locked -p termera-native --features shell-tests -- --smoke
+      - name: Exercise the native window on desktop
+        if: runner.os != 'Linux'
+        run: cargo run --locked -p termera-native --features shell-tests -- --smoke
+      - name: Check the Apple Silicon target
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo check --locked -p termera-native --features shell --target aarch64-apple-darwin
+
+  android:
+    name: Native shell Android ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install shell build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev
+          rustup target add aarch64-linux-android
+      - name: Set up the pinned Android SDK and NDK
+        run: |
+          proof_sdk="$RUNNER_TEMP/termera-proof-sdk"
+          downloads="$RUNNER_TEMP/termera-android-downloads"
+          mkdir -p "$proof_sdk/build-tools" "$proof_sdk/platforms" "$downloads"
+          fetch_sdk() {
+            local file="$1" checksum="$2"
+            curl --fail --silent --show-error --location --retry 3 --max-time 300 \
+              "https://dl.google.com/android/repository/$file" -o "$downloads/$file"
+            printf '%s  %s\n' "$checksum" "$downloads/$file" | sha1sum -c
+          }
+          # Checksums published in the Google Android SDK repository index.
+          fetch_sdk platform-35_r02.zip 0bb560a90a7a2cbd0dd8348224d518b638fe7949
+          fetch_sdk build-tools_r36_linux.zip b0b6376977657e8ad9b969bacf4093601da2c6fb
+          fetch_sdk android-ndk-r29-linux.zip 87e2bb7e9be5d6a1c6cdf5ec40dd4e0c6d07c30b
+          unzip -q "$downloads/platform-35_r02.zip" -d "$downloads/platform"
+          unzip -q "$downloads/build-tools_r36_linux.zip" -d "$downloads/build-tools"
+          unzip -q "$downloads/android-ndk-r29-linux.zip" -d "$proof_sdk"
+          mv "$downloads/platform/"* "$proof_sdk/platforms/android-35"
+          mv "$downloads/build-tools/"* "$proof_sdk/build-tools/36.0.0"
+          test -f "$proof_sdk/platforms/android-35/android.jar"
+          test -x "$proof_sdk/build-tools/36.0.0/aapt2"
+          {
+            echo "ANDROID_HOME=$proof_sdk"
+            echo "ANDROID_SDK_ROOT=$proof_sdk"
+            echo "ANDROID_NDK_ROOT=$proof_sdk/android-ndk-r29"
+            echo "ANDROID_NDK=$proof_sdk/android-ndk-r29"
+          } >> "$GITHUB_ENV"
+      - name: Build ARM64 APK
+        run: |
+          ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
+          cargo install cargo-apk --version 0.10.0 --locked
+          cargo fetch --locked
+          CARGO_NET_OFFLINE=true cargo apk build -p termera-native --features shell --target aarch64-linux-android --lib
+          git diff --exit-code -- Cargo.lock
+      - name: Verify APK and native entry point
+        run: |
+          apk=target/debug/apk/termera-native.apk
+          lib=target/aarch64-linux-android/debug/libtermera_native.so
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/native-apk.txt"
+          grep -Fx "sdkVersion:'26'" "$RUNNER_TEMP/native-apk.txt"
+          grep -Fx "targetSdkVersion:'35'" "$RUNNER_TEMP/native-apk.txt"
+          grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/native-apk.txt"
+          readelf --wide --dyn-syms "$lib" > "$RUNNER_TEMP/native-symbols.txt"
+          grep -E 'GLOBAL +DEFAULT +[0-9]+ +ANativeActivity_onCreate$' "$RUNNER_TEMP/native-symbols.txt"
