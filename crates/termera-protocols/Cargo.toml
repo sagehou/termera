@@ -9,8 +9,12 @@ publish.workspace = true
 getrandom = "=0.4.3"
 russh = { version = "=0.65.4", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = { version = "=4.0.0", features = ["raw-string"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 termera-domain.workspace = true
 termera-security = { path = "../termera-security" }
 termera-session.workspace = true
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util = "=0.7.20"
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "=1.0.12"
+zeroize = "=1.9.2"
