@@ -65,7 +65,7 @@ pub(super) fn enqueue(
     let (local_files, local, remote) = {
         let mut shell = gui.borrow_mut();
         let files = &mut shell.files;
-        if files.browsing_blocked() || files.sftp.profile.is_none() {
+        if files.browsing_blocked() || files.remote.profile.is_none() {
             return;
         }
         let Some((_, local_files)) = &files.root else {
@@ -116,7 +116,7 @@ pub(super) fn enqueue(
             })
         },
         |_, files, copy| {
-            files.sftp.profile = None;
+            files.remote.profile = None;
             if files.active_copy.is_none() {
                 files.failed_copy = None;
                 files.notice = None;

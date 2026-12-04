@@ -128,6 +128,9 @@ impl SessionProvider for MockSessionProvider {
             ConnectionTarget::LocalShell => &[Capability::Terminal],
             ConnectionTarget::Ssh { .. } => &[Capability::Terminal, Capability::FileTransfer],
             ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
+            ConnectionTarget::Ftp { .. }
+            | ConnectionTarget::WebDav { .. }
+            | ConnectionTarget::S3 { .. } => &[Capability::FileTransfer],
         }
     }
 
