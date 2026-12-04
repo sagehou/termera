@@ -5,7 +5,7 @@
 ## SQLite
 
 - Open and migrate during application startup on a blocking worker. The store uses the application's Tokio handle for subsequent calls. Each database admits eight pending calls and serializes transactions on its connection.
-- Schema 1 creates the profile, preference, workspace and recent-connection tables in one transaction with the application and schema identifiers. A failed statement rolls back the migration. Unknown versions and foreign databases return an error. Back up the database before applying a future migration. Restore that backup to return to an earlier schema.
+- Schema 1 creates the profile, preference, workspace and recent-connection tables. Schema 2 adds trusted SSH fingerprints scoped by owner, hostname and port. Migrations run in one transaction with the application and schema identifiers. A failed statement rolls back the migration. Unknown versions and foreign databases return an error. Back up the database before applying a future migration. Restore that backup to return to an earlier schema.
 - Reads use a consistent snapshot. Writes wait for at most 100 ms on SQLite lock contention, limited by the request deadline. A deadline or a dropped request observed before commit rolls back the transaction. A caller that loses the response during commit can read the latest state before retrying.
 - Each owner can store 512 profiles with up to 4 KiB of metadata per profile, 64 workspaces with up to 64 profiles each, and 256 recent connections. History contains profile IDs and timestamps. A profile's credential column is an opaque reference. The secure store owns the credential bytes.
 

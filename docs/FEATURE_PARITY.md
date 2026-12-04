@@ -29,7 +29,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Feature | Status | Notes |
 |---|---|---|
-| SSH | planned | Auth methods, host keys, jump hosts, agent forwarding, tunnels |
+| SSH | in-progress | Password, private key, local agent and keyboard-interactive authentication with strict host-key verification. [Provider checks](SSH.md) |
 | Telnet | planned | Legacy device support |
 | Mosh | validating | UDP transport and roaming behavior |
 | Raw TCP | planned | Raw byte stream |
@@ -40,10 +40,10 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | WSL | planned | Windows only |
 | Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md). The session runtime verifies lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
 | Broadcast input | planned | Explicit target selection and safety |
-| Search and selection | validating | Literal search and selected-text formatting exercised in P05 |
+| Search and selection | validating | Terminal engine integration. Literal search and selected-text formatting exercised in P05 |
 | Shell integration and smart completion | planned | OSC 7 and 133 metadata exercised in P05. Shell-specific adapters and completion follow. |
 | Session logging and recording | planned | P05 verifies in-memory replay and snapshots. Redaction and persistent storage follow. |
-| SSH jump hosts and tunnels | planned | Local, remote, dynamic forwarding |
+| SSH jump hosts and tunnels | in-progress | Pinned jump routes, local and remote TCP forwarding, SOCKS5 CONNECT. [Provider checks](SSH.md) |
 
 ## File operations
 
