@@ -2,7 +2,7 @@
 
 ## Performance goals
 
-These are provisional hypotheses, not release claims or M0 pass criteria. M0 must measure the reference application and the Termera proof workloads first, then freeze platform-specific targets in a benchmark report.
+Validate these hypotheses with comparable reference and Termera measurements before setting platform-specific release targets. P03 provides the reproducible harness and a rehearsal. P22 owns reference hardware sampling and the benchmark report. [P22 / #19](https://github.com/sagehou/termera/issues/19)
 
 Initial hypotheses to evaluate:
 - Native idle memory should be materially lower than the reference application.
@@ -15,7 +15,7 @@ Initial hypotheses to evaluate:
 
 Do not treat an absolute 60 MB idle target or a 30% reduction target as accepted until the reference baseline and measurement methodology are documented. Keep targets realistic for each OS and renderer.
 
-## M0 reference benchmark protocol
+## Reference hardware benchmark protocol
 
 The [benchmark procedure](evidence/m0/benchmarks/README.md) pins the reference builds and documents workload, process and GPU accounting for each target.
 

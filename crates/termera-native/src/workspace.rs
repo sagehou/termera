@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::collections::BTreeMap;
+
+use termera_core::domain::{Error, Owner, Session, SessionId};
+
+const MAX_SESSIONS: usize = 32;
+const MAX_PANES: usize = 64;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SplitDirection {
+    Right,
+    Below,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Pane {
+    pub id: u32,
+    pub session: SessionId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanePlacement {
+    pub pane: Pane,
+    pub bounds: [f32; 4],
+    pub active: bool,
+}
+
+enum Layout {
+    Pane(Pane),
+    Split(SplitDirection, Box<Layout>, Box<Layout>),
+}
+
+impl Layout {
+    fn panes(&self) -> usize {
+        match self {
+            Self::Pane(_) => 1,
+            Self::Split(_, first, second) => first.panes() + second.panes(),
+        }
+    }
+
+    fn first(&self) -> Pane {
+        match self {
+            Self::Pane(pane) => *pane,
+            Self::Split(_, first, _) => first.first(),
+        }
+    }
+
+    fn contains(&self, id: u32) -> bool {
+        match self {
+            Self::Pane(pane) => pane.id == id,
+            Self::Split(_, first, second) => first.contains(id) || second.contains(id),
+        }
+    }
+
+    fn attached(&self, session: SessionId) -> usize {
+        match self {
+            Self::Pane(pane) => usize::from(pane.session == session),
+            Self::Split(_, first, second) => first.attached(session) + second.attached(session),
+        }
+    }
+
+    fn find_session(&self, session: SessionId) -> Option<u32> {
+        match self {
+            Self::Pane(pane) => (pane.session == session).then_some(pane.id),
+            Self::Split(_, first, second) => first
+                .find_session(session)
+                .or_else(|| second.find_session(session)),
+        }
+    }
+
+    fn split(&mut self, selected: u32, direction: SplitDirection, new: Pane) -> bool {
+        match self {
+            Self::Pane(pane) if pane.id == selected => {
+                *self = Self::Split(
+                    direction,
+                    Box::new(Self::Pane(*pane)),
+                    Box::new(Self::Pane(new)),
+                );
+                true
+            }
+            Self::Pane(_) => false,
+            Self::Split(_, first, second) => {
+                first.split(selected, direction, new) || second.split(selected, direction, new)
+            }
+        }
+    }
+
+    fn retain(self, keep: &impl Fn(Pane) -> bool) -> Option<Self> {
+        match self {
+            Self::Pane(pane) => keep(pane).then_some(Self::Pane(pane)),
+            Self::Split(direction, first, second) => {
+                match (first.retain(keep), second.retain(keep)) {
+                    (Some(first), Some(second)) => {
+                        Some(Self::Split(direction, Box::new(first), Box::new(second)))
+                    }
+                    (Some(remaining), None) | (None, Some(remaining)) => Some(remaining),
+                    (None, None) => None,
+                }
+            }
+        }
+    }
+
+    fn position(&self, bounds: [f32; 4], active: u32, output: &mut Vec<PanePlacement>) {
+        let [x, y, width, height] = bounds;
+        match self {
+            Self::Pane(pane) => output.push(PanePlacement {
+                pane: *pane,
+                bounds,
+                active: pane.id == active,
+            }),
+            Self::Split(SplitDirection::Right, first, second) => {
+                let half = width / 2.0;
+                first.position([x, y, half, height], active, output);
+                second.position([x + half, y, half, height], active, output);
+            }
+            Self::Split(SplitDirection::Below, first, second) => {
+                let half = height / 2.0;
+                first.position([x, y, width, half], active, output);
+                second.position([x, y + half, width, half], active, output);
+            }
+        }
+    }
+}
+
+struct Tab {
+    layout: Layout,
+    active: u32,
+}
+
+pub struct Workspace {
+    owner: Owner,
+    sessions: BTreeMap<SessionId, Session>,
+    tabs: Vec<Tab>,
+    selected: Option<usize>,
+    last_pane: u32,
+}
+
+impl Workspace {
+    pub fn new(owner: Owner) -> Self {
+        Self {
+            owner,
+            sessions: BTreeMap::new(),
+            tabs: Vec::new(),
+            selected: None,
+            last_pane: 0,
+        }
+    }
+
+    pub fn tabs(&self) -> impl Iterator<Item = SessionId> + '_ {
+        self.tabs.iter().map(|tab| tab.layout.first().session)
+    }
+
+    pub const fn selected_tab(&self) -> Option<usize> {
+        self.selected
+    }
+
+    pub fn sessions(&self) -> impl Iterator<Item = (&Session, usize)> {
+        self.sessions.values().map(|session| {
+            let views = self
+                .tabs
+                .iter()
+                .map(|tab| tab.layout.attached(session.id))
+                .sum();
+            (session, views)
+        })
+    }
+
+    pub fn select_tab(&mut self, index: usize) -> Result<(), Error> {
+        if index >= self.tabs.len() {
+            return Err(Error::NotFound);
+        }
+        self.selected = Some(index);
+        Ok(())
+    }
+
+    pub fn select_pane(&mut self, pane_id: u32) -> Result<(), Error> {
+        let tab = self
+            .selected
+            .and_then(|index| self.tabs.get_mut(index))
+            .ok_or(Error::NotFound)?;
+        if !tab.layout.contains(pane_id) {
+            return Err(Error::NotFound);
+        }
+        tab.active = pane_id;
+        Ok(())
+    }
+
+    pub fn open_session(
+        &mut self,
+        session: Session,
+        split: Option<SplitDirection>,
+    ) -> Result<(), Error> {
+        if session.owner != self.owner {
+            return Err(Error::NotFound);
+        }
+        if self.sessions.contains_key(&session.id) {
+            return Err(Error::Conflict);
+        }
+        if self.sessions.len() >= MAX_SESSIONS {
+            return Err(Error::ResourceExhausted);
+        }
+        self.attach(session.id, split)?;
+        self.sessions.insert(session.id, session);
+        Ok(())
+    }
+
+    pub fn reattach(&mut self, session: SessionId) -> Result<(), Error> {
+        if !self.sessions.contains_key(&session) {
+            return Err(Error::NotFound);
+        }
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            if let Some(id) = tab.layout.find_session(session) {
+                tab.active = id;
+                self.selected = Some(index);
+                return Ok(());
+            }
+        }
+        self.attach(session, None)
+    }
+
+    fn attach(&mut self, session: SessionId, split: Option<SplitDirection>) -> Result<(), Error> {
+        if self
+            .tabs
+            .iter()
+            .map(|tab| tab.layout.panes())
+            .sum::<usize>()
+            >= MAX_PANES
+        {
+            return Err(Error::ResourceExhausted);
+        }
+        let id = self
+            .last_pane
+            .checked_add(1)
+            .ok_or(Error::ResourceExhausted)?;
+        let pane = Pane { id, session };
+        if let Some(direction) = split {
+            let tab = self
+                .selected
+                .and_then(|index| self.tabs.get_mut(index))
+                .ok_or(Error::NotFound)?;
+            if !tab.layout.split(tab.active, direction, pane) {
+                return Err(Error::Internal);
+            }
+            tab.active = pane.id;
+        } else {
+            self.tabs.push(Tab {
+                layout: Layout::Pane(pane),
+                active: pane.id,
+            });
+            self.selected = Some(self.tabs.len() - 1);
+        }
+        self.last_pane = id;
+        Ok(())
+    }
+
+    pub fn pane_layout(&self, compact: bool) -> Vec<PanePlacement> {
+        let Some(tab) = self.selected.and_then(|index| self.tabs.get(index)) else {
+            return Vec::new();
+        };
+        let mut result = Vec::new();
+        tab.layout
+            .position([0.0, 0.0, 1.0, 1.0], tab.active, &mut result);
+        if compact {
+            result.retain(|placement| placement.active);
+            for placement in &mut result {
+                placement.bounds = [0.0, 0.0, 1.0, 1.0];
+            }
+        }
+        result
+    }
+
+    pub fn close_pane(&mut self, pane_id: u32) -> Result<(), Error> {
+        let index = self.selected.ok_or(Error::NotFound)?;
+        if !self.tabs[index].layout.contains(pane_id) {
+            return Err(Error::NotFound);
+        }
+        let tab = self.tabs.remove(index);
+        if let Some(layout) = tab.layout.retain(&|pane| pane.id != pane_id) {
+            let active = if layout.contains(tab.active) {
+                tab.active
+            } else {
+                layout.first().id
+            };
+            self.tabs.insert(index, Tab { layout, active });
+        }
+        self.select_adjacent(index);
+        Ok(())
+    }
+
+    pub fn close_tab(&mut self) -> Result<(), Error> {
+        let index = self.selected.ok_or(Error::NotFound)?;
+        self.tabs.remove(index);
+        self.select_adjacent(index);
+        Ok(())
+    }
+
+    pub fn end_session(&mut self, session: SessionId) -> Result<(), Error> {
+        self.sessions.remove(&session).ok_or(Error::NotFound)?;
+        let previous = self.selected.unwrap_or(0);
+        let mut adjacent = 0;
+        let mut remaining = Vec::new();
+        for (index, tab) in self.tabs.drain(..).enumerate() {
+            if index == previous {
+                adjacent = remaining.len();
+            }
+            if let Some(layout) = tab.layout.retain(&|pane| pane.session != session) {
+                let active = if layout.contains(tab.active) {
+                    tab.active
+                } else {
+                    layout.first().id
+                };
+                remaining.push(Tab { layout, active });
+            }
+        }
+        self.tabs = remaining;
+        self.select_adjacent(adjacent);
+        Ok(())
+    }
+
+    fn select_adjacent(&mut self, index: usize) {
+        self.selected = self.tabs.len().checked_sub(1).map(|last| index.min(last));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use termera_core::domain::{Capability, ConnectionId, SessionState, TenantId, UserId};
+
+    use super::*;
+
+    fn owner(user: u128) -> Owner {
+        Owner {
+            tenant_id: TenantId::new(1).unwrap(),
+            user_id: UserId::new(user).unwrap(),
+        }
+    }
+
+    fn session(id: u128) -> Session {
+        Session {
+            id: SessionId::new(id).unwrap(),
+            owner: owner(1),
+            connection_id: ConnectionId::new(id).unwrap(),
+            capability: Capability::Terminal,
+            state: SessionState::Active,
+        }
+    }
+
+    #[test]
+    fn replacing_views_preserves_sessions_until_explicit_end() {
+        let first = session(1);
+        let mut workspace = Workspace::new(first.owner);
+        workspace.open_session(first, None).unwrap();
+        workspace.open_session(session(2), None).unwrap();
+        workspace.reattach(first.id).unwrap();
+        assert_eq!(workspace.selected_tab(), Some(0));
+        assert_eq!(workspace.tabs().count(), 2);
+        workspace.close_tab().unwrap();
+        assert_eq!(workspace.sessions().next().unwrap().1, 0);
+        workspace.close_tab().unwrap();
+        assert_eq!(workspace.selected_tab(), None);
+        assert_eq!(workspace.sessions().next().unwrap().1, 0);
+        workspace.reattach(first.id).unwrap();
+        workspace.end_session(first.id).unwrap();
+        assert_eq!(workspace.tabs().count(), 0);
+        assert_eq!(workspace.reattach(first.id), Err(Error::NotFound));
+    }
+
+    #[test]
+    fn nested_splits_collapse_and_compact_layout_keeps_the_active_pane() {
+        let [first, second, third] = [session(1), session(2), session(3)];
+        let mut workspace = Workspace::new(first.owner);
+        workspace.open_session(first, None).unwrap();
+        workspace
+            .open_session(second, Some(SplitDirection::Right))
+            .unwrap();
+        workspace
+            .open_session(third, Some(SplitDirection::Below))
+            .unwrap();
+        let wide = workspace.pane_layout(false);
+        assert_eq!(
+            wide.iter().map(|pane| pane.bounds).collect::<Vec<_>>(),
+            [
+                [0.0, 0.0, 0.5, 1.0],
+                [0.5, 0.0, 0.5, 0.5],
+                [0.5, 0.5, 0.5, 0.5]
+            ]
+        );
+        let compact = workspace.pane_layout(true);
+        assert_eq!(compact[0].pane, wide[2].pane);
+        assert_eq!(compact[0].bounds, [0.0, 0.0, 1.0, 1.0]);
+
+        workspace.select_pane(wide[0].pane.id).unwrap();
+        workspace.close_pane(wide[2].pane.id).unwrap();
+        let wide = workspace.pane_layout(false);
+        assert_eq!(wide.len(), 2);
+        assert!(wide[0].active);
+        assert_eq!(wide[1].bounds, [0.5, 0.0, 0.5, 1.0]);
+        assert_eq!(
+            workspace
+                .sessions()
+                .find(|(s, _)| s.id == third.id)
+                .unwrap()
+                .1,
+            0
+        );
+    }
+
+    #[test]
+    fn foreign_or_duplicate_session_cannot_change_a_workspace() {
+        let first = session(1);
+        let mut workspace = Workspace::new(first.owner);
+        let foreign = Session {
+            owner: owner(2),
+            ..first
+        };
+        assert_eq!(workspace.open_session(foreign, None), Err(Error::NotFound));
+        assert_eq!(
+            workspace.open_session(first, Some(SplitDirection::Below)),
+            Err(Error::NotFound)
+        );
+        assert_eq!(workspace.sessions().count(), 0);
+        workspace.open_session(first, None).unwrap();
+        assert_eq!(workspace.open_session(first, None), Err(Error::Conflict));
+        assert_eq!(workspace.tabs().count(), 1);
+    }
+}

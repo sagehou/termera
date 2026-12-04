@@ -35,12 +35,14 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Raw TCP | planned | Raw byte stream |
 | Serial | validating | Platform device access and configuration |
 | Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
+| VT terminal state and input encoding | validating | Pinned Ghostty adapter, protocol fixtures and Slint viewport proof. [P05 evidence](evidence/m0/ghostty/README.md) |
+| Inline terminal images | validating | Kitty raw RGB placement demonstrated. Slint image composition, Sixel and iTerm2 image rendering are deferred. [Protocol results](evidence/m0/ghostty/README.md#protocol-results) |
 | WSL | planned | Windows only |
-| Workspace tabs and arbitrary split panes | planned | P08 verifies the session lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
+| Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md). The session runtime verifies lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
 | Broadcast input | planned | Explicit target selection and safety |
-| Search and selection | validating | Terminal engine integration |
-| Shell integration and smart completion | planned | Shell-specific adapters |
-| Session logging and recording | planned | Redaction and storage controls |
+| Search and selection | validating | Literal search and selected-text formatting exercised in P05 |
+| Shell integration and smart completion | planned | OSC 7 and 133 metadata exercised in P05. Shell-specific adapters and completion follow. |
+| Session logging and recording | planned | P05 verifies in-memory replay and snapshots. Redaction and persistent storage follow. |
 | SSH jump hosts and tunnels | in-progress | Pinned jump routes, local and remote TCP forwarding, SOCKS5 CONNECT. [Provider checks](SSH.md) |
 
 ## File operations
@@ -61,10 +63,10 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Feature | Status | Notes |
 |---|---|---|
-| RDP | validating | Evaluate IronRDP client integration |
-| VNC | validating | Protocol, encoding, clipboard, input |
-| SPICE | validating | Client library and rendering strategy |
-| X11 forwarding | validating | X11 transport and platform display integration |
+| RDP | validating | IronRDP candidate for native frame and input integration |
+| VNC | validating | P06 verifies a local TigerVNC frame stream with pointer, keyboard, clipboard, resize and reconnect. [Proof results](evidence/m0/remote-desktop/README.md) |
+| SPICE | validating | Evaluate spice-gtk display and input channels and target packaging |
+| X11 forwarding | validating | Separate SSH channel and platform display integration |
 
 ## Databases
 

@@ -5,8 +5,44 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "termera"
+path = "src/main.rs"
+required-features = ["shell"]
+
+[features]
+shell = ["dep:getrandom", "dep:jni", "dep:slint", "dep:slint-build", "dep:termera-i18n", "dep:termera-storage", "dep:tokio"]
+shell-tests = ["shell", "dep:i-slint-backend-testing"]
+
 [dependencies]
+getrandom = { version = "=0.4.3", optional = true }
+i-slint-backend-testing = { version = "=1.19.1", optional = true }
 termera-core.workspace = true
+termera-i18n = { workspace = true, optional = true }
+termera-storage = { path = "../termera-storage", optional = true }
+tokio = { version = "=1.54.1", features = ["rt"], optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"], optional = true }
 sys-locale = "=0.3.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "=0.22.4", optional = true }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "accessibility"], optional = true }
+
+[build-dependencies]
+slint-build = { version = "=1.19.1", optional = true }
+
+[package.metadata.android]
+package = "org.termera.app"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 35
+
+[package.metadata.android.application]
+label = "Termera"
