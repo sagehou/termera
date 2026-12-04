@@ -1,41 +1,50 @@
 # Platform capability matrix
 
-This is the initial capability-planning matrix. It records intended support, not verified support. A feature may only be advertised as supported after the relevant implementation and platform tests pass.
+Use this matrix to decide which actions the client should offer. Enable a capability once its provider reports availability for the current platform, host and permissions. Release claims require implementation evidence for each target.
 
-Legend:
-- **Target** — intended full support; still requires proof and implementation.
-- **Partial** — expected limitations or platform-specific integration.
-- **TBD** — must be decided by the corresponding technical/product issue.
-- **N/A** — not applicable to that client model.
+- **Full target** describes the intended workflow.
+- **Partial target** describes an intended workflow with a named platform limit.
+- **Unavailable** marks a capability outside the current product scope on that platform.
+- **N/A** marks an operation outside the client model.
 
 | Capability | Windows | macOS | Linux | Android | Web |
 |---|---|---|---|---|---|
-| SSH client | Target | Target | Target | Target | Target via server |
-| Telnet / Raw TCP | Target | Target | Target | Partial | Target via server |
-| Mosh | TBD | TBD | TBD | TBD | TBD |
-| Local shell / PTY | Target | Target | Target | Partial; Termux-like shell not assumed | N/A |
-| WSL integration | Target | N/A | N/A | N/A | N/A |
-| Serial devices | Target | Target | Target | TBD; USB host/permission constraints | N/A |
-| SFTP / SCP | Target | Target | Target | Target | Target via server |
-| FTP / FTPS | Target | Target | Target | Target | Target via server |
-| SMB / WebDAV / S3 | Target | Target | Target | Target | Target via server |
-| Local file access | Target | Target | Target | Scoped storage / SAF | Browser-mediated only |
-| ZMODEM | Target | Target | Target | TBD | TBD |
-| RDP | TBD | TBD | TBD | TBD | Target via server or isolated stream |
-| VNC | TBD | TBD | TBD | TBD | Target via server or isolated stream |
-| SPICE | TBD | TBD | TBD | TBD | TBD |
-| X11 forwarding | Target with X server | Partial; external X server | Target with display server | TBD | N/A |
-| Database clients | Target | Target | Target | Partial; responsive UI constraints | Target via server |
-| Docker / Podman | Target | Target | Target | N/A | Target via server |
-| Kubernetes | Target | Target | Target | Target | Target via server |
-| Host monitoring | Target | Target | Target | Device-local subset | Server hosts only |
-| Packet capture | Permission-dependent | Permission-dependent | Permission-dependent | Restricted / TBD | Server-side only |
-| Firewall management | Windows-specific adapter TBD | N/A or platform adapter | firewalld/UFW | N/A | Server-side only |
-| AI providers / Agent | Target | Target | Target | Target | Target via server |
-| MCP client/server | Target | Target | Target | Target | Server-side and browser policy dependent |
-| Secure sync | Target | Target | Target | Target | Server-mediated |
-| Global shortcuts / tray | Target | Target | Desktop-environment dependent | N/A | Browser permission/shortcut limits |
-| Auto update | Target | Target | Distribution-dependent | Store/sideload model TBD | Server image upgrade |
+| Workspace and language settings | Full target | Full target | Full target | Partial target, one pane at phone widths | Full target, server-owned sessions |
+| SSH | Full target | Full target | Full target | Full target | Full target via server |
+| Telnet / Raw TCP | Full target | Full target | Full target | Partial target, subject to app network and lifecycle policy | Full target via server |
+| Mosh | Partial target, UDP provider validation | Partial target, UDP provider validation | Partial target, UDP provider validation | Partial target, foreground and roaming validation | Partial target, UDP runs on server |
+| Local shell / PTY | Full target | Full target | Full target | Partial target, app-sandboxed process only where available | N/A |
+| WSL | Full target | N/A | N/A | N/A | N/A |
+| Serial devices | Partial target, system device access | Partial target, system device access | Partial target, device permissions | Partial target, USB host and per-device permission | Unavailable |
+| SFTP / SCP | Full target | Full target | Full target | Full target | Full target via server |
+| FTP / FTPS, SMB, WebDAV, S3 | Full target | Full target | Full target | Full target | Full target via server |
+| Local files | Full target | Full target | Full target | Partial target, scoped storage and system picker | Partial target, browser-selected uploads and downloads |
+| ZMODEM | Full target | Full target | Full target | Partial target, system-selected files | Partial target, browser-selected files and server transfer |
+| Kitty Graphics | Partial target, inline media after renderer tests | Partial target, inline media after renderer tests | Partial target, inline media after renderer tests | Partial target, inline media after renderer tests | Partial target, subject to Web renderer |
+| Sixel / iTerm2 inline images | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable |
+| RDP / VNC | Full target | Full target | Full target | Partial target, touch input and mobile lifecycle | Partial target, server-backed stream |
+| SPICE | Partial target, provider and loader validation | Partial target, provider and loader validation | Partial target, provider and loader validation | Unavailable | Unavailable |
+| X11 forwarding | Partial target, external X server | Partial target, external X server | Partial target, accessible local display server | Unavailable | N/A |
+| Database workbench | Full target | Full target | Full target | Partial target, compact results and editing | Full target via server |
+| Docker / Podman | Full target, available runtime or remote endpoint | Full target, available runtime or remote endpoint | Full target, available runtime or remote endpoint | Partial target, remote endpoint | Full target via server |
+| Kubernetes | Full target | Full target | Full target | Full target | Full target via server |
+| Host monitoring | Full target | Full target | Full target | Partial target, app-visible local metrics and remote hosts | Partial target, remote and server-visible hosts |
+| Packet capture | Partial target, privileged helper | Partial target, privileged helper | Partial target, privileged helper | Unavailable | Partial target, authorized server capture |
+| Firewall management | Partial target, Windows adapter | Unavailable | Partial target, firewalld and UFW adapters | Unavailable | Partial target, supported server adapters |
+| AI providers / Agent | Full target | Full target | Full target | Full target | Full target via server |
+| MCP client and server | Full target | Full target | Full target | Partial target, app lifecycle bounds | Partial target, server-side transports |
+| Secure sync and credential selection | Full target | Full target | Full target | Partial target, app-private storage | Partial target, server-managed credentials |
+| Global shortcuts / tray | Full target | Full target | Partial target, desktop-environment support | N/A | Unavailable |
+| Updates | Full target, signed installer | Full target, signed and notarized package | Partial target, distribution packaging | Partial target, store or system-managed package installation | Partial target, server image upgrade |
+
+## Automated evidence
+
+| Proof | What passed | Product integration |
+|---|---|---|
+| Dependency review | Slint's GPLv3 option and Ghostty VT's MIT terms support evaluation builds. Preserve each release's locked source and notices. [P02 review](https://github.com/sagehou/termera/pull/28) | Select and review the shipped features and native packaging in the owning issues. |
+| Slint | Window smoke on Windows x64, macOS ARM64 and Linux x64. Android ARM64 APK build and verification. [P04 evidence](https://github.com/sagehou/termera/blob/dev/p04-slint-native-proof/docs/evidence/m0/slint/README.md) | P10 covers the shell and keyboard workflows. P23 tracks installed-app release checks. |
+| Ghostty VT | Terminal protocol fixtures on hosted desktop targets, including Linux x64/ARM64 and macOS ARM64/Intel. Android ARM64 APK link and signature. Kitty Graphics inline RGB placements passed at the engine boundary. [P05 evidence](https://github.com/sagehou/termera/blob/dev/p05-ghostty-vt-proof/docs/evidence/m0/ghostty/README.md) | P12 integrates the renderer and owns Kitty composition. Keep Sixel and iTerm2 image actions disabled. |
+| Remote desktop | Synthetic frame and input checks on hosted Windows x64, macOS ARM64 and Linux x64. Raw VNC frame and input readback against a loopback endpoint on Linux. [P06 evidence](https://github.com/sagehou/termera/blob/dev/p06-remote-desktop-proof/docs/evidence/m0/remote-desktop/README.md) | P19 owns authenticated VNC, RDP and SPICE providers. Enable them after provider acceptance. |
 
 ## Platform-specific principles
 
@@ -71,7 +80,6 @@ The [P04 native proof](evidence/m0/slint/README.md) records Slint window and ren
 
 ## Rules for changing this matrix
 
-- Update this document when #2, #3, #4, #22, or #25 provides new evidence.
-- Replace Target/TBD with Full, Partial, or Not supported only after evidence exists.
-- A platform limitation must be reflected in the UI, documentation, and feature parity matrix.
-- Do not silently hide a failed capability or claim cross-platform parity based only on successful compilation.
+- Record the test, platform and provider for each implementation claim.
+- Reflect platform limitations in the client, documentation and feature parity matrix.
+- Track device-dependent release checks in [P23](https://github.com/sagehou/termera/issues/20).

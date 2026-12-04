@@ -48,7 +48,7 @@ iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
 - [Product definition and scope](docs/PRODUCT.md)
 - [License strategy](docs/LICENSE_STRATEGY.md)
 - [Platform capability matrix](docs/PLATFORM_CAPABILITIES.md)
-- [Product UX specification task](https://github.com/sagehou/termera/issues/25)
+- [Workspace and interaction specification](docs/PRODUCT_UX.md)
 - [Localization and locale architecture](docs/PRODUCT.md#internationalization-and-language-behavior)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Web service deployment](docs/WEB_SERVICE.md)
