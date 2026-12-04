@@ -30,7 +30,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::{
     SshOptions, SshProvider,
-    transport::{ScopedIo, bounded},
+    transport::{ScopedIo, bounded, check_owner, within},
 };
 
 const PAGE_ENTRIES: usize = 128;
@@ -427,33 +427,6 @@ fn remote_path(path: &FilePath) -> Result<SftpString, Error> {
         result.push_str(bytes);
     }
     Ok(result)
-}
-
-fn check_owner(owner: Owner, request: RequestContext<'_>) -> Result<(), Error> {
-    request.check()?;
-    if owner == request.owner() {
-        Ok(())
-    } else {
-        Err(Error::NotFound)
-    }
-}
-
-async fn within<T>(
-    stop: &CancellationToken,
-    request: RequestContext<'_>,
-    work: impl Future<Output = Result<T, Error>>,
-) -> Result<T, Error> {
-    request.check()?;
-    let result = bounded(
-        stop,
-        request
-            .deadline()
-            .saturating_duration_since(std::time::Instant::now()),
-        work,
-    )
-    .await;
-    request.check()?;
-    result
 }
 
 async fn scoped<T>(

@@ -36,6 +36,14 @@ The adapter supports directory creation, SFTP v3 rename, file removal and empty-
 
 The desktop Files pane connects to one saved SSH profile at a time. Uploads and downloads share the local copy queue. The desktop pane exposes directory creation, single-entry rename, and confirmed deletion of one or more entries. It uses the same non-recursive operations for single and batch deletion. Use the native connections list to select the SFTP endpoint and supply verified host trust for a new endpoint. [Native file workspace](NATIVE_SHELL.md#files)
 
+## Legacy SCP transfers
+
+`termera_protocols::ssh::ScpFiles` transfers individual files with the protocol used by OpenSSH `scp -O`. It reuses the saved SSH profile, scoped credentials, pinned host keys and configured jump hosts. Paths start in the remote account's initial directory and follow its filesystem permissions. Filename components containing carriage returns or newlines are rejected because SCP encodes metadata on one line. [OpenSSH scp](https://man.openbsd.org/scp)
+
+`open_read` validates the sender's filename and size and exposes a sequential `FileReader`. The last chunk is delivered after SCP acknowledges completion and the remote command exits successfully. Use `LocalFiles::receive_new_file` to publish a download at a vacant local name. Start a new read at byte zero to retry.
+
+`upload_new_file` streams a size-known file into a remote private directory at mode `0600` and reports byte progress. The server needs a POSIX-compatible login shell, `sh`, OpenSSH `scp`, `mktemp` and `ln -T`. Termera explicitly requests publication after SCP acknowledges the complete file. The hard link safely rejects an existing destination. The shell removes its private staging directory on exit. If the SSH connection is lost during publication, check the destination before retrying.
+
 ## Resuming an interrupted transfer
 
 The desktop queue can keep the last interrupted transfer's confirmed bytes. On retry, local copies and SFTP downloads compare those bytes with the source through bounded reads and then append the suffix to the existing staging file. An SFTP download reads the prefix again over the connection to verify it. A different source length or prefix invalidates the checkpoint. The complete file is published at a vacant name by the same hard-link operation as a new transfer.

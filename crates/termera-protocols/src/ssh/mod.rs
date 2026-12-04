@@ -3,11 +3,13 @@
 //! SSH client for owned terminal sessions and explicitly configured forwarding.
 
 mod auth;
+mod scp;
 mod sftp;
 mod transport;
 mod tunnel;
 
 pub use auth::{Authentication, Challenge, ChallengeResponder, Prompt};
+pub use scp::{ScpFile, ScpFiles};
 pub use sftp::{SftpFile, SftpFiles, SftpUpload};
 pub use tunnel::{Tunnel, TunnelMode};
 
@@ -479,6 +481,25 @@ impl SshConnection {
         self.links
             .last()
             .expect("SSH route includes the destination")
+    }
+
+    async fn exec_channel(
+        &self,
+        stop: &CancellationToken,
+        command: Vec<u8>,
+    ) -> Result<Channel<client::Msg>, Error> {
+        bounded(stop, CHANNEL_TIMEOUT, async {
+            let mut channel = self
+                .link()
+                .handle
+                .channel_open_session()
+                .await
+                .map_err(protocol_error)?;
+            channel.exec(true, command).await.map_err(protocol_error)?;
+            request_reply(&mut channel).await?;
+            Ok(channel)
+        })
+        .await
     }
 
     async fn shell_channel(&self, stop: &CancellationToken) -> Result<Channel<client::Msg>, Error> {
