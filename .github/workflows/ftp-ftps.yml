@@ -34,7 +34,8 @@ jobs:
       - name: Start a disposable loopback FTPS fixture
         run: |
           set -euo pipefail
-          fixture="$RUNNER_TEMP/ftp-fixture"
+          fixture=$(mktemp -d /tmp/termera-ftps.XXXXXX)
+          printf 'TERMERA_FTP_LOG=%s\n' "$fixture/proftpd.log" >> "$GITHUB_ENV"
           mkdir -p "$fixture/root"
           printf 'hello from ProFTPD\n' > "$fixture/root/hello.txt"
           chmod 755 "$fixture" "$fixture/root"
@@ -87,6 +88,7 @@ jobs:
           for _ in $(seq 1 50); do
             if (exec 3<>/dev/tcp/127.0.0.1/2121) 2>/dev/null; then
               printf 'TERMERA_FTP_PASSWORD=%s\n' "$fixture_password" >> "$GITHUB_ENV"
+              printf 'TERMERA_FTP_ROOT_CERT=%s\n' "$fixture/ca.der" >> "$GITHUB_ENV"
               exit 0
             fi
             sleep 0.1
@@ -98,11 +100,10 @@ jobs:
         env:
           TERMERA_FTP_FIXTURE: 127.0.0.1:2121
           TERMERA_FTP_USER: ftpfixture
-          TERMERA_FTP_ROOT_CERT: ${{ runner.temp }}/ftp-fixture/ca.der
         run: |
           cargo test --locked -p termera-test-fixtures --test ftp \
             explicit_tls_interoperates_with_proftpd -- --ignored --nocapture
 
       - name: Show fixture diagnostics
         if: failure()
-        run: sudo tail -n 100 "$RUNNER_TEMP/ftp-fixture/proftpd.log" || true
+        run: sudo tail -n 100 "${TERMERA_FTP_LOG:-/dev/null}" || true
