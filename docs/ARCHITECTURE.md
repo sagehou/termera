@@ -27,6 +27,7 @@ Desktop / Android (Slint)             Docker Web (Svelte)
 - `termera-i18n`: language matching, shared catalogs and locale-aware message formatting.
 - `termera-core`: application services and orchestration; no UI dependency.
 - `termera-session`: session lifecycle, reconnect, cancellation, output flow control.
+- `termera-files`: rooted file-provider adapters and bounded directory enumeration.
 - `termera-terminal`: terminal state adapter, input encoding, rendering model, scrollback policies.
 - `termera-storage`: SQLite persistence, migrations, import/export.
 - `termera-security`: secret references, key management, encryption, secure defaults.

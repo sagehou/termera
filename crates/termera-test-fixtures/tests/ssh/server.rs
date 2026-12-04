@@ -22,9 +22,19 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
+#[path = "server/sftp.rs"]
+mod sftp;
+
 pub(super) const USER: &str = "fixture";
 pub(super) const PASSWORD: &str = "disposable-fixture-password";
 pub(super) const CHALLENGE: &str = "disposable-code";
+pub(super) const SFTP_FILE_SIZE: usize = 2 * 1024 * 1024 + 17;
+
+pub(super) fn sftp_file_range(start: usize, length: usize) -> Vec<u8> {
+    (start..start.saturating_add(length).min(SFTP_FILE_SIZE))
+        .map(|index| (index % 251) as u8)
+        .collect()
+}
 
 pub(super) fn key() -> PrivateKey {
     PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()
@@ -46,8 +56,43 @@ pub(super) struct Server {
     run: JoinHandle<()>,
 }
 
+#[derive(Clone)]
+enum SftpBackend {
+    Fixture,
+    #[cfg(target_os = "linux")]
+    OpenSsh {
+        program: std::path::PathBuf,
+        directory: std::path::PathBuf,
+    },
+}
+
 impl Server {
     pub async fn start(client_key: Option<PublicKey>, direct_target: Option<SocketAddr>) -> Self {
+        Self::listen(client_key, direct_target, None).await
+    }
+
+    pub async fn start_with_sftp() -> Self {
+        Self::listen(None, None, Some(SftpBackend::Fixture)).await
+    }
+
+    #[cfg(target_os = "linux")]
+    pub async fn start_with_openssh(
+        program: std::path::PathBuf,
+        directory: std::path::PathBuf,
+    ) -> Self {
+        Self::listen(
+            None,
+            None,
+            Some(SftpBackend::OpenSsh { program, directory }),
+        )
+        .await
+    }
+
+    async fn listen(
+        client_key: Option<PublicKey>,
+        direct_target: Option<SocketAddr>,
+        sftp: Option<SftpBackend>,
+    ) -> Self {
         let host_key = key();
         let pin = fingerprint(host_key.public_key());
         let config = Arc::new(server::Config {
@@ -79,6 +124,7 @@ impl Server {
                             authenticated_passwords: auth_count.clone(),
                             forwarded_connections: channel_count.clone(),
                             redirect: None, forwards: JoinSet::new(), echo_channel: None,
+                            sftp: sftp.clone(), sftp_channel: None,
                         };
                         sessions.spawn(async move {
                             let (mut relay, server_io) = io::duplex(64 * 1024);
@@ -124,6 +170,8 @@ struct Handler {
     redirect: Option<(u32, JoinHandle<()>)>,
     forwards: JoinSet<()>,
     echo_channel: Option<ChannelId>,
+    sftp: Option<SftpBackend>,
+    sftp_channel: Option<Channel<server::Msg>>,
 }
 
 impl Drop for Handler {
@@ -198,6 +246,9 @@ impl server::Handler for Handler {
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
         self.echo_channel = Some(channel.id());
+        if self.sftp.is_some() {
+            self.sftp_channel = Some(channel);
+        }
         reply.accept().await;
         Ok(())
     }
@@ -249,11 +300,48 @@ impl server::Handler for Handler {
         name: &str,
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        if name == "sftp" {
-            session.channel_success(id)
-        } else {
-            session.channel_failure(id)
+        if name != "sftp" {
+            return session.channel_failure(id);
         }
+        if let Some((channel, backend)) = self.sftp_channel.take().zip(self.sftp.as_ref()) {
+            match backend {
+                SftpBackend::Fixture => {
+                    session.channel_success(id)?;
+                    russh_sftp::server::run(channel.into_stream(), sftp::Directory::default())
+                        .await;
+                }
+                #[cfg(target_os = "linux")]
+                SftpBackend::OpenSsh { program, directory } => {
+                    use std::process::Stdio;
+                    let mut process = match tokio::process::Command::new(program)
+                        .arg("-d")
+                        .arg(directory)
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::null())
+                        .kill_on_drop(true)
+                        .spawn()
+                    {
+                        Ok(process) => process,
+                        Err(_) => return session.channel_failure(id),
+                    };
+                    let mut child = io::join(
+                        process.stdout.take().unwrap(),
+                        process.stdin.take().unwrap(),
+                    );
+                    let mut stream = channel.into_stream();
+                    session.channel_success(id)?;
+                    self.forwards.spawn(async move {
+                        let _ = io::copy_bidirectional(&mut stream, &mut child).await;
+                        let _ = process.wait().await;
+                    });
+                }
+            }
+            self.echo_channel = None;
+        } else {
+            session.channel_success(id)?;
+        }
+        Ok(())
     }
 
     async fn data(

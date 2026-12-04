@@ -1,0 +1,65 @@
+# File providers
+
+`termera-domain::files::FileProvider` opens an owner-scoped directory reader or reads a bounded region of a file. Callers supply a `RequestContext` and a path assembled from validated filename components. The contract stays independent of the toolkit or protocol. [P15 / #13](https://github.com/sagehou/termera/issues/13)
+
+## Local browsing
+
+Open `termera_files::LocalFiles` with the owner and the absolute directory selected by the desktop user. The provider holds that directory open and resolves later operations relative to it. Listings distinguish symlinks from files and directories. The filesystem resolves links within the selected root and denies traversal outside it. Native filename bytes survive a listing and range read on filesystems that allow them.
+
+The reader fetches at most 128 entries per request. It keeps a fetched page if the request is dropped or cancelled before delivery. If enumeration fails partway through a page, the reader delivers the entries it gathered and returns the error on the following call. Drop the reader to release its directory handle. Reopen it to refresh the current directory or recover from an enumeration error. Listings follow the filesystem's iteration order. A concurrent directory edit can affect later pages.
+
+Read operations return up to 64 KiB from a regular file. File and directory requests run on a blocking worker with the caller's deadline and four concurrent worker slots per provider. Each provider admits eight open directory and file readers in total. Use `open_read` to keep a file handle across successive reads even if the pathname changes. A blocked filesystem call may finish after the requesting task returns.
+
+## Local changes and copy
+
+`LocalFiles::copy_new_file` stages a regular file in 64 KiB chunks inside the destination directory. The caller can observe coalesced byte progress and cancel via the supplied token. The operation deletes staging data when a transfer fails or is cancelled. The destination becomes visible when the completed file is published with a hard link, which detects a competing creator. The destination filesystem must support hard links. On Unix the new file uses mode `0600`.
+
+The local adapter builds on Linux, macOS and Windows. It creates individual directories, removes files and removes empty directories relative to the selected root. On Linux and macOS, `rename_new` uses the filesystem's atomic no-overwrite operation through the opened parent directories. Unix directory creation uses mode `0700`. The desktop shell queues local copies and supports cancellation and retry. Android scoped storage remains P15 work. [Platform capability matrix](PLATFORM_CAPABILITIES.md)
+
+## SFTP browsing, transfers and changes
+
+`termera_protocols::ssh::SftpFiles` uses the registered SSH provider, its owner-scoped credentials, and the same host key and jump policy as a terminal connection. It negotiates SFTP v3 and opens a single remote directory reader or regular-file reader per connection. The account's initial directory supplies the path origin. The server and remote account enforce access and symlink permissions.
+
+The provider admits up to eight concurrent remote operations or open readers. Replies are capped at 256 KiB. Directory pages return up to 128 entries. Dropping a pending page request preserves its outstanding reply for the next call, and dropping the reader or cancelling the provider releases the SSH route. Each SFTP operation has a five-second response limit and also observes the caller's deadline.
+
+Use `open_read` for repeated range reads through the same handle. The adapter preserves raw filename bytes on Unix. It omits names that cannot be represented as safe path components on the current platform. A file with a known size can be downloaded through `LocalFiles::receive_new_file`. It stages the bytes using the same publication method as local copy, confirms the expected byte count, and discards the staging file on a premature EOF or cancellation. The local adapter also enforces its deadline while waiting for the source to respond.
+
+`upload_new_file` transfers 32 KiB chunks to a temporary sibling at mode `0600`. It publishes the complete file with the OpenSSH `hardlink@openssh.com` extension, which rejects an existing destination. Servers that omit that extension report the upload as unsupported. When the server advertises `fsync@openssh.com`, the client flushes the staged bytes before publication. Cancellation discards the staged name while the connection is usable. The adapter also schedules bounded cleanup if the caller drops an active upload. If the connection fails during an in-flight mutation, check the remote directory for the final result and any remaining staging file before retrying.
+
+The adapter supports directory creation, SFTP v3 rename, file removal and empty-directory removal. Rename relies on the server honoring the SFTP v3 no-overwrite contract. Remote filesystem permissions are enforced by the server.
+
+The desktop Files pane connects to one saved SSH profile at a time. Uploads and downloads share the local copy queue. The desktop pane exposes directory creation, single-entry rename, and confirmed deletion of one or more entries. It uses the same non-recursive operations for single and batch deletion. Use the native connections list to select the SFTP endpoint and supply verified host trust for a new endpoint. [Native file workspace](NATIVE_SHELL.md#files)
+
+## Resuming an interrupted transfer
+
+The desktop queue can keep the last interrupted transfer's confirmed bytes. On retry, local copies and SFTP downloads compare those bytes with the source through bounded reads and then append the suffix to the existing staging file. An SFTP download reads the prefix again over the connection to verify it. A different source length or prefix invalidates the checkpoint. The complete file is published at a vacant name by the same hard-link operation as a new transfer.
+
+For uploads, OpenSSH `copy-data` version 1 lets a fresh SFTP session copy the acknowledged prefix into a new exclusive staging file. Termera compares that prefix with the source before sending new chunks. It keeps the old staging file until the copied prefix has been checked. Uploads still require `hardlink@openssh.com` for publication. Servers without `copy-data` can retry the upload from byte zero. [OpenSSH protocol](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/PROTOCOL)
+
+Checkpoints live with the running queue and its provider. **Discard partial** releases the retained file. A subsequent queue failure can replace the retained transfer, and disconnecting drops the checkpoint for that SFTP connection. A remote interruption can leave a private staging file if the server is unreachable during cleanup. [Native file workspace](NATIVE_SHELL.md#files)
+
+## Text preview and copies
+
+The desktop viewer opens one regular file and reads through its original handle with an operation deadline and a 64 KiB byte limit. It accepts UTF-8 text with tabs and line breaks. Drafts stay in memory. Local and SFTP saves reuse the staged publication paths and the server extension checks described above. [Native file workspace](NATIVE_SHELL.md#files)
+
+On Linux and macOS, the local provider opens the original with `O_NOFOLLOW` and takes a nonblocking exclusive advisory lock. It stages and syncs the replacement in a private `0700` directory, checks the loaded bytes and the entry's identity and metadata, and publishes with a same-filesystem atomic rename. It retains the owner, group and permission bits on regular single-link files. Use **Save copy** for files with extended attributes, extended ACLs, special mode bits or macOS file flags. A writer outside the advisory lock can still act between the final check and rename.
+
+On Windows, the provider opens the original without following reparse points and denies concurrent write access while checking its bytes, identity and metadata. It syncs a private staged file and verifies its owner, group, DACL and integrity label before publishing through the staged file handle within the opened directory. It retains the creation time and basic file attributes. This requires a local volume with handle-relative replacement support. Reparse points, multiple links, named streams and files with special attributes can use **Save copy**. Windows keeps the final directory-entry check and rename as separate operations.
+
+SFTP original-file saves require the server's `posix-rename@openssh.com` version 1 extension. The adapter writes and checks the complete draft in a private sibling directory, verifies the original through SFTP file-handle and pathname checks, and then requests an atomic replacement. It verifies the new file's size, mode, UID and GID before publication. SFTP v3 checks the snapshot and renames the file in separate requests. Use **Save copy** for files that depend on inode identity, hard links, ACLs or extended attributes, which SFTP v3 cannot portably inspect. If the server's commit reply is lost, the editor keeps the draft available for saving a copy. Reopen the original to check its current content before trying to save over it again.
+
+## Dependency and verification
+
+The adapter uses `cap-std` and `cap-primitives` 4.0.3 for handle-relative filesystem access. The upstream release supports Linux, macOS and Windows and offers MIT or Apache-2.0 licensing. Version 4.0.3 contains the upstream confinement fix. The OSV query on 2026-12-03 reported no advisory affecting the pinned versions. The Unix file opener reuses the workspace's `rustix` dependency to bound the effect of a path changing to a FIFO during a read. [cap-std release](https://docs.rs/crate/cap-std/4.0.3) · [OSV](https://osv.dev/)
+
+`russh-sftp` 4.0.0 is Apache-2.0 licensed and was released on 2026-11-21. It uses Tokio on Linux, macOS, Windows and Android. Termera uses its packet limits, binary names and offset operations with the existing SSH transport. The OSV query on 2026-12-03 returned no advisory affecting the locked SFTP dependency or its newly introduced dependencies. [SFTP crate release](https://crates.io/crates/russh-sftp/4.0.0) · [OSV](https://osv.dev/)
+
+Windows original-file saves use the already locked `windows-sys` 0.61.2 bindings. Microsoft maintains the Windows-only bindings under MIT or Apache-2.0. The adapter enables the file and security APIs required for handle-relative publication and permission checks. The OSV query on 2026-12-04 returned no advisory for the pinned release. [windows-sys release](https://docs.rs/crate/windows-sys/0.61.2) · [Windows rename API](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information) · [OSV](https://osv.dev/)
+
+```sh
+cargo test --locked -p termera-domain -p termera-files
+cargo test --locked -p termera-test-fixtures --test ssh sftp_pages_and_ranges
+cargo clippy --locked -p termera-files --all-targets -- -D warnings
+```
+
+The tests cover component validation, cancellation and retry, directory pagination, regular-file ranges, cross-owner denial, containment of symlinks, and complete publication, cancellation and overwrite conflicts during local copies. A loopback SSH peer exercises host trust, binary SFTP transfers and a 2 MiB download into a disposable local root. The local tests also check root-relative mutations, no-overwrite rename, and cleanup when a remote source stalls. Linux CI runs an independent OpenSSH SFTP server to verify raw filenames, uploads, cleanup after cancellation and short sources, creation modes, rename and deletion. Its original-save cases check replacement of a binary filename, metadata retention, snapshot conflicts, symlinks and staging cleanup. The server executable defaults to `/usr/lib/openssh/sftp-server`. Set `TERMERA_OPENSSH_SFTP_SERVER` to override that path when running `cargo test --locked -p termera-test-fixtures --test ssh interoperates_with_openssh_sftp_server -- --ignored`.

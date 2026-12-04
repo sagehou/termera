@@ -48,17 +48,21 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 ## File operations
 
-| Feature | Status |
-|---|---|
-| SFTP / SCP | planned |
+| Feature | Status | Notes |
+|---|---|---|
+| SFTP | in-progress | The desktop Files page browses saved SSH endpoints, queues uploads and downloads and supports folder creation, single-entry rename and confirmed batch deletion. Uploads require the OpenSSH hard-link extension. [File providers](FILES.md) |
+| SCP | planned |
 | FTP / FTPS | planned |
 | SMB | validating |
 | WebDAV | planned |
 | S3-compatible storage | planned |
-| Local filesystem | planned |
+| Local filesystem | in-progress | Desktop Files supports rooted browsing, cancellable copy, folder creation and confirmed batch deletion. Linux and macOS provide no-overwrite rename. The provider also supports bounded reads. [File providers](FILES.md) |
 | WSL filesystem | planned |
 | ZMODEM | validating |
-| Dual-pane file manager, batch operations, preview and editor | planned |
+| Dual-pane file manager | in-progress | The desktop shell browses a selected local root and an optional SFTP connection. Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |
+| Transfer queue | in-progress | Desktop local copies and SFTP downloads can resume a retained partial in the current session. SFTP upload resume requires the server's `copy-data` extension. [File provider checks](FILES.md#resuming-an-interrupted-transfer) |
+| Batch operations | in-progress | Desktop Files supports per-pane multiselect, queued copy/upload/download of regular files, and confirmed deletion of files or empty folders. [Native file workspace](NATIVE_SHELL.md#files) |
+| Preview and editor | in-progress | Desktop Files previews plain UTF-8 files up to 64 KiB and publishes draft copies at vacant names. Original-file saves are available for supported Linux, macOS and Windows files and SFTP servers with OpenSSH atomic rename. [Native file workspace](NATIVE_SHELL.md#files) |
 
 ## Remote desktop
 

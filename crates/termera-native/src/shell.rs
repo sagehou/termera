@@ -31,6 +31,10 @@ use crate::{
     },
     workspace::{SplitDirection, Workspace},
 };
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[path = "files_view.rs"]
+mod files_view;
 #[cfg(feature = "terminal")]
 use termera_terminal::{
     TerminalInput,
@@ -40,6 +44,7 @@ use termera_terminal::{
 slint::include_modules!();
 
 const WINDOW_WORKSPACE: i32 = 1;
+const WINDOW_FILES: i32 = 4;
 type Gui = Rc<RefCell<Shell>>;
 
 struct Shell {
@@ -53,6 +58,8 @@ struct Shell {
     split: Option<SplitDirection>,
     confirmation: Option<SessionId>,
     commands: Vec<Command>,
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    files: files_view::Browser,
     #[cfg(feature = "terminal")]
     terminals: PreviewTerminals,
 }
@@ -171,10 +178,13 @@ impl Shell {
                 title: item.profile.name().into(),
                 endpoint,
                 terminal: item.capabilities.contains(&Capability::Terminal),
-                files: item.capabilities.contains(&Capability::FileTransfer),
+                files: window.get_files_supported()
+                    && matches!(item.profile.target(), ConnectionTarget::Ssh { .. }),
                 desktop: item.capabilities.contains(&Capability::RemoteDesktop),
             }
         })));
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        files_view::render(window, self);
         self.render_workspace(window);
     }
 
@@ -272,6 +282,9 @@ impl Shell {
         {
             push(Command::Page(page as i32), show(key));
         }
+        if window.get_files_supported() {
+            push(Command::Page(WINDOW_FILES), show("files-title"));
+        }
         for item in &self.profiles {
             if let Some(&capability) = item.capabilities.first() {
                 let mut arguments = FluentArgs::new();
@@ -322,6 +335,13 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
     if window.get_busy() {
         return;
     }
+    if capability == Capability::FileTransfer {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        files_view::select_sftp(window, state, id);
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        state.borrow().report(window, Error::Unsupported);
+        return;
+    }
     let (app, owner) = {
         let state = state.borrow();
         (state.app.clone(), state.owner)
@@ -349,26 +369,50 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
     }
 }
 
+fn connection_target(address: &str) -> Result<ConnectionTarget, Error> {
+    let address = address.trim();
+    if address.is_empty() {
+        return Ok(ConnectionTarget::LocalShell);
+    }
+    let default_port = NonZeroU16::new(22).expect("SSH port");
+    let parse_port = |port: &str| port.parse::<NonZeroU16>().map_err(|_| Error::InvalidInput);
+    let (host, port) = if let Some(bracketed) = address.strip_prefix('[') {
+        let (host, suffix) = bracketed.split_once(']').ok_or(Error::InvalidInput)?;
+        host.parse::<std::net::Ipv6Addr>()
+            .map_err(|_| Error::InvalidInput)?;
+        let port = if suffix.is_empty() {
+            default_port
+        } else {
+            parse_port(suffix.strip_prefix(':').ok_or(Error::InvalidInput)?)?
+        };
+        (host, port)
+    } else if let Some((host, port)) = address.split_once(':')
+        && !port.contains(':')
+    {
+        (host, parse_port(port)?)
+    } else {
+        (address, default_port)
+    };
+    Ok(ConnectionTarget::Ssh {
+        host: host.into(),
+        port,
+        username: None,
+    })
+}
+
 fn create(window: &ShellWindow, state: &Gui, name: SharedString, host: SharedString) {
     if window.get_busy() {
         return;
     }
-    let target = if host.trim().is_empty() {
-        ConnectionTarget::LocalShell
-    } else {
-        ConnectionTarget::Ssh {
-            host: host.trim().into(),
-            port: NonZeroU16::new(22).expect("SSH port"),
-            username: None,
-        }
-    };
     let mut bytes = [0; 16];
     if getrandom::fill(&mut bytes).is_err() {
         state.borrow().report(window, Error::Internal);
         return;
     }
-    let profile = ConnectionId::new(u128::from_le_bytes(bytes))
-        .and_then(|id| ConnectionProfile::new(id, name.trim().into(), target, None));
+    let profile = connection_target(&host).and_then(|target| {
+        let id = ConnectionId::new(u128::from_le_bytes(bytes))?;
+        ConnectionProfile::new(id, name.trim().into(), target, None)
+    });
     let Ok(profile) = profile else {
         window.set_status(state.borrow().message("shell-invalid-connection"));
         return;
@@ -634,6 +678,9 @@ fn bind(window: &ShellWindow, state: &Gui) {
         }};
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    files_view::bind(window, state);
+
     bind!(on_connection_requested, |window, state, index, code| {
         let id = state
             .borrow()
@@ -859,7 +906,7 @@ fn bind(window: &ShellWindow, state: &Gui) {
 pub(super) fn preview_capabilities(target: &ConnectionTarget) -> &'static [Capability] {
     match target {
         ConnectionTarget::LocalShell => &[Capability::Terminal],
-        ConnectionTarget::Ssh { .. } => &[Capability::Terminal, Capability::FileTransfer],
+        ConnectionTarget::Ssh { .. } => &[Capability::Terminal],
         ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
     }
 }
@@ -902,19 +949,29 @@ fn launch(
     languages: impl Fn() -> Vec<String> + 'static,
     smoke: bool,
 ) -> Result<(), Box<dyn StdError>> {
-    #[cfg(feature = "terminal")]
+    #[cfg(any(
+        feature = "terminal",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    ))]
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
-        .enable_time()
+        .enable_all()
         .build()?;
-    #[cfg(not(feature = "terminal"))]
+    #[cfg(not(any(
+        feature = "terminal",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    )))]
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     let store = Arc::new(SqliteStore::open(database, runtime.handle().clone())?);
     #[cfg(feature = "terminal")]
     let (terminals, sessions) = PreviewTerminals::new(runtime.handle().clone())?;
     #[cfg(not(feature = "terminal"))]
     let sessions: Arc<dyn SessionProvider> = Arc::new(PreviewSessions::default());
-    let app = Application::new(store, sessions);
+    let app = Application::new(store.clone(), sessions);
     let owner = Owner {
         tenant_id: TenantId::new(1)?,
         user_id: UserId::new(1)?,
@@ -925,6 +982,11 @@ fn launch(
     text.set_pseudo(std::env::var_os("TERMERA_PSEUDO_LOCALE").is_some());
     let profiles = runtime.block_on(app.list_connections(Shell::request(owner)))?;
     let window = ShellWindow::new()?;
+    window.set_files_supported(cfg!(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    )));
     window.set_terminal_links_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
     window.set_license(include_str!("../../../LICENSE").into());
     let mut shell = Shell {
@@ -938,6 +1000,8 @@ fn launch(
         split: None,
         confirmation: None,
         commands: Vec::new(),
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        files: files_view::Browser::new(runtime.handle().clone(), store),
         #[cfg(feature = "terminal")]
         terminals,
     };
@@ -968,6 +1032,8 @@ fn launch(
     } else {
         window.run().map_err(Into::into)
     };
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    state.borrow_mut().files.shutdown();
     #[cfg(feature = "terminal")]
     {
         let manager = state.borrow().terminals.manager().clone();
@@ -1105,6 +1171,11 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
     check_broadcast(window, state, terminal_id).await?;
     #[cfg(feature = "terminal")]
     check_output_load(window, state, terminal_id).await?;
+    #[cfg(all(
+        feature = "shell-tests",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    files_view::smoke(window, state).await?;
     let frame = window.window().take_snapshot()?;
     assert!(frame.width() > 0 && frame.height() > 0);
     eprintln!(
@@ -1377,9 +1448,973 @@ fn android_languages() -> Vec<String> {
 #[cfg(all(test, feature = "shell-tests", not(target_os = "android")))]
 mod tests {
     use i_slint_backend_testing::ElementHandle;
-    use slint::platform::{Key, WindowEvent};
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
 
     use super::*;
+
+    #[test]
+    fn saved_ssh_endpoints_preserve_ipv6_and_explicit_ports() {
+        assert_eq!(connection_target(" "), Ok(ConnectionTarget::LocalShell));
+        for (address, host, port) in [
+            ("server.example", "server.example", 22),
+            ("server.example:2222", "server.example", 2222),
+            ("2001:db8::3", "2001:db8::3", 22),
+            ("[2001:db8::3]:2223", "2001:db8::3", 2223),
+        ] {
+            assert_eq!(
+                connection_target(address),
+                Ok(ConnectionTarget::Ssh {
+                    host: host.into(),
+                    port: NonZeroU16::new(port).unwrap(),
+                    username: None,
+                })
+            );
+        }
+        for address in [
+            "server.example:0",
+            "server.example:",
+            "[::1]:x",
+            "[server.example]:22",
+        ] {
+            assert_eq!(connection_target(address), Err(Error::InvalidInput));
+        }
+    }
+
+    #[test]
+    fn files_switch_between_dual_pane_and_compact_navigation() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
+        window.set_files_title("Files".into());
+        window.set_file_strings(FileStrings {
+            left_pane: "Left pane".into(),
+            right_pane: "Right pane".into(),
+            entries: "Folder entries".into(),
+            ..Default::default()
+        });
+        window.set_files_left_rows(model([FileRow {
+            name: "left.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_files_right_rows(model([FileRow {
+            name: "right.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_files_local_mounted(true);
+        window.set_files_mounted(true);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+        ElementHandle::find_by_accessible_label(&window, "Files")
+            .next()
+            .expect("files navigation button")
+            .invoke_accessible_default_action();
+        assert_eq!(window.get_page(), WINDOW_FILES);
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "Folder entries").count(),
+            2
+        );
+
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(360.0, 660.0));
+        assert!(window.get_compact());
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "Folder entries").count(),
+            1
+        );
+        ElementHandle::find_by_accessible_label(&window, "Right pane")
+            .next()
+            .expect("compact right pane button")
+            .invoke_accessible_default_action();
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "right.txt")
+                .next()
+                .is_some()
+        );
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "left.txt")
+                .next()
+                .is_none()
+        );
+
+        let selection = Rc::new(std::cell::Cell::new(None));
+        let selected = selection.clone();
+        window.on_files_select(move |side, row| selected.set(Some((side, row))));
+        window
+            .window()
+            .dispatch_event_with_result(WindowEvent::KeyPressed {
+                text: Key::DownArrow.into(),
+            })
+            .unwrap();
+        assert_eq!(selection.get(), Some((1, 0)));
+        assert_eq!(window.get_files_right_selected(), -1);
+
+        window.set_files_copying(true);
+        window.set_files_copy_label("Copying right.txt".into());
+        window.set_files_queue_label("2 waiting".into());
+        window.set_files_clear_queue_label("Clear queue".into());
+        let cleared = Rc::new(std::cell::Cell::new(false));
+        let notified = cleared.clone();
+        window.on_files_clear_queue(move || notified.set(true));
+        ElementHandle::find_by_accessible_label(&window, "Clear queue")
+            .next()
+            .expect("compact queue action")
+            .invoke_accessible_default_action();
+        assert!(cleared.get());
+
+        window.set_files_notice("Previous copy timed out".into());
+        window.set_files_notice_error(true);
+        window.set_files_retry_label("Retry copy".into());
+        window.set_files_retry_available(true);
+        let retried = Rc::new(std::cell::Cell::new(false));
+        let notified = retried.clone();
+        window.on_files_retry(move || notified.set(true));
+        ElementHandle::find_by_accessible_label(&window, "Retry copy")
+            .next()
+            .expect("compact retry action")
+            .invoke_accessible_default_action();
+        assert!(retried.get());
+        assert!(!window.get_files_discard_partial_available());
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(320.0, 660.0));
+        window.set_files_retry_label("Resume transfer".into());
+        window.set_files_discard_partial_label("Discard partial".into());
+        window.set_files_discard_partial_available(true);
+        let discarded = Rc::new(std::cell::Cell::new(false));
+        let notified = discarded.clone();
+        window.on_files_discard_partial(move || notified.set(true));
+        retried.set(false);
+        for (label, called) in [
+            ("Resume transfer", &retried),
+            ("Discard partial", &discarded),
+        ] {
+            let action = ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .expect("compact transfer action");
+            let origin = action.absolute_position();
+            let size = action.size();
+            assert!(origin.x >= 0.0 && origin.x + size.width <= 320.0, "{label}");
+            window.set_files_busy(true);
+            assert_eq!(action.accessible_enabled(), Some(false));
+            window.set_files_busy(false);
+            pointer_click(&window, &action);
+            assert!(called.get(), "{label}");
+        }
+
+        window.set_files_sftp_peer("Example SSH".into());
+        window.set_files_local_mounted(false);
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "right.txt")
+                .next()
+                .is_some()
+        );
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "left.txt")
+                .next()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn compact_file_actions_target_the_visible_pane_and_accept_keyboard_input() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
+        window.set_text(ShellStrings {
+            cancel: "Cancel".into(),
+            ..Default::default()
+        });
+        window.set_file_strings(FileStrings {
+            right_pane: "Right pane".into(),
+            ..Default::default()
+        });
+        window.set_files_entry_text(FilesEntryStrings {
+            create: "New folder".into(),
+            rename: "Rename".into(),
+            delete: "Delete".into(),
+            name: "Name".into(),
+        });
+        window.set_files_right_rows(model([FileRow {
+            name: "remote.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_files_mounted(true);
+        window.set_files_local_mounted(true);
+        window.set_files_right_can_rename(true);
+        window.set_page(WINDOW_FILES);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(360.0, 660.0));
+
+        let control = |label| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .expect("file control")
+        };
+        control("Right pane").invoke_accessible_default_action();
+        let requested = Rc::new(std::cell::Cell::new(None));
+        let recorded = requested.clone();
+        window.on_files_entry_request(move |side, action| recorded.set(Some((side, action))));
+        let rename = control("Rename");
+        assert_eq!(rename.accessible_enabled(), Some(false));
+        rename.invoke_accessible_default_action();
+        assert_eq!(requested.get(), None);
+        control("New folder").invoke_accessible_default_action();
+        assert_eq!(requested.get(), Some((1, 1)));
+
+        window.set_files_right_selected(0);
+        window.set_files_right_selection(model([true]));
+        window.set_files_right_selection_count(1);
+        let press = |key: Key| {
+            window
+                .window()
+                .dispatch_event_with_result(WindowEvent::KeyPressed { text: key.into() })
+                .unwrap();
+        };
+        press(Key::F2);
+        assert_eq!(requested.get(), Some((1, 2)));
+
+        let confirmed = Rc::new(RefCell::new(None));
+        let recorded = confirmed.clone();
+        window.on_files_entry_confirm(move |name| *recorded.borrow_mut() = Some(name));
+        window.set_files_entry_name("renamed.txt".into());
+        window.set_files_entry_action(2);
+        control("Name");
+        press(Key::Return);
+        assert_eq!(confirmed.borrow().as_deref(), Some("renamed.txt"));
+
+        let cancelled = Rc::new(std::cell::Cell::new(false));
+        let recorded = cancelled.clone();
+        window.on_files_entry_cancel(move || recorded.set(true));
+        window.set_files_entry_action(3);
+        window.set_files_entry_label("Delete remote.txt?".into());
+        press(Key::Escape);
+        assert!(cancelled.get());
+    }
+
+    fn pointer_click(window: &ShellWindow, element: &ElementHandle) {
+        let origin = element.absolute_position();
+        let size = element.size();
+        let position =
+            slint::LogicalPosition::new(origin.x + size.width * 0.5, origin.y + size.height * 0.5);
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        window.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            });
+    }
+
+    fn with_modifier(window: &ShellWindow, modifier: Key, action: impl FnOnce()) {
+        window.window().dispatch_event(WindowEvent::KeyPressed {
+            text: modifier.into(),
+        });
+        action();
+        window.window().dispatch_event(WindowEvent::KeyReleased {
+            text: modifier.into(),
+        });
+    }
+
+    #[test]
+    fn files_wide_panes_dispatch_mouse_and_keyboard_multi_selection_independently() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
+        window.set_text(ShellStrings {
+            cancel: "Cancel".into(),
+            ..Default::default()
+        });
+        window.set_file_strings(FileStrings {
+            left_pane: "Left pane".into(),
+            right_pane: "Right pane".into(),
+            entries: "Folder entries".into(),
+            directory: "Folder".into(),
+            file: "File".into(),
+            open: "Open folder".into(),
+            copy_to_other: "Copy to other pane".into(),
+            cancel: "Cancel copy".into(),
+            ..Default::default()
+        });
+        window.set_files_sftp_text(FilesSftpStrings {
+            upload: "Upload".into(),
+            download: "Download".into(),
+            ..Default::default()
+        });
+        window.set_files_entry_text(FilesEntryStrings {
+            create: "New folder".into(),
+            rename: "Rename".into(),
+            delete: "Delete".into(),
+            name: "Name".into(),
+        });
+        window.set_files_selection_text(FilesSelectionStrings {
+            multi_select: "Multi-select".into(),
+            select_all: "Select all".into(),
+            clear: "Clear selection".into(),
+        });
+        window.set_files_sftp_peer("SFTP host".into());
+        window.set_files_left_rows(model([
+            FileRow {
+                name: "subdir".into(),
+                directory: true,
+                ..Default::default()
+            },
+            FileRow {
+                name: "alpha.txt".into(),
+                ..Default::default()
+            },
+            FileRow {
+                name: "beta.txt".into(),
+                ..Default::default()
+            },
+            FileRow {
+                name: "gamma.txt".into(),
+                ..Default::default()
+            },
+        ]));
+        window.set_files_right_rows(model([
+            FileRow {
+                name: "remote-a.txt".into(),
+                ..Default::default()
+            },
+            FileRow {
+                name: "remote-b.txt".into(),
+                ..Default::default()
+            },
+        ]));
+        window.set_files_local_mounted(true);
+        window.set_files_mounted(true);
+        window.set_files_left_can_rename(true);
+        window.set_files_right_can_rename(true);
+        window.set_page(WINDOW_FILES);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+        assert!(!window.get_compact());
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "Multi-select")
+                .next()
+                .is_none()
+        );
+
+        let single = Rc::new(std::cell::Cell::new(None));
+        let single_recorded = single.clone();
+        window.on_files_select(move |side, row| single_recorded.set(Some((side, row))));
+
+        let changed = Rc::new(std::cell::Cell::new(None));
+        let changed_recorded = changed.clone();
+        window.on_files_change_selection(move |side, row, action| {
+            changed_recorded.set(Some((side, row, action)));
+        });
+
+        let item = |label| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap_or_else(|| panic!("missing accessible element {label}"))
+        };
+
+        pointer_click(&window, &item("alpha.txt"));
+        assert_eq!(single.take(), Some((0, 1)));
+        assert_eq!(changed.take(), None);
+        assert_eq!(window.get_files_left_selected(), -1);
+
+        // Short selection mask treats out-of-bounds rows as unselected.
+        window.set_files_left_selected(1);
+        window.set_files_left_selection(model([false, true]));
+        window.set_files_left_selection_count(1);
+        window.set_files_left_selection_label("1 selected".into());
+        assert_eq!(item("alpha.txt").accessible_item_selected(), Some(true));
+        assert_eq!(item("gamma.txt").accessible_item_selected(), Some(false));
+
+        with_modifier(&window, Key::Control, || {
+            pointer_click(&window, &item("gamma.txt"));
+        });
+        assert_eq!(single.take(), None);
+        assert_eq!(changed.take(), Some((0, 3, FileSelectionAction::Toggle)));
+
+        with_modifier(&window, Key::Shift, || {
+            pointer_click(&window, &item("beta.txt"));
+        });
+        assert_eq!(single.take(), None);
+        assert_eq!(changed.take(), Some((0, 2, FileSelectionAction::Range)));
+
+        // Multi-selection disables F2/Rename and never opens a non-cursor directory on Enter.
+        window.set_files_left_selected(1);
+        window.set_files_left_selection(model([true, true, false, false]));
+        window.set_files_left_selection_count(2);
+        window.set_files_left_selection_label("2 selected".into());
+        window.set_files_left_copy_available(false);
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "2 selected")
+                .next()
+                .is_some()
+        );
+        let left_rename = ElementHandle::find_by_accessible_label(&window, "Rename")
+            .next()
+            .expect("left rename button");
+        assert_eq!(left_rename.accessible_enabled(), Some(false));
+        let left_open = ElementHandle::find_by_accessible_label(&window, "Open folder")
+            .next()
+            .expect("left open button");
+        assert_eq!(left_open.accessible_enabled(), Some(false));
+
+        let entry_requested = Rc::new(std::cell::Cell::new(None));
+        let entry_recorded = entry_requested.clone();
+        window.on_files_entry_request(move |side, action| entry_recorded.set(Some((side, action))));
+        let navigated = Rc::new(std::cell::Cell::new(None));
+        let nav_recorded = navigated.clone();
+        window.on_files_navigate(move |side, row| nav_recorded.set(Some((side, row))));
+
+        let press_text = |text: SharedString| {
+            window
+                .window()
+                .dispatch_event_with_result(WindowEvent::KeyPressed { text })
+                .unwrap();
+        };
+        press_text(Key::F2.into());
+        assert_eq!(entry_requested.take(), None);
+        press_text(Key::Return.into());
+        assert_eq!(navigated.take(), None);
+
+        // Ctrl+Up moves focus cursor to subdir without altering selection; Enter opens cursor only.
+        with_modifier(&window, Key::Control, || {
+            press_text(Key::UpArrow.into());
+        });
+        assert_eq!(changed.take(), Some((0, 0, FileSelectionAction::Focus)));
+        window.set_files_left_selected(0);
+        assert_eq!(left_open.accessible_enabled(), Some(true));
+        press_text(Key::Return.into());
+        assert_eq!(navigated.take(), Some((0, 0)));
+
+        // Shift+Down extends range, Space toggles cursor, Ctrl+A selects all loaded rows.
+        with_modifier(&window, Key::Shift, || {
+            press_text(Key::DownArrow.into());
+        });
+        assert_eq!(changed.take(), Some((0, 1, FileSelectionAction::Range)));
+        window.set_files_left_selected(2);
+        press_text(" ".into());
+        assert_eq!(changed.take(), Some((0, 2, FileSelectionAction::Toggle)));
+        with_modifier(&window, Key::Control, || {
+            press_text("a".into());
+        });
+        assert_eq!(changed.take(), Some((0, -1, FileSelectionAction::All)));
+
+        window.set_files_left_selection(model([true, true, true, true]));
+        window.set_files_left_selection_count(4);
+        window.set_files_left_selection_label("4 selected".into());
+        let left_select_all = ElementHandle::find_by_accessible_label(&window, "Select all")
+            .next()
+            .expect("left select all");
+        let left_clear = ElementHandle::find_by_accessible_label(&window, "Clear selection")
+            .next()
+            .expect("left clear selection");
+        assert_eq!(left_select_all.accessible_enabled(), Some(false));
+        assert_eq!(left_clear.accessible_enabled(), Some(true));
+
+        // F6 switches active pane while keeping Left pane selection and per-pane copy availability.
+        press_text(Key::F6.into());
+        press_text(Key::DownArrow.into());
+        assert_eq!(single.take(), Some((1, 0)));
+        assert_eq!(item("alpha.txt").accessible_item_selected(), Some(true));
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "4 selected")
+                .next()
+                .is_some()
+        );
+
+        window.set_files_right_selected(0);
+        window.set_files_right_selection(model([true, false]));
+        window.set_files_right_selection_count(1);
+        window.set_files_right_selection_label("1 selected".into());
+        window.set_files_left_copy_available(false);
+        window.set_files_right_copy_available(true);
+        assert_eq!(item("Upload").accessible_enabled(), Some(false));
+        assert_eq!(item("Download").accessible_enabled(), Some(true));
+        let copied = Rc::new(std::cell::Cell::new(None));
+        let copied_recorded = copied.clone();
+        window.on_files_copy(move |side| copied_recorded.set(Some(side)));
+        pointer_click(&window, &item("Download"));
+        assert_eq!(copied.take(), Some(1));
+
+        // Clicking Delete on Left pane reads Left side and focuses Cancel by default in confirmation.
+        let left_delete = ElementHandle::find_by_accessible_label(&window, "Delete")
+            .next()
+            .expect("left delete button");
+        pointer_click(&window, &left_delete);
+        assert_eq!(entry_requested.take(), Some((0, 3)));
+        let delete_cancelled = Rc::new(std::cell::Cell::new(false));
+        let cancel_recorded = delete_cancelled.clone();
+        window.on_files_entry_cancel(move || cancel_recorded.set(true));
+        let delete_confirmed = Rc::new(std::cell::Cell::new(false));
+        let confirm_recorded = delete_confirmed.clone();
+        window.on_files_entry_confirm(move |_| confirm_recorded.set(true));
+        window.set_files_entry_label("Delete 4 items?".into());
+        window.set_files_entry_action(3);
+        press_text(Key::Return.into());
+        assert!(delete_cancelled.take());
+        assert!(!delete_confirmed.get());
+        assert_eq!(navigated.take(), None);
+        window.set_files_entry_action(0);
+
+        // Escape cancels active copy first; once idle, Escape clears the active pane selection.
+        window.set_files_copying(true);
+        let copy_cancelled = Rc::new(std::cell::Cell::new(false));
+        let copy_cancel_recorded = copy_cancelled.clone();
+        window.on_files_cancel(move || copy_cancel_recorded.set(true));
+        press_text(Key::Escape.into());
+        assert!(copy_cancelled.take());
+        assert_eq!(changed.take(), None);
+
+        window.set_files_copying(false);
+        press_text(Key::Escape.into());
+        assert_eq!(changed.take(), Some((0, -1, FileSelectionAction::Clear)));
+    }
+
+    #[test]
+    fn compact_touch_multi_select_toggles_entries_and_clears_cleanly() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
+        window.set_file_strings(FileStrings {
+            left_pane: "Left pane".into(),
+            right_pane: "Right pane".into(),
+            entries: "Folder entries".into(),
+            open: "Open folder".into(),
+            copy_to_other: "Copy to other pane".into(),
+            ..Default::default()
+        });
+        window.set_files_entry_text(FilesEntryStrings {
+            create: "New folder".into(),
+            rename: "Rename".into(),
+            delete: "Delete".into(),
+            name: "Name".into(),
+        });
+        window.set_files_selection_text(FilesSelectionStrings {
+            multi_select: "Multi-select".into(),
+            select_all: "Select all".into(),
+            clear: "Clear selection".into(),
+        });
+        window.set_files_left_rows(model([
+            FileRow {
+                name: "docs".into(),
+                directory: true,
+                ..Default::default()
+            },
+            FileRow {
+                name: "alpha.txt".into(),
+                ..Default::default()
+            },
+            FileRow {
+                name: "beta.txt".into(),
+                ..Default::default()
+            },
+        ]));
+        window.set_files_local_mounted(true);
+        window.set_files_mounted(true);
+        window.set_files_left_can_rename(true);
+        window.set_page(WINDOW_FILES);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(320.0, 660.0));
+        assert!(window.get_compact());
+
+        let item = |label| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap_or_else(|| panic!("missing compact element {label}"))
+        };
+
+        let single = Rc::new(std::cell::Cell::new(None));
+        let single_recorded = single.clone();
+        window.on_files_select(move |side, row| single_recorded.set(Some((side, row))));
+
+        let changed = Rc::new(std::cell::Cell::new(None));
+        let changed_recorded = changed.clone();
+        window.on_files_change_selection(move |side, row, action| {
+            changed_recorded.set(Some((side, row, action)));
+        });
+
+        let navigated = Rc::new(std::cell::Cell::new(None));
+        let nav_recorded = navigated.clone();
+        window.on_files_navigate(move |side, row| nav_recorded.set(Some((side, row))));
+
+        let toggle_button = item("Multi-select");
+        assert_eq!(toggle_button.accessible_checked(), Some(false));
+        assert_eq!(item("Clear selection").accessible_enabled(), Some(false));
+        assert_eq!(item("Select all").accessible_enabled(), Some(true));
+
+        pointer_click(&window, &toggle_button);
+        assert_eq!(toggle_button.accessible_checked(), Some(true));
+
+        pointer_click(&window, &item("alpha.txt"));
+        assert_eq!(single.take(), None);
+        assert_eq!(changed.take(), Some((0, 1, FileSelectionAction::Toggle)));
+
+        // Rapid second tap on a folder in multi-select mode toggles instead of opening it.
+        pointer_click(&window, &item("docs"));
+        pointer_click(&window, &item("docs"));
+        assert_eq!(single.take(), None);
+        assert_eq!(navigated.take(), None);
+        assert_eq!(changed.take(), Some((0, 0, FileSelectionAction::Toggle)));
+
+        window.set_files_left_selected(1);
+        window.set_files_left_selection(model([false, true, true]));
+        window.set_files_left_selection_count(2);
+        window.set_files_left_selection_label("2 selected".into());
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "2 selected")
+                .next()
+                .is_some()
+        );
+        assert_eq!(item("Rename").accessible_enabled(), Some(false));
+        assert_eq!(item("Delete").accessible_enabled(), Some(true));
+        assert_eq!(item("Clear selection").accessible_enabled(), Some(true));
+
+        // Exiting Multi-select restores single-tap selection.
+        pointer_click(&window, &toggle_button);
+        assert_eq!(toggle_button.accessible_checked(), Some(false));
+        pointer_click(&window, &item("alpha.txt"));
+        assert_eq!(single.take(), Some((0, 1)));
+        assert_eq!(changed.take(), None);
+
+        // Select all and Clear selection work via touch controls and exit multi-select cleanly.
+        pointer_click(&window, &toggle_button);
+        assert_eq!(toggle_button.accessible_checked(), Some(true));
+        pointer_click(&window, &item("Select all"));
+        assert_eq!(changed.take(), Some((0, -1, FileSelectionAction::All)));
+        pointer_click(&window, &item("Clear selection"));
+        assert_eq!(changed.take(), Some((0, -1, FileSelectionAction::Clear)));
+        assert_eq!(toggle_button.accessible_checked(), Some(false));
+    }
+
+    #[test]
+    fn compact_file_preview_switches_edit_mode_and_restores_pane_focus() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        assert!(!window.get_files_preview_can_save_original());
+        window.set_files_supported(true);
+        window.set_file_strings(FileStrings {
+            left_pane: "Left pane".into(),
+            right_pane: "Right pane".into(),
+            entries: "Folder entries".into(),
+            go_up: "Parent folder".into(),
+            open: "Open folder".into(),
+            refresh: "Refresh".into(),
+            copy_to_other: "Copy to other pane".into(),
+            working: "Loading files…".into(),
+            ..Default::default()
+        });
+        window.set_files_entry_text(FilesEntryStrings {
+            create: "New folder".into(),
+            rename: "Rename".into(),
+            delete: "Delete".into(),
+            name: "Name".into(),
+        });
+        window.set_files_preview_strings(FilesPreviewStrings {
+            preview: "Preview".into(),
+            close: "Close preview".into(),
+            edit: "Edit a copy".into(),
+            edit_original: "Edit".into(),
+            save: "Save copy".into(),
+            save_original: "Save original".into(),
+            discard: "Discard draft".into(),
+            name: "New file name".into(),
+            content: "File content".into(),
+        });
+        window.set_files_left_rows(model([FileRow {
+            name: "left.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_files_right_rows(model([FileRow {
+            name: "notes.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_files_local_mounted(true);
+        window.set_files_mounted(true);
+        window.set_files_right_can_rename(true);
+        window.set_page(WINDOW_FILES);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(320.0, 660.0));
+        assert!(window.get_compact());
+
+        let item = |label| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap_or_else(|| panic!("missing element {label}"))
+        };
+        let assert_fits_compact = |label| {
+            let element = item(label);
+            let origin = element.absolute_position();
+            let size = element.size();
+            let right = origin.x + size.width;
+            let bottom = origin.y + size.height;
+            assert!(size.width > 0.0 && size.height > 0.0, "{label}");
+            assert!(origin.x >= 0.0 && right <= 320.0, "{label}");
+            assert!(origin.y >= 0.0 && bottom <= 660.0, "{label}");
+        };
+        let press = |key: Key| {
+            window
+                .window()
+                .dispatch_event_with_result(WindowEvent::KeyPressed { text: key.into() })
+                .unwrap();
+        };
+
+        pointer_click(&window, &item("Right pane"));
+        window.set_files_right_selected(0);
+        window.set_files_right_selection(model([true]));
+        window.set_files_right_selection_count(1);
+
+        // At 320px width, Preview, Rename, and Delete all fit within the viewport unclipped.
+        for label in ["Preview", "Rename", "Delete"] {
+            assert_fits_compact(label);
+        }
+
+        let requested = Rc::new(std::cell::Cell::new(None));
+        let req_recorded = requested.clone();
+        window.on_files_preview_request(move |side| req_recorded.set(Some(side)));
+        let closed = Rc::new(std::cell::Cell::new(0));
+        let close_recorded = closed.clone();
+        window.on_files_preview_close(move || close_recorded.set(close_recorded.get() + 1));
+        let saved = Rc::new(RefCell::new(None));
+        let save_recorded = saved.clone();
+        window.on_files_preview_save(move |name, content| {
+            *save_recorded.borrow_mut() = Some((name, content));
+        });
+        let saved_original = Rc::new(RefCell::new(None));
+        let original_recorded = saved_original.clone();
+        window.on_files_preview_save_original(move |content| {
+            *original_recorded.borrow_mut() = Some(content);
+        });
+
+        assert_eq!(item("Preview").accessible_enabled(), Some(false));
+        window.set_files_right_can_preview(true);
+        assert_eq!(item("Preview").accessible_enabled(), Some(true));
+        window.set_files_copying(true);
+        assert_eq!(item("Preview").accessible_enabled(), Some(false));
+        window.set_files_copying(false);
+        window.set_files_busy(true);
+        assert_eq!(item("Preview").accessible_enabled(), Some(false));
+        window.set_files_busy(false);
+
+        pointer_click(&window, &item("Preview"));
+        assert_eq!(requested.take(), Some(1));
+
+        // Loading state allows Escape / Close preview to cancel, while Edit a copy stays disabled.
+        window.set_files_preview_title("notes.txt".into());
+        window.set_files_preview_ready(false);
+        window.set_files_preview_open(true);
+        window.set_files_busy(true);
+        assert_eq!(item("Edit a copy").accessible_enabled(), Some(false));
+        assert_eq!(item("Close preview").accessible_enabled(), Some(true));
+        press(Key::Escape);
+        assert_eq!(closed.take(), 1);
+
+        // Ready read-only state exposes read-only TextEdit and hides original-save without capability.
+        window.set_files_busy(false);
+        window.set_files_preview_content("line one\n".into());
+        window.set_files_preview_ready(true);
+        item("notes.txt");
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "Edit")
+                .next()
+                .is_none()
+        );
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "Save original")
+                .next()
+                .is_none()
+        );
+        let editor = item("File content");
+        assert_eq!(editor.accessible_read_only(), Some(true));
+        assert_eq!(editor.accessible_value().as_deref(), Some("line one\n"));
+
+        // Edit a copy starts a draft. Escape and page changes preserve it.
+        pointer_click(&window, &item("Edit a copy"));
+        assert!(window.get_files_preview_editing());
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "Save original")
+                .next()
+                .is_none()
+        );
+        assert_eq!(item("File content").accessible_read_only(), Some(false));
+        assert_eq!(item("Save copy").accessible_enabled(), Some(false));
+        item("File content").set_accessible_value("draft text\n");
+        item("New file name").set_accessible_value("notes-copy.txt");
+        assert_eq!(item("Save copy").accessible_enabled(), Some(true));
+
+        press(Key::Escape);
+        assert_eq!(closed.take(), 0);
+        assert!(window.get_files_preview_editing());
+        assert_eq!(window.get_files_preview_name(), "notes-copy.txt");
+        assert_eq!(window.get_files_preview_content(), "draft text\n");
+
+        window.set_page(3);
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "File content")
+                .next()
+                .is_none()
+        );
+        window.set_page(WINDOW_FILES);
+        assert!(window.get_files_preview_editing());
+        assert_eq!(
+            item("New file name").accessible_value().as_deref(),
+            Some("notes-copy.txt")
+        );
+        assert_eq!(
+            item("File content").accessible_value().as_deref(),
+            Some("draft text\n")
+        );
+
+        // Language switch updates labels while preserving the in-memory draft, and Discard restores original text.
+        window.set_files_preview_strings(FilesPreviewStrings {
+            preview: "预览".into(),
+            close: "关闭预览".into(),
+            edit: "编辑副本".into(),
+            edit_original: "编辑".into(),
+            save: "保存副本".into(),
+            save_original: "保存原文件".into(),
+            discard: "放弃草稿".into(),
+            name: "新文件名".into(),
+            content: "文件内容".into(),
+        });
+        assert!(window.get_files_preview_editing());
+        pointer_click(&window, &item("放弃草稿"));
+        assert!(!window.get_files_preview_editing());
+        assert_eq!(window.get_files_preview_name(), "");
+        assert_eq!(window.get_files_preview_content(), "line one\n");
+        assert_eq!(item("文件内容").accessible_read_only(), Some(true));
+
+        // Original-save capability exposes 320px controls and submits draft independently of copy name.
+        window.set_files_preview_can_save_original(true);
+        for label in ["编辑", "关闭预览"] {
+            assert_fits_compact(label);
+        }
+        pointer_click(&window, &item("编辑"));
+        assert!(window.get_files_preview_editing());
+        for label in ["放弃草稿", "保存原文件", "保存副本"] {
+            assert_fits_compact(label);
+        }
+        for label in ["新文件名", "文件内容"] {
+            assert_fits_compact(label);
+        }
+        let original_save = item("保存原文件");
+        assert_eq!(original_save.accessible_enabled(), Some(true));
+        assert_eq!(item("保存副本").accessible_enabled(), Some(false));
+        item("文件内容").set_accessible_value("saved original\n");
+        pointer_click(&window, &original_save);
+        let first_original = saved_original.borrow_mut().take();
+        assert_eq!(first_original.as_deref(), Some("saved original\n"));
+        assert!(saved.borrow().is_none());
+
+        item("新文件名").set_accessible_value("unused-copy.txt");
+        item("文件内容").set_accessible_value("saved original again\n");
+        pointer_click(&window, &item("保存原文件"));
+        let second_original = saved_original.borrow_mut().take();
+        assert_eq!(second_original.as_deref(), Some("saved original again\n"));
+        assert!(saved.borrow().is_none());
+
+        pointer_click(&window, &item("放弃草稿"));
+        assert!(!window.get_files_preview_editing());
+        assert_eq!(window.get_files_preview_name(), "");
+        assert_eq!(window.get_files_preview_content(), "line one\n");
+
+        // Enter in filename saves a copy only when named; Save/Discard/Escape respect busy and capability.
+        pointer_click(&window, &item("编辑"));
+        pointer_click(&window, &item("新文件名"));
+        press(Key::Return);
+        assert!(saved.borrow().is_none());
+        assert!(saved_original.borrow().is_none());
+
+        window.set_files_preview_content("saved copy\n".into());
+        item("新文件名").set_accessible_value("copy-zh.txt");
+        press(Key::Return);
+        assert_eq!(
+            saved
+                .borrow_mut()
+                .take()
+                .as_ref()
+                .map(|(n, c)| (n.as_str(), c.as_str())),
+            Some(("copy-zh.txt", "saved copy\n"))
+        );
+        assert!(saved_original.borrow().is_none());
+
+        item("文件内容").set_accessible_value("saved copy button\n");
+        pointer_click(&window, &item("保存副本"));
+        assert_eq!(
+            saved
+                .borrow_mut()
+                .take()
+                .as_ref()
+                .map(|(n, c)| (n.as_str(), c.as_str())),
+            Some(("copy-zh.txt", "saved copy button\n"))
+        );
+        assert!(saved_original.borrow().is_none());
+
+        window.set_files_copying(true);
+        assert_eq!(item("保存原文件").accessible_enabled(), Some(false));
+        assert_eq!(item("保存副本").accessible_enabled(), Some(false));
+        window.set_files_copying(false);
+
+        window.set_files_busy(true);
+        assert_eq!(item("保存原文件").accessible_enabled(), Some(false));
+        assert_eq!(item("保存副本").accessible_enabled(), Some(false));
+        assert_eq!(item("放弃草稿").accessible_enabled(), Some(false));
+        press(Key::Escape);
+        assert_eq!(closed.take(), 0);
+
+        window.set_files_busy(false);
+        window.set_files_preview_can_save_original(false);
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "保存原文件")
+                .next()
+                .is_none()
+        );
+        assert_eq!(item("保存副本").accessible_enabled(), Some(true));
+
+        // Closing preview restores active Right pane and list keyboard focus in both compact and wide F6 modes.
+        let selected = Rc::new(std::cell::Cell::new(None));
+        let sel_recorded = selected.clone();
+        window.on_files_select(move |side, row| sel_recorded.set(Some((side, row))));
+        window.set_files_preview_editing(false);
+        window.set_files_preview_open(false);
+        item("notes.txt");
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "left.txt")
+                .next()
+                .is_none()
+        );
+        press(Key::DownArrow);
+        assert_eq!(selected.take(), Some((1, 0)));
+
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+        assert!(!window.get_compact());
+        press(Key::F6);
+        press(Key::F6);
+        window.set_files_preview_can_save_original(true);
+        window.set_files_preview_open(true);
+        item("编辑");
+        press(Key::Escape);
+        assert_eq!(closed.take(), 1);
+        window.set_files_preview_open(false);
+        press(Key::DownArrow);
+        assert_eq!(selected.take(), Some((1, 0)));
+    }
 
     #[cfg(feature = "terminal")]
     #[test]

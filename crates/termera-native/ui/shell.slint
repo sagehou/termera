@@ -5,6 +5,10 @@ import { Theme } from "tokens.slint";
 import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
 
 export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
+import { FileRow, FileSelectionAction, FileStrings, FilesEntryForm, FilesEntryStrings, FilesSelectionStrings, FilesSftpForm, FilesSftpStrings, FileWorkspace } from "files.slint";
+import { FilesPreview, FilesPreviewStrings } from "files-preview.slint";
+export { FileRow, FileSelectionAction, FileStrings, FilesEntryStrings, FilesSelectionStrings, FilesSftpStrings } from "files.slint";
+export { FilesPreviewStrings } from "files-preview.slint";
 
 export struct ShellStrings {
     commands: string,
@@ -113,6 +117,83 @@ export component ShellWindow inherits Window {
     in-out property <int> terminal-search-revision;
     in property <int> terminal-pane-count;
     in property <bool> terminal-links-enabled;
+    in property <bool> files-supported;
+    in property <FileStrings> file-strings;
+    in property <FilesEntryStrings> files-entry-text;
+    in property <FilesPreviewStrings> files-preview-strings;
+    in property <FilesSelectionStrings> files-selection-text;
+    in property <FilesSftpStrings> files-sftp-text;
+    in property <int> files-entry-action: 0;
+    in property <string> files-entry-label;
+    in-out property <string> files-entry-name;
+    in property <bool> files-left-can-rename;
+    in property <bool> files-right-can-rename;
+    in property <bool> files-left-can-preview;
+    in property <bool> files-right-can-preview;
+    in property <bool> files-preview-open;
+    in property <bool> files-preview-ready;
+    in property <bool> files-preview-can-save-original: false;
+    in property <string> files-preview-title;
+    in-out property <string> files-preview-content;
+    in-out property <string> files-preview-name;
+    in-out property <bool> files-preview-editing;
+    in property <string> files-title;
+    in property <string> files-unmounted;
+    in property <string> files-open-folder;
+    in property <string> files-change-folder;
+    in property <string> files-folder-path;
+    in property <string> files-copy-label;
+    in property <string> files-queue-label;
+    in property <string> files-clear-queue-label;
+    in property <string> files-retry-label;
+    in property <string> files-discard-partial-label;
+    in property <string> files-notice;
+    in property <bool> files-notice-error: false;
+    in property <bool> files-retry-available: false;
+    in property <bool> files-discard-partial-available: false;
+    in property <bool> files-mounted;
+    in property <bool> files-local-mounted;
+    in property <bool> files-sftp-open;
+    in property <bool> files-sftp-connecting;
+    in property <string> files-sftp-profile;
+    in property <string> files-sftp-peer;
+    in-out property <string> files-sftp-user;
+    in property <bool> files-busy;
+    in property <bool> files-copying;
+    in property <bool> files-cancel-requested;
+    in property <float> files-progress;
+    in property <[FileRow]> files-left-rows;
+    in property <[FileRow]> files-right-rows;
+    in property <string> files-left-path;
+    in property <string> files-right-path;
+    in property <bool> files-left-more;
+    in property <bool> files-right-more;
+    in property <bool> files-left-up;
+    in property <bool> files-right-up;
+    in property <int> files-left-selected: -1;
+    in property <int> files-right-selected: -1;
+    in property <[bool]> files-left-selection;
+    in property <[bool]> files-right-selection;
+    in property <int> files-left-selection-count;
+    in property <int> files-right-selection-count;
+    in property <string> files-left-selection-label;
+    in property <string> files-right-selection-label;
+    in property <bool> files-left-copy-available;
+    in property <bool> files-right-copy-available;
+    in-out property <bool> files-edit-root;
+    in-out property <string> files-root-input;
+    private property <int> files-focus-request: 0;
+    private property <int> files-unmounted-focus: 0;
+    private property <int> files-preview-focus: 0;
+    private property <int> files-active-side: 0;
+    private property <int> files-sftp-clear-revision: 0;
+    private property <string> files-preview-original-content;
+    private property <bool> files-has-sftp: !root.files-sftp-peer.is-empty;
+    private property <bool> files-entry-open: root.files-entry-action >= 1 && root.files-entry-action <= 3;
+    private property <bool> files-notice-has-actions: root.files-retry-available || root.files-discard-partial-available;
+    private property <bool> files-notice-interactive: !root.files-busy && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+    private property <bool> files-show-folder-action: root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open;
+    private property <bool> files-show-choose-ssh: !root.files-has-sftp && !root.files-sftp-open && !root.files-sftp-text.choose.is-empty;
     in-out property <int> terminal-link-revision;
     in-out property <string> terminal-link;
     in-out property <string> terminal-search-result;
@@ -156,6 +237,28 @@ export component ShellWindow inherits Window {
     callback terminal-broadcast(int, bool);
     callback terminal-link-requested(int, int, int);
     callback terminal-link-open-failed();
+    callback files-mount(string);
+    callback files-sftp-connect(string, string, string);
+    callback files-sftp-cancel();
+    callback files-sftp-disconnect();
+    callback files-select(int, int);
+    callback files-change-selection(int, int, FileSelectionAction);
+    callback files-navigate(int, int);
+    callback files-refresh(int);
+    callback files-up(int);
+    callback files-more(int);
+    callback files-copy(int);
+    callback files-entry-request(int, int);
+    callback files-entry-confirm(string);
+    callback files-entry-cancel();
+    callback files-preview-request(int);
+    callback files-preview-save(string, string);
+    callback files-preview-save-original(string);
+    callback files-preview-close();
+    callback files-cancel();
+    callback files-clear-queue();
+    callback files-retry();
+    callback files-discard-partial();
 
     changed compact => { root.workspace-resized(); }
     changed page => {
@@ -165,6 +268,73 @@ export component ShellWindow inherits Window {
         root.terminal-link-revision += 1;
         root.terminal-link = "";
         root.workspace-resized();
+        if root.page == 4 && !root.commands-open {
+            if root.files-preview-open {
+                root.files-preview-focus += 1;
+            } else if root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open {
+                root.files-focus-request += 1;
+            }
+        }
+    }
+    changed files-mounted => {
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+            root.files-focus-request += 1;
+        }
+    }
+    changed files-local-mounted => {
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+            root.files-focus-request += 1;
+        }
+    }
+    changed files-edit-root => {
+        if root.page == 4 && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+            if root.files-mounted {
+                root.files-focus-request += 1;
+            } else {
+                root.files-unmounted-focus += 1;
+            }
+        }
+    }
+    changed files-sftp-open => {
+        if root.page == 4 && !root.files-sftp-open && !root.files-edit-root && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+            if root.files-mounted {
+                root.files-focus-request += 1;
+            } else {
+                root.files-unmounted-focus += 1;
+            }
+        }
+    }
+    changed files-sftp-peer => {
+        if root.page == 4 && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+            if root.files-mounted {
+                root.files-focus-request += 1;
+            } else {
+                root.files-unmounted-focus += 1;
+            }
+        }
+    }
+    changed files-entry-action => {
+        if root.page == 4 && !root.files-entry-open && !root.files-edit-root && !root.files-sftp-open && !root.files-preview-open && !root.commands-open {
+            if root.files-mounted {
+                root.files-focus-request += 1;
+            } else {
+                root.files-unmounted-focus += 1;
+            }
+        }
+    }
+    changed files-preview-open => {
+        if !root.files-preview-open {
+            root.files-preview-original-content = "";
+            if root.page == 4 && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.commands-open {
+                if root.files-mounted {
+                    root.files-focus-request += 1;
+                } else {
+                    root.files-unmounted-focus += 1;
+                }
+            }
+        } else if root.page == 4 && !root.commands-open {
+            root.files-preview-focus += 1;
+        }
     }
     changed active-pane-id => {
         root.captured-pane = -1;
@@ -187,6 +357,35 @@ export component ShellWindow inherits Window {
         commands-button.focus();
     }
 
+    function open-local-folder-form() {
+        if root.files-local-mounted && root.files-root-input.is-empty {
+            root.files-root-input = root.files-left-path;
+        }
+        root.files-edit-root = true;
+    }
+
+    function focus-files-after-notice-action() {
+        if root.files-mounted && !root.files-edit-root && !root.files-sftp-open {
+            root.files-focus-request += 1;
+        }
+    }
+
+    function trigger-files-retry() {
+        if !root.files-notice-interactive {
+            return;
+        }
+        root.focus-files-after-notice-action();
+        root.files-retry();
+    }
+
+    function trigger-files-discard-partial() {
+        if !root.files-notice-interactive {
+            return;
+        }
+        root.focus-files-after-notice-action();
+        root.files-discard-partial();
+    }
+
     keyboard := FocusScope {
         key-pressed(event) => {
             if event.modifiers.shift && (event.modifiers.control || event.modifiers.meta)
@@ -205,6 +404,35 @@ export component ShellWindow inherits Window {
             if root.commands-open && event.text == Key.DownArrow {
                 root.command-index = max(0, min(root.command-index + 1, root.command-labels.length - 1));
                 return accept;
+            }
+            if !root.commands-open && root.page == 4 && event.text == Key.Escape {
+                if root.files-preview-open {
+                    if !root.files-preview-editing && (!root.files-busy || !root.files-preview-ready) {
+                        root.files-preview-close();
+                    }
+                    return accept;
+                }
+                if root.files-entry-open {
+                    if !root.files-busy {
+                        root.files-entry-cancel();
+                    }
+                    return accept;
+                }
+                if root.files-edit-root && !root.files-busy {
+                    root.files-edit-root = false;
+                    return accept;
+                }
+                if root.files-sftp-open || root.files-sftp-connecting {
+                    root.files-sftp-clear-revision += 1;
+                    root.files-sftp-cancel();
+                    return accept;
+                }
+                if root.files-copying {
+                    if !root.files-cancel-requested {
+                        root.files-cancel();
+                    }
+                    return accept;
+                }
             }
             return reject;
         }
@@ -240,6 +468,13 @@ export component ShellWindow inherits Window {
                         min-height: Theme.touch-height;
                         enabled: !root.commands-open;
                         clicked => { root.page = index; }
+                    }
+                    if root.files-supported: Button {
+                        text: root.files-title;
+                        primary: root.page == 4;
+                        min-height: Theme.touch-height;
+                        enabled: !root.commands-open;
+                        clicked => { root.page = 4; }
                     }
                 }
             }
@@ -571,6 +806,423 @@ export component ShellWindow inherits Window {
                                 accessible-label: root.text.license-text;
                                 text: root.license;
                                 preferred-height: 240px;
+                            }
+                        }
+                    }
+
+                    if root.page == 4 && root.files-supported: VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: Theme.small-gap;
+                        if !root.compact: HorizontalLayout {
+                            alignment: space-between;
+                            spacing: Theme.small-gap;
+                            PageTitle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                vertical-alignment: center;
+                                text: root.files-title;
+                            }
+                            if root.files-has-sftp: Rectangle {
+                                min-height: 36px;
+                                background: Theme.panel;
+                                border-color: Theme.line;
+                                border-width: 1px;
+                                border-radius: Theme.radius;
+                                HorizontalLayout {
+                                    padding-left: Theme.small-gap + 2px;
+                                    padding-right: Theme.small-gap + 2px;
+                                    Label {
+                                        max-width: 240px;
+                                        vertical-alignment: center;
+                                        text: root.files-sftp-peer;
+                                        color: Theme.accent;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                        wrap: no-wrap;
+                                    }
+                                }
+                            }
+                            if root.files-show-folder-action: Button {
+                                text: root.files-local-mounted ? root.files-change-folder : root.files-open-folder;
+                                min-height: 36px;
+                                enabled: !root.files-busy && !root.commands-open;
+                                clicked => { root.open-local-folder-form(); }
+                            }
+                            if root.files-show-choose-ssh: Button {
+                                text: root.files-sftp-text.choose;
+                                min-height: 36px;
+                                enabled: !root.files-sftp-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                clicked => { root.page = 0; }
+                            }
+                            if root.files-has-sftp: Button {
+                                text: root.files-sftp-text.disconnect;
+                                min-height: 36px;
+                                enabled: !root.files-busy && !root.files-sftp-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                clicked => { root.files-sftp-disconnect(); }
+                            }
+                        }
+                        if root.compact: VerticalLayout {
+                            spacing: Theme.small-gap;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: Theme.small-gap;
+                                PageTitle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    vertical-alignment: center;
+                                    text: root.files-title;
+                                }
+                                if root.files-has-sftp: Label {
+                                    max-width: 176px;
+                                    vertical-alignment: center;
+                                    text: root.files-sftp-peer;
+                                    color: Theme.accent;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    wrap: no-wrap;
+                                }
+                            }
+                            if root.files-show-folder-action || root.files-show-choose-ssh || root.files-has-sftp: ScrollView {
+                                height: Theme.touch-height;
+                                HorizontalLayout {
+                                    spacing: Theme.small-gap;
+                                    alignment: start;
+                                    if root.files-show-folder-action: Button {
+                                        text: root.files-local-mounted ? root.files-change-folder : root.files-open-folder;
+                                        min-height: Theme.touch-height;
+                                        enabled: !root.files-busy && !root.commands-open;
+                                        clicked => { root.open-local-folder-form(); }
+                                    }
+                                    if root.files-show-choose-ssh: Button {
+                                        text: root.files-sftp-text.choose;
+                                        min-height: Theme.touch-height;
+                                        enabled: !root.files-sftp-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                        clicked => { root.page = 0; }
+                                    }
+                                    if root.files-has-sftp: Button {
+                                        text: root.files-sftp-text.disconnect;
+                                        min-height: Theme.touch-height;
+                                        enabled: !root.files-busy && !root.files-sftp-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                        clicked => { root.files-sftp-disconnect(); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.files-edit-root: Rectangle {
+                            background: Theme.panel;
+                            border-color: Theme.accent;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+
+                            FocusScope {
+                                enabled: !root.commands-open;
+                                key-pressed(event) => {
+                                    if event.text == Key.Escape && !root.files-busy && !root.commands-open {
+                                        root.files-edit-root = false;
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+
+                                VerticalLayout {
+                                    padding: Theme.small-gap + 4px;
+                                    spacing: Theme.small-gap;
+
+                                    LineEdit {
+                                        min-width: 0px;
+                                        horizontal-stretch: 1;
+                                        text <=> root.files-root-input;
+                                        placeholder-text: root.files-folder-path;
+                                        accessible-label: root.files-folder-path;
+                                        enabled: !root.files-busy && !root.commands-open;
+                                        init => {
+                                            if !root.commands-open {
+                                                self.focus();
+                                            }
+                                        }
+                                        accepted => {
+                                            if !self.text.is-empty && !root.files-busy && !root.commands-open {
+                                                root.files-mount(self.text);
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        spacing: Theme.small-gap;
+
+                                        Label {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            text: (!root.files-local-mounted && root.files-busy) ? root.file-strings.working : "";
+                                            color: Theme.subtle;
+                                            vertical-alignment: center;
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: end;
+                                            spacing: Theme.small-gap;
+
+                                            Button {
+                                                text: root.text.cancel;
+                                                min-height: root.compact ? Theme.touch-height : 36px;
+                                                enabled: !root.files-busy && !root.commands-open;
+                                                clicked => { root.files-edit-root = false; }
+                                            }
+
+                                            Button {
+                                                text: root.files-open-folder;
+                                                primary: true;
+                                                min-height: root.compact ? Theme.touch-height : 36px;
+                                                enabled: !root.files-root-input.is-empty && !root.files-busy && !root.commands-open;
+                                                clicked => { root.files-mount(root.files-root-input); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.files-sftp-open: FilesSftpForm {
+                            strings: root.files-sftp-text;
+                            profile: root.files-sftp-profile;
+                            cancel-label: root.text.cancel;
+                            connecting: root.files-sftp-connecting;
+                            compact: root.compact;
+                            interactive: !root.commands-open && (!root.files-busy || root.files-sftp-connecting);
+                            clear-revision: root.files-sftp-clear-revision;
+                            username <=> root.files-sftp-user;
+                            connect(user, password, fingerprint) => {
+                                root.files-sftp-connect(user, password, fingerprint);
+                            }
+                            cancel => {
+                                root.files-sftp-cancel();
+                            }
+                        }
+                        if root.files-entry-open: FilesEntryForm {
+                            strings: root.files-entry-text;
+                            action: root.files-entry-action;
+                            label: root.files-entry-label;
+                            cancel-label: root.text.cancel;
+                            working-label: root.file-strings.working;
+                            busy: root.files-busy;
+                            compact: root.compact;
+                            interactive: !root.commands-open;
+                            name <=> root.files-entry-name;
+                            confirm(value) => {
+                                root.files-entry-confirm(value);
+                            }
+                            cancel => {
+                                root.files-entry-cancel();
+                            }
+                        }
+                        if !root.files-notice.is-empty || root.files-notice-has-actions: Rectangle {
+                            background: Theme.panel;
+                            border-color: (root.files-notice-error || (root.files-notice.is-empty && root.files-notice-has-actions))
+                                ? Theme.danger : Theme.line;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+
+                            VerticalLayout {
+                                padding: Theme.small-gap;
+                                spacing: Theme.small-gap;
+
+                                if !root.compact: HorizontalLayout {
+                                    spacing: Theme.small-gap;
+
+                                    if !root.files-notice.is-empty: Label {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        vertical-alignment: center;
+                                        text: root.files-notice;
+                                        color: root.files-notice-error ? Theme.danger : Theme.foreground;
+                                    }
+
+                                    if root.files-retry-available: VerticalLayout {
+                                        alignment: center;
+
+                                        Button {
+                                            text: root.files-retry-label;
+                                            primary: root.files-discard-partial-available;
+                                            min-height: 36px;
+                                            enabled: root.files-notice-interactive;
+                                            clicked => { root.trigger-files-retry(); }
+                                        }
+                                    }
+
+                                    if root.files-discard-partial-available: VerticalLayout {
+                                        alignment: center;
+
+                                        Button {
+                                            text: root.files-discard-partial-label;
+                                            min-height: 36px;
+                                            enabled: root.files-notice-interactive;
+                                            clicked => { root.trigger-files-discard-partial(); }
+                                        }
+                                    }
+
+                                    if root.files-notice.is-empty: Rectangle {
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+
+                                if root.compact && !root.files-notice.is-empty: Label {
+                                    min-width: 0px;
+                                    text: root.files-notice;
+                                    color: root.files-notice-error ? Theme.danger : Theme.foreground;
+                                }
+
+                                if root.compact && root.files-notice-has-actions: HorizontalLayout {
+                                    spacing: Theme.small-gap;
+
+                                    if root.files-retry-available: Button {
+                                        horizontal-stretch: root.files-discard-partial-available ? 1 : 0;
+                                        min-width: 0px;
+                                        text: root.files-retry-label;
+                                        primary: root.files-discard-partial-available;
+                                        min-height: Theme.touch-height;
+                                        enabled: root.files-notice-interactive;
+                                        clicked => { root.trigger-files-retry(); }
+                                    }
+
+                                    if root.files-discard-partial-available: Button {
+                                        horizontal-stretch: root.files-retry-available ? 1 : 0;
+                                        min-width: 0px;
+                                        text: root.files-discard-partial-label;
+                                        min-height: Theme.touch-height;
+                                        enabled: root.files-notice-interactive;
+                                        clicked => { root.trigger-files-discard-partial(); }
+                                    }
+
+                                    if !root.files-retry-available || !root.files-discard-partial-available: Rectangle {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                    }
+                                }
+                            }
+                        }
+                        if !root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open: Rectangle {
+                            background: Theme.panel;
+                            border-color: Theme.line;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+
+                            VerticalLayout {
+                                padding: Theme.gap;
+                                spacing: Theme.small-gap;
+                                alignment: start;
+
+                                Label {
+                                    text: root.files-busy ? root.file-strings.working : root.files-unmounted;
+                                    color: Theme.subtle;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: start;
+
+                                    Button {
+                                        text: root.files-open-folder;
+                                        primary: true;
+                                        min-height: root.compact ? Theme.touch-height : 36px;
+                                        enabled: !root.files-busy && !root.commands-open;
+                                        init => {
+                                            if root.files-unmounted-focus > 0 && !root.commands-open {
+                                                self.focus();
+                                            }
+                                        }
+                                        changed enabled => {
+                                            if self.enabled && root.files-unmounted-focus > 0 && !root.commands-open {
+                                                self.focus();
+                                            }
+                                        }
+                                        clicked => { root.files-edit-root = true; }
+                                    }
+                                }
+                            }
+                        }
+                        if root.files-mounted || root.files-preview-open: Rectangle {
+                            vertical-stretch: 1;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            min-height: root.files-preview-open ? 180px : 240px;
+
+                            if root.files-mounted: FileWorkspace {
+                                width: parent.width;
+                                height: parent.height;
+                                visible: !root.files-preview-open;
+                                active-side <=> root.files-active-side;
+                                compact: root.compact;
+                                file-strings: root.file-strings;
+                                entry-strings: root.files-entry-text;
+                                preview-strings: root.files-preview-strings;
+                                selection-strings: root.files-selection-text;
+                                sftp-strings: root.files-sftp-text;
+                                left-mounted: root.files-local-mounted;
+                                sftp-connected: root.files-has-sftp;
+                                left-rows: root.files-left-rows;
+                                right-rows: root.files-right-rows;
+                                left-path: root.files-left-path;
+                                right-path: root.files-right-path;
+                                left-has-more: root.files-left-more;
+                                right-has-more: root.files-right-more;
+                                left-can-up: root.files-left-up;
+                                right-can-up: root.files-right-up;
+                                left-can-rename: root.files-left-can-rename;
+                                right-can-rename: root.files-right-can-rename;
+                                left-can-preview: root.files-left-can-preview;
+                                right-can-preview: root.files-right-can-preview;
+                                left-selected: root.files-left-selected;
+                                right-selected: root.files-right-selected;
+                                left-selection: root.files-left-selection;
+                                right-selection: root.files-right-selection;
+                                left-selection-count: root.files-left-selection-count;
+                                right-selection-count: root.files-right-selection-count;
+                                left-selection-label: root.files-left-selection-label;
+                                right-selection-label: root.files-right-selection-label;
+                                left-copy-available: root.files-left-copy-available;
+                                right-copy-available: root.files-right-copy-available;
+                                busy: root.files-busy && !root.files-sftp-connecting && !root.files-entry-open && !root.files-preview-open;
+                                interactive: !root.commands-open && !root.files-sftp-open && !root.files-edit-root && !root.files-entry-open && !root.files-preview-open;
+                                copying: root.files-copying;
+                                cancel-requested: root.files-cancel-requested;
+                                copy-progress: root.files-copying ? root.files-copy-label : "";
+                                copy-ratio: root.files-copying ? root.files-progress : -1.0;
+                                queue-label: root.files-queue-label;
+                                clear-queue-label: root.files-clear-queue-label;
+                                focus-request: root.files-focus-request;
+                                select-row(side, row) => { root.files-select(side, row); }
+                                change-selection(side, row, action) => { root.files-change-selection(side, row, action); }
+                                navigate(side, row) => { root.files-navigate(side, row); }
+                                go-up(side) => { root.files-up(side); }
+                                refresh(side) => { root.files-refresh(side); }
+                                load-more(side) => { root.files-more(side); }
+                                copy-to-other(side) => { root.files-copy(side); }
+                                entry-request(side, action) => { root.files-entry-request(side, action); }
+                                preview-request(side) => { root.files-preview-request(side); }
+                                cancel-copy => { root.files-cancel(); }
+                                clear-queue => { root.files-clear-queue(); }
+                            }
+
+                            if root.files-preview-open: FilesPreview {
+                                width: parent.width;
+                                height: parent.height;
+                                strings: root.files-preview-strings;
+                                title: root.files-preview-title;
+                                working-label: root.file-strings.working;
+                                ready: root.files-preview-ready;
+                                can-save-original: root.files-preview-can-save-original;
+                                busy: root.files-busy;
+                                copying: root.files-copying;
+                                compact: root.compact;
+                                interactive: !root.commands-open && !root.files-sftp-open && !root.files-edit-root && !root.files-entry-open;
+                                focus-revision: root.files-preview-focus;
+                                original-content <=> root.files-preview-original-content;
+                                content <=> root.files-preview-content;
+                                name <=> root.files-preview-name;
+                                editing <=> root.files-preview-editing;
+                                save-copy(name, content) => { root.files-preview-save(name, content); }
+                                save-original(content) => { root.files-preview-save-original(content); }
+                                close-preview => { root.files-preview-close(); }
                             }
                         }
                     }

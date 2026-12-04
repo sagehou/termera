@@ -15,7 +15,7 @@ A dedicated authenticated connection owns each tunnel. Local forwarding and SOCK
 
 Connection establishment and authentication share a ten-second budget. Channel setup, tunnel setup, connection attempts within a tunnel and individual relay writes have a five-second budget. Idle operations remain cancellable. SSH keepalives detect an unresponsive peer. Each tunnel admits up to 16 running connections. `Tunnel::close` releases listeners and active flows and requests remote listener cancellation. Dropping the tunnel or cancelling its token also stops its worker. Dropping an SSH route closes its transport, including during authentication.
 
-When SSH loses its transport, the runtime attempts resume. The provider declines because SSH does not resume a dropped PTY channel. A fresh connection uses a new session ID with an empty input queue. `open_sftp` opens an authenticated `sftp` subsystem channel for P15 to implement file operations.
+When SSH loses its transport, the runtime attempts resume. The provider declines because SSH does not resume a dropped PTY channel. A fresh connection uses a new session ID with an empty input queue. `open_sftp` opens the authenticated subsystem channel used by the desktop file workspace and SFTP provider. [File operations](FILES.md#sftp-browsing-transfers-and-changes)
 
 ## Implementation and checks
 

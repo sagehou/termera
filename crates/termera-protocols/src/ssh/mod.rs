@@ -3,10 +3,12 @@
 //! SSH client for owned terminal sessions and explicitly configured forwarding.
 
 mod auth;
+mod sftp;
 mod transport;
 mod tunnel;
 
 pub use auth::{Authentication, Challenge, ChallengeResponder, Prompt};
+pub use sftp::{SftpFile, SftpFiles, SftpUpload};
 pub use tunnel::{Tunnel, TunnelMode};
 
 use std::{

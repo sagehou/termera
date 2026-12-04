@@ -14,8 +14,8 @@ path = "src/main.rs"
 required-features = ["shell"]
 
 [features]
-shell = ["dep:getrandom", "dep:jni", "dep:slint", "dep:slint-build", "dep:termera-i18n", "dep:termera-storage", "dep:tokio"]
-shell-tests = ["shell", "dep:i-slint-backend-testing", "dep:i-slint-core"]
+shell = ["dep:getrandom", "dep:jni", "dep:slint", "dep:slint-build", "dep:termera-files", "dep:termera-i18n", "dep:termera-protocols", "dep:termera-security", "dep:termera-storage", "dep:tokio", "dep:tokio-util"]
+shell-tests = ["shell", "dep:i-slint-backend-testing", "dep:i-slint-core", "dep:tempfile"]
 terminal = ["shell", "dep:termera-session", "dep:termera-terminal", "dep:url", "tokio/rt-multi-thread", "tokio/time"]
 
 [dependencies]
@@ -33,6 +33,14 @@ url = { version = "=2.5.9", optional = true }
 [target.'cfg(not(target_os = "android"))'.dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"], optional = true }
 sys-locale = "=0.3.2"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+tempfile = { version = "=3.27.0", optional = true }
+termera-files = { path = "../termera-files", optional = true }
+termera-protocols = { path = "../termera-protocols", optional = true }
+termera-security = { path = "../termera-security", optional = true }
+tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"], optional = true }
+tokio-util = { version = "=0.7.20", features = ["rt"], optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "=0.22.4", optional = true }
