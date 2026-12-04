@@ -9,7 +9,7 @@ Do not place screenshots or claims here without recording the exact source commi
 | Area | Required artifacts |
 |---|---|
 | CI and toolchains | Workflow run links, pinned toolchain manifests, build matrix, build logs |
-| Licensing and dependencies | Dependency inventory, SPDX identifiers, license texts/notices, GPLv3 decision record |
+| Licensing and dependencies | [Dependency inventory](dependencies.md), SPDX identifiers, license texts/notices, GPLv3 decision record, distribution checks |
 | Slint | [Native proof and platform checks](slint/README.md) |
 | Ghostty VT | [Pinned adapter, protocol fixtures and platform evidence](ghostty/README.md) |
 | Performance | Reference benchmark harness, virtual rehearsal and Termera proof measurements. Matched hardware comparison follows in P22. |
