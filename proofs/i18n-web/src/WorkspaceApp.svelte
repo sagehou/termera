@@ -986,7 +986,11 @@
   </main>
 
   <footer class="workspace-footer">
-    <p>{msg('workspace-footer', { date: catalog.date.format(releaseDate) })}</p>
+    <p>
+      {msg('workspace-footer', { date: catalog.date.format(releaseDate) })}
+      <span aria-hidden="true">·</span>
+      <a class="footer-link" href="/LICENSE">{msg('workspace-license-link')}</a>
+    </p>
   </footer>
 </div>
 
@@ -1643,6 +1647,30 @@
 
   .workspace-footer p {
     margin: 0;
+    text-wrap: pretty;
+  }
+
+  .footer-link {
+    display: inline-block;
+    min-block-size: 1.5rem;
+    padding-block: 0.125rem;
+    max-inline-size: 100%;
+    border-radius: 0.1875rem;
+    color: var(--accent);
+    font-weight: 550;
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+
+  .footer-link:hover {
+    text-decoration-thickness: 2px;
+  }
+
+  @media (pointer: coarse) {
+    .footer-link {
+      min-block-size: 2.75rem;
+      padding-block: 0.6875rem;
+    }
   }
 
   @media (forced-colors: active) {

@@ -10,7 +10,7 @@ use termera_core::{
 pub const PATH_PREFIX: &str = "/api/v1";
 
 #[derive(Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "web-proof", derive(serde::Serialize))]
+#[cfg_attr(feature = "web-transport", derive(serde::Serialize))]
 pub struct ErrorResponse {
     pub code: &'static str,
 }
@@ -22,7 +22,7 @@ impl From<Error> for ErrorResponse {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "web-proof", derive(serde::Serialize))]
+#[cfg_attr(feature = "web-transport", derive(serde::Serialize))]
 pub struct Connection {
     pub id: String,
     pub name: String,
@@ -31,7 +31,7 @@ pub struct Connection {
 }
 
 #[cfg_attr(
-    feature = "web-proof",
+    feature = "web-transport",
     derive(serde::Deserialize),
     serde(deny_unknown_fields)
 )]
@@ -41,7 +41,7 @@ pub struct OpenSession<'a> {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "web-proof", derive(serde::Serialize))]
+#[cfg_attr(feature = "web-transport", derive(serde::Serialize))]
 pub struct Session {
     pub id: String,
     pub connection_id: String,
@@ -50,14 +50,14 @@ pub struct Session {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "web-proof", derive(serde::Serialize))]
+#[cfg_attr(feature = "web-transport", derive(serde::Serialize))]
 pub struct State {
     pub name: &'static str,
     pub error: Option<ErrorResponse>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "web-proof", derive(serde::Serialize))]
+#[cfg_attr(feature = "web-transport", derive(serde::Serialize))]
 pub struct Event {
     pub kind: &'static str,
     pub session_id: String,

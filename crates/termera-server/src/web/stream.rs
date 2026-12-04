@@ -8,7 +8,7 @@ use termera_core::domain::{SessionEvent, SessionId, SessionState};
 use termera_session::{OutputError, Subscription};
 use tokio::time::{Instant, interval_at, timeout};
 
-use super::{Lease, Proof, v1};
+use super::{Lease, Web, v1};
 
 const SEND_TIMEOUT: Duration = Duration::from_secs(3);
 const PING_INTERVAL: Duration = Duration::from_secs(15);
@@ -51,13 +51,13 @@ async fn state_event(
 
 pub(super) async fn drive(
     mut socket: WebSocket,
-    proof: &Proof,
+    web: &Web,
     lease: &Lease,
     id: SessionId,
     wire_id: &str,
     mut subscription: Subscription,
 ) {
-    if proof.stop.is_cancelled() || lease.stop.is_cancelled() {
+    if web.stop.is_cancelled() || lease.stop.is_cancelled() {
         return;
     }
     let state = subscription.state.current();
@@ -69,7 +69,7 @@ pub(super) async fn drive(
     let mut heartbeat = interval_at(last_pong + PING_INTERVAL, PING_INTERVAL);
     loop {
         tokio::select! {
-            _ = proof.stop.cancelled() => break,
+            _ = web.stop.cancelled() => break,
             _ = lease.stop.cancelled() => break,
             _ = heartbeat.tick() => {
                 if last_pong.elapsed() > PING_INTERVAL * 2 || !send(&mut socket, Message::Ping("termera".into())).await {
@@ -78,7 +78,7 @@ pub(super) async fn drive(
             }
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Binary(input))) => {
-                    if let Err(error) = proof.sessions.send_input(lease.owner, id, &input)
+                    if let Err(error) = web.sessions.send_input(lease.owner, id, &input)
                         && !event(&mut socket, Notice::Error { code: error.code() }).await {
                         break;
                     }

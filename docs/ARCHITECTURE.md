@@ -84,6 +84,8 @@ The Web client is a separate Svelte application. It communicates with the Rust s
 
 Tenant isolation, server-side secret handling, audit logs, and deployment hardening are mandatory before public multi-user deployment.
 
+The Web service composes the shared SQLite store, encrypted vault and SSH connector with the versioned HTTP and WebSocket transport. Operator-issued token digests resolve to a tenant and user on the server. Web-only code is behind the server crate's `web-service` feature. [Web service deployment](WEB_SERVICE.md)
+
 ## Persistence and security
 
 - SQLite schema migrations are versioned.

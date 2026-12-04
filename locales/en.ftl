@@ -148,5 +148,6 @@ error-network = Network request failed.
 # Stable machine-readable error code returned by the server.
 error-unexpected = Operation failed ({ $code }).
 
-# A calendar date that the application already formatted for the current language.
-workspace-footer = Termera · GPL-3.0-only, provided without warranty · { $date }
+# Appropriate Legal Notices for the Web workspace (GPLv3 section 5(d)). The locale adapter formats $date.
+workspace-footer = Copyright © 2026 Termera contributors · Provided without warranty. You may redistribute it under GNU GPLv3 (GPL-3.0-only) · { $date }
+workspace-license-link = Full GNU GPLv3 license

@@ -134,4 +134,5 @@ error-unavailable = 服务或会话传输暂不可用。
 error-network = 网络请求失败。
 error-unexpected = 操作失败（{ $code }）。
 
-workspace-footer = Termera · GPL-3.0-only 许可，不提供任何担保 · { $date }
+workspace-footer = 版权所有 © 2026 Termera contributors · 不提供任何担保，可按 GNU GPLv3（GPL-3.0-only）条款再分发 · { $date }
+workspace-license-link = GNU GPLv3 许可全文

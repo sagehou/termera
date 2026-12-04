@@ -51,6 +51,7 @@ iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
 - [Workspace and interaction specification](docs/PRODUCT_UX.md)
 - [Localization and locale architecture](docs/PRODUCT.md#internationalization-and-language-behavior)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Web service deployment](docs/WEB_SERVICE.md)
 - [Shared Rust service and API contract](docs/CORE_API.md)
 - [Feature parity matrix](docs/FEATURE_PARITY.md)
 - [Architecture decisions](docs/DECISIONS.md)
