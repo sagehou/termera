@@ -9,7 +9,7 @@ use std::{collections::VecDeque, future::Future, num::NonZeroU32, sync::Arc, tim
 
 use russh_sftp::{
     client::{Config, RawSftpSession, error::Error as SftpError},
-    extensions::{FSYNC, HARDLINK},
+    extensions::{FSYNC, HARDLINK, POSIX_RENAME},
     protocol::{
         File, FileAttributes, FileType, OpenFlags, SftpHandle, SftpString, StatusCode, VERSION,
     },
@@ -79,7 +79,7 @@ impl SftpFiles {
             .clone()
             .try_acquire_owned()
             .map_err(|_| Error::ResourceExhausted)?;
-        let (session, hardlink, fsync, copy_data) = within(&stop, request, async {
+        let (session, hardlink, fsync, copy_data, posix_rename) = within(&stop, request, async {
             // Keep the SSH key exchange state off the caller's async stack.
             let route = Box::pin(
                 self.ssh
@@ -110,7 +110,11 @@ impl SftpFiles {
                 .extensions
                 .get(COPY_DATA)
                 .is_some_and(|value| value == "1");
-            Ok((session, hardlink, fsync, copy_data))
+            let posix_rename = agreed
+                .extensions
+                .get(POSIX_RENAME)
+                .is_some_and(|value| value == "1");
+            Ok((session, hardlink, fsync, copy_data, posix_rename))
         })
         .await?;
         Ok(Peer {
@@ -119,6 +123,7 @@ impl SftpFiles {
             hardlink,
             fsync,
             copy_data,
+            posix_rename,
             _guard: guard,
             _permit: permit,
         })
@@ -175,6 +180,7 @@ struct Peer {
     hardlink: bool,
     fsync: bool,
     copy_data: bool,
+    posix_rename: bool,
     _guard: DropGuard,
     _permit: OwnedSemaphorePermit,
 }
@@ -184,6 +190,13 @@ pub struct SftpFile {
     peer: Peer,
     handle: SftpHandle,
     size: Option<u64>,
+}
+
+impl SftpFile {
+    /// The negotiated SFTP session can atomically replace a directory entry.
+    pub fn supports_atomic_replace(&self) -> bool {
+        self.peer.posix_rename
+    }
 }
 
 impl FileReader for SftpFile {

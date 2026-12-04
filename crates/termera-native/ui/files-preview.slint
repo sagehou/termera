@@ -313,6 +313,7 @@ export component FilesPreview inherits Rectangle {
                 spacing: Theme.small-gap;
 
                 LineEdit {
+                    property <bool> original-save-available: root.can-save-original;
                     min-width: 0px;
                     horizontal-stretch: 1;
                     text <=> root.name;
@@ -321,6 +322,11 @@ export component FilesPreview inherits Rectangle {
                     enabled: root.interactive && !root.busy;
                     init => {
                         if root.interactive && !root.busy && !root.can-save-original {
+                            self.focus();
+                        }
+                    }
+                    changed original-save-available => {
+                        if root.interactive && !root.busy && !self.original-save-available {
                             self.focus();
                         }
                     }

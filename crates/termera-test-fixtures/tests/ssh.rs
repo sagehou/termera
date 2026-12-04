@@ -236,6 +236,7 @@ async fn sftp_pages_and_ranges_use_the_owned_host_key_and_password() {
     let limit = NonZeroU32::new(6).unwrap();
     let mut file = provider.open_read(request(owner(1)), &path).await.unwrap();
     assert_eq!(file.size(), Some(SFTP_FILE_SIZE as u64));
+    assert!(!file.supports_atomic_replace());
     assert_eq!(
         file.read_range(request(owner(1)), 0, limit).await.unwrap(),
         sftp_file_range(0, 6)
@@ -251,6 +252,21 @@ async fn sftp_pages_and_ranges_use_the_owned_host_key_and_password() {
             .is_empty()
     );
     assert_eq!(server.authenticated_passwords.load(Ordering::Relaxed), 2);
+    // The fixture advertises no POSIX rename extension, so a guarded save must
+    // fail before it touches the remote entry.
+    let expected = sftp_file_range(0, 6);
+    assert_eq!(
+        provider
+            .replace_small_file(
+                request(owner(1)),
+                &path,
+                &expected,
+                b"replacement",
+                &harness.stop,
+            )
+            .await,
+        Err(Error::Unsupported)
+    );
     // This fixture negotiates neither the hard-link nor the fsync extension, so
     // publishing a new upload through the current reader must stay unsupported
     // and must not touch the remote directory.
@@ -300,9 +316,22 @@ async fn sftp_pages_and_ranges_use_the_owned_host_key_and_password() {
 async fn interoperates_with_openssh_sftp_server() {
     use std::{
         fs,
-        os::unix::{ffi::OsStringExt, fs::PermissionsExt},
+        os::unix::{
+            ffi::OsStringExt,
+            fs::{MetadataExt, PermissionsExt},
+        },
         path::PathBuf,
     };
+
+    fn staging(directory: &std::path::Path) -> Vec<String> {
+        let mut names = fs::read_dir(directory)
+            .unwrap()
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.starts_with(".termera-upload-"))
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    }
 
     let program = std::env::var_os("TERMERA_OPENSSH_SFTP_SERVER").map_or_else(
         || PathBuf::from("/usr/lib/openssh/sftp-server"),
@@ -528,6 +557,70 @@ async fn interoperates_with_openssh_sftp_server() {
         .remove_directory(request(owner(1)), &directory)
         .await
         .unwrap();
+    assert_eq!(fs::read_dir(remote.path()).unwrap().count(), 1);
+
+    // A same-name save publishes a complete draft over the original while the
+    // staged copy keeps the original permissions and ownership. A stale
+    // snapshot or a symlink is rejected without changing the destination.
+    let original = remote.path().join(&name);
+    fs::set_permissions(&original, fs::Permissions::from_mode(0o640)).unwrap();
+    let before = fs::metadata(&original).unwrap();
+    let identity = (before.uid(), before.gid());
+    assert_eq!(before.permissions().mode() & 0o777, 0o640);
+    let replacement = (0..40 * 1024 + 7)
+        .map(|index| (index % 251) as u8)
+        .collect::<Vec<_>>();
+    provider
+        .replace_small_file(request(owner(1)), &path, bytes, &replacement, &harness.stop)
+        .await
+        .unwrap();
+    let after = fs::metadata(&original).unwrap();
+    assert_eq!(fs::read(&original).unwrap(), replacement);
+    assert_eq!(after.permissions().mode() & 0o777, 0o640);
+    assert_eq!((after.uid(), after.gid()), identity);
+    assert!(staging(remote.path()).is_empty());
+
+    let mut stale = replacement.clone();
+    stale[0] ^= 0xff;
+    assert_eq!(
+        provider
+            .replace_small_file(
+                request(owner(1)),
+                &path,
+                &stale,
+                b"stale replacement must not publish",
+                &harness.stop,
+            )
+            .await,
+        Err(Error::Conflict)
+    );
+    assert_eq!(fs::read(&original).unwrap(), replacement);
+    assert!(staging(remote.path()).is_empty());
+
+    let link = remote.path().join("symlink");
+    std::os::unix::fs::symlink(&original, &link).unwrap();
+    let link_path = root.join(FileName::new("symlink").unwrap());
+    assert_eq!(
+        provider
+            .replace_small_file(
+                request(owner(1)),
+                &link_path,
+                &replacement,
+                b"symlink replacement must not publish",
+                &harness.stop,
+            )
+            .await,
+        Err(Error::Conflict)
+    );
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read(&original).unwrap(), replacement);
+    fs::remove_file(&link).unwrap();
+    assert!(staging(remote.path()).is_empty());
     assert_eq!(fs::read_dir(remote.path()).unwrap().count(), 1);
 
     let resumed = Arc::new(

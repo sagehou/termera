@@ -195,6 +195,28 @@ fn replacement_preserves_files_with_extended_attributes() {
     assert_entries(directory.path(), &["note"]);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn replacement_leaves_an_extended_acl_untouched() {
+    let (directory, root) = fixture();
+    let destination = directory.path().join("note");
+    fs::write(&destination, b"before").unwrap();
+    assert!(
+        std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone deny execute"])
+            .arg(&destination)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        replace(&root, Path::new("note"), b"before", b"after", || Ok(())),
+        Err(Error::Unsupported)
+    );
+    assert!(super::macos_acl::has_acl(fs::File::open(&destination).unwrap()).unwrap());
+    assert_eq!(fs::read(&destination).unwrap(), b"before");
+}
+
 #[test]
 fn cancellation_after_staging_keeps_the_original_file() {
     let (directory, root) = fixture();

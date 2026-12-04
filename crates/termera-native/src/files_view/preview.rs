@@ -26,13 +26,8 @@ pub(super) struct Preview {
     name: FileName,
     title: SharedString,
     original: Option<SharedString>,
+    can_save_original: bool,
     stop: CancellationToken,
-}
-
-impl Preview {
-    fn can_save_original(&self) -> bool {
-        cfg!(target_os = "linux") && matches!(self.source, FileSource::Local(_))
-    }
 }
 
 enum TextError {
@@ -107,15 +102,19 @@ async fn open_text(
     source: &FileSource,
     path: &FilePath,
     request: RequestContext<'_>,
-) -> Result<String, TextError> {
-    match source {
+) -> Result<(String, bool), TextError> {
+    let (text, can_save_original) = match source {
         FileSource::Local(files) => {
-            read_text(&mut files.open_read(request, path).await?, request).await
+            let mut file = files.open_read(request, path).await?;
+            (read_text(&mut file, request).await?, true)
         }
         FileSource::Sftp(files) => {
-            read_text(&mut files.open_read(request, path).await?, request).await
+            let mut file = files.open_read(request, path).await?;
+            let can_save_original = file.supports_atomic_replace();
+            (read_text(&mut file, request).await?, can_save_original)
         }
-    }
+    };
+    Ok((text, can_save_original))
 }
 
 struct TextFile(String);
@@ -170,7 +169,9 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     );
     let ready = preview.filter(|preview| preview.original.is_some());
     window.set_files_preview_ready(ready.is_some());
-    window.set_files_preview_can_save_original(ready.is_some_and(Preview::can_save_original));
+    window.set_files_preview_can_save_original(
+        ready.is_some_and(|preview| preview.can_save_original),
+    );
     window.set_files_preview_open(preview.is_some());
 }
 
@@ -207,6 +208,7 @@ pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
             name: entry.name.clone(),
             title: visible_label(&entry.name.as_os_str().to_string_lossy()),
             original: None,
+            can_save_original: false,
             stop: stop.clone(),
         });
         clear_draft(window);
@@ -229,10 +231,11 @@ pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
                 return;
             };
             match text {
-                Ok(text) => {
+                Ok((text, can_save_original)) => {
                     let text = SharedString::from(text);
                     window.set_files_preview_content(text.clone());
                     preview.original = Some(text);
+                    preview.can_save_original = can_save_original;
                 }
                 Err(error) => {
                     files.preview = None;
@@ -294,7 +297,7 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content:
                     return;
                 }
             },
-            None if preview.can_save_original() => {
+            None if preview.can_save_original => {
                 (preview.name.clone(), Some(original.as_bytes().to_vec()))
             }
             None => return,
@@ -326,7 +329,6 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content:
             let cancelled = || stop.is_cancelled();
             let request = RequestContext::new(owner, Instant::now() + BROWSE_TIMEOUT, &cancelled);
             let outcome = match (&source, expected) {
-                #[cfg(target_os = "linux")]
                 (FileSource::Local(files), Some(expected)) => {
                     files
                         .replace_small_file(
@@ -348,6 +350,17 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content:
                     )
                     .await
                     .map(|_| ()),
+                (FileSource::Sftp(files), Some(expected)) => {
+                    files
+                        .replace_small_file(
+                            request,
+                            &destination,
+                            &expected,
+                            input.0.as_bytes(),
+                            &stop,
+                        )
+                        .await
+                }
                 (FileSource::Sftp(files), None) => files
                     .upload_new_file(
                         request,
@@ -358,11 +371,12 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content:
                     )
                     .await
                     .map(|_| ()),
-                _ => Err(Error::Unsupported),
             };
             let refreshed = if outcome.is_ok()
-                || matches!(outcome, Err(Error::DeadlineExceeded | Error::Unavailable))
-            {
+                || matches!(
+                    outcome,
+                    Err(Error::DeadlineExceeded | Error::Unavailable | Error::OutcomeUnknown)
+                ) {
                 stop.run_until_cancelled(refresh_folder(
                     &source,
                     &directory,
@@ -378,6 +392,12 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content:
         },
         move |window, files, (outcome, refreshed)| {
             let refresh_failed = files.apply_refreshed_panes(refreshed);
+            if saving_original
+                && matches!(outcome, Err(Error::Unsupported | Error::OutcomeUnknown))
+                && let Some(preview) = files.preview.as_mut()
+            {
+                preview.can_save_original = false;
+            }
             let notice = match outcome {
                 Ok(_) => {
                     files.preview = None;
@@ -393,6 +413,9 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content:
                     "files-preview-original-conflict"
                 }
                 Err(Error::Unsupported) if saving_original => "files-preview-original-unsupported",
+                Err(Error::OutcomeUnknown) if saving_original => {
+                    "files-preview-original-unconfirmed"
+                }
                 Err(Error::Conflict) => "files-entry-name-taken",
                 Err(Error::InvalidInput) => "files-entry-invalid-name",
                 Err(error) => TextError::File(error).message(),

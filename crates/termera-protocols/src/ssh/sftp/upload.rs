@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod replace;
 mod resume;
 
 use std::{num::NonZeroU32, time::Instant};
@@ -80,6 +81,8 @@ struct UploadCleanup {
     peer: Option<Peer>,
     handle: Option<SftpHandle>,
     staged: SftpString,
+    owns_stage: bool,
+    private_directory: Option<SftpString>,
     runtime: Handle,
 }
 
@@ -92,6 +95,21 @@ impl UploadCleanup {
     ) -> Result<Self, Error> {
         request.check()?;
         let staged = sibling_name(destination)?;
+        Self::new(peer, staged, None).open_file(request, read).await
+    }
+
+    fn new(peer: Peer, staged: SftpString, private_directory: Option<SftpString>) -> Self {
+        Self {
+            peer: Some(peer),
+            handle: None,
+            staged,
+            owns_stage: false,
+            private_directory,
+            runtime: Handle::current(),
+        }
+    }
+
+    async fn open_file(mut self, request: RequestContext<'_>, read: bool) -> Result<Self, Error> {
         let mode = FileAttributes {
             permissions: Some(0o600),
             ..Default::default()
@@ -101,18 +119,19 @@ impl UploadCleanup {
             flags |= OpenFlags::READ;
         }
         let budget = request.deadline().saturating_duration_since(Instant::now());
+        let peer = self.peer();
         let opened = bounded(
             &peer.stop,
             budget,
-            scoped(&peer.stop, peer.session.open(staged.clone(), flags, mode)),
+            scoped(
+                &peer.stop,
+                peer.session.open(self.staged.clone(), flags, mode),
+            ),
         )
         .await?;
-        Ok(Self {
-            peer: Some(peer),
-            handle: Some(opened.handle),
-            staged,
-            runtime: Handle::current(),
-        })
+        self.owns_stage = true;
+        self.handle = Some(opened.handle);
+        Ok(self)
     }
 
     fn peer(&self) -> &Peer {
@@ -133,6 +152,9 @@ impl UploadCleanup {
     async fn remove(mut self) {
         let peer = self.peer();
         let _ = scoped(&peer.stop, peer.session.remove(self.staged.clone())).await;
+        if let Some(directory) = &self.private_directory {
+            let _ = scoped(&peer.stop, peer.session.rmdir(directory.clone())).await;
+        }
         self.peer = None;
     }
 }
@@ -144,13 +166,20 @@ impl Drop for UploadCleanup {
         };
         let handle = self.handle.take();
         let staged = self.staged.clone();
+        let directory = self.private_directory.take();
+        let owns_stage = self.owns_stage || directory.is_some();
         self.runtime.spawn(async move {
             // The peer's guard and permit must stay alive through both requests.
             let route = peer;
             if let Some(handle) = handle {
                 let _ = scoped(&route.stop, route.session.close(handle)).await;
             }
-            let _ = scoped(&route.stop, route.session.remove(staged)).await;
+            if owns_stage {
+                let _ = scoped(&route.stop, route.session.remove(staged)).await;
+            }
+            if let Some(directory) = directory {
+                let _ = scoped(&route.stop, route.session.rmdir(directory)).await;
+            }
         });
     }
 }

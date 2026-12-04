@@ -2,7 +2,6 @@
 
 mod changes;
 mod copy;
-#[cfg(target_os = "linux")]
 mod replace;
 mod transfer;
 

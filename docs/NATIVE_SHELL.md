@@ -36,7 +36,7 @@ Choose **New folder**, **Rename** for one selected entry, or **Delete** for one 
 
 Select one regular file and choose **Preview** to read and copy plain UTF-8 text up to 64 KiB. **Edit a copy** opens a draft in memory that stays available when switching workspaces. Enter an unused filename and choose **Save copy** to publish it in the same directory. **Discard draft** returns to the preview. SFTP copy publication requires the server's OpenSSH hard-link extension. [File providers](FILES.md#sftp-browsing-transfers-and-changes)
 
-For a local file on Linux, choose **Edit**, then **Save original** to publish the draft at the original name. A conflict keeps the editor and draft open so you can save a copy. [File providers](FILES.md#text-preview-and-copies)
+On Linux, macOS and Windows, choose **Edit**, then **Save original** for a supported local file. The same action is available in the SFTP pane when the server supports atomic replacement. A conflict keeps the draft open. If the provider cannot replace the original or cannot confirm the save, you can save a copy or reopen the original to check it. [File providers](FILES.md#text-preview-and-copies)
 
 ## Checks
 
@@ -47,6 +47,6 @@ cargo run --locked -p termera-native --features shell-tests -- --smoke
 
 The tests cover nested split placement, compact view, detachment and reattachment, owner scope, accessible navigation and keyboard focus. The smoke shows a native window, switches between Simplified Chinese and the system language, and reads the saved preference back from SQLite. It opens a disposable file root, pages through a directory, fills and clears the copy queue, verifies that queued copies finish after switching pages, and exercises retry and overwrite conflicts. It checks filename validation, selection across pages, atomic admission to the copy queue, dual-pane refresh, rename conflicts, delete confirmation and partial batch deletion that preserves non-empty folders. It opens the SFTP form from a saved SSH profile and verifies that invalid or missing trust leaves the connection closed.
 
-The preview smoke checks UTF-8, the byte limit, cancelling an active read, and saving a copy after a name conflict. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
+The preview smoke checks UTF-8, the byte limit, cancelling an active read, and saving a copy after a name conflict. It also checks successful original saves and verifies that a stale snapshot or hard-linked file keeps the draft available. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
 
 The shell uses Slint 1.19.1 and the platform backends validated in P04. The `shell-tests` feature adds the matching Slint test backend for accessibility probes. Android uses `jni` 0.22.4, also used by the P04 Android backend. [Slint platform proof](https://github.com/sagehou/termera/pull/30) · [GPLv3 dependency review](https://github.com/sagehou/termera/pull/28)

@@ -159,7 +159,7 @@ impl StagingFile {
             .map_err(file_error)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(super) fn replace(
         mut self,
         output: File,
