@@ -169,6 +169,33 @@ fn a_hard_linked_file_is_unsupported() {
 }
 
 #[test]
+fn replacement_preserves_files_with_extended_attributes() {
+    use rustix::fs::{XattrFlags, getxattr, setxattr};
+    use rustix::io::Errno;
+
+    let (directory, root) = fixture();
+    let destination = directory.path().join("note");
+    fs::write(&destination, b"before").unwrap();
+    let name = "user.termera-test";
+    let attribute = b"metadata";
+    match setxattr(&destination, name, attribute, XattrFlags::empty()) {
+        Ok(()) => {}
+        Err(Errno::NOTSUP) => return,
+        Err(error) => panic!("set fixture attribute: {error}"),
+    }
+
+    assert_eq!(
+        replace(&root, Path::new("note"), b"before", b"after", || Ok(())),
+        Err(Error::Unsupported)
+    );
+    let mut preserved = [0_u8; 8];
+    assert_eq!(getxattr(&destination, name, &mut preserved[..]).unwrap(), 8);
+    assert_eq!(&preserved, attribute);
+    assert_eq!(fs::read(&destination).unwrap(), b"before");
+    assert_entries(directory.path(), &["note"]);
+}
+
+#[test]
 fn cancellation_after_staging_keeps_the_original_file() {
     let (directory, root) = fixture();
     let destination = directory.path().join("note");
