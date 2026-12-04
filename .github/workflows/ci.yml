@@ -21,6 +21,11 @@ jobs:
       - name: Load pinned Rust toolchain
         run: rustup show active-toolchain
 
+      - name: Install Secret Service build dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev
+
       - name: Cache Cargo dependencies and builds
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
@@ -53,6 +58,12 @@ jobs:
       - name: Check Android ARM64 compilation
         run: |
           rustup target add aarch64-linux-android
+          ndk_bin="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [ ! -x "$ndk_bin/aarch64-linux-android23-clang" ]; then
+            sdkmanager --install "ndk;29.0.14206865"
+          fi
+          export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android23-clang"
+          export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
           cargo check --workspace --all-targets --locked --target aarch64-linux-android
 
   desktop:

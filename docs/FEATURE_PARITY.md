@@ -119,7 +119,7 @@ Database scope includes connection profiles, schema/tree navigation, query edito
 | Feature | Status |
 |---|---|
 | Connection groups, search, batch management | planned |
-| Import/export and migration from common SSH clients | planned |
+| Import/export and migration from common SSH clients | in-progress | P09 implements versioned, encryptable metadata archives. External formats have a migration design. [Persistence contract](PERSISTENCE.md) |
 | Encrypted sync via Git, WebDAV, SFTP, S3, SMB | planned |
 | Themes, terminal themes, custom backgrounds | planned |
 | Custom keybindings | planned |

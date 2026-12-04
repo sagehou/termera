@@ -1,3 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Persistence adapters for connection metadata and preferences in P09.
+//! SQLite adapters for non-secret configuration owned by the shared application.
+#![forbid(unsafe_code)]
+
+mod archive;
+mod database;
+mod profiles;
+mod workspace;
+
+pub use archive::{decrypt_configuration, encrypt_configuration};
+pub use database::SqliteStore;
+pub use workspace::{RecentConnection, SavedWorkspace};

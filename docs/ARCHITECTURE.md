@@ -88,6 +88,8 @@ Tenant isolation, server-side secret handling, audit logs, and deployment harden
 - Import/export is explicit, versioned, and supports encrypted bundles.
 - Logs redact credentials and sensitive payloads by default.
 
+P09 implements the SQLite store, secure credential adapters and portable metadata archives. The application passes an owner scope to every store call. The database holds credential references and the selected vault holds the secret bytes. [Persistence contract](PERSISTENCE.md)
+
 ## Platform capability boundaries
 
 Platform APIs are abstracted behind explicit capabilities. The shared Rust core owns portable domain behavior, while platform adapters provide OS-specific secure storage, filesystem access, PTY, serial, notifications, shortcuts, and packaging. The Web deployment is server-backed: browser operations must not be described as local desktop capabilities. Consult [PLATFORM_CAPABILITIES.md](PLATFORM_CAPABILITIES.md) for the initial feature matrix.
