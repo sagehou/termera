@@ -1,0 +1,7 @@
+backend,sample,offered,installed,coalesced,mean_install_ms,pointer_readback_ms,key_readback_ms,elapsed_s,user_s,system_s,peak_rss_kib
+winit-software,1,96,91,5,7.996,75.16,75.47,1.55,1.21,0.02,51884
+winit-software,2,95,90,5,8.510,75.29,74.89,1.53,1.18,0.01,51984
+winit-software,3,97,90,7,8.773,83.05,91.79,1.56,1.27,0.01,52316
+winit-femtovg,1,515,90,425,7.832,63.42,40.10,8.37,2.60,0.13,204292
+winit-femtovg,2,103,91,12,8.081,61.07,74.94,1.68,1.66,0.08,177172
+winit-femtovg,3,98,91,7,7.061,61.51,35.27,1.59,1.56,0.07,175164

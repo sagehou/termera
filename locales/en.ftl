@@ -18,6 +18,47 @@ connection-count =
 recent-activity = Last activity { $date }
 locale-save-error = Language preference could not be saved.
 
+# The native shell chrome.
+shell-commands = Commands
+shell-search-commands = Search commands
+shell-no-commands = No commands match.
+shell-connections = Connections
+shell-workspace = Workspace
+shell-activity = Activity
+shell-no-connections = No saved connections.
+shell-no-panes = No open panes.
+shell-no-activity = No active sessions.
+shell-create-connection = Create connection
+shell-open-connection = Open connection
+shell-open-terminal = Open terminal
+shell-open-files = Open files
+shell-open-desktop = Open remote desktop
+shell-split-right = Split right
+shell-split-below = Split below
+shell-close-pane = Close pane
+shell-close-tab = Close tab
+shell-reattach = Reattach
+shell-end-session = End session
+shell-cancel = Cancel
+shell-save = Save
+shell-name = Connection name
+shell-host = Host (optional for a local shell)
+shell-legal = About and legal
+shell-license-text = GNU General Public License, version 3
+shell-copyright = Copyright © 2026 the Termera contributors.
+shell-warranty = Termera comes with no warranty. You may redistribute and modify it under GPL version 3.
+shell-local-shell = Local shell
+shell-detached = Detached
+shell-active = Active
+shell-preview-session = Preview session
+shell-working = Working…
+shell-failed = The action could not be completed.
+shell-invalid-connection = Enter a connection name and a bare hostname or IP address.
+shell-permission-denied = Permission denied.
+shell-resource-limit = The workspace has reached its session or pane limit.
+shell-end-confirmation = End the session for { $profile }?
+shell-open-command = Open { $profile }
+
 # Web terminal workspace controls and status messages.
 workspace-page-title = Terminal workspace · Termera
 workspace-skip-main = Skip to workspace

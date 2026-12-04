@@ -1,0 +1,870 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::{
+    cell::RefCell,
+    error::Error as StdError,
+    num::NonZeroU16,
+    path::Path,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+#[cfg(not(target_os = "android"))]
+use std::path::PathBuf;
+
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use termera_i18n::{FluentArgs, Translations};
+use termera_storage::SqliteStore;
+
+use crate::{
+    Application, AvailableConnection,
+    domain::{
+        Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error,
+        LocalePreference, Owner, RequestContext, SessionId, SessionProvider, SessionStart,
+        SessionState, TenantId, UserId,
+    },
+    workspace::{SplitDirection, Workspace},
+};
+
+slint::include_modules!();
+
+const WINDOW_WORKSPACE: i32 = 1;
+type Gui = Rc<RefCell<Shell>>;
+
+struct Shell {
+    app: Application,
+    owner: Owner,
+    preferred_languages: Box<dyn Fn() -> Vec<String>>,
+    preference: LocalePreference,
+    text: Translations,
+    profiles: Vec<AvailableConnection>,
+    workspace: Workspace,
+    split: Option<SplitDirection>,
+    confirmation: Option<SessionId>,
+    commands: Vec<Command>,
+}
+
+enum Command {
+    Page(i32),
+    Open(ConnectionId, Capability),
+    Session(SessionId),
+}
+
+impl Shell {
+    fn request(owner: Owner) -> RequestContext<'static> {
+        RequestContext::new(owner, Instant::now() + Duration::from_secs(5), &|| false)
+    }
+
+    fn message(&self, key: &str) -> SharedString {
+        self.text
+            .message(key, None)
+            .expect("embedded translations")
+            .into()
+    }
+
+    fn profile_name(&self, id: ConnectionId) -> SharedString {
+        self.profiles
+            .iter()
+            .find(|item| item.profile.id() == id)
+            .map_or_else(|| id.to_string().into(), |item| item.profile.name().into())
+    }
+
+    fn session_name(&self, id: SessionId) -> SharedString {
+        self.workspace
+            .sessions()
+            .find(|(session, _)| session.id == id)
+            .map_or_else(
+                || id.to_string().into(),
+                |(session, _)| self.profile_name(session.connection_id),
+            )
+    }
+
+    fn report(&self, window: &ShellWindow, error: Error) {
+        let key = match error {
+            Error::PermissionDenied => "shell-permission-denied",
+            Error::ResourceExhausted => "shell-resource-limit",
+            _ => "shell-failed",
+        };
+        window.set_status(self.message(key));
+    }
+
+    fn render(&self, window: &ShellWindow) {
+        let message = |key| self.message(key);
+        window.set_text(ShellStrings {
+            commands: message("shell-commands"),
+            search_commands: message("shell-search-commands"),
+            no_commands: message("shell-no-commands"),
+            connections: message("shell-connections"),
+            workspace: message("shell-workspace"),
+            activity: message("shell-activity"),
+            settings: message("settings-title"),
+            no_connections: message("shell-no-connections"),
+            no_panes: message("shell-no-panes"),
+            no_activity: message("shell-no-activity"),
+            create_connection: message("shell-create-connection"),
+            open_connection: message("shell-open-connection"),
+            open_terminal: message("shell-open-terminal"),
+            open_files: message("shell-open-files"),
+            open_desktop: message("shell-open-desktop"),
+            split_right: message("shell-split-right"),
+            split_below: message("shell-split-below"),
+            close_pane: message("shell-close-pane"),
+            close_tab: message("shell-close-tab"),
+            reattach: message("shell-reattach"),
+            end_session: message("shell-end-session"),
+            cancel: message("shell-cancel"),
+            save: message("shell-save"),
+            name: message("shell-name"),
+            host: message("shell-host"),
+            language: message("language-label"),
+            legal: message("shell-legal"),
+            license_text: message("shell-license-text"),
+            about_copyright: message("shell-copyright"),
+            about_warranty: message("shell-warranty"),
+            preview_session: message("shell-preview-session"),
+            working: message("shell-working"),
+        });
+        let mut choices = vec![
+            message("language-system-default"),
+            message("language-english"),
+            message("language-simplified-chinese"),
+        ];
+        let language_index = match self.preference.tag() {
+            None => 0,
+            Some("en") => 1,
+            Some("zh-Hans") => 2,
+            Some(tag) => {
+                choices.push(tag.into());
+                3
+            }
+        };
+        window.set_language_labels(model(choices));
+        window.set_selected_language(language_index);
+        window.set_connections(model(self.profiles.iter().map(|item| {
+            let endpoint = match item.profile.target() {
+                ConnectionTarget::LocalShell => message("shell-local-shell"),
+                ConnectionTarget::Ssh { host, .. } | ConnectionTarget::Vnc { host, .. } => {
+                    host.into()
+                }
+            };
+            ConnectionRow {
+                title: item.profile.name().into(),
+                endpoint,
+                terminal: item.capabilities.contains(&Capability::Terminal),
+                files: item.capabilities.contains(&Capability::FileTransfer),
+                desktop: item.capabilities.contains(&Capability::RemoteDesktop),
+            }
+        })));
+        self.render_workspace(window);
+    }
+
+    fn render_workspace(&self, window: &ShellWindow) {
+        window.set_tab_labels(model(self.workspace.tabs().map(|id| self.session_name(id))));
+        window.set_active_tab(self.workspace.selected_tab().map_or(-1, |tab| tab as i32));
+        let panes = self.workspace.pane_layout(false);
+        window.set_pane_labels(model(
+            panes
+                .iter()
+                .map(|item| self.session_name(item.pane.session)),
+        ));
+        window.set_pane_ids(model(panes.iter().map(|item| item.pane.id as i32)));
+        window.set_active_pane(
+            panes
+                .iter()
+                .position(|item| item.active)
+                .map_or(-1, |index| index as i32),
+        );
+        window.set_panes(model(
+            self.workspace
+                .pane_layout(window.get_compact())
+                .into_iter()
+                .map(|item| {
+                    let [x_ratio, y_ratio, width_ratio, height_ratio] = item.bounds;
+                    PaneRow {
+                        id: item.pane.id as i32,
+                        title: self.session_name(item.pane.session),
+                        x_ratio,
+                        y_ratio,
+                        width_ratio,
+                        height_ratio,
+                        active: item.active,
+                    }
+                }),
+        ));
+        window.set_sessions(model(self.workspace.sessions().map(|(session, views)| {
+            ActivityRow {
+                title: self.profile_name(session.connection_id),
+                status: self.message(if views == 0 {
+                    "shell-detached"
+                } else {
+                    "shell-active"
+                }),
+            }
+        })));
+        window.set_split_pending(self.split.is_some());
+    }
+
+    fn filter_commands(&mut self, window: &ShellWindow, query: &str) {
+        let filter = query.to_lowercase();
+        let mut labels = Vec::new();
+        self.commands.clear();
+        let mut push = |command, label: SharedString| {
+            if label.to_lowercase().contains(&filter) {
+                self.commands.push(command);
+                labels.push(label);
+            }
+        };
+        let show = |key| self.text.message(key, None).expect("catalog").into();
+        for (page, key) in [
+            "shell-connections",
+            "shell-workspace",
+            "shell-activity",
+            "settings-title",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            push(Command::Page(page as i32), show(key));
+        }
+        for item in &self.profiles {
+            if let Some(&capability) = item.capabilities.first() {
+                let mut arguments = FluentArgs::new();
+                arguments.set("profile", item.profile.name());
+                let label = self
+                    .text
+                    .message("shell-open-command", Some(&arguments))
+                    .expect("catalog");
+                push(Command::Open(item.profile.id(), capability), label.into());
+            }
+        }
+        for (session, _) in self.workspace.sessions() {
+            let name = self
+                .profiles
+                .iter()
+                .find(|item| item.profile.id() == session.connection_id)
+                .map_or_else(
+                    || session.connection_id.to_string(),
+                    |item| item.profile.name().to_owned(),
+                );
+            push(
+                Command::Session(session.id),
+                format!("{} · {name}", show("shell-workspace")).into(),
+            );
+        }
+        window.set_command_labels(model(labels));
+    }
+}
+
+fn model<T: Clone + 'static>(values: impl IntoIterator<Item = T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(values.into_iter().collect::<Vec<_>>()))
+}
+
+fn with_action(
+    window: &ShellWindow,
+    state: &Gui,
+    action: impl FnOnce(&mut Shell) -> Result<(), Error>,
+) {
+    let mut state = state.borrow_mut();
+    match action(&mut state) {
+        Ok(()) => window.set_status(SharedString::default()),
+        Err(error) => state.report(window, error),
+    }
+    state.render_workspace(window);
+}
+
+fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capability) {
+    if window.get_busy() {
+        return;
+    }
+    let (app, owner) = {
+        let state = state.borrow();
+        (state.app.clone(), state.owner)
+    };
+    window.set_busy(true);
+    let weak = window.as_weak();
+    let gui = state.clone();
+    if slint::spawn_local(async move {
+        let result = app
+            .open_session(Shell::request(owner), id, capability)
+            .await;
+        let Some(window) = weak.upgrade() else { return };
+        window.set_busy(false);
+        with_action(&window, &gui, |state| {
+            state.workspace.open_session(result?, state.split)?;
+            state.split = None;
+            window.set_page(WINDOW_WORKSPACE);
+            Ok(())
+        });
+    })
+    .is_err()
+    {
+        window.set_busy(false);
+        state.borrow().report(window, Error::Unavailable);
+    }
+}
+
+fn create(window: &ShellWindow, state: &Gui, name: SharedString, host: SharedString) {
+    if window.get_busy() {
+        return;
+    }
+    let target = if host.trim().is_empty() {
+        ConnectionTarget::LocalShell
+    } else {
+        ConnectionTarget::Ssh {
+            host: host.trim().into(),
+            port: NonZeroU16::new(22).expect("SSH port"),
+            username: None,
+        }
+    };
+    let mut bytes = [0; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        state.borrow().report(window, Error::Internal);
+        return;
+    }
+    let profile = ConnectionId::new(u128::from_le_bytes(bytes))
+        .and_then(|id| ConnectionProfile::new(id, name.trim().into(), target, None));
+    let Ok(profile) = profile else {
+        window.set_status(state.borrow().message("shell-invalid-connection"));
+        return;
+    };
+
+    let (app, owner) = {
+        let state = state.borrow();
+        (state.app.clone(), state.owner)
+    };
+    window.set_busy(true);
+    let weak = window.as_weak();
+    let gui = state.clone();
+    if slint::spawn_local(async move {
+        let result = async {
+            app.save_connection(Shell::request(owner), profile).await?;
+            app.list_connections(Shell::request(owner)).await
+        }
+        .await;
+        let Some(window) = weak.upgrade() else { return };
+        window.set_busy(false);
+        let mut state = gui.borrow_mut();
+        match result {
+            Ok(profiles) => {
+                state.profiles = profiles;
+                window.set_name_input(SharedString::default());
+                window.set_host_input(SharedString::default());
+                window.set_creating(false);
+                window.set_status(SharedString::default());
+                state.render(&window);
+            }
+            Err(error) => state.report(&window, error),
+        }
+    })
+    .is_err()
+    {
+        window.set_busy(false);
+        state.borrow().report(window, Error::Unavailable);
+    }
+}
+
+fn save_language(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::JoinHandle<()>> {
+    if window.get_busy() {
+        return None;
+    }
+    let choice = match index {
+        0 => LocalePreference::default(),
+        1 => LocalePreference::explicit("en").expect("valid language"),
+        2 => LocalePreference::explicit("zh-Hans").expect("valid language"),
+        _ => return None,
+    };
+    let (app, owner) = {
+        let state = state.borrow();
+        (state.app.clone(), state.owner)
+    };
+    window.set_busy(true);
+    let weak = window.as_weak();
+    let gui = state.clone();
+    let task = slint::spawn_local(async move {
+        let result = app
+            .save_locale_preference(Shell::request(owner), choice.clone())
+            .await;
+        let Some(window) = weak.upgrade() else { return };
+        window.set_busy(false);
+        let mut state = gui.borrow_mut();
+        if result.is_ok() {
+            let environment = (state.preferred_languages)();
+            state
+                .text
+                .set_preference(&choice, environment.iter().map(String::as_str));
+            state.preference = choice;
+            window.set_status(SharedString::default());
+        } else {
+            window.set_status(state.message("locale-save-error"));
+        }
+        state.render(&window);
+    });
+    if task.is_err() {
+        window.set_busy(false);
+        let state = state.borrow();
+        state.render(window);
+        window.set_status(state.message("locale-save-error"));
+    }
+    task.ok()
+}
+
+fn usize_index(index: i32) -> usize {
+    usize::try_from(index).unwrap_or(usize::MAX)
+}
+
+fn bind(window: &ShellWindow, state: &Gui) {
+    macro_rules! bind {
+        ($callback:ident, |$window:ident, $state:ident $(, $arg:ident)*| $body:block) => {{
+            let weak = window.as_weak();
+            let gui = state.clone();
+            window.$callback(move |$($arg),*| {
+                let Some($window) = weak.upgrade() else { return };
+                let $state = &gui;
+                $body
+            });
+        }};
+    }
+
+    bind!(on_connection_requested, |window, state, index, code| {
+        let id = state
+            .borrow()
+            .profiles
+            .get(usize_index(index))
+            .map(|item| item.profile.id());
+        let capability = [
+            Capability::Terminal,
+            Capability::FileTransfer,
+            Capability::RemoteDesktop,
+        ]
+        .get(usize_index(code));
+        if let (Some(id), Some(&capability)) = (id, capability) {
+            start(&window, state, id, capability);
+        }
+    });
+    bind!(on_workspace_resized, |window, state| {
+        if let Ok(state) = state.try_borrow() {
+            state.render_workspace(&window);
+        }
+    });
+    bind!(on_split_requested, |window, state, direction| {
+        state.borrow_mut().split = Some(if direction == 0 {
+            SplitDirection::Right
+        } else {
+            SplitDirection::Below
+        });
+        window.set_split_pending(true);
+        window.set_page(0);
+    });
+    bind!(on_split_cancelled, |window, state| {
+        state.borrow_mut().split = None;
+        window.set_split_pending(false);
+        window.set_page(WINDOW_WORKSPACE);
+    });
+    bind!(on_tab_selected, |window, state, tab| {
+        with_action(&window, state, |shell| {
+            shell.workspace.select_tab(usize_index(tab))
+        });
+    });
+    bind!(on_pane_selected, |window, state, id| {
+        with_action(&window, state, |shell| {
+            shell.workspace.select_pane(id as u32)
+        });
+    });
+    bind!(on_close_pane, |window, state| {
+        with_action(&window, state, |shell| {
+            let pane = shell
+                .workspace
+                .pane_layout(true)
+                .first()
+                .copied()
+                .ok_or(Error::NotFound)?;
+            shell.workspace.close_pane(pane.pane.id)
+        });
+    });
+    bind!(on_close_tab, |window, state| {
+        with_action(&window, state, |shell| shell.workspace.close_tab());
+    });
+    bind!(on_reattach, |window, state, index| {
+        with_action(&window, state, |shell| {
+            let id = shell
+                .workspace
+                .sessions()
+                .nth(usize_index(index))
+                .map(|(session, _)| session.id)
+                .ok_or(Error::NotFound)?;
+            shell.workspace.reattach(id)?;
+            window.set_page(WINDOW_WORKSPACE);
+            Ok(())
+        });
+    });
+    bind!(on_end_requested, |window, state, index| {
+        let mut state = state.borrow_mut();
+        let session = state
+            .workspace
+            .sessions()
+            .nth(usize_index(index))
+            .map(|(session, _)| *session);
+        if let Some(session) = session {
+            let mut arguments = FluentArgs::new();
+            arguments.set(
+                "profile",
+                state
+                    .profile_name(session.connection_id)
+                    .as_str()
+                    .to_owned(),
+            );
+            let prompt = state
+                .text
+                .message("shell-end-confirmation", Some(&arguments))
+                .expect("catalog");
+            state.confirmation = Some(session.id);
+            window.set_confirmation(prompt.into());
+            window.set_confirming(index);
+        }
+    });
+    bind!(on_end_session, |window, state, _index| {
+        window.set_confirming(-1);
+        with_action(&window, state, |shell| {
+            let id = shell.confirmation.take().ok_or(Error::NotFound)?;
+            shell.workspace.end_session(id)
+        });
+    });
+    bind!(on_create_connection, |window, state, name, host| {
+        create(&window, state, name, host);
+    });
+    bind!(on_language_selected, |window, state, index| {
+        let _ = save_language(&window, state, index);
+    });
+    bind!(on_filter_commands, |window, state, query| {
+        state.borrow_mut().filter_commands(&window, query.as_str());
+    });
+    bind!(on_activate_command, |window, state, index| {
+        let selected = state
+            .borrow_mut()
+            .commands
+            .drain(..)
+            .nth(usize_index(index));
+        window.invoke_close_commands();
+        match selected {
+            Some(Command::Page(page)) => window.set_page(page),
+            Some(Command::Open(id, capability)) => start(&window, state, id, capability),
+            Some(Command::Session(id)) => with_action(&window, state, |shell| {
+                shell.workspace.reattach(id)?;
+                window.set_page(WINDOW_WORKSPACE);
+                Ok(())
+            }),
+            None => {}
+        }
+    });
+}
+
+#[derive(Default)]
+struct PreviewSessions(AtomicU64);
+
+impl SessionProvider for PreviewSessions {
+    fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
+        match target {
+            ConnectionTarget::LocalShell => &[Capability::Terminal],
+            ConnectionTarget::Ssh { .. } => &[Capability::Terminal, Capability::FileTransfer],
+            ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
+        }
+    }
+
+    fn start<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        _: ConnectionProfile,
+        _: Capability,
+    ) -> CapabilityFuture<'a, SessionStart> {
+        Box::pin(async move {
+            request.check()?;
+            let id = self
+                .0
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |number| {
+                    number.checked_add(1)
+                })
+                .map_err(|_| Error::ResourceExhausted)?
+                + 1;
+            Ok(SessionStart {
+                id: SessionId::new(u128::from(id))?,
+                state: SessionState::Active,
+            })
+        })
+    }
+}
+
+fn launch(
+    database: &Path,
+    languages: impl Fn() -> Vec<String> + 'static,
+    smoke: bool,
+) -> Result<(), Box<dyn StdError>> {
+    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+    let store = Arc::new(SqliteStore::open(database, runtime.handle().clone())?);
+    let app = Application::new(store, Arc::new(PreviewSessions::default()));
+    let owner = Owner {
+        tenant_id: TenantId::new(1)?,
+        user_id: UserId::new(1)?,
+    };
+    let initial = runtime.block_on(app.locale_preference(Shell::request(owner)))?;
+    let environment = languages();
+    let mut text = Translations::new(&initial, environment.iter().map(String::as_str))?;
+    text.set_pseudo(std::env::var_os("TERMERA_PSEUDO_LOCALE").is_some());
+    let profiles = runtime.block_on(app.list_connections(Shell::request(owner)))?;
+    let window = ShellWindow::new()?;
+    window.set_license(include_str!("../../../LICENSE").into());
+    let mut shell = Shell {
+        app,
+        owner,
+        text,
+        profiles,
+        preference: initial,
+        preferred_languages: Box::new(languages),
+        workspace: Workspace::new(owner),
+        split: None,
+        confirmation: None,
+        commands: Vec::new(),
+    };
+    if smoke {
+        let session = runtime.block_on(async {
+            let id = ConnectionId::new(1)?;
+            let profile =
+                ConnectionProfile::new(id, "Fixture".into(), ConnectionTarget::LocalShell, None)?;
+            shell
+                .app
+                .save_connection(Shell::request(owner), profile)
+                .await?;
+            shell.profiles = shell.app.list_connections(Shell::request(owner)).await?;
+            shell
+                .app
+                .open_session(Shell::request(owner), id, Capability::Terminal)
+                .await
+        })?;
+        shell.workspace.open_session(session, None)?;
+        window.set_page(WINDOW_WORKSPACE);
+    }
+
+    let state = Rc::new(RefCell::new(shell));
+    state.borrow().render(&window);
+    bind(&window, &state);
+    if smoke {
+        run_smoke(&window, &state)
+    } else {
+        Ok(window.run()?)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn run_desktop(smoke: bool) -> Result<(), Box<dyn StdError>> {
+    let path = if smoke {
+        PathBuf::from(":memory:")
+    } else {
+        let directory = desktop_data_directory()?;
+        std::fs::create_dir_all(&directory)?;
+        directory.join("config.sqlite3")
+    };
+    launch(&path, crate::preferred_languages, smoke)
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_data_directory() -> Result<PathBuf, std::io::Error> {
+    if let Some(location) = std::env::var_os("TERMERA_DATA_DIR").filter(|value| !value.is_empty()) {
+        return Ok(location.into());
+    }
+    #[cfg(not(target_os = "windows"))]
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let base = home().map(|path| path.join("Library/Application Support"));
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home().map(|path| path.join(".local/share")));
+    base.map(|path| path.join("Termera")).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Termera data directory unavailable",
+        )
+    })
+}
+
+fn run_smoke(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>> {
+    window.show()?;
+    let outcome = Rc::new(RefCell::new(None));
+    let completed = outcome.clone();
+    let weak = window.as_weak();
+    let gui = state.clone();
+    slint::spawn_local(async move {
+        if let Some(window) = weak.upgrade() {
+            let result = check_window(&window, &gui).await;
+            let close = window.hide().map_err(Into::into);
+            *completed.borrow_mut() = Some(result.and(close));
+        }
+    })?;
+    slint::run_event_loop()?;
+    outcome
+        .borrow_mut()
+        .take()
+        .ok_or("window closed before the smoke finished")?
+}
+
+async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>> {
+    #[cfg(all(feature = "shell-tests", not(target_os = "android")))]
+    assert!(
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_text().commands.as_str()
+        )
+        .next()
+        .is_some()
+    );
+    window.invoke_show_commands();
+    assert!(window.get_commands_open());
+    window.invoke_close_commands();
+    window.invoke_close_tab();
+    assert_eq!(state.borrow().workspace.tabs().count(), 0);
+    assert_eq!(
+        state
+            .borrow()
+            .workspace
+            .sessions()
+            .next()
+            .map(|(_, views)| views),
+        Some(0)
+    );
+    window.invoke_reattach(0);
+    assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+    assert_eq!(state.borrow().workspace.tabs().count(), 1);
+    let system_label = window.get_text().workspace;
+    save_language(window, state, 2)
+        .ok_or("unable to change the language")?
+        .await;
+    assert_eq!(window.get_text().workspace, "工作区");
+    let (app, owner) = {
+        let shell = state.borrow();
+        (shell.app.clone(), shell.owner)
+    };
+    assert_eq!(
+        app.locale_preference(Shell::request(owner)).await?.tag(),
+        Some("zh-Hans")
+    );
+    save_language(window, state, 0)
+        .ok_or("unable to restore the system language")?
+        .await;
+    assert_eq!(window.get_text().workspace, system_label);
+    assert_eq!(
+        app.locale_preference(Shell::request(owner)).await?.tag(),
+        None
+    );
+    let frame = window.window().take_snapshot()?;
+    assert!(frame.width() > 0 && frame.height() > 0);
+    eprintln!(
+        "Native shell smoke passed ({}×{})",
+        frame.width(),
+        frame.height()
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: slint::android::AndroidApp) {
+    let result = (|| -> Result<(), Box<dyn StdError>> {
+        let directory = app.internal_data_path().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Termera data directory unavailable",
+            )
+        })?;
+        slint::android::init(app)?;
+        launch(&directory.join("config.sqlite3"), android_languages, false)
+    })();
+    if let Err(error) = result {
+        eprintln!("Termera startup failed ({error})");
+    }
+}
+
+#[cfg(target_os = "android")]
+fn android_languages() -> Vec<String> {
+    use jni::{JavaVM, jni_sig, jni_str, objects::JString};
+    let read = || -> jni::errors::Result<String> {
+        JavaVM::singleton()?.attach_current_thread(|env| {
+            let locales = env
+                .call_static_method(
+                    jni_str!("android/os/LocaleList"),
+                    jni_str!("getAdjustedDefault"),
+                    jni_sig!("()Landroid/os/LocaleList;"),
+                    &[],
+                )?
+                .l()?;
+            let tags = env
+                .call_method(
+                    locales,
+                    jni_str!("toLanguageTags"),
+                    jni_sig!("()Ljava/lang/String;"),
+                    &[],
+                )?
+                .l()?;
+            JString::cast_local(env, tags)?.try_to_string(env)
+        })
+    };
+    let tags = read().unwrap_or_default();
+    crate::android_preferred_languages(&tags)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(all(test, feature = "shell-tests", not(target_os = "android")))]
+mod tests {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::{Key, WindowEvent};
+
+    use super::*;
+
+    #[test]
+    fn accessible_navigation_and_command_palette_focus() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            commands: "Commands".into(),
+            search_commands: "Search commands".into(),
+            cancel: "Cancel".into(),
+            settings: "Settings".into(),
+            legal: "About and legal".into(),
+            ..Default::default()
+        });
+        window.show().unwrap();
+
+        let button = ElementHandle::find_by_accessible_label(&window, "Commands")
+            .next()
+            .expect("accessible commands button");
+        button.invoke_accessible_default_action();
+        assert!(window.get_commands_open());
+        assert!(window.get_search_focused());
+
+        window
+            .window()
+            .dispatch_event_with_result(WindowEvent::KeyPressed {
+                text: Key::Escape.into(),
+            })
+            .unwrap();
+        assert!(!window.get_commands_open());
+        assert!(window.get_commands_focused());
+
+        ElementHandle::find_by_accessible_label(&window, "Settings")
+            .next()
+            .expect("accessible settings navigation")
+            .invoke_accessible_default_action();
+        assert_eq!(window.get_page(), 3);
+        ElementHandle::find_by_accessible_label(&window, "About and legal")
+            .next()
+            .expect("accessible legal notice button")
+            .invoke_accessible_default_action();
+        assert!(window.get_legal_open());
+    }
+}

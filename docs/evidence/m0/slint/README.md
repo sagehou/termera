@@ -70,7 +70,7 @@ The isolated IBus session listed the libpinyin engine but could not activate it.
 | Android ARM64 | Build in the Android Actions job. Install and run on an ARM64 emulator and physical device for lifecycle and input checks. |
 | Windows ARM64 and Linux ARM64 | Build when native runners are available. Record target architecture separately from the x64 results. |
 
-P04 owns the manual native UI checks and any renderer or widget fallback. P03 owns reference-app comparison on physical hardware. **Conditional GO for further proof integration.** Keep production adoption open until the native input, accessibility and Android runtime checks pass. [Performance issue / #21](https://github.com/sagehou/termera/issues/21) · [Platform scope](../../../PLATFORM_CAPABILITIES.md)
+**Conditional GO for further proof integration.** P23 owns device-specific input, accessibility, GPU and Android runtime validation. P22 owns the performance comparison on reference hardware. [P23 / #20](https://github.com/sagehou/termera/issues/20) · [P22 / #19](https://github.com/sagehou/termera/issues/19) · [Platform scope](../../../PLATFORM_CAPABILITIES.md)
 
 ## Evaluation dependencies
 
