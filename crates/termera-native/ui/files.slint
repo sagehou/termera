@@ -48,6 +48,15 @@ export struct FilesSftpStrings {
     download: string,
 }
 
+export struct FilesScpStrings {
+    transfer: string,
+    sftp: string,
+    local-path: string,
+    remote-path: string,
+    upload: string,
+    download: string,
+}
+
 export struct FilesEntryStrings {
     create: string,
     rename: string,
@@ -61,40 +70,308 @@ export struct FilesSelectionStrings {
     clear: string,
 }
 
+component PaneSegmentDivider inherits VerticalLayout {
+    in property <bool> compact: false;
+
+    alignment: center;
+
+    Rectangle {
+        width: 1px;
+        height: root.compact ? 22px : 16px;
+        background: Theme.line;
+    }
+}
+
+component SftpModeSegment inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> action-enabled: true;
+    in property <bool> compact: false;
+    in property <int> focus-revision: 0;
+
+    callback activated();
+    callback switch-adjacent();
+    callback select-first();
+    callback select-last();
+
+    private property <bool> active-state: root.action-enabled && (scope.has-focus || touch.has-hover);
+
+    min-height: root.compact ? Theme.touch-height : 34px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    clip: true;
+    background: (root.selected || root.active-state) ? Theme.surface : transparent;
+    border-width: (root.selected || (root.action-enabled && scope.has-focus)) ? 1px : 0px;
+    border-color: Theme.accent;
+    border-radius: Theme.radius - 2px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.action-enabled;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        if root.action-enabled {
+            root.activated();
+        }
+    }
+
+    changed focus-revision => {
+        if root.focus-revision > 0 && root.action-enabled {
+            scope.focus();
+        }
+    }
+
+    scope := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.action-enabled;
+        key-pressed(event) => {
+            if !root.action-enabled {
+                return reject;
+            }
+            if event.text == " " || event.text == Key.Return {
+                root.activated();
+                return accept;
+            }
+            if !event.modifiers.shift && !event.modifiers.alt
+                && !event.modifiers.control && !event.modifiers.meta {
+                if event.text == Key.LeftArrow || event.text == Key.RightArrow {
+                    root.switch-adjacent();
+                    return accept;
+                }
+                if event.text == Key.Home {
+                    root.select-first();
+                    return accept;
+                }
+                if event.text == Key.End {
+                    root.select-last();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.small-gap + 2px;
+        padding-right: Theme.small-gap + 2px;
+        spacing: 6px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: root.selected ? Theme.accent : Theme.line;
+                opacity: root.action-enabled ? 1.0 : 0.45;
+            }
+        }
+
+        Text {
+            min-width: 0px;
+            text: root.label;
+            overflow: elide;
+            color: !root.action-enabled ? Theme.subtle
+                : ((root.selected || root.active-state) ? Theme.accent : Theme.foreground);
+            opacity: root.action-enabled ? 1.0 : 0.45;
+            font-size: 13px;
+            font-weight: (root.selected || root.active-state) ? 650 : 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            wrap: no-wrap;
+        }
+    }
+
+    touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.action-enabled;
+        clicked => {
+            scope.focus();
+            root.activated();
+        }
+    }
+}
+
+component SftpModeSwitch inherits Rectangle {
+    in property <string> sftp-label;
+    in property <string> scp-label;
+    in property <bool> action-enabled: true;
+    in property <bool> compact: false;
+    in-out property <bool> scp-mode: false;
+
+    private property <int> sftp-focus-revision: 0;
+    private property <int> scp-focus-revision: 0;
+
+    function choose-mode(scp: bool, move-focus: bool) {
+        if !root.action-enabled {
+            return;
+        }
+        root.scp-mode = scp;
+        if move-focus {
+            if scp {
+                root.scp-focus-revision += 1;
+            } else {
+                root.sftp-focus-revision += 1;
+            }
+        }
+    }
+
+    min-width: 0px;
+    horizontal-stretch: 1;
+    background: Theme.canvas;
+    border-color: Theme.line;
+    border-width: 1px;
+    border-radius: Theme.radius;
+
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+
+        SftpModeSegment {
+            label: root.sftp-label;
+            selected: !root.scp-mode;
+            action-enabled: root.action-enabled;
+            compact: root.compact;
+            focus-revision: root.sftp-focus-revision;
+            activated => { root.choose-mode(false, false); }
+            switch-adjacent => { root.choose-mode(true, true); }
+            select-first => { root.choose-mode(false, true); }
+            select-last => { root.choose-mode(true, true); }
+        }
+
+        PaneSegmentDivider { compact: root.compact; }
+
+        SftpModeSegment {
+            label: root.scp-label;
+            selected: root.scp-mode;
+            action-enabled: root.action-enabled;
+            compact: root.compact;
+            focus-revision: root.scp-focus-revision;
+            activated => { root.choose-mode(true, false); }
+            switch-adjacent => { root.choose-mode(false, true); }
+            select-first => { root.choose-mode(false, true); }
+            select-last => { root.choose-mode(true, true); }
+        }
+    }
+}
+
+component ScpPathFields inherits VerticalLayout {
+    in property <string> local-placeholder;
+    in property <string> remote-placeholder;
+    in property <bool> fields-enabled: true;
+    in property <bool> compact: false;
+    in property <int> focus-revision: 0;
+    in-out property <string> local-path;
+    in-out property <string> remote-path;
+
+    callback advance-to-actions();
+
+    spacing: root.compact ? 6px : Theme.small-gap;
+
+    changed focus-revision => {
+        if root.focus-revision > 0 && root.fields-enabled {
+            local-input.focus();
+        }
+    }
+
+    local-input := LineEdit {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        text <=> root.local-path;
+        placeholder-text: root.local-placeholder;
+        accessible-label: root.local-placeholder;
+        enabled: root.fields-enabled;
+        accepted => {
+            if root.fields-enabled {
+                remote-input.focus();
+            }
+        }
+    }
+
+    remote-input := LineEdit {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        text <=> root.remote-path;
+        placeholder-text: root.remote-placeholder;
+        accessible-label: root.remote-placeholder;
+        enabled: root.fields-enabled;
+        accepted => {
+            root.advance-to-actions();
+        }
+    }
+}
+
 export component FilesSftpForm inherits Rectangle {
     in property <FilesSftpStrings> strings;
+    in property <FilesScpStrings> scp-strings;
     in property <string> profile;
     in property <string> cancel-label;
     in property <bool> connecting: false;
+    in property <bool> scp-enabled: false;
     in property <bool> compact: false;
     in property <bool> interactive: true;
     in property <int> clear-revision: 0;
     in-out property <string> username;
 
     callback connect(string, string, string);
+    callback scp-transfer(bool, string, string, string, string, string);
     callback cancel();
 
     private property <bool> info-open: false;
+    private property <bool> scp-mode: false;
+    private property <string> local-path;
+    private property <string> remote-path;
+    private property <int> scp-path-focus-revision: 0;
+    private property <int> scp-action-focus-revision: 0;
+    private property <bool> showing-scp: root.scp-enabled && root.scp-mode;
+    private property <bool> can-scp-transfer: root.interactive && !root.connecting
+        && root.showing-scp && !root.local-path.is-empty && !root.remote-path.is-empty;
 
     background: Theme.panel;
     border-color: Theme.accent;
     border-width: 1px;
     border-radius: Theme.radius;
 
-    changed profile => {
+    function reset-transient(preserve-scp-draft: bool) {
         password-input.text = "";
         fingerprint-input.text = "";
         root.info-open = false;
+        if !preserve-scp-draft {
+            root.local-path = "";
+            root.remote-path = "";
+            root.scp-mode = false;
+        }
+    }
+
+    changed profile => {
+        root.reset-transient(false);
     }
 
     changed clear-revision => {
-        password-input.text = "";
-        fingerprint-input.text = "";
-        root.info-open = false;
+        root.reset-transient(root.connecting);
+    }
+
+    changed scp-enabled => {
+        if !root.scp-enabled {
+            root.local-path = "";
+            root.remote-path = "";
+            root.scp-mode = false;
+        }
+    }
+
+    changed connecting => {
+        if root.connecting && root.interactive {
+            form-scope.focus();
+        }
     }
 
     function submit() {
-        if !root.interactive || root.connecting {
+        if !root.interactive || root.connecting || root.showing-scp {
             return;
         }
         let password = password-input.text;
@@ -103,17 +380,27 @@ export component FilesSftpForm inherits Rectangle {
         root.connect(root.username, password, fingerprint);
     }
 
+    function submit-scp(upload: bool) {
+        if !root.can-scp-transfer {
+            return;
+        }
+        let password = password-input.text;
+        let fingerprint = fingerprint-input.text;
+        let local = root.local-path;
+        let remote = root.remote-path;
+        password-input.text = "";
+        root.scp-transfer(upload, root.username, password, fingerprint, local, remote);
+    }
+
     function cancel-form() {
         if !root.interactive {
             return;
         }
-        password-input.text = "";
-        fingerprint-input.text = "";
-        root.info-open = false;
+        root.reset-transient(root.connecting);
         root.cancel();
     }
 
-    FocusScope {
+    form-scope := FocusScope {
         enabled: root.interactive;
         key-pressed(event) => {
             if event.text == Key.Escape && root.interactive {
@@ -128,8 +415,8 @@ export component FilesSftpForm inherits Rectangle {
         }
 
         VerticalLayout {
-            padding: Theme.small-gap + 4px;
-            spacing: Theme.small-gap;
+            padding: root.compact ? Theme.small-gap : Theme.small-gap + 4px;
+            spacing: root.compact ? 6px : Theme.small-gap;
 
             if !root.profile.is-empty: Text {
                 min-width: 0px;
@@ -137,6 +424,14 @@ export component FilesSftpForm inherits Rectangle {
                 color: Theme.foreground;
                 font-weight: 650;
                 wrap: word-wrap;
+            }
+
+            if root.scp-enabled: SftpModeSwitch {
+                sftp-label: root.scp-strings.sftp;
+                scp-label: root.scp-strings.transfer;
+                action-enabled: root.interactive && !root.connecting;
+                compact: root.compact;
+                scp-mode <=> root.scp-mode;
             }
 
             user-input := LineEdit {
@@ -152,7 +447,13 @@ export component FilesSftpForm inherits Rectangle {
                     }
                 }
                 accepted => {
-                    root.submit();
+                    if root.showing-scp {
+                        if root.interactive && !root.connecting {
+                            password-input.focus();
+                        }
+                    } else {
+                        root.submit();
+                    }
                 }
             }
 
@@ -164,7 +465,13 @@ export component FilesSftpForm inherits Rectangle {
                 accessible-label: root.strings.password;
                 enabled: root.interactive && !root.connecting;
                 accepted => {
-                    root.submit();
+                    if root.showing-scp {
+                        if root.interactive && !root.connecting {
+                            fingerprint-input.focus();
+                        }
+                    } else {
+                        root.submit();
+                    }
                 }
             }
 
@@ -179,7 +486,13 @@ export component FilesSftpForm inherits Rectangle {
                     accessible-description: root.strings.fingerprint-info;
                     enabled: root.interactive && !root.connecting;
                     accepted => {
-                        root.submit();
+                        if root.showing-scp {
+                            if root.interactive && !root.connecting {
+                                root.scp-path-focus-revision += 1;
+                            }
+                        } else {
+                            root.submit();
+                        }
                     }
                 }
 
@@ -260,7 +573,22 @@ export component FilesSftpForm inherits Rectangle {
                 }
             }
 
-            HorizontalLayout {
+            if root.showing-scp: ScpPathFields {
+                local-placeholder: root.scp-strings.local-path;
+                remote-placeholder: root.scp-strings.remote-path;
+                fields-enabled: root.interactive && !root.connecting;
+                compact: root.compact;
+                focus-revision: root.scp-path-focus-revision;
+                local-path <=> root.local-path;
+                remote-path <=> root.remote-path;
+                advance-to-actions => {
+                    if root.can-scp-transfer {
+                        root.scp-action-focus-revision += 1;
+                    }
+                }
+            }
+
+            if !root.showing-scp: HorizontalLayout {
                 alignment: space-between;
                 spacing: Theme.small-gap;
 
@@ -290,6 +618,107 @@ export component FilesSftpForm inherits Rectangle {
                         min-height: root.compact ? Theme.touch-height : 36px;
                         enabled: root.interactive && !root.connecting;
                         clicked => { root.submit(); }
+                    }
+                }
+            }
+
+            if root.showing-scp && !root.compact: HorizontalLayout {
+                alignment: space-between;
+                spacing: Theme.small-gap;
+
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.connecting ? root.strings.working : "";
+                    color: Theme.subtle;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.small-gap;
+
+                    Button {
+                        text: root.cancel-label;
+                        min-height: 36px;
+                        enabled: root.interactive;
+                        clicked => { root.cancel-form(); }
+                    }
+
+                    Button {
+                        property <int> focus-request: root.scp-action-focus-revision;
+                        text: root.scp-strings.upload;
+                        primary: true;
+                        min-height: 36px;
+                        enabled: root.can-scp-transfer;
+                        changed focus-request => {
+                            if self.focus-request > 0 && self.enabled {
+                                self.focus();
+                            }
+                        }
+                        clicked => { root.submit-scp(true); }
+                    }
+
+                    Button {
+                        text: root.scp-strings.download;
+                        min-height: 36px;
+                        enabled: root.can-scp-transfer;
+                        clicked => { root.submit-scp(false); }
+                    }
+                }
+            }
+
+            if root.showing-scp && root.compact: VerticalLayout {
+                spacing: 6px;
+
+                HorizontalLayout {
+                    spacing: Theme.small-gap;
+
+                    Button {
+                        property <int> focus-request: root.scp-action-focus-revision;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.scp-strings.upload;
+                        primary: true;
+                        min-height: Theme.touch-height;
+                        enabled: root.can-scp-transfer;
+                        changed focus-request => {
+                            if self.focus-request > 0 && self.enabled {
+                                self.focus();
+                            }
+                        }
+                        clicked => { root.submit-scp(true); }
+                    }
+
+                    Button {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.scp-strings.download;
+                        min-height: Theme.touch-height;
+                        enabled: root.can-scp-transfer;
+                        clicked => { root.submit-scp(false); }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    spacing: Theme.small-gap;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.connecting ? root.strings.working : "";
+                        color: Theme.subtle;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+
+                    Button {
+                        text: root.cancel-label;
+                        min-height: Theme.touch-height;
+                        enabled: root.interactive;
+                        clicked => { root.cancel-form(); }
                     }
                 }
             }
@@ -619,18 +1048,6 @@ component PaneToggleSegment inherits Rectangle {
         clicked => {
             root.trigger-toggle();
         }
-    }
-}
-
-component PaneSegmentDivider inherits VerticalLayout {
-    in property <bool> compact: false;
-
-    alignment: center;
-
-    Rectangle {
-        width: 1px;
-        height: root.compact ? 22px : 16px;
-        background: Theme.line;
     }
 }
 

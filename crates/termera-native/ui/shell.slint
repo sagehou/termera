@@ -5,9 +5,9 @@ import { Theme } from "tokens.slint";
 import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
 
 export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
-import { FileRow, FileSelectionAction, FileStrings, FilesEntryForm, FilesEntryStrings, FilesSelectionStrings, FilesSftpForm, FilesSftpStrings, FileWorkspace } from "files.slint";
+import { FileRow, FileSelectionAction, FileStrings, FilesEntryForm, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesSftpForm, FilesSftpStrings, FileWorkspace } from "files.slint";
 import { FilesPreview, FilesPreviewStrings } from "files-preview.slint";
-export { FileRow, FileSelectionAction, FileStrings, FilesEntryStrings, FilesSelectionStrings, FilesSftpStrings } from "files.slint";
+export { FileRow, FileSelectionAction, FileStrings, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesSftpStrings } from "files.slint";
 export { FilesPreviewStrings } from "files-preview.slint";
 
 export struct ShellStrings {
@@ -124,6 +124,7 @@ export component ShellWindow inherits Window {
     in property <FilesPreviewStrings> files-preview-strings;
     in property <FilesSelectionStrings> files-selection-text;
     in property <FilesSftpStrings> files-sftp-text;
+    in property <FilesScpStrings> files-scp-text;
     in property <int> files-entry-action: 0;
     in property <string> files-entry-label;
     in-out property <string> files-entry-name;
@@ -241,6 +242,7 @@ export component ShellWindow inherits Window {
     callback files-mount(string);
     callback files-pick-folder();
     callback files-sftp-connect(string, string, string);
+    callback files-scp-transfer(bool, string, string, string, string, string);
     callback files-sftp-cancel();
     callback files-sftp-disconnect();
     callback files-select(int, int);
@@ -991,6 +993,8 @@ export component ShellWindow inherits Window {
                         }
                         if root.files-sftp-open: FilesSftpForm {
                             strings: root.files-sftp-text;
+                            scp-strings: root.files-scp-text;
+                            scp-enabled: root.files-local-mounted && !root.files-system-picker;
                             profile: root.files-sftp-profile;
                             cancel-label: root.text.cancel;
                             connecting: root.files-sftp-connecting;
@@ -1000,6 +1004,9 @@ export component ShellWindow inherits Window {
                             username <=> root.files-sftp-user;
                             connect(user, password, fingerprint) => {
                                 root.files-sftp-connect(user, password, fingerprint);
+                            }
+                            scp-transfer(upload, user, password, fingerprint, local, remote) => {
+                                root.files-scp-transfer(upload, user, password, fingerprint, local, remote);
                             }
                             cancel => {
                                 root.files-sftp-cancel();

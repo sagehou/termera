@@ -6,7 +6,7 @@ use std::{
 };
 
 use termera_protocols::ssh::{
-    SftpFiles, SshOptions, SshProvider, inspect_host_key, parse_fingerprint,
+    ScpFiles, SftpFiles, SshOptions, SshProvider, inspect_host_key, parse_fingerprint,
 };
 use termera_security::{MAX_SECRET_BYTES, OsVault, SecretBytes, SecretStore};
 use tokio::time::timeout_at;
@@ -111,23 +111,72 @@ impl Login {
             biased;
             _ = stop.cancelled() => Err(Error::Cancelled),
             result = timeout_at(deadline.into(), async {
-                verify_host(keys.as_ref(), request, &self.endpoint, self.supplied_pin, &stop).await?;
-                let reference = self.profile.credential().ok_or(Error::AuthenticationFailed)?;
-                let credentials: Arc<dyn SecretStore> = match self.password {
-                    Some(password) => Arc::new(SessionPassword { owner, reference, password }),
-                    None => Arc::new(tokio::task::spawn_blocking(OsVault::open).await.map_err(|_| Error::Internal)??),
-                };
+                let (ssh, profile) = self.authorize(request, keys, &stop).await?;
+                let label = label(&profile);
                 let provider = Arc::new(SftpFiles::new(
-                    SshProvider::new(keys, credentials),
+                    ssh,
                     owner,
-                    self.profile.clone(),
+                    profile,
                     SshOptions::default(),
                     &shutdown,
                 )?);
                 let pane = read_pane(provider.as_ref(), request, FilePath::default()).await?;
-                Ok((Mounted { label: label(&self.profile), provider }, pane))
+                Ok((Mounted { label, provider }, pane))
             }) => result.map_err(|_| Error::DeadlineExceeded)?,
         }
+    }
+
+    pub async fn open_scp(
+        self,
+        owner: Owner,
+        keys: Arc<dyn HostKeyStore>,
+        shutdown: CancellationToken,
+        stop: CancellationToken,
+    ) -> Result<ScpFiles, Error> {
+        let cancelled = || stop.is_cancelled();
+        let deadline = Instant::now() + CONNECT_TIMEOUT;
+        let request = RequestContext::new(owner, deadline, &cancelled);
+        let (ssh, profile) = tokio::select! {
+            biased;
+            _ = stop.cancelled() => return Err(Error::Cancelled),
+            result = timeout_at(deadline.into(), self.authorize(request, keys, &stop)) => {
+                result.map_err(|_| Error::DeadlineExceeded)??
+            }
+        };
+        ScpFiles::new(ssh, owner, profile, SshOptions::default(), &shutdown)
+    }
+
+    async fn authorize(
+        self,
+        request: RequestContext<'_>,
+        keys: Arc<dyn HostKeyStore>,
+        stop: &CancellationToken,
+    ) -> Result<(SshProvider, ConnectionProfile), Error> {
+        verify_host(
+            keys.as_ref(),
+            request,
+            &self.endpoint,
+            self.supplied_pin,
+            stop,
+        )
+        .await?;
+        let reference = self
+            .profile
+            .credential()
+            .ok_or(Error::AuthenticationFailed)?;
+        let credentials: Arc<dyn SecretStore> = match self.password {
+            Some(password) => Arc::new(SessionPassword {
+                owner: request.owner(),
+                reference,
+                password,
+            }),
+            None => Arc::new(
+                tokio::task::spawn_blocking(OsVault::open)
+                    .await
+                    .map_err(|_| Error::Internal)??,
+            ),
+        };
+        Ok((SshProvider::new(keys, credentials), self.profile))
     }
 }
 
