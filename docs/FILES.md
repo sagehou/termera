@@ -60,6 +60,12 @@ The adapter uses bounded control replies and streams `MLSD` records a page at a 
 
 `upload_new_file` streams a size-known file into a remote private directory at mode `0600` and reports byte progress. The server needs a POSIX-compatible login shell, `sh`, OpenSSH `scp`, `mktemp` and `ln -T`. Termera explicitly requests publication after SCP acknowledges the complete file. The hard link safely rejects an existing destination. The shell removes its private staging directory on exit. If the SSH connection is lost during publication, check the destination before retrying.
 
+## WebDAV browsing
+
+`termera_protocols::webdav::WebDavFiles` lists and reads one collection for an owner. Use HTTPS and the bundled WebPKI trust roots when supplying Basic credentials. Plain HTTP is available for anonymous access. The client uses the configured origin directly and rejects redirects. The server enforces access to the collection and its backing filesystem. [WebDAV protocol](https://www.rfc-editor.org/rfc/rfc4918)
+
+The adapter requests a depth-one `PROPFIND` and checks each returned URI against the collection. It caps the response at 2 MiB and delivers up to 128 entries per page. Range reads require HTTP `206` and a matching `Content-Range`. An HTTP `416` with the file length marks EOF when the offset is at or beyond that length. Each request has a ten-second limit and also observes the caller's deadline and provider shutdown. Native Files integration and mutations are pending.
+
 ## Resuming an interrupted transfer
 
 The desktop queue can keep the last interrupted transfer's confirmed bytes. On retry, local copies and SFTP downloads compare those bytes with the source through bounded reads and then append the suffix to the existing staging file. An SFTP download reads the prefix again over the connection to verify it. A different source length or prefix invalidates the checkpoint. The complete file is published at a vacant name by the same hard-link operation as a new transfer.

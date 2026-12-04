@@ -26,6 +26,8 @@ On Android, choose **Open folder** and approve a folder in the system picker. Ta
 
 On Linux, macOS and Windows, open **Files** and enter an absolute folder path. Browse and select entries within that folder. The desktop shows both panes and the compact layout switches between them. Use F6 to switch panes, the arrow keys to select a row and Enter to open a directory.
 
+To transfer a single file with SCP, choose a local folder, open **Files** on a saved SSH connection and choose **Transfer with SCP**. Enter both file paths with `/` between folder names. The local path starts in the selected folder and the remote path starts in the SSH account's home folder. Choose **Upload file** or **Download file**. The shared queue shows progress and lets you cancel or retry from the beginning. [SCP transfer requirements](FILES.md#legacy-scp-transfers)
+
 Each pane keeps its own selection. Ctrl-click or Cmd-click toggles a row, Shift-click selects a range, and Ctrl+A or Cmd+A selects the currently loaded entries. The compact layout also provides a touch multiselect control. Loading another page preserves the selection of retained rows. A new listing starts with a clear selection.
 
 Select one or more regular files and choose **Copy to other pane** when the other pane shows a different folder. A batch fits entirely in the available queue or is declined. Up to 16 more copies can wait while you browse or switch workspaces. Copies show progress, run in order, retain their original source and destination, and publish completed files at vacant destinations. The queue continues after a failed file. **Clear queue** removes waiting copies.
