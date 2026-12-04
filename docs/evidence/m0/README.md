@@ -13,7 +13,7 @@ Do not place screenshots or claims here without recording the exact source commi
 | Slint | [Native proof and platform checks](slint/README.md) |
 | Ghostty VT | [Pinned adapter, protocol fixtures and platform evidence](ghostty/README.md) |
 | Performance | Reference benchmark harness, virtual rehearsal and Termera proof measurements. Matched hardware comparison follows in P22. |
-| Remote desktop | Native frame presentation proof, input/clipboard proof, protocol integration report, renderer decision |
+| Remote desktop | [Native Slint presentation, TigerVNC input, performance and provider decisions](remote-desktop/README.md) |
 | Web | Rust service + Svelte proof, Docker image/run details, API/event contract, auth/tenant test results |
 
 ## Engineering bootstrap
