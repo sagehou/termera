@@ -55,6 +55,9 @@ jobs:
       - name: Verify interoperability with OpenSSH SFTP
         run: cargo test --locked -p termera-test-fixtures --test ssh interoperates_with_openssh_sftp_server -- --ignored
 
+      - name: Verify interoperability with OpenSSH SCP
+        run: cargo test --locked -p termera-test-fixtures --test scp -- --ignored
+
       - name: Test the benchmark sampler
         run: python3 -B -m unittest discover -s scripts/benchmarks
 

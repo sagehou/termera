@@ -5,14 +5,35 @@ use std::{
     io,
     pin::Pin,
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use termera_domain::Error;
+use termera_domain::{Error, Owner, RequestContext};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_util::sync::{CancellationToken, DropGuard, WaitForCancellationFutureOwned};
 
 pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(super) fn check_owner(owner: Owner, request: RequestContext<'_>) -> Result<(), Error> {
+    request.check()?;
+    if owner == request.owner() {
+        Ok(())
+    } else {
+        Err(Error::NotFound)
+    }
+}
+
+pub(super) async fn within<T>(
+    stop: &CancellationToken,
+    request: RequestContext<'_>,
+    work: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    request.check()?;
+    let budget = request.deadline().saturating_duration_since(Instant::now());
+    let result = bounded(stop, budget, work).await;
+    request.check()?;
+    result
+}
 
 pub(super) async fn bounded<T>(
     stop: &CancellationToken,
