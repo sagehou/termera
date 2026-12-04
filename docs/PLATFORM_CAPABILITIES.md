@@ -52,6 +52,8 @@ The [P04 native proof](evidence/m0/slint/README.md) records Slint window and ren
 
 P05 exercises the pinned Ghostty VT adapter with hosted Slint window checks and an Android ARM64 evaluation package. The evidence lists each tested architecture and its follow-up. [P05 platform results](evidence/m0/ghostty/README.md#platform-evidence)
 
+P06 exercises remote desktop presentation with synthetic frames on desktop and a TigerVNC session on virtual Linux. The provider and platform acceptance steps are tracked in P19 and P23. [P06 evidence](evidence/m0/remote-desktop/README.md) · [P19 / #12](https://github.com/sagehou/termera/issues/12) · [P23 / #20](https://github.com/sagehou/termera/issues/20)
+
 ### Windows
 - Support Windows x64 first; ARM64 is a target but must be validated for all native dependencies.
 - WSL and Windows-specific credential, PTY, serial, firewall, and system integration use dedicated adapters.
