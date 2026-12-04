@@ -32,6 +32,9 @@ use crate::{
     workspace::{SplitDirection, Workspace},
 };
 
+#[cfg(target_os = "android")]
+#[path = "android_files.rs"]
+mod android_files;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "files_view.rs"]
 mod files_view;
@@ -60,6 +63,8 @@ struct Shell {
     commands: Vec<Command>,
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     files: files_view::Browser,
+    #[cfg(target_os = "android")]
+    files: android_files::Browser,
     #[cfg(feature = "terminal")]
     terminals: PreviewTerminals,
 }
@@ -179,12 +184,15 @@ impl Shell {
                 endpoint,
                 terminal: item.capabilities.contains(&Capability::Terminal),
                 files: window.get_files_supported()
+                    && !window.get_files_system_picker()
                     && matches!(item.profile.target(), ConnectionTarget::Ssh { .. }),
                 desktop: item.capabilities.contains(&Capability::RemoteDesktop),
             }
         })));
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         files_view::render(window, self);
+        #[cfg(target_os = "android")]
+        android_files::render(window, self);
         self.render_workspace(window);
     }
 
@@ -680,6 +688,8 @@ fn bind(window: &ShellWindow, state: &Gui) {
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     files_view::bind(window, state);
+    #[cfg(target_os = "android")]
+    android_files::bind(window, state);
 
     bind!(on_connection_requested, |window, state, index, code| {
         let id = state
@@ -948,9 +958,11 @@ fn launch(
     database: &Path,
     languages: impl Fn() -> Vec<String> + 'static,
     smoke: bool,
+    #[cfg(target_os = "android")] activity: slint::android::AndroidApp,
 ) -> Result<(), Box<dyn StdError>> {
     #[cfg(any(
         feature = "terminal",
+        target_os = "android",
         target_os = "linux",
         target_os = "macos",
         target_os = "windows"
@@ -961,6 +973,7 @@ fn launch(
         .build()?;
     #[cfg(not(any(
         feature = "terminal",
+        target_os = "android",
         target_os = "linux",
         target_os = "macos",
         target_os = "windows"
@@ -983,10 +996,12 @@ fn launch(
     let profiles = runtime.block_on(app.list_connections(Shell::request(owner)))?;
     let window = ShellWindow::new()?;
     window.set_files_supported(cfg!(any(
+        target_os = "android",
         target_os = "linux",
         target_os = "macos",
         target_os = "windows"
     )));
+    window.set_files_system_picker(cfg!(target_os = "android"));
     window.set_terminal_links_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
     window.set_license(include_str!("../../../LICENSE").into());
     let mut shell = Shell {
@@ -1002,6 +1017,8 @@ fn launch(
         commands: Vec::new(),
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         files: files_view::Browser::new(runtime.handle().clone(), store),
+        #[cfg(target_os = "android")]
+        files: android_files::Browser::new(&activity, runtime.handle().clone())?,
         #[cfg(feature = "terminal")]
         terminals,
     };
@@ -1027,6 +1044,8 @@ fn launch(
     let state = Rc::new(RefCell::new(shell));
     state.borrow().render(&window);
     bind(&window, &state);
+    #[cfg(all(target_os = "android", feature = "android-files-smoke"))]
+    android_files::start_smoke(&window, &state)?;
     let result = if smoke {
         run_smoke(&window, &state)
     } else {
@@ -1034,6 +1053,8 @@ fn launch(
     };
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     state.borrow_mut().files.shutdown();
+    #[cfg(target_os = "android")]
+    state.borrow().files.shutdown();
     #[cfg(feature = "terminal")]
     {
         let manager = state.borrow().terminals.manager().clone();
@@ -1043,7 +1064,11 @@ fn launch(
         Ok(())
     }
     #[cfg(not(feature = "terminal"))]
-    result
+    {
+        #[cfg(target_os = "android")]
+        runtime.shutdown_timeout(Duration::from_millis(250));
+        result
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -1407,8 +1432,13 @@ fn android_main(app: slint::android::AndroidApp) {
                 "Termera data directory unavailable",
             )
         })?;
-        slint::android::init(app)?;
-        launch(&directory.join("config.sqlite3"), android_languages, false)
+        slint::android::init(app.clone())?;
+        launch(
+            &directory.join("config.sqlite3"),
+            android_languages,
+            false,
+            app,
+        )
     })();
     if let Err(error) = result {
         eprintln!("Termera startup failed ({error})");

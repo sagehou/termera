@@ -55,6 +55,7 @@ export component FilesPreview inherits Rectangle {
     in property <string> title;
     in property <string> working-label;
     in property <bool> ready: false;
+    in property <bool> read-only: false;
     in property <bool> can-save-original: false;
     in property <bool> busy: false;
     in property <bool> copying: false;
@@ -72,7 +73,7 @@ export component FilesPreview inherits Rectangle {
 
     private property <int> content-focus-revision: 0;
     private property <bool> can-close: root.interactive && (!root.busy || !root.ready);
-    private property <bool> can-edit: root.interactive && root.ready && !root.busy && !root.copying;
+    private property <bool> can-edit: !root.read-only && root.interactive && root.ready && !root.busy && !root.copying;
     private property <bool> can-discard: root.interactive && !root.busy;
     private property <bool> can-save: root.interactive && root.ready && root.editing
         && !root.busy && !root.copying && !root.name.is-empty;
@@ -198,7 +199,7 @@ export component FilesPreview inherits Rectangle {
                     wrap: no-wrap;
                 }
 
-                if !root.editing: Button {
+                if !root.editing && !root.read-only: Button {
                     text: root.can-save-original ? root.strings.edit-original : root.strings.edit;
                     primary: root.can-save-original;
                     min-height: 36px;
@@ -259,7 +260,7 @@ export component FilesPreview inherits Rectangle {
                 HorizontalLayout {
                     spacing: Theme.small-gap;
 
-                    if !root.editing: Button {
+                    if !root.editing && !root.read-only: Button {
                         horizontal-stretch: 1;
                         min-width: 0px;
                         text: root.can-save-original ? root.strings.edit-original : root.strings.edit;

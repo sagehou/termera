@@ -56,13 +56,13 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | SMB | validating |
 | WebDAV | planned |
 | S3-compatible storage | planned |
-| Local filesystem | in-progress | Desktop Files supports rooted browsing, cancellable copy, folder creation and confirmed batch deletion. Linux and macOS provide no-overwrite rename. The provider also supports bounded reads. [File providers](FILES.md) |
+| Local filesystem | in-progress | Desktop Files supports rooted browsing, cancellable copy, folder creation and confirmed batch deletion. Linux and macOS provide no-overwrite rename. Android Files supports read-only browsing of a tree chosen through the system picker. [File providers](FILES.md) |
 | WSL filesystem | planned |
 | ZMODEM | validating |
 | Dual-pane file manager | in-progress | The desktop shell browses a selected local root and an optional SFTP connection. Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |
 | Transfer queue | in-progress | Desktop local copies and SFTP downloads can resume a retained partial in the current session. SFTP upload resume requires the server's `copy-data` extension. [File provider checks](FILES.md#resuming-an-interrupted-transfer) |
 | Batch operations | in-progress | Desktop Files supports per-pane multiselect, queued copy/upload/download of regular files, and confirmed deletion of files or empty folders. [Native file workspace](NATIVE_SHELL.md#files) |
-| Preview and editor | in-progress | Desktop Files previews plain UTF-8 files up to 64 KiB and publishes draft copies at vacant names. Original-file saves are available for supported Linux, macOS and Windows files and SFTP servers with OpenSSH atomic rename. [Native file workspace](NATIVE_SHELL.md#files) |
+| Preview and editor | in-progress | Desktop and Android Files preview plain UTF-8 files up to 64 KiB. The desktop can publish draft copies at vacant names and save originals on supported local filesystems and SFTP servers. [Native file workspace](NATIVE_SHELL.md#files) |
 
 ## Remote desktop
 

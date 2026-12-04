@@ -1,0 +1,60 @@
+name: Android Files
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-files.yml'
+      - 'Cargo.lock'
+      - 'scripts/android/**'
+      - 'crates/termera-native/android/**'
+      - 'crates/termera-native/Cargo.toml'
+      - 'crates/termera-native/src/shell.rs'
+      - 'crates/termera-native/src/android_files.rs'
+      - 'crates/termera-native/src/android_files/**'
+      - 'crates/termera-native/ui/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  scoped-files:
+    name: Android scoped Files smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install Android build and emulator prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev
+          rustup target add x86_64-linux-android
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;36.0.0" "ndk;29.0.14206865" "emulator" "system-images;android-35;default;x86_64"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - name: Build the x86_64 smoke APK
+        run: |
+          ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_x86_64_linux_android="$ndk_bin/x86_64-linux-android26-clang"
+          export AR_x86_64_linux_android="$ndk_bin/llvm-ar"
+          cargo install cargo-apk --version 0.10.0 --locked
+          TERMERA_ANDROID_FEATURES=android-files-smoke scripts/android/build-debug-apk.sh x86_64-linux-android
+      - name: Exercise SAF picker and Files on the hosted emulator
+        run: |
+          sudo chmod a+rw /dev/kvm
+          printf 'no\n' | avdmanager create avd -n termera-files -k "system-images;android-35;default;x86_64" --force
+          adb_bin="$ANDROID_HOME/platform-tools/adb"
+          trap '"$adb_bin" emu kill >/dev/null 2>&1 || true' EXIT
+          "$ANDROID_HOME/emulator/emulator" -avd termera-files -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/android-files-emulator.log" 2>&1 &
+          python3 -B scripts/android/smoke-files.py "$adb_bin" target/debug/apk/termera-native.apk
+      - name: Print emulator log if the smoke fails
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/android-files-emulator.log" ]; then
+            tail -80 "$RUNNER_TEMP/android-files-emulator.log"
+          fi

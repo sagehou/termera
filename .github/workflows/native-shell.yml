@@ -9,6 +9,7 @@ on:
       - 'crates/termera-native/**'
       - 'crates/termera-i18n/**'
       - 'locales/**'
+      - 'scripts/android/**'
   push:
     branches: [main]
     paths:
@@ -18,6 +19,7 @@ on:
       - 'crates/termera-native/**'
       - 'crates/termera-i18n/**'
       - 'locales/**'
+      - 'scripts/android/**'
 
 permissions:
   contents: read
@@ -63,7 +65,7 @@ jobs:
   android:
     name: Native shell Android ARM64
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -80,7 +82,7 @@ jobs:
           mkdir -p "$proof_sdk/build-tools" "$proof_sdk/platforms" "$downloads"
           fetch_sdk() {
             local file="$1" checksum="$2"
-            curl --fail --silent --show-error --location --retry 3 --max-time 300 \
+            curl --fail --silent --show-error --location --retry 3 --max-time 900 \
               "https://dl.google.com/android/repository/$file" -o "$downloads/$file"
             printf '%s  %s\n' "$checksum" "$downloads/$file" | sha1sum -c
           }
@@ -101,23 +103,31 @@ jobs:
             echo "ANDROID_NDK_ROOT=$proof_sdk/android-ndk-r29"
             echo "ANDROID_NDK=$proof_sdk/android-ndk-r29"
           } >> "$GITHUB_ENV"
-      - name: Build ARM64 APK
+      - name: Build ARM64 debug APK with Java and classes.dex
         run: |
           ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android26-clang"
           export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
           cargo install cargo-apk --version 0.10.0 --locked
-          cargo fetch --locked
-          CARGO_NET_OFFLINE=true cargo apk build -p termera-native --features shell --target aarch64-linux-android --lib
+          scripts/android/build-debug-apk.sh aarch64-linux-android
           git diff --exit-code -- Cargo.lock
-      - name: Verify APK and native entry point
+      - name: Verify APK, activity, DEX and native entry point
         run: |
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
           apk=target/debug/apk/termera-native.apk
           lib=target/aarch64-linux-android/debug/libtermera_native.so
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/native-apk.txt"
+          "$build_tools/apksigner" verify "$apk"
+          "$build_tools/zipalign" -c -P 16 4 "$apk"
+          "$build_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/native-apk.txt"
           grep -Fx "sdkVersion:'26'" "$RUNNER_TEMP/native-apk.txt"
           grep -Fx "targetSdkVersion:'35'" "$RUNNER_TEMP/native-apk.txt"
           grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/native-apk.txt"
+          grep -Eq "^launchable-activity: name='org\\.termera\\.app\\.TermeraActivity'([[:space:]]|$)" "$RUNNER_TEMP/native-apk.txt"
+          "$build_tools/aapt" list "$apk" > "$RUNNER_TEMP/native-apk-contents.txt"
+          grep -Fx "classes.dex" "$RUNNER_TEMP/native-apk-contents.txt"
+          grep -Fx "lib/arm64-v8a/libtermera_native.so" "$RUNNER_TEMP/native-apk-contents.txt"
+          "$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/native-manifest.txt"
+          grep -Eq 'hasCode.*(true|0xffffffff)' "$RUNNER_TEMP/native-manifest.txt"
           readelf --wide --dyn-syms "$lib" > "$RUNNER_TEMP/native-symbols.txt"
           grep -E 'GLOBAL +DEFAULT +[0-9]+ +ANativeActivity_onCreate$' "$RUNNER_TEMP/native-symbols.txt"
+          grep -E 'GLOBAL +DEFAULT +[0-9]+ +Java_org_termera_app_TermeraActivity_nativeFolderPicked$' "$RUNNER_TEMP/native-symbols.txt"

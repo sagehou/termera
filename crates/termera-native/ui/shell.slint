@@ -118,6 +118,7 @@ export component ShellWindow inherits Window {
     in property <int> terminal-pane-count;
     in property <bool> terminal-links-enabled;
     in property <bool> files-supported;
+    in property <bool> files-system-picker: false;
     in property <FileStrings> file-strings;
     in property <FilesEntryStrings> files-entry-text;
     in property <FilesPreviewStrings> files-preview-strings;
@@ -238,6 +239,7 @@ export component ShellWindow inherits Window {
     callback terminal-link-requested(int, int, int);
     callback terminal-link-open-failed();
     callback files-mount(string);
+    callback files-pick-folder();
     callback files-sftp-connect(string, string, string);
     callback files-sftp-cancel();
     callback files-sftp-disconnect();
@@ -358,6 +360,10 @@ export component ShellWindow inherits Window {
     }
 
     function open-local-folder-form() {
+        if root.files-system-picker {
+            root.files-pick-folder();
+            return;
+        }
         if root.files-local-mounted && root.files-root-input.is-empty {
             root.files-root-input = root.files-left-path;
         }
@@ -1135,7 +1141,7 @@ export component ShellWindow inherits Window {
                                                 self.focus();
                                             }
                                         }
-                                        clicked => { root.files-edit-root = true; }
+                                        clicked => { root.open-local-folder-form(); }
                                     }
                                 }
                             }
@@ -1152,6 +1158,8 @@ export component ShellWindow inherits Window {
                                 visible: !root.files-preview-open;
                                 active-side <=> root.files-active-side;
                                 compact: root.compact;
+                                single-pane: root.files-system-picker;
+                                read-only: root.files-system-picker;
                                 file-strings: root.file-strings;
                                 entry-strings: root.files-entry-text;
                                 preview-strings: root.files-preview-strings;
@@ -1210,6 +1218,7 @@ export component ShellWindow inherits Window {
                                 title: root.files-preview-title;
                                 working-label: root.file-strings.working;
                                 ready: root.files-preview-ready;
+                                read-only: root.files-system-picker;
                                 can-save-original: root.files-preview-can-save-original;
                                 busy: root.files-busy;
                                 copying: root.files-copying;

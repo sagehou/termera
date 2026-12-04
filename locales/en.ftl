@@ -154,6 +154,7 @@ workspace-license-link = Full GNU GPLv3 license
 
 files-title = Files
 files-unmounted = No local folder is open.
+files-selected-folder = Selected folder
 files-open-folder = Open folder
 files-change-folder = Change folder
 files-folder-path = Absolute folder path

@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+#[path = "android_files/model.rs"]
+mod model;
+#[path = "android_files/platform.rs"]
+mod platform;
+#[cfg(feature = "android-files-smoke")]
+#[path = "android_files/smoke.rs"]
+mod smoke;
+
+use std::{collections::HashSet, future::Future, sync::Arc};
+
+use slint::ComponentHandle;
+use tokio::runtime::Handle;
+
+use crate::domain::Error;
+
+use super::{
+    FileRow, FileSelectionAction, FileStrings, FilesPreviewStrings, Gui, Shell, ShellWindow,
+    model as rows,
+};
+use model::{Document, Page, PreviewError, preview_text};
+use platform::Platform;
+
+const MAX_DISPLAYED_DOCUMENTS: usize = 4096;
+const MAX_FOLDER_DEPTH: usize = 128;
+
+pub(super) struct Browser {
+    platform: Arc<Platform>,
+    runtime: Handle,
+    folder: Option<Folder>,
+    selected: Option<usize>,
+    busy: bool,
+    notice: Option<&'static str>,
+    #[cfg(feature = "android-files-smoke")]
+    finished: tokio::sync::watch::Sender<u64>,
+    #[cfg(feature = "android-files-smoke")]
+    smoke_picker: bool,
+}
+
+#[derive(Clone)]
+struct Location {
+    tree: String,
+    trail: Vec<Document>,
+}
+
+struct Folder {
+    location: Location,
+    documents: Vec<Document>,
+    next: Option<i32>,
+}
+
+impl Folder {
+    fn append(&mut self, page: Page) -> usize {
+        let mut seen: HashSet<_> = self
+            .documents
+            .iter()
+            .map(|document| document.id.as_str())
+            .collect();
+        let appended: Vec<_> = page
+            .documents
+            .iter()
+            .filter(|document| seen.insert(document.id.as_str()))
+            .cloned()
+            .collect();
+        let discarded =
+            (self.documents.len() + appended.len()).saturating_sub(MAX_DISPLAYED_DOCUMENTS);
+        self.documents.drain(..discarded);
+        self.documents.extend(appended);
+        self.next = page.next;
+        discarded
+    }
+}
+
+impl Browser {
+    pub(super) fn new(app: &slint::android::AndroidApp, runtime: Handle) -> Result<Self, Error> {
+        Ok(Self {
+            platform: Arc::new(Platform::new(app)?),
+            runtime,
+            folder: None,
+            selected: None,
+            busy: false,
+            notice: None,
+            #[cfg(feature = "android-files-smoke")]
+            finished: tokio::sync::watch::channel(0).0,
+            #[cfg(feature = "android-files-smoke")]
+            smoke_picker: false,
+        })
+    }
+
+    pub(super) fn shutdown(&self) {
+        self.platform.shutdown();
+    }
+
+    fn select(&mut self, window: &ShellWindow, index: i32) {
+        if self.busy || window.get_files_preview_open() {
+            return;
+        }
+        self.selected = usize::try_from(index)
+            .ok()
+            .filter(|index| self.document(*index).is_some());
+        self.render_selection(window);
+    }
+
+    fn document(&self, index: usize) -> Option<&Document> {
+        self.folder.as_ref()?.documents.get(index)
+    }
+
+    fn render_selection(&self, window: &ShellWindow) {
+        window.set_files_left_selected(self.selected.map_or(-1, |index| index as i32));
+        window.set_files_left_can_preview(
+            self.selected
+                .and_then(|index| self.document(index))
+                .is_some_and(|document| !document.directory),
+        );
+    }
+}
+
+pub(super) fn render(window: &ShellWindow, shell: &Shell) {
+    let browser = &shell.files;
+    window.set_files_title(shell.message("files-title"));
+    window.set_files_unmounted(shell.message("files-unmounted"));
+    window.set_files_open_folder(shell.message("files-open-folder"));
+    window.set_files_change_folder(shell.message("files-change-folder"));
+    window.set_file_strings(FileStrings {
+        path: shell.message("files-folder-path"),
+        entries: shell.message("files-entries"),
+        directory: shell.message("files-directory"),
+        file: shell.message("files-file"),
+        empty_directory: shell.message("files-empty"),
+        open: shell.message("files-open-folder"),
+        go_up: shell.message("files-go-up"),
+        refresh: shell.message("files-refresh"),
+        load_more: shell.message("files-load-more"),
+        working: shell.message("files-loading"),
+        ..Default::default()
+    });
+    window.set_files_preview_strings(FilesPreviewStrings {
+        preview: shell.message("files-preview-action"),
+        close: shell.message("files-preview-close"),
+        content: shell.message("files-preview-content"),
+        ..Default::default()
+    });
+    window.set_files_mounted(browser.folder.is_some());
+    window.set_files_local_mounted(browser.folder.is_some());
+    window.set_files_busy(browser.busy);
+    window.set_files_notice(
+        browser
+            .notice
+            .map_or_else(Default::default, |key| shell.message(key)),
+    );
+    window.set_files_notice_error(browser.notice.is_some());
+
+    if let Some(folder) = &browser.folder {
+        let mut path = shell.message("files-selected-folder").to_string();
+        for document in &folder.location.trail {
+            path.push_str(" / ");
+            path.push_str(&document.name);
+        }
+        window.set_files_left_path(path.into());
+        window.set_files_left_up(!folder.location.trail.is_empty());
+        window.set_files_left_more(folder.next.is_some());
+        window.set_files_left_rows(rows(folder.documents.iter().map(|document| {
+            let detail = document.size.map_or_else(Default::default, |size| {
+                let mut arguments = termera_i18n::FluentArgs::new();
+                arguments.set("bytes", size.to_string());
+                shell
+                    .text
+                    .message("files-size", Some(&arguments))
+                    .expect("embedded translations")
+                    .into()
+            });
+            FileRow {
+                name: document.name.as_str().into(),
+                detail,
+                directory: document.directory,
+            }
+        })));
+    }
+    browser.render_selection(window);
+}
+
+fn run<T, Work>(
+    window: &ShellWindow,
+    gui: &Gui,
+    operation: impl FnOnce(Arc<Platform>) -> Work,
+    done: impl FnOnce(&ShellWindow, &mut Browser, T) + 'static,
+) where
+    T: Send + 'static,
+    Work: Future<Output = Result<T, Error>> + Send + 'static,
+{
+    let (runtime, platform) = {
+        let mut shell = gui.borrow_mut();
+        let browser = &mut shell.files;
+        if browser.busy || window.get_files_preview_open() {
+            return;
+        }
+        browser.busy = true;
+        browser.notice = None;
+        (browser.runtime.clone(), browser.platform.clone())
+    };
+    window.set_files_busy(true);
+    window.set_files_notice(Default::default());
+    let weak = window.as_weak();
+    let state = gui.clone();
+    let work = operation(platform);
+    if slint::spawn_local(async move {
+        let result = runtime.spawn(work).await.unwrap_or(Err(Error::Internal));
+        let Some(window) = weak.upgrade() else { return };
+        let mut shell = state.borrow_mut();
+        let browser = &mut shell.files;
+        browser.busy = false;
+        match result {
+            Ok(result) => done(&window, browser, result),
+            Err(Error::Cancelled) => {}
+            Err(error) => browser.notice = Some(error_message(error)),
+        }
+        render(&window, &shell);
+        #[cfg(feature = "android-files-smoke")]
+        shell.files.finished.send_modify(|revision| *revision += 1);
+    })
+    .is_err()
+    {
+        let mut shell = gui.borrow_mut();
+        shell.files.busy = false;
+        shell.files.notice = Some("shell-failed");
+        render(window, &shell);
+    }
+}
+
+fn error_message(error: Error) -> &'static str {
+    match error {
+        Error::PermissionDenied => "shell-permission-denied",
+        Error::NotFound => "files-not-found",
+        Error::DeadlineExceeded => "files-timed-out",
+        Error::ResourceExhausted => "shell-resource-limit",
+        _ => "shell-failed",
+    }
+}
+
+fn apply_page(browser: &mut Browser, location: Location, page: Page, append: bool) {
+    if !append {
+        browser.selected = None;
+        browser.folder = Some(Folder {
+            location,
+            documents: Vec::new(),
+            next: None,
+        });
+    }
+    if let Some(folder) = browser.folder.as_mut() {
+        let discarded = folder.append(page);
+        browser.selected = browser
+            .selected
+            .and_then(|index| index.checked_sub(discarded));
+    }
+}
+
+fn pick(window: &ShellWindow, gui: &Gui) {
+    #[cfg(feature = "android-files-smoke")]
+    let initial = gui
+        .borrow()
+        .files
+        .smoke_picker
+        .then_some(smoke::INITIAL_URI);
+    #[cfg(not(feature = "android-files-smoke"))]
+    let initial = None;
+    run(
+        window,
+        gui,
+        move |platform| async move {
+            let tree = platform.pick(initial).await?;
+            let page = platform.page(tree.clone(), None, 0).await?;
+            Ok((
+                Location {
+                    tree,
+                    trail: Vec::new(),
+                },
+                page,
+            ))
+        },
+        |_, browser, (location, page)| apply_page(browser, location, page, false),
+    );
+}
+
+#[cfg(feature = "android-files-smoke")]
+pub(super) use smoke::start as start_smoke;
+
+fn browse(window: &ShellWindow, gui: &Gui, location: Location, offset: i32) {
+    run(
+        window,
+        gui,
+        |platform| async move {
+            let parent = location.trail.last().map(|document| document.id.clone());
+            let page = platform.page(location.tree.clone(), parent, offset).await?;
+            Ok((location, page))
+        },
+        move |_, browser, (location, page)| apply_page(browser, location, page, offset != 0),
+    );
+}
+
+fn preview(window: &ShellWindow, gui: &Gui) {
+    let selected = {
+        let shell = gui.borrow();
+        let browser = &shell.files;
+        browser.folder.as_ref().and_then(|folder| {
+            let document = browser.document(browser.selected?)?;
+            (!document.directory).then(|| (folder.location.tree.clone(), document.clone()))
+        })
+    };
+    let Some((tree, document)) = selected else {
+        return;
+    };
+    run(
+        window,
+        gui,
+        |platform| async move {
+            let bytes = platform.preview(tree, document.id).await?;
+            Ok((document.name, preview_text(bytes)))
+        },
+        |window, browser, (name, text)| match text {
+            Ok(text) => {
+                window.set_files_preview_title(name.into());
+                window.set_files_preview_content(text.into());
+                window.set_files_preview_ready(true);
+                window.set_files_preview_open(true);
+            }
+            Err(PreviewError::TooLarge) => browser.notice = Some("files-preview-too-large"),
+            Err(PreviewError::NotText) => browser.notice = Some("files-preview-not-text"),
+        },
+    );
+}
+
+pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
+    macro_rules! bind {
+        ($callback:ident, |$window:ident, $state:ident $(, $arg:ident)*| $body:block) => {{
+            let weak = window.as_weak();
+            let state = gui.clone();
+            window.$callback(move |$($arg),*| {
+                let Some($window) = weak.upgrade() else { return };
+                let $state = &state;
+                $body
+            });
+        }}
+    }
+
+    bind!(on_files_pick_folder, |window, state| {
+        pick(&window, state);
+    });
+    bind!(on_files_select, |window, state, side, row| {
+        if side == 0 {
+            state.borrow_mut().files.select(&window, row);
+        }
+    });
+    bind!(
+        on_files_change_selection,
+        |window, state, side, row, action| {
+            if side == 0 {
+                let row = if action == FileSelectionAction::Clear {
+                    -1
+                } else {
+                    row
+                };
+                state.borrow_mut().files.select(&window, row);
+            }
+        }
+    );
+    bind!(on_files_navigate, |window, state, side, row| {
+        if side != 0 {
+            return;
+        }
+        let location = {
+            let shell = state.borrow();
+            let Some(folder) = &shell.files.folder else {
+                return;
+            };
+            let Some(document) = usize::try_from(row)
+                .ok()
+                .and_then(|row| shell.files.document(row))
+            else {
+                return;
+            };
+            if !document.directory {
+                return;
+            }
+            if folder.location.trail.len() >= MAX_FOLDER_DEPTH {
+                window.set_files_notice(shell.message("shell-resource-limit"));
+                window.set_files_notice_error(true);
+                return;
+            }
+            let mut location = folder.location.clone();
+            location.trail.push(document.clone());
+            location
+        };
+        browse(&window, state, location, 0);
+    });
+    bind!(on_files_up, |window, state, side| {
+        if side != 0 {
+            return;
+        }
+        let location = state
+            .borrow()
+            .files
+            .folder
+            .as_ref()
+            .map(|folder| folder.location.clone());
+        if let Some(mut location) = location
+            && location.trail.pop().is_some()
+        {
+            browse(&window, state, location, 0);
+        }
+    });
+    bind!(on_files_refresh, |window, state, side| {
+        if side != 0 {
+            return;
+        }
+        let location = state
+            .borrow()
+            .files
+            .folder
+            .as_ref()
+            .map(|folder| folder.location.clone());
+        if let Some(location) = location {
+            browse(&window, state, location, 0);
+        }
+    });
+    bind!(on_files_more, |window, state, side| {
+        if side != 0 {
+            return;
+        }
+        let next = state
+            .borrow()
+            .files
+            .folder
+            .as_ref()
+            .and_then(|folder| Some((folder.location.clone(), folder.next?)));
+        if let Some((location, offset)) = next {
+            browse(&window, state, location, offset);
+        }
+    });
+    bind!(on_files_preview_request, |window, state, side| {
+        if side == 0 {
+            preview(&window, state);
+        }
+    });
+    bind!(on_files_preview_close, |window, _state| {
+        window.set_files_preview_open(false);
+        window.set_files_preview_ready(false);
+        window.set_files_preview_content(Default::default());
+        window.set_files_preview_title(Default::default());
+    });
+}
