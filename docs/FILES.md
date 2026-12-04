@@ -50,6 +50,14 @@ The desktop Files pane connects to one saved SSH profile at a time. Uploads and 
 
 The adapter requests a depth-one `PROPFIND` and checks each returned URI against the collection. It caps the response at 2 MiB and delivers up to 128 entries per page. Range reads require HTTP `206` and a matching `Content-Range`. An HTTP `416` with the file length marks EOF when the offset is at or beyond that length. Each request has a ten-second limit and also observes the caller's deadline and provider shutdown. Native Files integration and mutations are pending.
 
+## S3-compatible browsing
+
+`termera_protocols::s3::S3Files` lists and reads one prefix in an S3-compatible bucket for an owner. Configure an HTTPS origin, a region, a bucket and explicit credentials. Requests use path-style bucket addressing and Signature Version 4. TLS uses the bundled WebPKI roots. [AWS Signature Version 4](https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-authenticating-requests.html)
+
+Listing sends `ListObjectsV2` with `/` as the delimiter and follows the service's continuation token. The provider checks each key against the selected prefix, caps response bodies and returns up to 128 entries per page. Reads use object metadata to identify EOF and request up to 64 KiB with a validated range response. Calls observe a ten-second limit, the caller's deadline and provider shutdown. Native Files integration and object mutations are pending. [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)
+
+The adapter pins `object_store` 0.14.2 with the AWS, reqwest and `ring` features needed for signed requests. The crate offers MIT or Apache-2.0 licensing. The OSV review identified a maintenance advisory for the transitive `humantime` 2.4.0 dependency. [object_store](https://crates.io/crates/object_store/0.14.2) · [RUSTSEC-2026-0542](https://rustsec.org/advisories/RUSTSEC-2026-0542.html)
+
 ## Resuming an interrupted transfer
 
 The desktop queue can keep the last interrupted transfer's confirmed bytes. On retry, local copies and SFTP downloads compare those bytes with the source through bounded reads and then append the suffix to the existing staging file. An SFTP download reads the prefix again over the connection to verify it. A different source length or prefix invalidates the checkpoint. The complete file is published at a vacant name by the same hard-link operation as a new transfer.
