@@ -8,6 +8,8 @@ Status: `planned`, `validating`, `in-progress`, `verified`, or `deferred`.
 
 Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.md](PLATFORM_CAPABILITIES.md) for the capability-by-platform matrix and limitations. A platform feature is only marked verified after platform-specific acceptance tests pass.
 
+[Slint native proof](evidence/m0/slint/README.md) tracks windowing, input and rendering evidence for the native client before production UI work.
+
 ## Platforms
 
 | Capability | Target | Status |
