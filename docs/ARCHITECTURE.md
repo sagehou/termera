@@ -55,6 +55,8 @@ A session is an application-level resource with an explicit state machine: creat
 
 Terminal output must use bounded queues and backpressure/coalescing. Terminal scrollback and mirror/context buffers have independent budgets.
 
+The application injects `SessionManager` through the session provider contract. Consumers can detach, read a current snapshot and subscribe again. The manager owns the transport, retry budget and explicit shutdown. [Runtime contract and limits](SESSION_RUNTIME.md)
+
 ## Terminal engine
 
 Use Ghostty `libghostty-vt` as the first candidate for terminal parsing and state. Wrap it behind a narrow, version-pinned adapter. Termera owns:

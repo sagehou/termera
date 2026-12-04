@@ -13,4 +13,4 @@ termera-native.workspace = true
 termera-server.workspace = true
 termera-session.workspace = true
 termera-storage = { path = "../termera-storage" }
-tokio = { version = "=1.54.1", features = ["macros", "rt"] }
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "rt", "time"] }
