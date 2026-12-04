@@ -7,3 +7,6 @@ publish.workspace = true
 
 [dependencies]
 termera-core.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+sys-locale = "=0.3.2"

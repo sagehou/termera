@@ -9,6 +9,8 @@ publish.workspace = true
 termera-domain.workspace = true
 
 [dev-dependencies]
+tempfile = "=3.27.0"
+termera-i18n.workspace = true
 termera-native.workspace = true
 termera-server.workspace = true
 termera-session.workspace = true

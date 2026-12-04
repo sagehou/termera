@@ -97,7 +97,7 @@ Chinese locale matching must distinguish Simplified and Traditional scripts. Lan
 
 Terminal output, remote host data, SQL content, paths, identifiers, and user-generated data are not automatically translated.
 
-The translation resource format/toolchain is selected during #24 after a short compatibility proof against Slint and Svelte; it must not result in manually maintained duplicate translation catalogs.
+P10A selects Fluent FTL because the Rust and Svelte adapters can load the same message IDs, text and plural forms. The application stores the user's locale override separately from the active catalog language. [Interface language contract](I18N.md)
 
 
 ## ADR-011: GPL-3.0-only for Termera and Slint GPLv3

@@ -1,0 +1,11 @@
+[
+  {"override":null,"environment":["de-DE","zh-SG","en-GB"],"expected":"zh-Hans"},
+  {"override":null,"environment":["zh-TW","zh-HK","zh-MO","en-GB"],"expected":"en"},
+  {"override":null,"environment":["zh-Hant-CN","zh-Hans-TW"],"expected":"zh-Hans"},
+  {"override":"en-US-u-ca-iso8601","environment":["zh-CN"],"expected":"en"},
+  {"override":"zh-TW","environment":["zh-CN"],"expected":"en"},
+  {"override":"ZH-hANS-hk","environment":["en-GB"],"expected":"zh-Hans"},
+  {"override":null,"environment":["garbage@locale","en_US","zh"],"expected":"zh-Hans"},
+  {"override":null,"environment":["pt-BR","ja-JP"],"expected":"en"},
+  {"override":null,"environment":[],"expected":"en"}
+]

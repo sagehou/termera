@@ -24,6 +24,7 @@ Desktop / Android (Slint)             Docker Web (Svelte)
 ## Workspace boundaries
 
 - `termera-domain`: domain types, IDs, errors, capability traits, policy types.
+- `termera-i18n`: language matching, shared catalogs and locale-aware message formatting.
 - `termera-core`: application services and orchestration; no UI dependency.
 - `termera-session`: session lifecycle, reconnect, cancellation, output flow control.
 - `termera-terminal`: terminal state adapter, input encoding, rendering model, scrollback policies.
@@ -106,6 +107,8 @@ Platform APIs are abstracted behind explicit capabilities. The shared Rust core 
 - Initial complete UI translations are English and Simplified Chinese. Additional locales can be added independently.
 - Protocol payloads, terminal output, remote errors, SQL content, paths, identifiers, and user-generated text are not translated.
 - Pseudo-localization and missing-key checks are part of localization validation.
+
+The clients reuse Fluent catalogs, with ICU4X formatting in Rust and `Intl` formatting in the browser. The stored locale override remains part of the domain preference contract. [Interface language contract](I18N.md)
 
 ## Observability
 

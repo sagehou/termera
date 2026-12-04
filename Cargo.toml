@@ -3,6 +3,7 @@ members = [
     "crates/termera-ai",
     "crates/termera-core",
     "crates/termera-domain",
+    "crates/termera-i18n",
     "crates/termera-native",
     "crates/termera-protocols",
     "crates/termera-security",
@@ -23,6 +24,7 @@ publish = false
 [workspace.dependencies]
 termera-core = { path = "crates/termera-core" }
 termera-domain = { path = "crates/termera-domain" }
+termera-i18n = { path = "crates/termera-i18n" }
 termera-native = { path = "crates/termera-native" }
 termera-server = { path = "crates/termera-server" }
 termera-session = { path = "crates/termera-session" }
