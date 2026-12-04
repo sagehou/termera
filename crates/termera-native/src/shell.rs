@@ -1576,6 +1576,33 @@ mod tests {
             .expect("compact retry action")
             .invoke_accessible_default_action();
         assert!(retried.get());
+        assert!(!window.get_files_discard_partial_available());
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(320.0, 660.0));
+        window.set_files_retry_label("Resume transfer".into());
+        window.set_files_discard_partial_label("Discard partial".into());
+        window.set_files_discard_partial_available(true);
+        let discarded = Rc::new(std::cell::Cell::new(false));
+        let notified = discarded.clone();
+        window.on_files_discard_partial(move || notified.set(true));
+        retried.set(false);
+        for (label, called) in [
+            ("Resume transfer", &retried),
+            ("Discard partial", &discarded),
+        ] {
+            let action = ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .expect("compact transfer action");
+            let origin = action.absolute_position();
+            let size = action.size();
+            assert!(origin.x >= 0.0 && origin.x + size.width <= 320.0, "{label}");
+            window.set_files_busy(true);
+            assert_eq!(action.accessible_enabled(), Some(false));
+            window.set_files_busy(false);
+            pointer_click(&window, &action);
+            assert!(called.get(), "{label}");
+        }
 
         window.set_files_sftp_peer("Example SSH".into());
         window.set_files_local_mounted(false);

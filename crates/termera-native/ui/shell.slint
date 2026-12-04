@@ -146,9 +146,11 @@ export component ShellWindow inherits Window {
     in property <string> files-queue-label;
     in property <string> files-clear-queue-label;
     in property <string> files-retry-label;
+    in property <string> files-discard-partial-label;
     in property <string> files-notice;
     in property <bool> files-notice-error: false;
     in property <bool> files-retry-available: false;
+    in property <bool> files-discard-partial-available: false;
     in property <bool> files-mounted;
     in property <bool> files-local-mounted;
     in property <bool> files-sftp-open;
@@ -188,6 +190,8 @@ export component ShellWindow inherits Window {
     private property <string> files-preview-original-content;
     private property <bool> files-has-sftp: !root.files-sftp-peer.is-empty;
     private property <bool> files-entry-open: root.files-entry-action >= 1 && root.files-entry-action <= 3;
+    private property <bool> files-notice-has-actions: root.files-retry-available || root.files-discard-partial-available;
+    private property <bool> files-notice-interactive: !root.files-busy && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
     private property <bool> files-show-folder-action: root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open;
     private property <bool> files-show-choose-ssh: !root.files-has-sftp && !root.files-sftp-open && !root.files-sftp-text.choose.is-empty;
     in-out property <int> terminal-link-revision;
@@ -254,6 +258,7 @@ export component ShellWindow inherits Window {
     callback files-cancel();
     callback files-clear-queue();
     callback files-retry();
+    callback files-discard-partial();
 
     changed compact => { root.workspace-resized(); }
     changed page => {
@@ -357,6 +362,28 @@ export component ShellWindow inherits Window {
             root.files-root-input = root.files-left-path;
         }
         root.files-edit-root = true;
+    }
+
+    function focus-files-after-notice-action() {
+        if root.files-mounted && !root.files-edit-root && !root.files-sftp-open {
+            root.files-focus-request += 1;
+        }
+    }
+
+    function trigger-files-retry() {
+        if !root.files-notice-interactive {
+            return;
+        }
+        root.focus-files-after-notice-action();
+        root.files-retry();
+    }
+
+    function trigger-files-discard-partial() {
+        if !root.files-notice-interactive {
+            return;
+        }
+        root.focus-files-after-notice-action();
+        root.files-discard-partial();
     }
 
     keyboard := FocusScope {
@@ -989,9 +1016,9 @@ export component ShellWindow inherits Window {
                                 root.files-entry-cancel();
                             }
                         }
-                        if !root.files-notice.is-empty || root.files-retry-available: Rectangle {
+                        if !root.files-notice.is-empty || root.files-notice-has-actions: Rectangle {
                             background: Theme.panel;
-                            border-color: (root.files-notice-error || (root.files-notice.is-empty && root.files-retry-available))
+                            border-color: (root.files-notice-error || (root.files-notice.is-empty && root.files-notice-has-actions))
                                 ? Theme.danger : Theme.line;
                             border-width: 1px;
                             border-radius: Theme.radius;
@@ -1016,14 +1043,21 @@ export component ShellWindow inherits Window {
 
                                         Button {
                                             text: root.files-retry-label;
+                                            primary: root.files-discard-partial-available;
                                             min-height: 36px;
-                                            enabled: !root.files-entry-open && !root.files-preview-open && !root.commands-open;
-                                            clicked => {
-                                                if root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
-                                                    root.files-focus-request += 1;
-                                                }
-                                                root.files-retry();
-                                            }
+                                            enabled: root.files-notice-interactive;
+                                            clicked => { root.trigger-files-retry(); }
+                                        }
+                                    }
+
+                                    if root.files-discard-partial-available: VerticalLayout {
+                                        alignment: center;
+
+                                        Button {
+                                            text: root.files-discard-partial-label;
+                                            min-height: 36px;
+                                            enabled: root.files-notice-interactive;
+                                            clicked => { root.trigger-files-discard-partial(); }
                                         }
                                     }
 
@@ -1038,19 +1072,31 @@ export component ShellWindow inherits Window {
                                     color: root.files-notice-error ? Theme.danger : Theme.foreground;
                                 }
 
-                                if root.compact && root.files-retry-available: HorizontalLayout {
-                                    alignment: start;
+                                if root.compact && root.files-notice-has-actions: HorizontalLayout {
+                                    spacing: Theme.small-gap;
 
-                                    Button {
+                                    if root.files-retry-available: Button {
+                                        horizontal-stretch: root.files-discard-partial-available ? 1 : 0;
+                                        min-width: 0px;
                                         text: root.files-retry-label;
+                                        primary: root.files-discard-partial-available;
                                         min-height: Theme.touch-height;
-                                        enabled: !root.files-entry-open && !root.files-preview-open && !root.commands-open;
-                                        clicked => {
-                                            if root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
-                                                root.files-focus-request += 1;
-                                            }
-                                            root.files-retry();
-                                        }
+                                        enabled: root.files-notice-interactive;
+                                        clicked => { root.trigger-files-retry(); }
+                                    }
+
+                                    if root.files-discard-partial-available: Button {
+                                        horizontal-stretch: root.files-retry-available ? 1 : 0;
+                                        min-width: 0px;
+                                        text: root.files-discard-partial-label;
+                                        min-height: Theme.touch-height;
+                                        enabled: root.files-notice-interactive;
+                                        clicked => { root.trigger-files-discard-partial(); }
+                                    }
+
+                                    if !root.files-retry-available || !root.files-discard-partial-available: Rectangle {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
                                     }
                                 }
                             }

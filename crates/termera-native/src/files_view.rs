@@ -25,15 +25,17 @@ use std::{
 };
 
 use slint::{ComponentHandle, SharedString};
-use termera_files::LocalFiles;
+use termera_files::{LocalFiles, LocalTransfer};
 use termera_i18n::FluentArgs;
-use termera_protocols::ssh::SftpFiles;
+use termera_protocols::ssh::{SftpFiles, SftpUpload};
 use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::domain::{
     ConnectionId, ConnectionTarget, Error, HostKeyStore, Owner, RequestContext,
-    files::{DirectoryPage, DirectoryReader, FileEntry, FileKind, FilePath, FileProvider},
+    files::{
+        DirectoryPage, DirectoryReader, FileEntry, FileKind, FilePath, FileProvider, FileReader,
+    },
 };
 
 use super::{
@@ -113,6 +115,12 @@ struct CopyJob {
     target_directory: FilePath,
     target_pane: usize,
     size: Option<NonZeroU64>,
+    transfer: Option<StagedTransfer>,
+}
+
+enum StagedTransfer {
+    Local(LocalTransfer),
+    Sftp(SftpUpload),
 }
 
 impl CopyJob {
@@ -123,32 +131,57 @@ impl CopyJob {
         }
     }
 
+    fn offset(&self) -> u64 {
+        match &self.transfer {
+            Some(StagedTransfer::Local(transfer)) => transfer.offset(),
+            Some(StagedTransfer::Sftp(transfer)) => transfer.offset(),
+            None => 0,
+        }
+    }
+
     async fn transfer(
-        &self,
+        &mut self,
         request: RequestContext<'_>,
         cancel: &CancellationToken,
         progress: watch::Sender<u64>,
     ) -> Result<u64, Error> {
-        match (&self.from, &self.to) {
-            (FileSource::Local(from), FileSource::Local(to)) if Arc::ptr_eq(from, to) => {
-                from.copy_new_file(request, &self.source, &self.destination, cancel, progress)
+        let open = async {
+            let source: Box<dyn FileReader> = match &self.from {
+                FileSource::Local(from) => Box::new(from.open_read(request, &self.source).await?),
+                FileSource::Sftp(from) => Box::new(from.open_read(request, &self.source).await?),
+            };
+            Ok::<_, Error>(source)
+        };
+        let mut source = cancel
+            .run_until_cancelled(open)
+            .await
+            .ok_or(Error::Cancelled)??;
+        if self.transfer.is_none() {
+            let size = source.size().ok_or(Error::Unsupported)?;
+            self.transfer = Some(match &self.to {
+                FileSource::Local(to) => StagedTransfer::Local(
+                    to.start_transfer(request, &self.destination, size).await?,
+                ),
+                FileSource::Sftp(to) => {
+                    StagedTransfer::Sftp(to.start_upload(request, &self.destination, size)?)
+                }
+            });
+        }
+        match self
+            .transfer
+            .as_mut()
+            .expect("the transfer was initialized")
+        {
+            StagedTransfer::Local(transfer) => {
+                transfer
+                    .receive(request, source.as_mut(), cancel, progress)
                     .await
             }
-            (FileSource::Local(from), FileSource::Sftp(to)) => {
-                let mut input = from.open_read(request, &self.source).await?;
-                to.upload_new_file(request, &self.destination, &mut input, cancel, progress)
+            StagedTransfer::Sftp(transfer) => {
+                transfer
+                    .send(request, source.as_mut(), cancel, progress)
                     .await
             }
-            (FileSource::Sftp(from), FileSource::Local(to)) => {
-                let mut input = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => return Err(Error::Cancelled),
-                    opened = from.open_read(request, &self.source) => opened?,
-                };
-                to.receive_new_file(request, &self.destination, &mut input, cancel, progress)
-                    .await
-            }
-            _ => Err(Error::Unsupported),
         }
     }
 }
@@ -202,6 +235,7 @@ impl Browser {
 
     pub(super) fn shutdown(&mut self) {
         self.pending_copies.clear();
+        self.failed_copy = None;
         if let Some(copy) = &self.active_copy {
             copy.cancel.cancel();
         }
@@ -286,6 +320,7 @@ impl Browser {
             target_directory: to.path.clone(),
             target_pane,
             size: entry.size.and_then(NonZeroU64::new),
+            transfer: None,
         }))
     }
 
@@ -492,23 +527,29 @@ fn render_transfers(window: &ShellWindow, shell: &Shell) {
         translate("files-queued", &args)
     });
     window.set_files_clear_queue_label(shell.message("files-clear-queue"));
-    window.set_files_retry_label(shell.message("files-retry-copy"));
-
-    let last_failure = files
+    let failed = files
         .failed_copy
         .as_ref()
-        .filter(|_| files.preview.is_none())
-        .map(|(_, error)| *error);
-    let notice = files
-        .notice
-        .or_else(|| last_failure.map(|error| Notice::Message(error_notice(error))));
-    window.set_files_retry_available(
-        files.notice.is_none()
-            && files.entry_change.is_none()
-            && files.preview.is_none()
-            && files.failed_copy.is_some()
-            && files.queue_has_space(),
-    );
+        .filter(|_| files.preview.is_none());
+    let has_partial = failed.is_some_and(|(copy, _)| copy.offset() > 0);
+    window.set_files_retry_label(shell.message(if has_partial {
+        "files-resume-transfer"
+    } else {
+        "files-retry-copy"
+    }));
+    window.set_files_discard_partial_label(shell.message("files-discard-partial"));
+    let retry_visible = files.notice.is_none() && files.entry_change.is_none() && failed.is_some();
+    window.set_files_retry_available(retry_visible && files.queue_has_space());
+    window.set_files_discard_partial_available(retry_visible && has_partial);
+    let notice = files.notice.or_else(|| {
+        failed.map(|(_, error)| {
+            if has_partial && *error == Error::Cancelled {
+                "files-transfer-paused".into()
+            } else {
+                error_notice(*error).into()
+            }
+        })
+    });
     let (message, error) = match notice {
         Some(Notice::Message(key)) => (
             shell.message(key),
@@ -516,6 +557,7 @@ fn render_transfers(window: &ShellWindow, shell: &Shell) {
                 key,
                 "files-copy-complete"
                     | "files-copy-cancelled"
+                    | "files-transfer-paused"
                     | "files-entry-created"
                     | "files-entry-renamed"
                     | "files-entry-deleted"
@@ -572,6 +614,7 @@ fn error_notice(error: Error) -> &'static str {
         Error::InvalidInput => "files-invalid-path",
         Error::NotFound => "files-not-found",
         Error::Conflict => "files-destination-exists",
+        Error::SourceChanged => "files-transfer-source-changed",
         Error::PermissionDenied => "shell-permission-denied",
         Error::ResourceExhausted => "shell-resource-limit",
         Error::Cancelled => "files-copy-cancelled",
@@ -867,7 +910,7 @@ fn enqueue_copy(window: &ShellWindow, gui: &Gui, side: usize) {
 }
 
 fn start_next_copy(window: &ShellWindow, gui: &Gui) {
-    let (copy, owner, runtime, cancel) = {
+    let (mut copy, owner, runtime, cancel) = {
         let mut shell = gui.borrow_mut();
         let files = &mut shell.files;
         if files.active_copy.is_some() {
@@ -885,7 +928,7 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
         files.active_copy = Some(ActiveCopy {
             cancel: cancel.clone(),
             filename: visible_label(&filename.as_os_str().to_string_lossy()),
-            progress: copy.size.map_or(-1.0, |_| 0.0),
+            progress: transfer_progress(copy.offset(), copy.size),
             remote: copy.remote().is_some(),
         });
         let runtime = files.runtime.clone();
@@ -895,7 +938,7 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
     };
 
     let size = copy.size;
-    let (progress, mut bytes) = watch::channel(0);
+    let (progress, mut bytes) = watch::channel(copy.offset());
     let mut job = runtime.spawn(async move {
         let stopped = || cancel.is_cancelled();
         let request = RequestContext::new(owner, Instant::now() + COPY_TIMEOUT, &stopped);
@@ -920,9 +963,8 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
                 result = &mut job => break result,
                 change = bytes.changed(), if watching => {
                     watching = change.is_ok();
-                    if let Some(total) = size {
-                        let done = *bytes.borrow_and_update();
-                        let progress = (done as f64 / total.get() as f64).clamp(0.0, 1.0) as f32;
+                    if watching {
+                        let progress = transfer_progress(*bytes.borrow_and_update(), size);
                         if let Some(copy) = &mut gui.borrow_mut().files.active_copy {
                             copy.progress = progress;
                         }
@@ -966,7 +1008,10 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
                         files.notice = Some("files-copy-complete".into());
                     }
                 }
-                Ok((copy, Err(error), _)) => {
+                Ok((mut copy, Err(error), _)) => {
+                    if copy.offset() == 0 {
+                        copy.transfer = None;
+                    }
                     files.failed_copy = retryable_copy_error(error).then_some((copy, error));
                     files.notice = files
                         .failed_copy
@@ -981,6 +1026,12 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
         }
         start_next_copy(&window, &gui);
     });
+}
+
+fn transfer_progress(copied: u64, total: Option<NonZeroU64>) -> f32 {
+    total.map_or(-1.0, |total| {
+        (copied as f64 / total.get() as f64).clamp(0.0, 1.0) as f32
+    })
 }
 
 pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
@@ -1140,6 +1191,21 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
         }
         start_next_copy(&window, gui);
     });
+    on!(on_files_discard_partial, |window, gui| {
+        let mut shell = gui.borrow_mut();
+        let files = &mut shell.files;
+        if files.browsing_blocked()
+            || !files
+                .failed_copy
+                .as_ref()
+                .is_some_and(|(copy, _)| copy.offset() > 0)
+        {
+            return;
+        }
+        files.failed_copy = None;
+        files.notice = None;
+        render_transfers(&window, &shell);
+    });
     on!(on_files_clear_queue, |window, gui| {
         let mut shell = gui.borrow_mut();
         shell.files.pending_copies.clear();
@@ -1176,9 +1242,32 @@ pub(super) async fn smoke(
     window: &ShellWindow,
     gui: &Gui,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use std::fs;
+    use std::{fs, num::NonZeroU32};
 
     use slint::Model;
+
+    use crate::domain::{CapabilityFuture, files::MAX_READ_BYTES};
+
+    struct InterruptedSource<T>(T);
+
+    impl<T: FileReader> FileReader for InterruptedSource<T> {
+        fn size(&self) -> Option<u64> {
+            self.0.size()
+        }
+
+        fn read_range<'a>(
+            &'a mut self,
+            request: RequestContext<'a>,
+            offset: u64,
+            limit: NonZeroU32,
+        ) -> CapabilityFuture<'a, Vec<u8>> {
+            if offset == 0 {
+                self.0.read_range(request, offset, limit)
+            } else {
+                Box::pin(async { Err(Error::Cancelled) })
+            }
+        }
+    }
 
     preview_smoke::run(window, gui).await?;
     batch_smoke::run(window, gui).await?;
@@ -1191,6 +1280,8 @@ pub(super) async fn smoke(
     for index in 1..140 {
         fs::write(fixture.path().join(format!("source/file-{index}")), [])?;
     }
+    let resumed = vec![42_u8; MAX_READ_BYTES as usize + 17];
+    fs::write(fixture.path().join("source/file-4"), &resumed)?;
     let mut finished = gui.borrow().files.finished.subscribe();
     window.set_page(super::WINDOW_FILES);
     window.invoke_files_mount(fixture.path().to_string_lossy().as_ref().into());
@@ -1286,6 +1377,59 @@ pub(super) async fn smoke(
     applied(&mut finished).await?;
     assert!(fixture.path().join("destination/file-2").is_file());
     assert!(!window.get_files_retry_available());
+
+    window.invoke_files_select(0, file_row("file-4"));
+    let (runtime, owner, mut copy) = {
+        let shell = gui.borrow();
+        let copy = shell.files.copy_jobs(0).unwrap().next().unwrap();
+        (shell.files.runtime.clone(), shell.owner, copy)
+    };
+    let staged = runtime
+        .spawn(async move {
+            let FileSource::Local(files) = &copy.from else {
+                return Err(Error::Internal);
+            };
+            let request = browse_request(owner);
+            let reader = files.open_read(request, &copy.source).await?;
+            let size = reader.size().ok_or(Error::Internal)?;
+            let mut transfer = files
+                .start_transfer(request, &copy.destination, size)
+                .await?;
+            let result = transfer
+                .receive(
+                    request,
+                    &mut InterruptedSource(reader),
+                    &CancellationToken::new(),
+                    watch::channel(0).0,
+                )
+                .await;
+            assert_eq!(result, Err(Error::Cancelled));
+            assert_eq!(transfer.offset(), u64::from(MAX_READ_BYTES));
+            copy.transfer = Some(StagedTransfer::Local(transfer));
+            Ok(copy)
+        })
+        .await??;
+    assert!(!fixture.path().join("destination/file-4").exists());
+    {
+        let mut shell = gui.borrow_mut();
+        shell.files.failed_copy = Some((staged, Error::Cancelled));
+        shell.files.notice = None;
+        render_transfers(window, &shell);
+    }
+    assert!(window.get_files_retry_available());
+    assert!(window.get_files_discard_partial_available());
+    assert_eq!(
+        window.get_files_retry_label(),
+        gui.borrow().message("files-resume-transfer")
+    );
+    window.invoke_files_retry();
+    assert!(window.get_files_progress() > 0.5);
+    applied(&mut finished).await?;
+    assert_eq!(
+        fs::read(fixture.path().join("destination/file-4"))?,
+        resumed
+    );
+    assert!(!window.get_files_discard_partial_available());
 
     window.invoke_files_select(0, file_row("sample.txt"));
     window.invoke_files_copy(0);

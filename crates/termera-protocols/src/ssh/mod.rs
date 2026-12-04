@@ -8,7 +8,7 @@ mod transport;
 mod tunnel;
 
 pub use auth::{Authentication, Challenge, ChallengeResponder, Prompt};
-pub use sftp::{SftpFile, SftpFiles};
+pub use sftp::{SftpFile, SftpFiles, SftpUpload};
 pub use tunnel::{Tunnel, TunnelMode};
 
 use std::{

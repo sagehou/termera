@@ -3,7 +3,6 @@
 use std::{
     ffi::OsString,
     io::{Read, Write},
-    num::NonZeroU32,
     path::Path,
     time::Instant,
 };
@@ -63,66 +62,12 @@ impl LocalFiles {
         progress: watch::Sender<u64>,
     ) -> Result<u64, Error> {
         let size = source.size().ok_or(Error::Unsupported)?;
-        if destination.components().is_empty() {
-            return Err(Error::InvalidInput);
-        }
-        let root = self.root.clone();
-        let destination = relative(destination);
-        let stop = cancel.child_token();
-        let _cancel_on_drop = stop.clone().drop_guard();
-        let cancelled = || stop.is_cancelled() || request.check() == Err(Error::Cancelled);
+        let cancelled = || cancel.is_cancelled() || request.check() == Err(Error::Cancelled);
         let request = RequestContext::new(request.owner(), request.deadline(), &cancelled);
-        let (mut stage, mut file) = self
-            .work
-            .perform(request, move || {
-                StagingFile::at_destination(&root, &destination)
-            })
-            .await?;
-        let mut copied = 0;
-        while copied < size {
-            let limit = (size - copied).min(u64::from(MAX_READ_BYTES)) as u32;
-            let limit = NonZeroU32::new(limit).ok_or(Error::Internal)?;
-            let read = {
-                let _entered = self.work.runtime.enter();
-                tokio::time::timeout_at(
-                    request.deadline().into(),
-                    source.read_range(request, copied, limit),
-                )
-            };
-            let bytes = tokio::select! {
-                biased;
-                _ = stop.cancelled() => return Err(Error::Cancelled),
-                bytes = read => bytes.map_err(|_| Error::DeadlineExceeded)??,
-            };
-            if bytes.is_empty() || bytes.len() > limit.get() as usize {
-                return Err(Error::Unavailable);
-            }
-            let count = bytes.len() as u64;
-            (stage, file) = self
-                .work
-                .perform(request, move || {
-                    file.write_all(&bytes).map_err(file_error)?;
-                    Ok((stage, file))
-                })
-                .await?;
-            copied += count;
-            progress.send_replace(copied);
-        }
-        let deadline = request.deadline();
-        let publish_stop = stop.clone();
-        let job = self.work.start(request, move || {
-            stage.publish(file, || {
-                if publish_stop.is_cancelled() {
-                    Err(Error::Cancelled)
-                } else if Instant::now() >= deadline {
-                    Err(Error::DeadlineExceeded)
-                } else {
-                    Ok(())
-                }
-            })
-        })?;
-        self.work.wait(deadline, job).await?;
-        Ok(copied)
+        self.start_transfer(request, destination, size)
+            .await?
+            .receive(request, source, cancel, progress)
+            .await
     }
 }
 
@@ -170,7 +115,7 @@ pub(super) fn temporary_name(prefix: &str) -> Result<String, Error> {
 }
 
 impl StagingFile {
-    fn at_destination(root: &Dir, destination: &Path) -> Result<(Self, File), Error> {
+    pub(super) fn at_destination(root: &Dir, destination: &Path) -> Result<(Self, File), Error> {
         let (parent, name) = open_parent(root, destination).map_err(file_error)?;
         match parent.symlink_metadata(name) {
             Ok(_) => return Err(Error::Conflict),
@@ -183,7 +128,7 @@ impl StagingFile {
     pub(super) fn create(parent: Dir, destination: OsString) -> Result<(Self, File), Error> {
         let name = temporary_name(".termera-copy")?;
         let mut options = OpenOptions::new();
-        options.create_new(true).write(true);
+        options.create_new(true).read(true).write(true);
         #[cfg(unix)]
         {
             use cap_std::fs::OpenOptionsExt;
@@ -200,7 +145,11 @@ impl StagingFile {
         ))
     }
 
-    fn publish(self, output: File, check: impl Fn() -> Result<(), Error>) -> Result<(), Error> {
+    pub(super) fn publish(
+        self,
+        output: File,
+        check: impl Fn() -> Result<(), Error>,
+    ) -> Result<(), Error> {
         output.sync_all().map_err(file_error)?;
         drop(output);
         check()?;
@@ -250,6 +199,7 @@ impl Drop for StagingFile {
 mod tests {
     use std::{
         fs,
+        num::NonZeroU32,
         sync::atomic::{AtomicUsize, Ordering},
     };
 

@@ -4,6 +4,7 @@ mod changes;
 mod copy;
 #[cfg(target_os = "linux")]
 mod replace;
+mod transfer;
 
 use std::{
     ffi::OsStr,
@@ -31,6 +32,8 @@ use tokio::{
     task::JoinHandle,
     time::timeout_at,
 };
+
+pub use transfer::LocalTransfer;
 
 const PAGE_ENTRIES: usize = 128;
 const MAX_BLOCKING_OPERATIONS: usize = 4;

@@ -3,6 +3,8 @@
 mod changes;
 mod upload;
 
+pub use upload::SftpUpload;
+
 use std::{collections::VecDeque, future::Future, num::NonZeroU32, sync::Arc, time::Duration};
 
 use russh_sftp::{
@@ -34,6 +36,7 @@ use super::{
 const PAGE_ENTRIES: usize = 128;
 const MAX_CONNECTIONS: usize = 8;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const COPY_DATA: &str = "copy-data";
 
 /// File access for one authenticated SSH profile. Paths start in the remote
 /// account's initial directory and use that account's filesystem permissions.
@@ -76,7 +79,7 @@ impl SftpFiles {
             .clone()
             .try_acquire_owned()
             .map_err(|_| Error::ResourceExhausted)?;
-        let (session, hardlink, fsync) = within(&stop, request, async {
+        let (session, hardlink, fsync, copy_data) = within(&stop, request, async {
             // Keep the SSH key exchange state off the caller's async stack.
             let route = Box::pin(
                 self.ssh
@@ -103,7 +106,11 @@ impl SftpFiles {
                 .extensions
                 .get(FSYNC)
                 .is_some_and(|value| value == "1");
-            Ok((session, hardlink, fsync))
+            let copy_data = agreed
+                .extensions
+                .get(COPY_DATA)
+                .is_some_and(|value| value == "1");
+            Ok((session, hardlink, fsync, copy_data))
         })
         .await?;
         Ok(Peer {
@@ -111,6 +118,7 @@ impl SftpFiles {
             stop,
             hardlink,
             fsync,
+            copy_data,
             _guard: guard,
             _permit: permit,
         })
@@ -166,6 +174,7 @@ struct Peer {
     stop: CancellationToken,
     hardlink: bool,
     fsync: bool,
+    copy_data: bool,
     _guard: DropGuard,
     _permit: OwnedSemaphorePermit,
 }

@@ -529,6 +529,182 @@ async fn interoperates_with_openssh_sftp_server() {
         .await
         .unwrap();
     assert_eq!(fs::read_dir(remote.path()).unwrap().count(), 1);
+
+    let resumed = Arc::new(
+        SftpFiles::new(
+            harness.provider.clone(),
+            owner(1),
+            profile(server.address, Some(secret)),
+            SshOptions::default(),
+            &harness.stop,
+        )
+        .unwrap(),
+    );
+    exercise_resumable_openssh_transfers(
+        resumed,
+        remote.path(),
+        server.authenticated_passwords.as_ref(),
+        &harness.stop,
+    )
+    .await;
+
+    async fn exercise_resumable_openssh_transfers(
+        sftp: Arc<SftpFiles>,
+        remote: &std::path::Path,
+        authenticated_passwords: &AtomicUsize,
+        stop: &CancellationToken,
+    ) {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        fn staging(directory: &std::path::Path, prefix: &str) -> Vec<String> {
+            let mut names = std::fs::read_dir(directory)
+                .unwrap()
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .filter(|name| name.starts_with(prefix))
+                .collect::<Vec<_>>();
+            names.sort();
+            names
+        }
+
+        struct Interrupted<R> {
+            inner: R,
+            cancel: CancellationToken,
+            reads: usize,
+        }
+
+        impl<R: FileReader> FileReader for Interrupted<R> {
+            fn size(&self) -> Option<u64> {
+                self.inner.size()
+            }
+
+            fn read_range<'a>(
+                &'a mut self,
+                request: RequestContext<'a>,
+                offset: u64,
+                limit: NonZeroU32,
+            ) -> CapabilityFuture<'a, Vec<u8>> {
+                if self.reads > 0 {
+                    self.cancel.cancel();
+                    return Box::pin(async { Err(Error::Cancelled) });
+                }
+                self.reads += 1;
+                self.inner.read_range(request, offset, limit)
+            }
+        }
+
+        let destination = FilePath::default().join(FileName::new("resumed").unwrap());
+        let expected = vec![7_u8; 96 * 1024];
+        let size = expected.len() as u64;
+        let failure = CancellationToken::new();
+        let mut source = PartialSource(UploadInterruption::Cancel(failure.clone()));
+        let (progress, received) = tokio::sync::watch::channel(0_u64);
+        let mut upload = sftp
+            .start_upload(request(owner(1)), &destination, size)
+            .unwrap();
+        assert_eq!(upload.offset(), 0);
+        let connected = authenticated_passwords.load(Ordering::Relaxed);
+        assert_eq!(
+            upload
+                .send(request(owner(1)), &mut source, &failure, progress.clone())
+                .await,
+            Err(Error::Cancelled)
+        );
+        assert_eq!(upload.offset(), 32 * 1024);
+        assert_eq!(*received.borrow(), 32 * 1024);
+        assert!(authenticated_passwords.load(Ordering::Relaxed) > connected);
+        assert!(!remote.join("resumed").exists());
+        let partial = staging(remote, ".termera-upload-");
+        assert_eq!(partial.len(), 1);
+        let partial = remote.join(&partial[0]);
+        assert_eq!(
+            fs::metadata(&partial).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read(&partial).unwrap(), &expected[..32 * 1024]);
+
+        let local = tempfile::tempdir().unwrap();
+        let local_source = FilePath::default().join(FileName::new("source").unwrap());
+        fs::write(local.path().join("source"), &expected).unwrap();
+        let files =
+            termera_files::LocalFiles::open(local.path(), owner(1), Handle::current()).unwrap();
+        let mut source = files
+            .open_read(request(owner(1)), &local_source)
+            .await
+            .unwrap();
+        let connected = authenticated_passwords.load(Ordering::Relaxed);
+        assert_eq!(
+            upload
+                .send(request(owner(1)), &mut source, stop, progress)
+                .await,
+            Ok(size)
+        );
+        assert!(authenticated_passwords.load(Ordering::Relaxed) > connected);
+        assert_eq!(*received.borrow(), size);
+        assert_eq!(fs::read(remote.join("resumed")).unwrap(), expected);
+        assert_eq!(
+            fs::metadata(remote.join("resumed"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert!(staging(remote, ".termera-upload-").is_empty());
+
+        let download = tempfile::tempdir().unwrap();
+        let local_target = FilePath::default().join(FileName::new("downloaded").unwrap());
+        let files =
+            termera_files::LocalFiles::open(download.path(), owner(1), Handle::current()).unwrap();
+        let mut transfer = files
+            .start_transfer(request(owner(1)), &local_target, size)
+            .await
+            .unwrap();
+        let cancel = CancellationToken::new();
+        let mut interrupted = Interrupted {
+            inner: sftp
+                .open_read(request(owner(1)), &destination)
+                .await
+                .unwrap(),
+            cancel: cancel.clone(),
+            reads: 0,
+        };
+        let (progress, received) = tokio::sync::watch::channel(0_u64);
+        assert_eq!(
+            transfer
+                .receive(
+                    request(owner(1)),
+                    &mut interrupted,
+                    &cancel,
+                    progress.clone()
+                )
+                .await,
+            Err(Error::Cancelled)
+        );
+        let staged = *received.borrow();
+        assert!(staged > 0);
+        assert_eq!(transfer.offset(), staged);
+        assert!(!download.path().join("downloaded").exists());
+        assert_eq!(staging(download.path(), ".termera-copy-").len(), 1);
+
+        let connected = authenticated_passwords.load(Ordering::Relaxed);
+        let mut source = sftp
+            .open_read(request(owner(1)), &destination)
+            .await
+            .unwrap();
+        assert!(authenticated_passwords.load(Ordering::Relaxed) > connected);
+        assert_eq!(
+            transfer
+                .receive(request(owner(1)), &mut source, stop, progress)
+                .await,
+            Ok(size)
+        );
+        assert_eq!(*received.borrow(), size);
+        assert_eq!(
+            fs::read(download.path().join("downloaded")).unwrap(),
+            expected
+        );
+        assert!(staging(download.path(), ".termera-copy-").is_empty());
+    }
 }
 
 #[tokio::test]

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod resume;
+
 use std::{num::NonZeroU32, time::Instant};
 
 use russh_sftp::protocol::{FileAttributes, OpenFlags, SftpHandle, SftpString};
@@ -11,6 +13,8 @@ use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 use super::{Peer, SftpFiles, bounded, check_owner, remote_path, scoped, within};
+
+pub use resume::SftpUpload;
 
 const WRITE_BYTES: u32 = 32 * 1024;
 
@@ -31,7 +35,6 @@ impl SftpFiles {
         }
         let size = source.size().ok_or(Error::Unsupported)?;
         let destination = remote_path(destination)?;
-        let staged = sibling_name(&destination)?;
         let cancelled = || cancel.is_cancelled() || request.check() == Err(Error::Cancelled);
         let request = RequestContext::new(self.owner, request.deadline(), &cancelled);
         let peer = within(cancel, request, self.connect(request)).await?;
@@ -39,38 +42,19 @@ impl SftpFiles {
             return Err(Error::Unsupported);
         }
         within(cancel, request, peer.confirm_absent(&destination)).await?;
-        request.check()?;
-        let mode = FileAttributes {
-            permissions: Some(0o600),
-            ..Default::default()
-        };
-        let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
-        let budget = request.deadline().saturating_duration_since(Instant::now());
-        let handle = bounded(
-            &peer.stop,
-            budget,
-            scoped(&peer.stop, peer.session.open(staged.clone(), flags, mode)),
-        )
-        .await?
-        .handle;
-        let mut cleanup = UploadCleanup {
-            peer: Some(peer),
-            handle: Some(handle.clone()),
-            staged: staged.clone(),
-            runtime: Handle::current(),
-        };
-        let peer = cleanup.peer.as_ref().expect("the upload owns its peer");
+        let mut cleanup = UploadCleanup::open(peer, request, &destination, false).await?;
+        let peer = cleanup.peer();
         let written = tokio::select! {
             biased;
             _ = peer.stop.cancelled() => Err(Error::Cancelled),
             result = within(
                 cancel,
                 request,
-                write_file(peer, &handle, request, source, size, &progress),
+                write_file(peer, cleanup.handle(), request, source, size, 0, &progress),
             ) => result,
         };
-        let closed = scoped(&peer.stop, peer.session.close(handle)).await;
-        cleanup.handle = None;
+        let closed = cleanup.close().await;
+        let peer = cleanup.peer();
         let result = async {
             written?;
             closed?;
@@ -78,12 +62,16 @@ impl SftpFiles {
             // the in-flight mutation so an acknowledged publish reports success.
             request.check()?;
             let budget = request.deadline().saturating_duration_since(Instant::now());
-            bounded(&peer.stop, budget, peer.publish(&staged, &destination)).await?;
+            bounded(
+                &peer.stop,
+                budget,
+                peer.publish(&cleanup.staged, &destination),
+            )
+            .await?;
             Ok(size)
         }
         .await;
-        let _ = scoped(&peer.stop, peer.session.remove(staged)).await;
-        cleanup.peer = None;
+        cleanup.remove().await;
         result
     }
 }
@@ -93,6 +81,60 @@ struct UploadCleanup {
     handle: Option<SftpHandle>,
     staged: SftpString,
     runtime: Handle,
+}
+
+impl UploadCleanup {
+    async fn open(
+        peer: Peer,
+        request: RequestContext<'_>,
+        destination: &SftpString,
+        read: bool,
+    ) -> Result<Self, Error> {
+        request.check()?;
+        let staged = sibling_name(destination)?;
+        let mode = FileAttributes {
+            permissions: Some(0o600),
+            ..Default::default()
+        };
+        let mut flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
+        if read {
+            flags |= OpenFlags::READ;
+        }
+        let budget = request.deadline().saturating_duration_since(Instant::now());
+        let opened = bounded(
+            &peer.stop,
+            budget,
+            scoped(&peer.stop, peer.session.open(staged.clone(), flags, mode)),
+        )
+        .await?;
+        Ok(Self {
+            peer: Some(peer),
+            handle: Some(opened.handle),
+            staged,
+            runtime: Handle::current(),
+        })
+    }
+
+    fn peer(&self) -> &Peer {
+        self.peer.as_ref().expect("the upload owns its peer")
+    }
+
+    fn handle(&self) -> &SftpHandle {
+        self.handle.as_ref().expect("the upload is open")
+    }
+
+    async fn close(&mut self) -> Result<(), Error> {
+        let peer = self.peer();
+        let result = scoped(&peer.stop, peer.session.close(self.handle())).await;
+        self.handle = None;
+        result.map(|_| ())
+    }
+
+    async fn remove(mut self) {
+        let peer = self.peer();
+        let _ = scoped(&peer.stop, peer.session.remove(self.staged.clone())).await;
+        self.peer = None;
+    }
 }
 
 impl Drop for UploadCleanup {
@@ -164,9 +206,9 @@ async fn write_file(
     request: RequestContext<'_>,
     source: &mut dyn FileReader,
     size: u64,
+    mut sent: u64,
     progress: &watch::Sender<u64>,
 ) -> Result<(), Error> {
-    let mut sent = 0;
     while sent < size {
         request.check()?;
         let remaining = (size - sent).min(u64::from(WRITE_BYTES)) as u32;
@@ -179,6 +221,12 @@ async fn write_file(
         scoped(&peer.stop, peer.session.write(handle, sent, bytes)).await?;
         sent += length;
         progress.send_replace(sent);
+    }
+    if peer.copy_data {
+        let attrs = scoped(&peer.stop, peer.session.fstat(handle)).await?.attrs;
+        if attrs.size != Some(size) {
+            return Err(Error::Unavailable);
+        }
     }
     if peer.fsync {
         scoped(&peer.stop, peer.session.fsync(handle)).await?;

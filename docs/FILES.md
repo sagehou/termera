@@ -26,9 +26,17 @@ Use `open_read` for repeated range reads through the same handle. The adapter pr
 
 `upload_new_file` transfers 32 KiB chunks to a temporary sibling at mode `0600`. It publishes the complete file with the OpenSSH `hardlink@openssh.com` extension, which rejects an existing destination. Servers that omit that extension report the upload as unsupported. When the server advertises `fsync@openssh.com`, the client flushes the staged bytes before publication. Cancellation discards the staged name while the connection is usable. The adapter also schedules bounded cleanup if the caller drops an active upload. If the connection fails during an in-flight mutation, check the remote directory for the final result and any remaining staging file before retrying.
 
-The adapter supports directory creation, SFTP v3 rename, file removal and empty-directory removal. Rename relies on the server honoring the SFTP v3 no-overwrite contract. Remote filesystem permissions are enforced by the server. Transfer resume remains P15 work.
+The adapter supports directory creation, SFTP v3 rename, file removal and empty-directory removal. Rename relies on the server honoring the SFTP v3 no-overwrite contract. Remote filesystem permissions are enforced by the server.
 
 The desktop Files pane connects to one saved SSH profile at a time. Uploads and downloads share the local copy queue. The desktop pane exposes directory creation, single-entry rename, and confirmed deletion of one or more entries. It uses the same non-recursive operations for single and batch deletion. Use the native connections list to select the SFTP endpoint and supply verified host trust for a new endpoint. [Native file workspace](NATIVE_SHELL.md#files)
+
+## Resuming an interrupted transfer
+
+The desktop queue can keep the last interrupted transfer's confirmed bytes. On retry, local copies and SFTP downloads compare those bytes with the source through bounded reads and then append the suffix to the existing staging file. An SFTP download reads the prefix again over the connection to verify it. A different source length or prefix invalidates the checkpoint. The complete file is published at a vacant name by the same hard-link operation as a new transfer.
+
+For uploads, OpenSSH `copy-data` version 1 lets a fresh SFTP session copy the acknowledged prefix into a new exclusive staging file. Termera compares that prefix with the source before sending new chunks. It keeps the old staging file until the copied prefix has been checked. Uploads still require `hardlink@openssh.com` for publication. Servers without `copy-data` can retry the upload from byte zero. [OpenSSH protocol](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/PROTOCOL)
+
+Checkpoints live with the running queue and its provider. **Discard partial** releases the retained file. A subsequent queue failure can replace the retained transfer, and disconnecting drops the checkpoint for that SFTP connection. A remote interruption can leave a private staging file if the server is unreachable during cleanup. [Native file workspace](NATIVE_SHELL.md#files)
 
 ## Text preview and copies
 

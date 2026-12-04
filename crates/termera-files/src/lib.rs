@@ -7,4 +7,4 @@
 mod local;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub use local::LocalFiles;
+pub use local::{LocalFiles, LocalTransfer};
