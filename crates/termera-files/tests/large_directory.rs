@@ -12,7 +12,7 @@
 //!   directory (`read_pane` opens the directory and reads one 128-entry page),
 //! * every page is bounded and every entry is delivered exactly once with an
 //!   accurate `has_more`,
-//! * a 100 ms heartbeat on the same runtime keeps running while pages are fetched,
+//! * a 10 ms heartbeat on the same runtime keeps running while pages are fetched,
 //!   so filesystem enumeration does not execute on the event-loop worker, and
 //! * the measurement itself is credible: three trials are reported with a median,
 //!   and a negative control proves the heartbeat detects a blocked event loop.

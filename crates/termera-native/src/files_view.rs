@@ -5,6 +5,9 @@
 mod batch_smoke;
 #[path = "files_view/entry.rs"]
 mod entry;
+#[cfg(feature = "shell-tests")]
+#[path = "files_view/large_smoke.rs"]
+mod large_smoke;
 #[path = "files_view/preview.rs"]
 mod preview;
 #[cfg(feature = "shell-tests")]
@@ -1271,6 +1274,7 @@ pub(super) async fn smoke(
 
     preview_smoke::run(window, gui).await?;
     batch_smoke::run(window, gui).await?;
+    large_smoke::run(window, gui).await?;
 
     let fixture = tempfile::tempdir()?;
     fs::create_dir(fixture.path().join("source"))?;
