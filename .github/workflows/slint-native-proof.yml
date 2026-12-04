@@ -1,15 +1,17 @@
-name: Slint native proof
+name: Slint and Ghostty native proofs
 
 on:
   pull_request:
     paths:
       - proofs/slint-native/**
+      - proofs/ghostty-vt/**
       - .github/workflows/slint-native-proof.yml
       - rust-toolchain.toml
   push:
     branches: [main]
     paths:
       - proofs/slint-native/**
+      - proofs/ghostty-vt/**
       - .github/workflows/slint-native-proof.yml
       - rust-toolchain.toml
   workflow_dispatch:
@@ -29,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15, macos-15-intel]
     env:
       SLINT_BACKEND: winit-software
     steps:
@@ -43,20 +45,35 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 xvfb xauth
+      - name: Prepare the pinned Ghostty VT library
+        shell: bash
+        run: |
+          ghostty_prefix="$RUNNER_TEMP/termera-ghostty"
+          python ../ghostty-vt/install-pinned.py "$ghostty_prefix"
+          echo "GHOSTTY_VT_DIR=$ghostty_prefix" >> "$GITHUB_ENV"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cygpath -aw "$ghostty_prefix/bin" >> "$GITHUB_PATH"
+          fi
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path ../ghostty-vt/Cargo.toml --all -- --check
       - name: Check compilation
         run: cargo check --locked
       - name: Lint proof targets
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test lazy rows and fixed cell grids
-        run: cargo test --locked
+        run: |
+          cargo clippy --locked --all-targets --features ghostty-vt -- -D warnings
+          cargo clippy --locked --manifest-path ../ghostty-vt/Cargo.toml --all-targets -- -D warnings
+      - name: Verify terminal protocol fixtures and rendered cells
+        run: |
+          cargo test --locked --manifest-path ../ghostty-vt/Cargo.toml
+          cargo test --locked --features ghostty-vt
       - name: Exercise Linux window under Xvfb
         if: runner.os == 'Linux'
-        run: xvfb-run -a -s '-screen 0 1280x800x24' cargo run --locked -- --smoke
+        run: xvfb-run -a -s '-screen 0 1280x800x24' cargo run --locked --features ghostty-vt -- --smoke
       - name: Exercise window
         if: runner.os != 'Linux'
-        run: cargo run --locked -- --smoke
+        run: cargo run --locked --features ghostty-vt -- --smoke
 
   android:
     name: Android ARM64 build
@@ -73,7 +90,7 @@ jobs:
       - name: Install Android build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev
+          sudo apt-get install -y libfontconfig1-dev patchelf
           if ! command -v keytool >/dev/null; then
             sudo apt-get install -y openjdk-17-jdk-headless
           fi
@@ -107,11 +124,19 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Install the pinned APK packager
         run: cargo install cargo-apk --version 0.10.0 --locked
+      - name: Cross-build the pinned Ghostty VT library
+        run: |
+          ghostty_prefix="$RUNNER_TEMP/termera-ghostty"
+          python ../ghostty-vt/install-pinned.py "$ghostty_prefix" --android-ndk "$ANDROID_NDK_ROOT"
+          echo "GHOSTTY_VT_DIR=$ghostty_prefix" >> "$GITHUB_ENV"
       - name: Build evaluation APK
         run: |
           # The APK build also compiles build scripts and proc macros for the host.
           cargo fetch --locked
-          CARGO_NET_OFFLINE=true cargo apk build --target aarch64-linux-android --lib
+          # cargo-apk 0.10 also searches deps; Cargo 1.100 moved build-script stdout.
+          install -Dm644 "$GHOSTTY_VT_DIR/lib/libghostty-vt.so" \
+            target/aarch64-linux-android/debug/deps/libghostty-vt.so
+          CARGO_NET_OFFLINE=true cargo apk build --target aarch64-linux-android --lib --features ghostty-vt
           git diff --exit-code -- Cargo.lock
       - name: Verify ARM64 package and entry point
         run: |
@@ -124,3 +149,7 @@ jobs:
           grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/proof-apk.txt"
           readelf --wide --dyn-syms "$lib" > "$RUNNER_TEMP/proof-symbols.txt"
           grep -E 'GLOBAL +DEFAULT +[0-9]+ +ANativeActivity_onCreate$' "$RUNNER_TEMP/proof-symbols.txt"
+          readelf -d "$lib" | grep -F 'Shared library: [libghostty-vt.so]'
+          unzip -p "$apk" lib/arm64-v8a/libghostty-vt.so > "$RUNNER_TEMP/packaged-ghostty.so"
+          readelf -h "$RUNNER_TEMP/packaged-ghostty.so" | grep -E 'Machine: +AArch64'
+          readelf -d "$RUNNER_TEMP/packaged-ghostty.so" | grep -F 'Library soname: [libghostty-vt.so]'

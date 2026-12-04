@@ -15,6 +15,10 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 gpu = ["slint/renderer-femtovg"]
+ghostty-vt = ["dep:termera-ghostty-vt"]
+
+[dependencies]
+termera-ghostty-vt = { path = "../ghostty-vt", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }

@@ -1,0 +1,4 @@
+sample,bytes,feed_mib_s,mean_resize_ms,mean_frame_ms,history_rows,grid_bytes,image_bytes
+1,16773120,260.02,0.3220,0.2507,391,397312,0
+2,16773120,261.71,0.3258,0.2129,391,397312,0
+3,16773120,260.56,0.3245,0.2221,391,397312,0

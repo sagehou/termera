@@ -3,7 +3,6 @@
 mod grid;
 mod rows;
 
-use grid::Grid;
 use rows::FixtureRows;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{
@@ -23,14 +22,18 @@ struct Proof {
 }
 
 impl Proof {
-    fn new() -> Result<Self, slint::PlatformError> {
+    fn new() -> Result<Self, Box<dyn Error>> {
         let window = ProofWindow::new()?;
         let tree = Rc::new(FixtureRows::tree());
         let table = Rc::new(FixtureRows::table());
         window.set_tree_rows(ModelRc::from(tree.clone()));
         window.set_table_rows(ModelRc::from(table.clone()));
-        window.set_compact_grid(Image::from_rgb8(Grid::Compact.render()));
-        window.set_dense_grid(Image::from_rgb8(Grid::Dense.render()));
+        #[cfg(feature = "ghostty-vt")]
+        let [compact, dense] = grid::terminal_grids()?;
+        #[cfg(not(feature = "ghostty-vt"))]
+        let [compact, dense] = [grid::Grid::Compact.render(), grid::Grid::Dense.render()];
+        window.set_compact_grid(Image::from_rgb8(compact));
+        window.set_dense_grid(Image::from_rgb8(dense));
 
         let tree_callback = tree.clone();
         window.on_toggle_group(move |group| tree_callback.toggle_group(group));
@@ -52,12 +55,21 @@ impl Proof {
         })
     }
 
-    fn snapshot(&self, label: &str) -> Result<(), Box<dyn Error>> {
+    fn snapshot(&self, label: &str, terminal: bool) -> Result<(), Box<dyn Error>> {
         let start = Instant::now();
         let pixels = self.window.window().take_snapshot()?;
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         let (width, height) = (pixels.width(), pixels.height());
         check(width > 0 && height > 0, "snapshot is empty")?;
+        if cfg!(feature = "ghostty-vt") && terminal {
+            check(
+                pixels
+                    .as_slice()
+                    .iter()
+                    .any(|p| [p.r, p.g, p.b] == grid::TERMINAL_FOREGROUND),
+                "snapshot is missing the styled Ghostty glyphs",
+            )?;
+        }
         eprintln!("{label}: {width}x{height} snapshot_ms={ms:.2}");
         Ok(())
     }
@@ -65,9 +77,12 @@ impl Proof {
     fn check_window(&self) -> Result<(), Box<dyn Error>> {
         let app = &self.window;
         let window = app.window();
-        let size = window.size().to_logical(window.scale_factor());
-        self.snapshot("80x24 grid")?;
+        let native = window.size().to_logical(window.scale_factor());
+        self.snapshot("80x24 grid", true)?;
 
+        let size = LogicalSize::new(native.width.max(960.0), native.height);
+        // Test divider geometry even when the hosted window cannot use the preferred size.
+        window.dispatch_event_with_result(WindowEvent::Resized { size })?;
         let sidebar = app.get_sidebar_width();
         drag_divider(window, LogicalPosition::new(sidebar + 3.0, 100.0))?;
         check(
@@ -105,6 +120,8 @@ impl Proof {
         )?;
         app.set_split_workspace(false);
 
+        // Snapshot only at the actual framebuffer size.
+        window.dispatch_event_with_result(WindowEvent::Resized { size: native })?;
         app.invoke_focus_fixture_input();
         window.dispatch_event_with_result(WindowEvent::KeyPressed {
             text: "測試".into(),
@@ -126,7 +143,7 @@ impl Proof {
         check(app.get_show_table(), "F6 did not switch to the table")?;
 
         app.invoke_jump_to_last_row();
-        self.snapshot("100000-row table")?;
+        self.snapshot("100000-row table", false)?;
         check(
             app.get_table_selection() == 99_999 && app.get_table_offset() < -1_000_000.0,
             "table did not jump to the end",
@@ -147,12 +164,15 @@ impl Proof {
 
         app.set_show_table(false);
         app.set_use_dense_grid(true);
-        self.snapshot("200x60 grid")?;
+        self.snapshot("200x60 grid", true)?;
         Ok(())
     }
 
     fn smoke(self) -> Result<(), Box<dyn Error>> {
         self.window.show()?;
+        self.window
+            .window()
+            .set_size(LogicalSize::new(960.0, 600.0));
         let outcome = Rc::new(RefCell::new(None));
         let completed = outcome.clone();
         Timer::single_shot(Duration::from_millis(250), move || {

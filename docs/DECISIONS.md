@@ -37,18 +37,18 @@ The Web client is a separate Svelte application consuming the shared Rust servic
 
 ## ADR-004: Ghostty libghostty-vt as terminal state engine
 
-**Status:** Accepted for technical validation; production adoption conditional
+**Status:** Conditional go for renderer and session integration
 
 Use a small, version-pinned adapter around libghostty-vt. The current upstream release is 1.0.2 (2026-11-24), MIT licensed, and the C ABI is stable across 1.x releases from 1.0. This removes the earlier concern that the released C ABI is still experimental; it does not remove the need to validate behavior and platform packaging.
 
-M0 must validate required escape sequences, image protocols, Unicode, keyboard modes, clipboard, search, selection, shell integration, scrollback, recording, snapshot compatibility, and platform packaging. Keep a fallback option until the acceptance matrix passes.
+P05 validated the pinned ABI, core terminal fixtures, a Slint cell renderer, and platform packaging. Continue with the engine for text terminal integration. Route clipboard effects through application policy. Design image composition and ZMODEM stream handling in their owning features. Keep production support conditional on their acceptance results. [Protocol evidence and follow-ups](evidence/m0/ghostty/README.md)
 
 Packaging constraints to account for:
 - Linux has no official prebuilt package; build from source.
 - The documented build requires a pinned Zig 0.17 toolchain.
-- Windows x86_64 and ARM64 archives exist, but upstream notes that the ARM64 archive is built but not run at release.
-- macOS ships an XCFramework; Android is listed as a supported/tested target, but Termera must prove its own build and runtime integration.
-- Verify release signatures/checksums and pin a tagged release; never ship the moving tip build.
+- Windows x64 uses the pinned DLL and MSVC import library. Windows ARM64 runtime verification is tracked in #20.
+- macOS uses the universal static XCFramework slice. Android uses a shared library to isolate the Wuffs symbols from Slint's Skia renderer.
+- Use release tags and verify upstream signatures and checksums.
 
 Official references:
 - https://lib.ghostty.org/vt/
@@ -84,7 +84,7 @@ Termera will establish its own information architecture, visual language, naviga
 
 **Status:** Accepted
 
-M0 must produce reproducible build, licensing, platform, terminal, rendering, and performance evidence. A prototype that merely launches is not sufficient. Any unresolved critical blocker requires an explicit scope or architecture decision before M1.
+M0 uses reproducible builds, automated proofs, license reviews and synthetic measurements to make integration decisions. Record an owner and fallback for each remaining capability gap. P22 owns matched hardware measurements and P23 owns device-specific release checks. [Execution order](EXECUTION_ORDER.md)
 
 
 ## ADR-010: Shared internationalization and environment-aware locale selection
