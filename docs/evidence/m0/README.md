@@ -9,7 +9,7 @@ Do not place screenshots or claims here without recording the exact source commi
 | Area | Required artifacts |
 |---|---|
 | CI and toolchains | Workflow run links, pinned toolchain manifests, build matrix, build logs |
-| Licensing and dependencies | Dependency inventory, SPDX identifiers, license texts/notices, Slint written clarification, decision record |
+| Licensing and dependencies | [Dependency inventory](dependencies.md), SPDX identifiers, license texts/notices, distribution checks |
 | Slint | [Native proof and platform checks](slint/README.md) |
 | Ghostty VT | Pinned upstream release/checksum, adapter source, VT fixtures, platform build results, protocol gap matrix |
 | Performance | Reference uniTerm baseline, Termera proof measurements, raw samples, scripts, hardware/OS details |
