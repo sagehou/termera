@@ -4,3 +4,6 @@
 #![forbid(unsafe_code)]
 
 pub mod v1;
+
+#[cfg(feature = "web-proof")]
+pub mod proof;

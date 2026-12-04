@@ -6,7 +6,7 @@
   "license": "GPL-3.0-only",
   "scripts": {
     "build": "vite build",
-    "test": "node --test tests/matching.test.js && playwright test"
+    "test": "node --test tests/matching.test.js tests/workspace-client.test.js && playwright test"
   },
   "dependencies": {
     "@fluent/bundle": "0.19.1",

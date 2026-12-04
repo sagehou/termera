@@ -20,7 +20,7 @@ The [workspace and interaction specification](PRODUCT_UX.md) defines how clients
 | macOS Apple Silicon / Intel | Desktop | planned |
 | Linux x64 / ARM64 | Desktop | planned |
 | Android | Mobile | planned |
-| Docker Web | Server + browser | planned |
+| Docker Web | Server + browser | validating. [Shared-core proof](evidence/m0/web/README.md) |
 | iOS / HarmonyOS | Future evaluation | deferred |
 
 ## Terminal and sessions

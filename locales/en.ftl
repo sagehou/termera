@@ -68,3 +68,85 @@ shell-terminal-no-matches = No matches
 shell-terminal-broadcast = Broadcast input
 shell-terminal-open-link = Open link
 shell-terminal-link-open-error = Could not open the link.
+
+# Web terminal workspace controls and status messages.
+workspace-page-title = Terminal workspace · Termera
+workspace-skip-main = Skip to workspace
+workspace-heading = Termera
+workspace-notes-toggle = Workspace notes
+workspace-note-token = Enter a 64-character hexadecimal access token. The token stays in memory only and is never written to browser storage, URLs, or logs.
+workspace-note-session = Disconnected sessions remain available on the server for 10 seconds for manual reconnect without resending input. Output is capped at 64 Ki characters per session.
+
+access-heading = Access
+access-token-label = Access token
+access-submit = Authenticate
+access-authenticated = Authenticated
+access-clear = Clear token
+access-token-invalid = Enter a 64-character hexadecimal token.
+
+connections-heading = Connections
+connections-refresh = Refresh connections
+connections-empty-unauthenticated = Authenticate to load available connections.
+connections-focus-token = Enter access token
+connections-empty = No connections available.
+protocol-local-shell = Local shell
+protocol-ssh = SSH
+protocol-vnc = VNC
+capability-terminal-unavailable = Terminal unsupported
+
+terminal-heading = Terminal
+sessions-list-label = Open sessions
+terminal-empty = No active terminal session.
+terminal-open-action = Open terminal
+session-reconnect = Reconnect
+session-end = End session
+
+session-state-created = Created
+session-state-connecting = Connecting
+session-state-active = Active
+session-state-reconnecting = Reconnecting
+session-state-closing = Closing
+session-state-closed = Closed
+session-state-failed = Failed
+
+stream-state-connecting = Stream connecting
+stream-state-connected = Stream connected
+stream-state-disconnected = Stream disconnected
+stream-state-closed = Stream closed
+
+# The profile name is user-provided. Preserve it as supplied in every language.
+terminal-output-label = Terminal output for { $profile }
+terminal-missed-output = Stream was interrupted; output during disconnection may be missing.
+# Count of skipped output chunks reported by the server as a decimal string.
+terminal-gap-skipped = Stream skipped { $skipped } output chunks.
+# Formatted character limit for the per-session terminal buffer.
+terminal-output-truncated = Retaining the latest { $limit } characters.
+
+terminal-input-label = Terminal input
+terminal-send = Send
+terminal-input-too-long = Input exceeds the 4,096-byte UTF-8 frame limit.
+terminal-input-busy = Send queue is busy; input was not resent.
+terminal-input-disconnected = Reconnect the stream before sending input.
+
+status-authenticated = Access token verified.
+status-token-cleared = Access token cleared from memory.
+# The profile name is user-provided. Preserve it as supplied in every language.
+status-session-opened = Opened terminal session for { $profile }.
+status-session-disconnected = Stream disconnected for { $profile }. Reconnect within 10 seconds to resume.
+status-session-reconnected = Reconnected stream for { $profile }.
+status-session-ended = Ended terminal session for { $profile }.
+
+error-unauthorized = Access token was rejected or expired.
+error-not-found = Connection or session was not found. Disconnected sessions expire after 10 seconds.
+error-resource-exhausted = Resource limit reached; wait before retrying.
+error-conflict = Session stream is already attached elsewhere.
+error-invalid-input = Request was rejected due to invalid input.
+error-unsupported = Requested capability is not supported.
+error-deadline-exceeded = Request timed out.
+error-unavailable = Service or session transport is currently unavailable.
+error-network = Network request failed.
+# Stable machine-readable error code returned by the server.
+error-unexpected = Operation failed ({ $code }).
+
+# A calendar date that the application already formatted for the current language.
+workspace-footer = Termera · GPL-3.0-only, provided without warranty · { $date }

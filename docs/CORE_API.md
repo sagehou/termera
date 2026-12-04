@@ -24,7 +24,7 @@ The dependency check inspects Cargo's declared and resolved graph. It rejects re
 
 ## Web API v1 mapping
 
-`termera-server::v1` defines typed request, response and event values for the future `/api/v1` transport. The native caller shares the domain behavior and reads Rust types directly.
+`termera-server::v1` defines request, response and event values for the `/api/v1` proof. The native caller shares the domain behavior and reads Rust types directly. [HTTP and WebSocket proof](evidence/m0/web/README.md)
 
 | Operation | v1 contract |
 |---|---|

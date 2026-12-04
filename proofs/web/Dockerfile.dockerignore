@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-only
+.git
+**/target
+**/node_modules
+**/dist
+**/playwright-report
+**/test-results
