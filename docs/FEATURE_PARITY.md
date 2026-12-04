@@ -34,7 +34,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Serial | validating | Platform device access and configuration |
 | Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
 | WSL | planned | Windows only |
-| Workspace tabs and arbitrary split panes | planned | Independent session lifecycle |
+| Workspace tabs and arbitrary split panes | planned | P08 verifies the session lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
 | Broadcast input | planned | Explicit target selection and safety |
 | Search and selection | validating | Terminal engine integration |
 | Shell integration and smart completion | planned | Shell-specific adapters |
