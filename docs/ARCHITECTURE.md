@@ -33,6 +33,7 @@ Desktop / Android (Slint)             Docker Web (Svelte)
 - `termera-ai`: model providers, tool policy, agent loop, Skills and MCP.
 - `termera-native`: Slint application and platform integration.
 - `termera-server`: Web/API service, authentication, tenant boundaries, WebSocket streaming.
+- `termera-test-fixtures`: in-memory implementations and cross-client service tests.
 - `web`: Svelte client.
 
 The workspace may begin with fewer crates, but these dependency boundaries must remain clear.
@@ -45,6 +46,8 @@ The workspace may begin with fewer crates, but these dependency boundaries must 
 - Native and Web clients call application services.
 - UI state never owns protocol sockets or long-running tasks.
 - Persistence and secret storage are behind interfaces.
+
+`termera-core` and `termera-session` each depend on `termera-domain`. The native and server crates consume the same application service. The workspace checks all Cargo features and target declarations in CI. [Shared service contract](CORE_API.md) · [Domain glossary](../GLOSSARY.md)
 
 ## Session lifecycle
 

@@ -34,13 +34,40 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Check compilation
-        run: cargo check --workspace
+        run: cargo check --workspace --locked
+
+      - name: Verify workspace dependency boundaries
+        run: |
+          python3 -B -m unittest discover -s tools -p 'test_*.py'
+          python3 -B tools/check_workspace.py
 
       - name: Lint all targets
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Run tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Test the benchmark sampler
         run: python3 -B -m unittest discover -s scripts/benchmarks
+
+      - name: Check Android ARM64 compilation
+        run: |
+          rustup target add aarch64-linux-android
+          cargo check --workspace --all-targets --locked --target aarch64-linux-android
+
+  desktop:
+    name: Rust workspace (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Load pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Run workspace tests
+        run: cargo test --workspace --locked

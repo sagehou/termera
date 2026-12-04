@@ -37,6 +37,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+With Python 3, check the dependency graph and its policy tests.
+
+```sh
+python3 -B tools/check_workspace.py
+python3 -B -m unittest discover -s tools -p 'test_*.py'
+```
+
 ## UI and performance
 
 - Avoid WebView in native application windows except for explicitly isolated compatibility surfaces where no practical native option exists.
