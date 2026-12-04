@@ -17,6 +17,8 @@ Do not treat an absolute 60 MB idle target or a 30% reduction target as accepted
 
 ## M0 reference benchmark protocol
 
+The [benchmark procedure](evidence/m0/benchmarks/README.md) pins the reference builds and documents workload, process and GPU accounting for each target.
+
 Run the same published uniTerm release/build and the Termera proof build on the same physical machine, OS image, display scale, power profile, and workload. Record the exact commit, dependency versions, build profile, and benchmark script.
 
 Required scenarios:

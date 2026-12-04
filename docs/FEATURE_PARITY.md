@@ -8,6 +8,8 @@ Status: `planned`, `validating`, `in-progress`, `verified`, or `deferred`.
 
 Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.md](PLATFORM_CAPABILITIES.md) for the capability-by-platform matrix and limitations. A platform feature is only marked verified after platform-specific acceptance tests pass.
 
+[Slint native proof](evidence/m0/slint/README.md) tracks windowing, input and rendering evidence for the native client before production UI work.
+
 ## Platforms
 
 | Capability | Target | Status |
@@ -32,7 +34,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Serial | validating | Platform device access and configuration |
 | Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
 | WSL | planned | Windows only |
-| Workspace tabs and arbitrary split panes | planned | Independent session lifecycle |
+| Workspace tabs and arbitrary split panes | planned | P08 verifies the session lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
 | Broadcast input | planned | Explicit target selection and safety |
 | Search and selection | validating | Terminal engine integration |
 | Shell integration and smart completion | planned | Shell-specific adapters |

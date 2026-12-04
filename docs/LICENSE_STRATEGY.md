@@ -44,12 +44,20 @@ Slint's repository contains multiple license categories. The framework, document
 
 ## Review checklist before first distribution
 
+- Use the [P02 dependency inventory](evidence/m0/dependencies.md) as the starting point for the actual release's dependency and asset list.
 - [ ] Complete the dependency and asset inventory in #2.
 - [ ] Confirm all bundled dependencies are GPLv3-compatible.
 - [ ] Add third-party notices and preserve upstream notices.
 - [ ] Implement the GPL legal-notice screen in native and Web interfaces.
 - [ ] Ensure each binary release has a corresponding source revision and build instructions.
 - [ ] Review platform-specific installation information obligations, including GPLv3 section 6 where applicable.
+
+## Release verification
+
+1. Identify the source commit, artifact digest, locked dependency versions, features and target. Check the final desktop archives/installers, Android package and Docker layers for compiled or bundled libraries, browser code, tools, fonts and icons. Record external system libraries and independently installed providers separately.
+2. For source copies, preserve copyright, applicable license and warranty notices under §4. For modified source, record the changes and dates and apply the §5 terms to the combined covered work. Keep each third-party component's terms in its preserved notice and list the original notices in `THIRD_PARTY_NOTICES.md`.
+3. For binaries, APKs, images and served client object code, publish the matching Corresponding Source through a §6-compliant method. Use an accessible source link alongside each download or image reference, tied to its digest. Include the source for the covered artifact, needed interface definitions and scripts controlling build and installation. Check applicable installation information for User Products and whether the distribution channel permits the recipient's GPL rights. A clean checkout of that source should reproduce the release inputs.
+4. Native shell (#7) and Web client (#11) acceptance includes a keyboard- and touch-accessible **About / Legal** entry. Show the copyright and GPL rights, a way to view the full license and third-party notices, and one no-warranty notice in the Legal page footer. Check desktop and Android with network access disabled, and Web after initial load, in each supported language. Include this in the release evidence for #20.
 
 ## Official references
 
