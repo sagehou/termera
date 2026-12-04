@@ -772,6 +772,7 @@ component FilePane inherits Rectangle {
     in property <bool> copy-available: false;
     in property <bool> can-rename: false;
     in property <bool> can-preview: false;
+    in property <bool> read-only: false;
     in property <int> focus-revision: 0;
 
     callback activate();
@@ -794,10 +795,10 @@ component FilePane inherits Rectangle {
     private property <bool> has-single-selection: root.rows.length > 0 && root.selection-count == 1;
     private property <bool> can-open-cursor: !root.busy && root.cursor-is-directory;
     private property <bool> can-copy-selection: !root.busy && root.copy-available && root.rows.length > 0;
-    private property <bool> can-create-entry: !root.busy && !root.copying;
-    private property <bool> can-rename-selection: !root.busy && !root.copying && root.can-rename && root.has-single-selection;
+    private property <bool> can-create-entry: !root.read-only && !root.busy && !root.copying;
+    private property <bool> can-rename-selection: !root.read-only && !root.busy && !root.copying && root.can-rename && root.has-single-selection;
     private property <bool> can-preview-selection: !root.busy && !root.copying && root.can-preview;
-    private property <bool> can-delete-selection: !root.busy && !root.copying && root.has-selected-entries;
+    private property <bool> can-delete-selection: !root.read-only && !root.busy && !root.copying && root.has-selected-entries;
     private property <bool> can-select-all: !root.busy && root.rows.length > 0 && root.selection-count < root.rows.length;
     private property <bool> can-clear-selection: !root.busy && root.has-selected-entries;
     private property <bool> show-multi-select-toggle: root.compact && root.rows.length > 0
@@ -1096,7 +1097,7 @@ component FilePane inherits Rectangle {
                     }
                 }
 
-                if root.rows.length > 0: Button {
+                if root.rows.length > 0 || root.read-only: Button {
                     text: root.strings.refresh;
                     min-height: root.compact ? Theme.touch-height : 36px;
                     enabled: root.interactive && !root.busy;
@@ -1107,7 +1108,7 @@ component FilePane inherits Rectangle {
                     }
                 }
 
-                Button {
+                if !root.read-only: Button {
                     text: root.copy-label.is-empty ? root.strings.copy-to-other : root.copy-label;
                     primary: root.can-copy-selection;
                     min-height: root.compact ? Theme.touch-height : 36px;
@@ -1156,7 +1157,7 @@ component FilePane inherits Rectangle {
             }
         }
 
-        ScrollView {
+        if !root.read-only: ScrollView {
             height: root.compact ? Theme.touch-height : 36px;
 
             HorizontalLayout {
@@ -1401,8 +1402,8 @@ component FilePane inherits Rectangle {
                     visible: root.rows.length > 0;
 
                     for row[index] in root.rows: row-item := Rectangle {
-                        property <bool> is-selected: (index >= 0 && index < root.selection.length)
-                            ? root.selection[index] : false;
+                        property <bool> is-selected: root.read-only ? self.is-cursor
+                            : ((index >= 0 && index < root.selection.length) ? root.selection[index] : false);
                         property <bool> is-cursor: index == root.selected;
                         property <bool> pointer-shift: false;
                         property <bool> pointer-toggle: false;
@@ -1635,6 +1636,8 @@ export component FileWorkspace inherits Rectangle {
     in property <FilesSelectionStrings> selection-strings;
     in property <FilesSftpStrings> sftp-strings;
     in property <bool> left-mounted: true;
+    in property <bool> single-pane: false;
+    in property <bool> read-only: false;
     in property <bool> sftp-connected: false;
     in property <[FileRow]> left-rows;
     in property <[FileRow]> right-rows;
@@ -1795,7 +1798,9 @@ export component FileWorkspace inherits Rectangle {
     }
 
     public function switch-side(side: int) {
-        if !root.left-mounted {
+        if root.single-pane {
+            root.active-side = 0;
+        } else if !root.left-mounted {
             root.active-side = 1;
         } else {
             root.active-side = side <= 0 ? 0 : 1;
@@ -1812,7 +1817,7 @@ export component FileWorkspace inherits Rectangle {
             if !root.interactive {
                 return reject;
             }
-            if event.text == Key.F6 {
+            if !root.single-pane && event.text == Key.F6 {
                 if root.left-mounted {
                     root.switch-side(root.active-side == 0 ? 1 : 0);
                 } else {
@@ -1831,7 +1836,7 @@ export component FileWorkspace inherits Rectangle {
             padding: root.workspace-padding;
             spacing: Theme.small-gap;
 
-            if root.compact && root.left-mounted: HorizontalLayout {
+            if root.compact && root.left-mounted && !root.single-pane: HorizontalLayout {
                 spacing: Theme.small-gap;
 
                 Button {
@@ -1861,7 +1866,7 @@ export component FileWorkspace inherits Rectangle {
                 vertical-stretch: 1;
                 spacing: Theme.gap;
 
-                if root.left-mounted && (!root.compact || root.active-side == 0): FilePane {
+                if root.left-mounted && (root.single-pane || !root.compact || root.active-side == 0): FilePane {
                     horizontal-stretch: 1;
                     pane-label: root.file-strings.left-pane;
                     strings: root.file-strings;
@@ -1888,6 +1893,7 @@ export component FileWorkspace inherits Rectangle {
                     copy-available: root.left-mounted && root.left-copy-available;
                     can-rename: root.left-can-rename;
                     can-preview: root.left-mounted && root.left-can-preview;
+                    read-only: root.read-only;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 0; }
                     focus-changed(focused) => { root.left-focused-state = focused; }
@@ -1902,7 +1908,7 @@ export component FileWorkspace inherits Rectangle {
                     preview-request => { root.preview-request(0); }
                 }
 
-                if !root.left-mounted || !root.compact || root.active-side == 1: FilePane {
+                if !root.single-pane && (!root.left-mounted || !root.compact || root.active-side == 1): FilePane {
                     horizontal-stretch: 1;
                     pane-label: root.file-strings.right-pane;
                     strings: root.file-strings;
@@ -1929,6 +1935,7 @@ export component FileWorkspace inherits Rectangle {
                     copy-available: root.left-mounted && root.right-copy-available;
                     can-rename: root.right-can-rename;
                     can-preview: root.right-can-preview;
+                    read-only: root.read-only;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 1; }
                     focus-changed(focused) => { root.right-focused-state = focused; }

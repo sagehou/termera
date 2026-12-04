@@ -18,7 +18,7 @@ Use this matrix to decide which actions the client should offer. Enable a capabi
 | Serial devices | Partial target, system device access | Partial target, system device access | Partial target, device permissions | Partial target, USB host and per-device permission | Unavailable |
 | SFTP / SCP | Full target | Full target | Full target | Full target | Full target via server |
 | FTP / FTPS, SMB, WebDAV, S3 | Full target | Full target | Full target | Full target | Full target via server |
-| Local files | Full target | Full target | Full target | Partial target, scoped storage and system picker | Partial target, browser-selected uploads and downloads |
+| Local files | Full target | Full target | Full target | Scoped folder browsing and read-only text preview through the system picker | Partial target, browser-selected uploads and downloads |
 | ZMODEM | Full target | Full target | Full target | Partial target, system-selected files | Partial target, browser-selected files and server transfer |
 | Kitty Graphics | Partial target, inline media after renderer tests | Partial target, inline media after renderer tests | Partial target, inline media after renderer tests | Partial target, inline media after renderer tests | Partial target, subject to Web renderer |
 | Sixel / iTerm2 inline images | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable |

@@ -2,6 +2,9 @@
 
 //! The application API used in-process by the native client.
 
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "android_files/model.rs"]
+mod android_file_model;
 #[cfg(feature = "shell")]
 mod shell;
 #[cfg(feature = "terminal")]

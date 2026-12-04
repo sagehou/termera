@@ -10,6 +10,8 @@ cargo run --locked -p termera-native --features shell
 
 On Linux install the Fontconfig and D-Bus development packages. Termera opens its database under the platform's application data directory. Set `TERMERA_DATA_DIR` to use an alternate directory. The Android shell uses the application's internal directory and reads the ordered `LocaleList`. Set the interface language in Settings or select **System default**. About and legal shows the copyright, warranty and redistribution notice and the full GPLv3 license.
 
+Build the Android ARM64 debug APK with `bash scripts/android/build-debug-apk.sh` from the repository root. The build uses Cargo APK 0.10.0, JDK 17, Android API 35, NDK r30 and Build Tools 36.0.0. Slint's prebuilt Skia 0.157 binaries use the r30 C++ runtime. The script packages the NativeActivity subclass alongside the Slint library and signs the APK under Cargo's target directory. [Native shell workflow](../.github/workflows/native-shell.yml) · [Slint Android build requirements](https://github.com/slint-ui/slint/issues/14824)
+
 ## Components
 
 - Use the canvas behind the panels, subtle borders for inactive panes and the mint accent for active panes and focus. Spacing and radius come from [the Slint theme](../crates/termera-native/ui/tokens.slint). Labels and headings wrap. Surface controls use the built-in Slint semantics and platform focus behavior.
@@ -19,6 +21,8 @@ On Linux install the Fontconfig and D-Bus development packages. Termera opens it
 - Use the shared [English and Simplified Chinese catalog](I18N.md) for controls and messages. Profile names and addresses retain their saved text.
 
 ## Files
+
+On Android, choose **Open folder** and approve a folder in the system picker. Tap a folder to select it, then choose **Open folder** to navigate into it. Use **Parent folder** to move up and **Preview** to read a selected text file. **Change folder** opens the system picker again. Cancelling keeps the current folder open. [Android scoped browsing](FILES.md#android-scoped-browsing)
 
 On Linux, macOS and Windows, open **Files** and enter an absolute folder path. Browse and select entries within that folder. The desktop shows both panes and the compact layout switches between them. Use F6 to switch panes, the arrow keys to select a row and Enter to open a directory.
 
@@ -48,5 +52,7 @@ cargo run --locked -p termera-native --features shell-tests -- --smoke
 The tests cover nested split placement, compact view, detachment and reattachment, owner scope, accessible navigation and keyboard focus. The smoke shows a native window, switches between Simplified Chinese and the system language, and reads the saved preference back from SQLite. It opens a disposable file root, pages through a directory, fills and clears the copy queue, verifies that queued copies finish after switching pages, and exercises retry and overwrite conflicts. It checks filename validation, selection across pages, atomic admission to the copy queue, dual-pane refresh, rename conflicts, delete confirmation and partial batch deletion that preserves non-empty folders. It opens the SFTP form from a saved SSH profile and verifies that invalid or missing trust leaves the connection closed.
 
 The preview smoke checks UTF-8, the byte limit, cancelling an active read, and saving a copy after a name conflict. It also checks successful original saves and verifies that a stale snapshot or hard-linked file keeps the draft available. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
+
+The Android Files workflow runs an x86_64 emulator on GitHub Actions. The test opens the system picker, cancels a selection, then grants the app a disposable document tree. It exercises directory navigation, pagination, UTF-8 preview and rejection of access outside that tree. [Android Files workflow](../.github/workflows/android-files.yml)
 
 The shell uses Slint 1.19.1 and the platform backends validated in P04. The `shell-tests` feature adds the matching Slint test backend for accessibility probes. Android uses `jni` 0.22.4, also used by the P04 Android backend. [Slint platform proof](https://github.com/sagehou/termera/pull/30) · [GPLv3 dependency review](https://github.com/sagehou/termera/pull/28)

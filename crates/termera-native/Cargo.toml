@@ -16,6 +16,7 @@ required-features = ["shell"]
 [features]
 shell = ["dep:getrandom", "dep:jni", "dep:slint", "dep:slint-build", "dep:termera-files", "dep:termera-i18n", "dep:termera-protocols", "dep:termera-security", "dep:termera-storage", "dep:tokio", "dep:tokio-util"]
 shell-tests = ["shell", "dep:i-slint-backend-testing", "dep:i-slint-core", "dep:tempfile"]
+android-files-smoke = ["shell"]
 terminal = ["shell", "dep:termera-session", "dep:termera-terminal", "dep:url", "tokio/rt-multi-thread", "tokio/time"]
 
 [dependencies]
@@ -45,12 +46,15 @@ tokio-util = { version = "=0.7.20", features = ["rt"], optional = true }
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "=0.22.4", optional = true }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "accessibility"], optional = true }
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "sync", "time"], optional = true }
+tokio-util = { version = "=0.7.20", features = ["rt"], optional = true }
 
 [build-dependencies]
 slint-build = { version = "=1.19.1", optional = true }
 
 [package.metadata.android]
 package = "org.termera.app"
+apk_name = "termera-native-base"
 build_targets = ["aarch64-linux-android"]
 
 [package.metadata.android.sdk]
@@ -59,3 +63,7 @@ target_sdk_version = 35
 
 [package.metadata.android.application]
 label = "Termera"
+has_code = true
+
+[package.metadata.android.application.activity]
+name = "org.termera.app.TermeraActivity"

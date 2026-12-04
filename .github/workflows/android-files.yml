@@ -1,0 +1,89 @@
+name: Android Files
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-files.yml'
+      - 'Cargo.lock'
+      - 'scripts/android/**'
+      - 'crates/termera-native/android/**'
+      - 'crates/termera-native/Cargo.toml'
+      - 'crates/termera-native/src/shell.rs'
+      - 'crates/termera-native/src/android_files.rs'
+      - 'crates/termera-native/src/android_files/**'
+      - 'crates/termera-native/ui/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  scoped-files:
+    name: Android scoped Files smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install Android build and emulator prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev openjdk-17-jdk-headless
+          rustup target add x86_64-linux-android
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          sdk="$RUNNER_TEMP/termera-files-sdk"
+          tools_archive="$RUNNER_TEMP/commandlinetools-linux-13114758_latest.zip"
+          tools_dir="$sdk/cmdline-tools/19.0"
+          mkdir -p "$sdk/cmdline-tools"
+          curl --fail --silent --show-error --location --retry 3 --max-time 600 \
+            https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \
+            -o "$tools_archive"
+          # Checksum from the Google Android SDK repository index.
+          printf '%s  %s\n' 5fdcc763663eefb86a5b8879697aa6088b041e70 "$tools_archive" | sha1sum -c
+          unzip -q "$tools_archive" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$tools_dir"
+          rm -- "$tools_archive"
+          "$tools_dir/bin/sdkmanager" --sdk_root="$sdk" --licenses < <(yes)
+          "$tools_dir/bin/sdkmanager" --sdk_root="$sdk" --install \
+            "platform-tools" "platforms;android-35" "build-tools;36.0.0" \
+            "ndk;30.0.16248370" "emulator" "system-images;android-35;default;x86_64"
+          {
+            echo "JAVA_HOME=$JAVA_HOME"
+            echo "ANDROID_HOME=$sdk"
+            echo "ANDROID_SDK_ROOT=$sdk"
+            echo "ANDROID_NDK_ROOT=$sdk/ndk/30.0.16248370"
+            echo "ANDROID_NDK=$sdk/ndk/30.0.16248370"
+          } >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME/bin" "$tools_dir/bin" >> "$GITHUB_PATH"
+      - name: Build the x86_64 smoke APK
+        run: |
+          ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_x86_64_linux_android="$ndk_bin/x86_64-linux-android26-clang"
+          export AR_x86_64_linux_android="$ndk_bin/llvm-ar"
+          cargo install cargo-apk --version 0.10.0 --locked
+          TERMERA_ANDROID_FEATURES=android-files-smoke scripts/android/build-debug-apk.sh x86_64-linux-android
+      - name: Exercise SAF picker and Files on the hosted emulator
+        run: |
+          sudo chmod a+rw /dev/kvm
+          export ANDROID_USER_HOME="$RUNNER_TEMP/termera-files-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd -n termera-files -k "system-images;android-35;default;x86_64" \
+            --path "$ANDROID_AVD_HOME/termera-files.avd" --force
+          emulator_bin="$ANDROID_HOME/emulator/emulator"
+          "$emulator_bin" -list-avds | grep -Fx termera-files
+          adb_bin="$ANDROID_HOME/platform-tools/adb"
+          trap '"$adb_bin" emu kill >/dev/null 2>&1 || true' EXIT
+          "$emulator_bin" -avd termera-files -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 2048 > "$RUNNER_TEMP/android-files-emulator.log" 2>&1 &
+          python3 -B scripts/android/smoke-files.py "$adb_bin" target/debug/apk/termera-native.apk
+      - name: Print emulator log if the smoke fails
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/android-files-emulator.log" ]; then
+            tail -80 "$RUNNER_TEMP/android-files-emulator.log"
+          fi

@@ -139,6 +139,7 @@ workspace-license-link = GNU GPLv3 许可全文
 
 files-title = 文件
 files-unmounted = 尚未打开本地文件夹。
+files-selected-folder = 已选文件夹
 files-open-folder = 打开文件夹
 files-change-folder = 更换文件夹
 files-folder-path = 文件夹的绝对路径
