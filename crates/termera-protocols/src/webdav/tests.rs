@@ -11,14 +11,14 @@ use tokio::{
 
 use super::*;
 
-fn owner(user: u64) -> Owner {
+fn owner(user: u128) -> Owner {
     Owner {
         tenant_id: TenantId::new(1).unwrap(),
         user_id: UserId::new(user).unwrap(),
     }
 }
 
-fn request(user: u64) -> RequestContext<'static> {
+fn request(user: u128) -> RequestContext<'static> {
     RequestContext::new(
         owner(user),
         Instant::now() + Duration::from_secs(5),
