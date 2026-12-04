@@ -2,14 +2,15 @@
 
 use std::{num::NonZeroU64, sync::Arc};
 
-use termera_domain::{
-    Error, RequestContext,
-    files::{FileName, FilePath, FileReader},
-};
 use termera_files::LocalFiles;
 use termera_protocols::ssh::ScpFiles;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+
+use crate::domain::{
+    Error, RequestContext,
+    files::{FileName, FilePath, FileReader},
+};
 
 use super::{
     CopyJob, CopyRoute, Gui, LoginAttempt, Notice, ShellWindow, prepare_login, render_transfers,
@@ -103,11 +104,11 @@ pub(super) fn enqueue(
         async move {
             let remote = login.open_scp(owner, keys, shutdown, stop).await?;
             Ok(CopyJob {
-                route: CopyRoute::Scp(Transfer {
+                route: CopyRoute::Scp(Box::new(Transfer {
                     upload,
                     local: local_files,
                     remote,
-                }),
+                })),
                 source,
                 destination,
                 size: None,

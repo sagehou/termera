@@ -126,7 +126,7 @@ enum CopyRoute {
         to: FileSource,
         target_pane: usize,
     },
-    Scp(scp::Transfer),
+    Scp(Box<scp::Transfer>),
 }
 
 enum StagedTransfer {
