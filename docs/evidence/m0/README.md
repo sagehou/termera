@@ -9,12 +9,18 @@ Do not place screenshots or claims here without recording the exact source commi
 | Area | Required artifacts |
 |---|---|
 | CI and toolchains | Workflow run links, pinned toolchain manifests, build matrix, build logs |
-| Licensing and dependencies | Dependency inventory, SPDX identifiers, license texts/notices, Slint written clarification, decision record |
-| Slint | Proof source reference, platform build/run results, UI interaction/accessibility/IME test notes, resource measurements |
+| Licensing and dependencies | [Dependency inventory](dependencies.md), SPDX identifiers, license texts/notices, distribution checks |
+| Slint | [Native proof and platform checks](slint/README.md) |
 | Ghostty VT | Pinned upstream release/checksum, adapter source, VT fixtures, platform build results, protocol gap matrix |
 | Performance | Reference uniTerm baseline, Termera proof measurements, raw samples, scripts, hardware/OS details |
 | Remote desktop | Native frame presentation proof, input/clipboard proof, protocol integration report, renderer decision |
 | Web | Rust service + Svelte proof, Docker image/run details, API/event contract, auth/tenant test results |
+
+## Engineering bootstrap
+
+**GO for UI-independent Rust development.** At `2693c43`, the Rust 1.100.1 workspace passed formatting, compilation, Clippy and the downstream import test on `ubuntu-24.04`. A separate clean Linux x86_64 checkout passed the same checks with Cargo offline. [Issue #1](https://github.com/sagehou/termera/issues/1) · [PR #26](https://github.com/sagehou/termera/pull/26) · [CI step results](https://github.com/sagehou/termera/actions/runs/46804938209/job/143200452871) · [Pinned toolchain](../../../rust-toolchain.toml) · [Reproduce locally](../../../AGENTS.md#local-checks)
+
+Desktop build smoke checks follow the native target introduced by the [Slint proof](https://github.com/sagehou/termera/issues/3) and the [native shell](https://github.com/sagehou/termera/issues/7).
 
 ## Naming
 

@@ -10,6 +10,8 @@ Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.m
 
 The [workspace and interaction specification](PRODUCT_UX.md) defines how clients present targets, permissions and recovery actions.
 
+[Slint native proof](evidence/m0/slint/README.md) tracks windowing, input and rendering evidence for the native client before production UI work.
+
 ## Platforms
 
 | Capability | Target | Status |
@@ -23,6 +25,8 @@ The [workspace and interaction specification](PRODUCT_UX.md) defines how clients
 
 ## Terminal and sessions
 
+P07 exercises saved profiles, capability discovery and session creation with in-memory providers. [Shared service contract](CORE_API.md)
+
 | Feature | Status | Notes |
 |---|---|---|
 | SSH | planned | Auth methods, host keys, jump hosts, agent forwarding, tunnels |
@@ -32,7 +36,7 @@ The [workspace and interaction specification](PRODUCT_UX.md) defines how clients
 | Serial | validating | Platform device access and configuration |
 | Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
 | WSL | planned | Windows only |
-| Workspace tabs and arbitrary split panes | planned | Independent session lifecycle |
+| Workspace tabs and arbitrary split panes | planned | P08 verifies the session lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
 | Broadcast input | planned | Explicit target selection and safety |
 | Search and selection | validating | Terminal engine integration |
 | Shell integration and smart completion | planned | Shell-specific adapters |

@@ -48,6 +48,8 @@ Use this matrix to decide which actions the client should offer. Enable a capabi
 
 ## Platform-specific principles
 
+The [P04 native proof](evidence/m0/slint/README.md) records Slint window and rendering checks on Windows x64, macOS ARM64 and Linux x64, and APK packaging on Android ARM64. Runtime device evidence and production capability verification are tracked per platform.
+
 ### Windows
 - Support Windows x64 first; ARM64 is a target but must be validated for all native dependencies.
 - WSL and Windows-specific credential, PTY, serial, firewall, and system integration use dedicated adapters.
