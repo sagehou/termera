@@ -5,8 +5,12 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+terminal-runtime = ["dep:termera-terminal"]
+
 [dependencies]
 termera-domain.workspace = true
+termera-terminal = { path = "../termera-terminal", features = ["runtime"], optional = true }
 
 [dev-dependencies]
 log = "=0.4.35"

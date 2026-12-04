@@ -10,7 +10,7 @@ use std::{
 
 use termera_domain::Error;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
+use tokio_util::sync::{CancellationToken, DropGuard, WaitForCancellationFutureOwned};
 
 pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -32,6 +32,7 @@ pub(super) struct ScopedIo<T> {
     io: T,
     read_stop: Pin<Box<WaitForCancellationFutureOwned>>,
     write_stop: Pin<Box<WaitForCancellationFutureOwned>>,
+    _release: Option<DropGuard>,
 }
 
 impl<T> ScopedIo<T> {
@@ -40,7 +41,15 @@ impl<T> ScopedIo<T> {
             io,
             read_stop: Box::pin(stop.clone().cancelled_owned()),
             write_stop: Box::pin(stop.cancelled_owned()),
+            _release: None,
         }
+    }
+
+    /// Cancel the bridge when its consumer drops the transport.
+    pub(super) fn owned(io: T, stop: CancellationToken) -> Self {
+        let mut scoped = Self::new(io, stop.clone());
+        scoped._release = Some(stop.drop_guard());
+        scoped
     }
 }
 

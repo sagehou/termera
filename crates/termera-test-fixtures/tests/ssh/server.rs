@@ -220,6 +220,21 @@ impl server::Handler for Handler {
         }
     }
 
+    async fn window_change_request(
+        &mut self,
+        id: ChannelId,
+        columns: u32,
+        rows: u32,
+        width: u32,
+        height: u32,
+        session: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        session.data(
+            id,
+            format!("\r\npty:{columns},{rows},{width},{height}\r\n").into_bytes(),
+        )
+    }
+
     async fn shell_request(
         &mut self,
         id: ChannelId,

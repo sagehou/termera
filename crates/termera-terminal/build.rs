@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "ghostty")]
 use std::{env, path::PathBuf};
 
+#[cfg(not(feature = "ghostty"))]
+fn main() {}
+
+#[cfg(feature = "ghostty")]
 fn main() {
-    println!("cargo:rerun-if-changed=src/bridge.c");
+    println!("cargo:rerun-if-changed=src/ghostty/bridge.c");
     println!("cargo:rerun-if-env-changed=GHOSTTY_VT_DIR");
     let prefix = PathBuf::from(
         env::var_os("GHOSTTY_VT_DIR")
@@ -15,7 +20,7 @@ fn main() {
     let shared = matches!(target_os.as_str(), "windows" | "android");
     let mut bridge = cc::Build::new();
     bridge
-        .file("src/bridge.c")
+        .file("src/ghostty/bridge.c")
         .include(prefix.join("include"))
         .std("c11");
     if !shared {

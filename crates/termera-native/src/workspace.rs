@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(any(feature = "terminal", test))]
+use termera_core::domain::Capability;
 use termera_core::domain::{Error, Owner, Session, SessionId};
 
 const MAX_SESSIONS: usize = 32;
@@ -17,6 +19,7 @@ pub enum SplitDirection {
 pub struct Pane {
     pub id: u32,
     pub session: SessionId,
+    pub broadcast: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +53,14 @@ impl Layout {
         match self {
             Self::Pane(pane) => pane.id == id,
             Self::Split(_, first, second) => first.contains(id) || second.contains(id),
+        }
+    }
+
+    #[cfg(any(feature = "terminal", test))]
+    fn pane_mut(&mut self, id: u32) -> Option<&mut Pane> {
+        match self {
+            Self::Pane(pane) => (pane.id == id).then_some(pane),
+            Self::Split(_, first, second) => first.pane_mut(id).or_else(|| second.pane_mut(id)),
         }
     }
 
@@ -233,7 +244,11 @@ impl Workspace {
             .last_pane
             .checked_add(1)
             .ok_or(Error::ResourceExhausted)?;
-        let pane = Pane { id, session };
+        let pane = Pane {
+            id,
+            session,
+            broadcast: false,
+        };
         if let Some(direction) = split {
             let tab = self
                 .selected
@@ -268,6 +283,50 @@ impl Workspace {
             }
         }
         result
+    }
+
+    #[cfg(any(feature = "terminal", test))]
+    pub fn is_terminal(&self, id: SessionId) -> bool {
+        self.sessions
+            .get(&id)
+            .is_some_and(|session| session.capability == Capability::Terminal)
+    }
+
+    #[cfg(any(feature = "terminal", test))]
+    pub fn set_broadcast(&mut self, id: u32, enabled: bool) -> Result<(), Error> {
+        let pane = self
+            .selected
+            .and_then(|index| self.tabs.get_mut(index))
+            .and_then(|tab| tab.layout.pane_mut(id))
+            .ok_or(Error::NotFound)?;
+        if !self
+            .sessions
+            .get(&pane.session)
+            .is_some_and(|session| session.capability == Capability::Terminal)
+        {
+            return Err(Error::Unsupported);
+        }
+        pane.broadcast = enabled;
+        Ok(())
+    }
+
+    #[cfg(any(feature = "terminal", test))]
+    pub fn broadcast_targets(&self, pane: u32, compact: bool) -> Vec<SessionId> {
+        if compact {
+            return Vec::new();
+        }
+        let panes = self.pane_layout(false);
+        if !panes
+            .iter()
+            .any(|item| item.active && item.pane.broadcast && item.pane.id == pane)
+        {
+            return Vec::new();
+        }
+        panes
+            .into_iter()
+            .filter(|target| target.pane.broadcast && target.pane.id != pane)
+            .map(|target| target.pane.session)
+            .collect()
     }
 
     pub fn close_pane(&mut self, pane_id: u32) -> Result<(), Error> {
@@ -364,6 +423,32 @@ mod tests {
         workspace.end_session(first.id).unwrap();
         assert_eq!(workspace.tabs().count(), 0);
         assert_eq!(workspace.reattach(first.id), Err(Error::NotFound));
+    }
+
+    #[test]
+    fn broadcast_reaches_only_opted_in_terminal_panes_on_the_current_tab() {
+        let [first, second, third, external] = [session(1), session(2), session(3), session(4)];
+        let mut workspace = Workspace::new(first.owner);
+        workspace.open_session(first, None).unwrap();
+        workspace
+            .open_session(second, Some(SplitDirection::Right))
+            .unwrap();
+        workspace
+            .open_session(third, Some(SplitDirection::Below))
+            .unwrap();
+        assert!(workspace.is_terminal(first.id));
+        workspace.set_broadcast(1, true).unwrap();
+        workspace.set_broadcast(3, true).unwrap();
+        assert_eq!(workspace.broadcast_targets(3, false), [first.id]);
+        assert!(workspace.broadcast_targets(1, false).is_empty());
+        assert!(workspace.broadcast_targets(3, true).is_empty());
+        workspace.open_session(external, None).unwrap();
+        workspace.set_broadcast(4, true).unwrap();
+        assert!(workspace.broadcast_targets(3, false).is_empty());
+        assert!(workspace.broadcast_targets(4, false).is_empty());
+        workspace.select_tab(0).unwrap();
+        workspace.close_pane(1).unwrap();
+        assert!(workspace.broadcast_targets(3, false).is_empty());
     }
 
     #[test]

@@ -1,0 +1,39 @@
+# Terminal runtime and viewport
+
+The `termera-terminal` crate owns the Ghostty VT adapter, styled viewport and session parser. P12 promotes the pinned P05 adapter into the workspace. The standalone P05 fixtures and the Slint proof import the same implementation. The default build of the Rust workspace keeps the native engine optional. [P12 / #10](https://github.com/sagehou/termera/issues/10) · [P05 protocol evidence](evidence/m0/ghostty/README.md)
+
+`TerminalRuntime::connector` wraps a session connector. On a dedicated thread it parses incoming bytes in order, sends in-band replies to the transport and publishes a watch channel containing the latest immutable viewport. The session manager still owns admission, input and shutdown. Attachment is scoped by owner and session ID. A detached renderer can reattach to the latest frame while the original connection remains open. An 8 KiB pipe passes raw output to the session manager after parsing. The transport writer runs alongside the parser with two queued writes and one in flight. It reserves one queue slot for terminal replies and times out stalled writes.
+
+The viewport publishes at most one frame every 16 ms per session. Idle sessions wake on data or a pending frame deadline. Synchronized output waits for release or one second. The renderer receives coalesced background spans and positioned graphemes, including width-two cells and their cursor coordinates. The runtime retains the most recent frame for each active session within the existing 32-session limit. The engine keeps the P05 history and image budgets. Tests feed 10 and 30 virtual terminals and check each engine's grid memory.
+
+Run `cargo run --locked -p termera-native --features terminal` to preview the live viewport in the workspace. The shell feeds fixture bytes through the session manager. Only visible panes subscribe to viewport updates. Closing a pane or tab leaves the parser running. Activity reattaches the session or ends its transport.
+
+The Slint renderer composites decoded Kitty RGB and RGBA placements in layer and z-index order. It copies the validated source rectangle to a viewport budget of 32 placements and 2 MiB of decoded pixels. The P05 engine policy keeps file and shared-memory media disabled.
+
+**Capture input** focuses the terminal's native text input. The view forwards committed text, basic terminal keys and mouse button presses and releases through an owner-scoped queue. `Ctrl+Alt+Home` returns focus to the capture button. The desktop paste shortcut routes through Ghostty's paste policy and honors bracketed-paste mode. The SSH integration fixture exercises the same parser and input queue against the P11 connector.
+
+**Select text** holds a copy of the visible rows in a read-only editor so they can be selected and copied with the platform shortcut. In **Find in terminal**, Enter jumps to each literal match in the screen and retained history, starting with the newest. Searches run on the terminal thread. Only the active pane receives its own result.
+
+The grid fits the pane's available dimensions. Ghostty reflows text and emits in-band size reports for sessions using DEC mode 2048. The SSH adapter also sends a channel window-change request with rows, columns and logical pixel dimensions. Use the mouse wheel or Shift+Page Up/Down to scroll retained output. Ctrl+Shift+Page Up/Down jumps between OSC 133 prompt markers. The cursor is shown at its current viewport position when visible.
+
+In a split workspace, enable **Broadcast input** on both the active terminal and the terminal panes that should receive its keystrokes and paste events. Broadcast is limited to opted-in visible panes in the active tab. Each session uses its own negotiated input modes and paste policy.
+
+On desktop, release captured input and Ctrl-click an OSC 8 link to inspect its destination. **Open link** hands the displayed HTTP or HTTPS URL to the OS browser. Termera validates the destination with `url` 2.5.9 (MIT or Apache-2.0), which is also used by Slint's browser integration. The link action is capability-gated on Android.
+
+The recording integration can request a same-version, in-memory checkpoint via `TerminalRuntime::snapshot` and subscribe to output through the session manager. The checkpoint is owner-scoped and capped at 4 MiB. The output stream signals lag or generation changes so a replay consumer can detect discontinuities. Native terminal content stays in memory by default.
+
+## Checks
+
+```sh
+python3 proofs/ghostty-vt/install-pinned.py "$GHOSTTY_VT_DIR"
+cargo test --locked --manifest-path proofs/ghostty-vt/Cargo.toml
+cargo test --locked -p termera-terminal --features runtime
+cargo test --locked -p termera-test-fixtures --features terminal-runtime --test ssh ssh_output_keeps_its_terminal_and_style_through_detachment
+cargo test --locked -p termera-native --features shell-tests,terminal
+SLINT_BACKEND=winit-software SLINT_SCALE_FACTOR=2 cargo run --locked -p termera-native --features shell-tests,terminal -- --terminal-smoke
+SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --smoke
+```
+
+Run the window checks under Xvfb on a headless Linux host. They exercise ANSI truecolor, wide Unicode cells, a Kitty RGB placement at 2× scale, clipboard transfer, workspace reattachment and broadcast to split panes. The workspace opens the command palette partway through 2 MiB of output and waits for the final viewport marker. Native input tests inject Slint composition events to verify cancellation and one-time CJK commit. The Rust tests verify terminal replies, user input, link destination validation, cross-owner rejection, in-memory checkpoints, resumed rendering after view detachment and an SSH server receiving PTY dimensions.
+
+The native shell uses preview profiles. The SSH fixture injects the P11 provider through the same session and renderer interfaces. Integrating SSH profile and host trust settings into the shell, covering additional key and pointer modes, and adding persistent recording are follow-up work. P22 covers whole-application memory and P23 covers system IMEs and physical-device input.

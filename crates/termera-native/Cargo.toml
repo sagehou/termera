@@ -15,15 +15,20 @@ required-features = ["shell"]
 
 [features]
 shell = ["dep:getrandom", "dep:jni", "dep:slint", "dep:slint-build", "dep:termera-i18n", "dep:termera-storage", "dep:tokio"]
-shell-tests = ["shell", "dep:i-slint-backend-testing"]
+shell-tests = ["shell", "dep:i-slint-backend-testing", "dep:i-slint-core"]
+terminal = ["shell", "dep:termera-session", "dep:termera-terminal", "dep:url", "tokio/rt-multi-thread", "tokio/time"]
 
 [dependencies]
 getrandom = { version = "=0.4.3", optional = true }
 i-slint-backend-testing = { version = "=1.19.1", optional = true }
+i-slint-core = { version = "=1.19.1", default-features = false, optional = true }
 termera-core.workspace = true
 termera-i18n = { workspace = true, optional = true }
+termera-session = { workspace = true, optional = true }
 termera-storage = { path = "../termera-storage", optional = true }
+termera-terminal = { path = "../termera-terminal", features = ["runtime"], optional = true }
 tokio = { version = "=1.54.1", features = ["rt"], optional = true }
+url = { version = "=2.5.9", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"], optional = true }

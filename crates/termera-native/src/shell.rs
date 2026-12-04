@@ -6,28 +6,35 @@ use std::{
     num::NonZeroU16,
     path::Path,
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 #[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
+#[cfg(not(feature = "terminal"))]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use termera_i18n::{FluentArgs, Translations};
 use termera_storage::SqliteStore;
 
+#[cfg(not(feature = "terminal"))]
+use crate::domain::{CapabilityFuture, SessionProvider, SessionStart, SessionState};
+#[cfg(feature = "terminal")]
+use crate::terminal::{PreviewTerminals, visible_text};
 use crate::{
     Application, AvailableConnection,
     domain::{
-        Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error,
-        LocalePreference, Owner, RequestContext, SessionId, SessionProvider, SessionStart,
-        SessionState, TenantId, UserId,
+        Capability, ConnectionId, ConnectionProfile, ConnectionTarget, Error, LocalePreference,
+        Owner, RequestContext, SessionId, TenantId, UserId,
     },
     workspace::{SplitDirection, Workspace},
+};
+#[cfg(feature = "terminal")]
+use termera_terminal::{
+    TerminalInput,
+    ghostty::{MouseButton, MouseButtonEvent},
 };
 
 slint::include_modules!();
@@ -46,6 +53,8 @@ struct Shell {
     split: Option<SplitDirection>,
     confirmation: Option<SessionId>,
     commands: Vec<Command>,
+    #[cfg(feature = "terminal")]
+    terminals: PreviewTerminals,
 }
 
 enum Command {
@@ -127,6 +136,13 @@ impl Shell {
             about_warranty: message("shell-warranty"),
             preview_session: message("shell-preview-session"),
             working: message("shell-working"),
+            capture_terminal: message("shell-terminal-capture"),
+            release_terminal: message("shell-terminal-release"),
+            terminal_input: message("shell-terminal-input"),
+            terminal_select: message("shell-terminal-select"),
+            terminal_find: message("shell-terminal-find"),
+            terminal_broadcast: message("shell-terminal-broadcast"),
+            terminal_open_link: message("shell-terminal-open-link"),
         });
         let mut choices = vec![
             message("language-system-default"),
@@ -178,23 +194,49 @@ impl Shell {
                 .position(|item| item.active)
                 .map_or(-1, |index| index as i32),
         );
-        window.set_panes(model(
-            self.workspace
-                .pane_layout(window.get_compact())
-                .into_iter()
-                .map(|item| {
-                    let [x_ratio, y_ratio, width_ratio, height_ratio] = item.bounds;
-                    PaneRow {
-                        id: item.pane.id as i32,
-                        title: self.session_name(item.pane.session),
-                        x_ratio,
-                        y_ratio,
-                        width_ratio,
-                        height_ratio,
-                        active: item.active,
-                    }
-                }),
-        ));
+        window.set_active_pane_id(
+            panes
+                .iter()
+                .find(|item| item.active)
+                .map_or(-1, |item| item.pane.id as i32),
+        );
+        let visible_panes = self.workspace.pane_layout(window.get_compact());
+        #[cfg(feature = "terminal")]
+        window.set_terminal_pane_count(
+            visible_panes
+                .iter()
+                .filter(|item| self.workspace.is_terminal(item.pane.session))
+                .count() as i32,
+        );
+        #[cfg(feature = "terminal")]
+        self.terminals.keep_views(|id| {
+            window.get_page() == WINDOW_WORKSPACE
+                && visible_panes.iter().any(|item| item.pane.session == id)
+        });
+        window.set_panes(model(visible_panes.into_iter().map(|item| {
+            let [x_ratio, y_ratio, width_ratio, height_ratio] = item.bounds;
+            #[cfg(feature = "terminal")]
+            let terminal_frames = if window.get_page() == WINDOW_WORKSPACE
+                && self.workspace.is_terminal(item.pane.session)
+            {
+                self.terminals.view(self.owner, item.pane.session)
+            } else {
+                ModelRc::default()
+            };
+            #[cfg(not(feature = "terminal"))]
+            let terminal_frames = ModelRc::default();
+            PaneRow {
+                id: item.pane.id as i32,
+                title: self.session_name(item.pane.session),
+                x_ratio,
+                y_ratio,
+                width_ratio,
+                height_ratio,
+                active: item.active,
+                broadcast: item.pane.broadcast,
+                terminal_frames,
+            }
+        })));
         window.set_sessions(model(self.workspace.sessions().map(|(session, views)| {
             ActivityRow {
                 title: self.profile_name(session.connection_id),
@@ -259,7 +301,7 @@ impl Shell {
     }
 }
 
-fn model<T: Clone + 'static>(values: impl IntoIterator<Item = T>) -> ModelRc<T> {
+pub(super) fn model<T: Clone + 'static>(values: impl IntoIterator<Item = T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(values.into_iter().collect::<Vec<_>>()))
 }
 
@@ -416,6 +458,169 @@ fn usize_index(index: i32) -> usize {
     usize::try_from(index).unwrap_or(usize::MAX)
 }
 
+#[cfg(feature = "terminal")]
+fn send_terminal_input(window: &ShellWindow, state: &Gui, pane_id: i32, event: TerminalInput) {
+    let (engine, owner, targets) = {
+        let Ok(shell) = state.try_borrow() else {
+            return;
+        };
+        let Some(pane) = shell
+            .workspace
+            .pane_layout(window.get_compact())
+            .into_iter()
+            .find(|pane| {
+                pane.pane.id == pane_id as u32
+                    && (pane.active
+                        || matches!(
+                            &event,
+                            TerminalInput::Focus(false) | TerminalInput::Resize { .. }
+                        ))
+            })
+        else {
+            return;
+        };
+        let mut targets = vec![pane.pane.session];
+        if event.can_broadcast() && window.get_page() == WINDOW_WORKSPACE {
+            targets.extend(
+                shell
+                    .workspace
+                    .broadcast_targets(pane.pane.id, window.get_compact()),
+            );
+        }
+        (shell.terminals.engine(), shell.owner, targets)
+    };
+    let events = std::iter::repeat_n(event, targets.len());
+    for (id, event) in targets.into_iter().zip(events) {
+        let weak = window.as_weak();
+        let gui = state.clone();
+        let engine = engine.clone();
+        let _ = slint::spawn_local(async move {
+            if let Err(error) = engine.input(owner, id, event).await
+                && let Some(window) = weak.upgrade()
+            {
+                gui.borrow().report(&window, error);
+            }
+        });
+    }
+}
+
+#[cfg(feature = "terminal")]
+fn search_terminal(
+    window: &ShellWindow,
+    state: &Gui,
+    pane_id: i32,
+    query: SharedString,
+) -> Option<slint::JoinHandle<()>> {
+    if window.get_page() != WINDOW_WORKSPACE || window.get_active_pane_id() != pane_id {
+        return None;
+    }
+    let revision = window.get_terminal_search_revision().wrapping_add(1);
+    window.set_terminal_search_revision(revision);
+    window.set_terminal_search_result("".into());
+    if query.is_empty() {
+        return None;
+    }
+    let (engine, owner, session) = {
+        let shell = state.borrow();
+        let pane = shell
+            .workspace
+            .pane_layout(window.get_compact())
+            .into_iter()
+            .find(|pane| pane.active && pane.pane.id == pane_id as u32)?;
+        (shell.terminals.engine(), shell.owner, pane.pane.session)
+    };
+    let weak = window.as_weak();
+    let gui = state.clone();
+    slint::spawn_local(async move {
+        let result = engine.search(owner, session, query.to_string()).await;
+        if let Some(window) = weak.upgrade()
+            && window.get_terminal_search_revision() == revision
+            && window.get_active_pane_id() == pane_id
+            && window.get_page() == WINDOW_WORKSPACE
+        {
+            let shell = gui.borrow();
+            match result {
+                Ok(Some(found)) => {
+                    let mut args = FluentArgs::new();
+                    args.set("index", (found.index + 1) as f64);
+                    args.set("count", found.count as f64);
+                    let message = shell
+                        .text
+                        .message("shell-terminal-match-position", Some(&args))
+                        .expect("embedded translations");
+                    window.set_terminal_search_result(message.into());
+                }
+                Ok(None) => {
+                    window.set_terminal_search_result(shell.message("shell-terminal-no-matches"))
+                }
+                Err(error) => shell.report(&window, error),
+            }
+        }
+    })
+    .ok()
+}
+
+#[cfg(feature = "terminal")]
+fn http_hyperlink(text: &str) -> Option<url::Url> {
+    if text.contains('\\')
+        || text
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return None;
+    }
+    let (scheme, authority) = text.split_once("://")?;
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "https" | "http")
+        || authority.split(['/', '?', '#']).next()?.is_empty()
+    {
+        return None;
+    }
+    let url = url::Url::parse(text).ok()?;
+    (url.host().is_some() && url.username().is_empty() && url.password().is_none()).then_some(url)
+}
+
+#[cfg(feature = "terminal")]
+fn check_hyperlink(window: &ShellWindow, state: &Gui, pane_id: i32, column: i32, row: i32) {
+    if !window.get_terminal_links_enabled()
+        || window.get_page() != WINDOW_WORKSPACE
+        || window.get_active_pane_id() != pane_id
+    {
+        return;
+    }
+    let revision = window.get_terminal_link_revision().wrapping_add(1);
+    window.set_terminal_link_revision(revision);
+    window.set_terminal_link("".into());
+    let (Ok(column), Ok(row)) = (u16::try_from(column), u16::try_from(row)) else {
+        return;
+    };
+    let (engine, owner, session) = {
+        let shell = state.borrow();
+        let Some(pane) = shell
+            .workspace
+            .pane_layout(window.get_compact())
+            .into_iter()
+            .find(|item| item.active && item.pane.id == pane_id as u32)
+        else {
+            return;
+        };
+        (shell.terminals.engine(), shell.owner, pane.pane.session)
+    };
+    let weak = window.as_weak();
+    let _ = slint::spawn_local(async move {
+        let Ok(Some(raw)) = engine.hyperlink(owner, session, column, row).await else {
+            return;
+        };
+        if let Some(url) = http_hyperlink(&raw)
+            && let Some(window) = weak.upgrade()
+            && window.get_terminal_link_revision() == revision
+            && window.get_active_pane_id() == pane_id
+            && window.get_page() == WINDOW_WORKSPACE
+        {
+            window.set_terminal_link(url.as_str().into());
+        }
+    });
+}
+
 fn bind(window: &ShellWindow, state: &Gui) {
     macro_rules! bind {
         ($callback:ident, |$window:ident, $state:ident $(, $arg:ident)*| $body:block) => {{
@@ -530,7 +735,10 @@ fn bind(window: &ShellWindow, state: &Gui) {
         window.set_confirming(-1);
         with_action(&window, state, |shell| {
             let id = shell.confirmation.take().ok_or(Error::NotFound)?;
-            shell.workspace.end_session(id)
+            shell.workspace.end_session(id)?;
+            #[cfg(feature = "terminal")]
+            shell.terminals.close(shell.owner, id);
+            Ok(())
         });
     });
     bind!(on_create_connection, |window, state, name, host| {
@@ -560,18 +768,110 @@ fn bind(window: &ShellWindow, state: &Gui) {
             None => {}
         }
     });
+    #[cfg(feature = "terminal")]
+    {
+        window.on_terminal_text(|frame| visible_text(&frame).into());
+        bind!(on_terminal_search, |window, state, pane, query| {
+            let _ = search_terminal(&window, state, pane, query);
+        });
+        bind!(
+            on_terminal_link_requested,
+            |window, state, pane, column, row| {
+                check_hyperlink(&window, state, pane, column, row);
+            }
+        );
+        bind!(on_terminal_link_open_failed, |window, state| {
+            window.set_status(state.borrow().message("shell-terminal-link-open-error"));
+        });
+        bind!(on_terminal_broadcast, |window, state, pane, enabled| {
+            let mut shell = state.borrow_mut();
+            match shell.workspace.set_broadcast(pane as u32, enabled) {
+                Ok(()) => shell.render_workspace(&window),
+                Err(error) => shell.report(&window, error),
+            }
+        });
+        bind!(on_terminal_committed, |window, state, pane, text| {
+            send_terminal_input(
+                &window,
+                state,
+                pane,
+                TerminalInput::Commit(text.to_string()),
+            );
+        });
+        bind!(on_terminal_pasted, |window, state, pane, text| {
+            if !text.is_empty() {
+                send_terminal_input(&window, state, pane, TerminalInput::Paste(text.to_string()));
+            }
+        });
+        bind!(on_terminal_special_key, |window, state, pane, name| {
+            if let Some(event) = TerminalInput::parse_key(name.as_str()) {
+                send_terminal_input(&window, state, pane, event);
+            }
+        });
+        bind!(on_terminal_focus, |window, state, pane, active| {
+            send_terminal_input(&window, state, pane, TerminalInput::Focus(active));
+        });
+        bind!(
+            on_terminal_pointer,
+            |window, state, pane, x, y, button, pressed, shift, control, alt| {
+                let button = match button {
+                    1 => MouseButton::Left,
+                    2 => MouseButton::Right,
+                    3 => MouseButton::Middle,
+                    _ => return,
+                };
+                send_terminal_input(
+                    &window,
+                    state,
+                    pane,
+                    TerminalInput::MouseButton(MouseButtonEvent {
+                        position: [x, y],
+                        button,
+                        pressed,
+                        shift,
+                        control,
+                        alt,
+                    }),
+                );
+            }
+        );
+        bind!(on_terminal_scroll, |window, state, pane, delta, prompts| {
+            send_terminal_input(
+                &window,
+                state,
+                pane,
+                TerminalInput::Scroll { delta, prompts },
+            );
+        });
+        bind!(on_terminal_resize, |window, state, pane, columns, rows| {
+            if let (Ok(columns), Ok(rows)) = (u16::try_from(columns), u16::try_from(rows)) {
+                send_terminal_input(
+                    &window,
+                    state,
+                    pane,
+                    TerminalInput::Resize { columns, rows },
+                );
+            }
+        });
+    }
 }
 
+pub(super) fn preview_capabilities(target: &ConnectionTarget) -> &'static [Capability] {
+    match target {
+        ConnectionTarget::LocalShell => &[Capability::Terminal],
+        ConnectionTarget::Ssh { .. } => &[Capability::Terminal, Capability::FileTransfer],
+        ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
+    }
+}
+
+#[cfg(not(feature = "terminal"))]
 #[derive(Default)]
 struct PreviewSessions(AtomicU64);
 
+#[cfg(not(feature = "terminal"))]
 impl SessionProvider for PreviewSessions {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
-        match target {
-            ConnectionTarget::LocalShell => &[Capability::Terminal],
-            ConnectionTarget::Ssh { .. } => &[Capability::Terminal, Capability::FileTransfer],
-            ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
-        }
+        preview_capabilities(target)
     }
 
     fn start<'a>(
@@ -602,9 +902,19 @@ fn launch(
     languages: impl Fn() -> Vec<String> + 'static,
     smoke: bool,
 ) -> Result<(), Box<dyn StdError>> {
+    #[cfg(feature = "terminal")]
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_time()
+        .build()?;
+    #[cfg(not(feature = "terminal"))]
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     let store = Arc::new(SqliteStore::open(database, runtime.handle().clone())?);
-    let app = Application::new(store, Arc::new(PreviewSessions::default()));
+    #[cfg(feature = "terminal")]
+    let (terminals, sessions) = PreviewTerminals::new(runtime.handle().clone())?;
+    #[cfg(not(feature = "terminal"))]
+    let sessions: Arc<dyn SessionProvider> = Arc::new(PreviewSessions::default());
+    let app = Application::new(store, sessions);
     let owner = Owner {
         tenant_id: TenantId::new(1)?,
         user_id: UserId::new(1)?,
@@ -615,6 +925,7 @@ fn launch(
     text.set_pseudo(std::env::var_os("TERMERA_PSEUDO_LOCALE").is_some());
     let profiles = runtime.block_on(app.list_connections(Shell::request(owner)))?;
     let window = ShellWindow::new()?;
+    window.set_terminal_links_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
     window.set_license(include_str!("../../../LICENSE").into());
     let mut shell = Shell {
         app,
@@ -627,6 +938,8 @@ fn launch(
         split: None,
         confirmation: None,
         commands: Vec::new(),
+        #[cfg(feature = "terminal")]
+        terminals,
     };
     if smoke {
         let session = runtime.block_on(async {
@@ -650,11 +963,21 @@ fn launch(
     let state = Rc::new(RefCell::new(shell));
     state.borrow().render(&window);
     bind(&window, &state);
-    if smoke {
+    let result = if smoke {
         run_smoke(&window, &state)
     } else {
-        Ok(window.run()?)
+        window.run().map_err(Into::into)
+    };
+    #[cfg(feature = "terminal")]
+    {
+        let manager = state.borrow().terminals.manager().clone();
+        let shutdown = runtime.block_on(manager.shutdown());
+        result?;
+        shutdown?;
+        Ok(())
     }
+    #[cfg(not(feature = "terminal"))]
+    result
 }
 
 #[cfg(not(target_os = "android"))]
@@ -714,6 +1037,19 @@ fn run_smoke(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>>
 }
 
 async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>> {
+    #[cfg(feature = "terminal")]
+    let terminal_id = {
+        let id = state
+            .borrow()
+            .workspace
+            .sessions()
+            .next()
+            .ok_or("missing preview session")?
+            .0
+            .id;
+        check_terminal_pane(window, state, id).await?;
+        id
+    };
     #[cfg(all(feature = "shell-tests", not(target_os = "android")))]
     assert!(
         i_slint_backend_testing::ElementHandle::find_by_accessible_label(
@@ -737,9 +1073,13 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
             .map(|(_, views)| views),
         Some(0)
     );
+    #[cfg(feature = "terminal")]
+    assert!(state.borrow().terminals.view_ready(terminal_id).is_none());
     window.invoke_reattach(0);
     assert_eq!(window.get_page(), WINDOW_WORKSPACE);
     assert_eq!(state.borrow().workspace.tabs().count(), 1);
+    #[cfg(feature = "terminal")]
+    check_terminal_pane(window, state, terminal_id).await?;
     let system_label = window.get_text().workspace;
     save_language(window, state, 2)
         .ok_or("unable to change the language")?
@@ -761,12 +1101,227 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
         app.locale_preference(Shell::request(owner)).await?.tag(),
         None
     );
+    #[cfg(feature = "terminal")]
+    check_broadcast(window, state, terminal_id).await?;
+    #[cfg(feature = "terminal")]
+    check_output_load(window, state, terminal_id).await?;
     let frame = window.window().take_snapshot()?;
     assert!(frame.width() > 0 && frame.height() > 0);
     eprintln!(
         "Native shell smoke passed ({}×{})",
         frame.width(),
         frame.height()
+    );
+    Ok(())
+}
+
+#[cfg(feature = "terminal")]
+async fn wait_for_terminal(state: &Gui, id: SessionId) -> Result<(), Box<dyn StdError>> {
+    let mut ready = state
+        .borrow()
+        .terminals
+        .view_ready(id)
+        .ok_or("missing terminal view")?;
+    let (elapsed, deadline) = tokio::sync::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_secs(5), move || {
+        let _ = elapsed.send(());
+    });
+    tokio::select! {
+        displayed = ready.wait_for(|shown| *shown) => { displayed?; }
+        _ = deadline => return Err("terminal viewport timed out".into()),
+    }
+    Ok(())
+}
+
+#[cfg(feature = "terminal")]
+async fn check_output_load(
+    window: &ShellWindow,
+    state: &Gui,
+    id: SessionId,
+) -> Result<(), Box<dyn StdError>> {
+    use termera_session::CHUNK_BYTES;
+
+    const TRANSFERS: usize = 512;
+    const MARKER: &str = "terminal-output-complete";
+    let (owner, manager, engine, runtime) = {
+        let shell = state.borrow();
+        (
+            shell.owner,
+            shell.terminals.manager().clone(),
+            shell.terminals.engine(),
+            shell.terminals.runtime().clone(),
+        )
+    };
+    let mut frames = engine.attach(owner, id)?;
+    let (started, running) = tokio::sync::oneshot::channel();
+    let (interacted, resume) = tokio::sync::oneshot::channel();
+    let worker = runtime.spawn(async move {
+        let mut chunk = [b'.'; CHUNK_BYTES];
+        chunk[..2].copy_from_slice(b"\r\n");
+        let produce = async {
+            let send = async |bytes: &[u8]| {
+                loop {
+                    match manager.send_input(owner, id, bytes) {
+                        Err(Error::ResourceExhausted) => {
+                            tokio::time::sleep(Duration::from_millis(1)).await
+                        }
+                        result => return result,
+                    }
+                }
+            };
+            for _ in 0..TRANSFERS / 2 {
+                send(&chunk[..]).await?;
+            }
+            let _ = started.send(());
+            resume.await.map_err(|_| Error::Cancelled)?;
+            for _ in 0..TRANSFERS / 2 {
+                send(&chunk[..]).await?;
+            }
+            send(b"\r\nterminal-output-complete").await
+        };
+        tokio::time::timeout(Duration::from_secs(10), produce)
+            .await
+            .map_err(|_| Error::DeadlineExceeded)?
+    });
+
+    let (elapsed, deadline) = tokio::sync::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_secs(12), move || {
+        let _ = elapsed.send(());
+    });
+    let observed = async {
+        running.await?;
+        window.invoke_show_commands();
+        assert!(window.get_search_focused());
+        window.invoke_close_commands();
+        let _ = interacted.send(());
+        frames
+            .wait_for(|frame| {
+                frame.as_ref().is_some_and(|frame| {
+                    frame.rows.iter().any(|row| {
+                        row.glyphs
+                            .iter()
+                            .map(|glyph| glyph.text.as_str())
+                            .collect::<String>()
+                            .contains(MARKER)
+                    })
+                })
+            })
+            .await?;
+        Ok::<_, Box<dyn StdError>>(())
+    };
+    let result = tokio::select! {
+        result = observed => result,
+        _ = deadline => Err("the shell stopped responding during terminal output".into()),
+    };
+    result?;
+    worker.await??;
+    Ok(())
+}
+
+#[cfg(feature = "terminal")]
+async fn check_broadcast(
+    window: &ShellWindow,
+    state: &Gui,
+    first: SessionId,
+) -> Result<(), Box<dyn StdError>> {
+    const MARKER: &str = "broadcast-check";
+    let (app, owner, profile) = {
+        let shell = state.borrow();
+        (
+            shell.app.clone(),
+            shell.owner,
+            shell.profiles[0].profile.id(),
+        )
+    };
+    let second = app
+        .open_session(Shell::request(owner), profile, Capability::Terminal)
+        .await?;
+    let size = slint::LogicalSize::new(1000.0, 700.0);
+    window.window().set_size(size);
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::Resized { size });
+    assert!(!window.get_compact());
+    {
+        let mut shell = state.borrow_mut();
+        shell
+            .workspace
+            .open_session(second, Some(SplitDirection::Right))?;
+        shell.render_workspace(window);
+    }
+    wait_for_terminal(state, first).await?;
+    wait_for_terminal(state, second.id).await?;
+    let panes = state.borrow().workspace.pane_layout(false);
+    for pane in panes {
+        window.invoke_terminal_broadcast(pane.pane.id as i32, true);
+    }
+    window.invoke_terminal_committed(window.get_active_pane_id(), MARKER.into());
+    let engine = state.borrow().terminals.engine();
+    let (elapsed, deadline) = tokio::sync::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_secs(5), move || {
+        let _ = elapsed.send(());
+    });
+    let verify = async {
+        for id in [first, second.id] {
+            let mut frames = engine.attach(owner, id)?;
+            frames
+                .wait_for(|frame| {
+                    frame.as_ref().is_some_and(|frame| {
+                        frame.rows.iter().any(|row| {
+                            row.glyphs
+                                .iter()
+                                .map(|glyph| glyph.text.as_str())
+                                .collect::<String>()
+                                .contains(MARKER)
+                        })
+                    })
+                })
+                .await?;
+        }
+        Ok(())
+    };
+    tokio::select! {
+        result = verify => result,
+        _ = deadline => Err("broadcast did not reach both selected panes".into()),
+    }
+}
+
+#[cfg(feature = "terminal")]
+async fn check_terminal_pane(
+    window: &ShellWindow,
+    state: &Gui,
+    id: SessionId,
+) -> Result<(), Box<dyn StdError>> {
+    use slint::Model;
+
+    wait_for_terminal(state, id).await?;
+    let pane = window
+        .get_panes()
+        .row_data(0)
+        .ok_or("missing workspace pane")?;
+    let terminal = pane
+        .terminal_frames
+        .row_data(0)
+        .ok_or("missing rendered terminal viewport")?;
+    let row = terminal
+        .rows
+        .row_data(0)
+        .ok_or("missing first terminal row")?;
+    assert!(row.glyphs.iter().any(|glyph| glyph.content == "界"));
+    assert_eq!(pane.id, window.get_active_pane_id());
+    search_terminal(window, state, pane.id, "界".into())
+        .ok_or("could not search the terminal")?
+        .await;
+    let mut args = FluentArgs::new();
+    args.set("index", 1);
+    args.set("count", 1);
+    assert_eq!(
+        window.get_terminal_search_result(),
+        state
+            .borrow()
+            .text
+            .message("shell-terminal-match-position", Some(&args))?
+            .as_str(),
     );
     Ok(())
 }
@@ -825,6 +1380,27 @@ mod tests {
     use slint::platform::{Key, WindowEvent};
 
     use super::*;
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn osc8_browser_targets_require_absolute_http_and_no_embedded_credentials() {
+        assert_eq!(
+            http_hyperlink("HTTPS://EXAMPLE.invalid/docs")
+                .unwrap()
+                .as_str(),
+            "https://example.invalid/docs"
+        );
+        for target in [
+            "//example.invalid",
+            "file:///tmp/test",
+            "https:///example.invalid",
+            "https://user@example.invalid",
+            "https://example.invalid\n/path",
+            "https://example.invalid\\other",
+        ] {
+            assert!(http_hyperlink(target).is_none());
+        }
+    }
 
     #[test]
     fn accessible_navigation_and_command_palette_focus() {
