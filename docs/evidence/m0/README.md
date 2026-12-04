@@ -16,6 +16,12 @@ Do not place screenshots or claims here without recording the exact source commi
 | Remote desktop | Native frame presentation proof, input/clipboard proof, protocol integration report, renderer decision |
 | Web | Rust service + Svelte proof, Docker image/run details, API/event contract, auth/tenant test results |
 
+## Engineering bootstrap
+
+**GO for UI-independent Rust development.** At `2693c43`, the Rust 1.100.1 workspace passed formatting, compilation, Clippy and the downstream import test on `ubuntu-24.04`. A separate clean Linux x86_64 checkout passed the same checks with Cargo offline. [Issue #1](https://github.com/sagehou/termera/issues/1) · [PR #26](https://github.com/sagehou/termera/pull/26) · [CI step results](https://github.com/sagehou/termera/actions/runs/46804938209/job/143200452871) · [Pinned toolchain](../../../rust-toolchain.toml) · [Reproduce locally](../../../AGENTS.md#local-checks)
+
+Desktop build smoke checks follow the native target introduced by the [Slint proof](https://github.com/sagehou/termera/issues/3) and the [native shell](https://github.com/sagehou/termera/issues/7).
+
 ## Naming
 
 Use stable names such as:
