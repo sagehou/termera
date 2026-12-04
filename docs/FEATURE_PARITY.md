@@ -8,6 +8,8 @@ Status: `planned`, `validating`, `in-progress`, `verified`, or `deferred`.
 
 Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.md](PLATFORM_CAPABILITIES.md) for the capability-by-platform matrix and limitations. A platform feature is only marked verified after platform-specific acceptance tests pass.
 
+The [workspace and interaction specification](PRODUCT_UX.md) defines how clients present targets, permissions and recovery actions.
+
 [Slint native proof](evidence/m0/slint/README.md) tracks windowing, input and rendering evidence for the native client before production UI work.
 
 ## Platforms
@@ -123,7 +125,7 @@ Database scope includes connection profiles, schema/tree navigation, query edito
 | Encrypted sync via Git, WebDAV, SFTP, S3, SMB | planned |
 | Themes, terminal themes, custom backgrounds | planned |
 | Custom keybindings | planned |
-| Internationalization: system/browser locale detection, explicit override, runtime switching, BCP 47/script-aware fallback, shared translation resources | planned | Initial complete UI locales: English and Simplified Chinese; additional locales added through the same workflow |
+| Internationalization: system/browser locale detection, explicit override, runtime switching, BCP 47/script-aware fallback, shared translation resources | in-progress | P10A covers shared English and Simplified Chinese catalogs, preference persistence and switching proofs. [Interface language](I18N.md) |
 | History, quick commands, notes, command send | planned |
 | Updater and signed releases | planned |
 | Multi-tenant Web deployment | planned |

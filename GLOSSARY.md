@@ -11,3 +11,5 @@
 **Credential reference.** An opaque identifier for a credential held by the secure store.
 
 **Locale override.** A saved language choice. Clearing the override restores locale selection from the client environment.
+
+**Active locale.** The language tag used for the current interface catalog and formatting.
