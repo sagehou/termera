@@ -21,7 +21,8 @@ pub(super) struct Page {
 impl Page {
     pub(super) fn decode(offset: i32, fields: &[String]) -> Result<Self, Error> {
         let (next, rows) = fields.split_first().ok_or(Error::Unavailable)?;
-        if !rows.len().is_multiple_of(4) || rows.len() > PAGE_ROWS * 4 {
+        let (rows, remainder) = rows.as_chunks::<4>();
+        if !remainder.is_empty() || rows.len() > PAGE_ROWS {
             return Err(Error::Unavailable);
         }
         let next = match next.parse::<i32>() {
@@ -30,11 +31,8 @@ impl Page {
             _ => return Err(Error::Unavailable),
         };
         let documents = rows
-            .chunks_exact(4)
-            .filter_map(|row| {
-                let [id, name, kind, size] = row else {
-                    return None;
-                };
+            .iter()
+            .filter_map(|[id, name, kind, size]| {
                 if id.is_empty() || id.len() > 4096 || name.is_empty() || name.len() > 4096 {
                     return None;
                 }

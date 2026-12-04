@@ -32,11 +32,33 @@ jobs:
       - name: Install Android build and emulator prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev
+          sudo apt-get install -y libfontconfig1-dev openjdk-17-jdk-headless
           rustup target add x86_64-linux-android
-          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;36.0.0" "ndk;29.0.14206865" "emulator" "system-images;android-35;default;x86_64"
-          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          sdk="$RUNNER_TEMP/termera-files-sdk"
+          tools_archive="$RUNNER_TEMP/commandlinetools-linux-13114758_latest.zip"
+          tools_dir="$sdk/cmdline-tools/19.0"
+          mkdir -p "$sdk/cmdline-tools"
+          curl --fail --silent --show-error --location --retry 3 --max-time 600 \
+            https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \
+            -o "$tools_archive"
+          # Checksum from the Google Android SDK repository index.
+          printf '%s  %s\n' 5fdcc763663eefb86a5b8879697aa6088b041e70 "$tools_archive" | sha1sum -c
+          unzip -q "$tools_archive" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$tools_dir"
+          rm -- "$tools_archive"
+          "$tools_dir/bin/sdkmanager" --sdk_root="$sdk" --licenses < <(yes)
+          "$tools_dir/bin/sdkmanager" --sdk_root="$sdk" --install \
+            "platform-tools" "platforms;android-35" "build-tools;36.0.0" \
+            "ndk;29.0.14206865" "emulator" "system-images;android-35;default;x86_64"
+          {
+            echo "JAVA_HOME=$JAVA_HOME"
+            echo "ANDROID_HOME=$sdk"
+            echo "ANDROID_SDK_ROOT=$sdk"
+            echo "ANDROID_NDK_ROOT=$sdk/ndk/29.0.14206865"
+            echo "ANDROID_NDK=$sdk/ndk/29.0.14206865"
+          } >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME/bin" "$tools_dir/bin" >> "$GITHUB_PATH"
       - name: Build the x86_64 smoke APK
         run: |
           ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
