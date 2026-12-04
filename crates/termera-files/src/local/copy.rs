@@ -16,7 +16,7 @@ use termera_domain::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use super::{LocalFiles, file_error, open_regular, relative};
+use super::{LocalFiles, file_error, open_parent, open_regular, relative};
 
 impl LocalFiles {
     /// Copy a regular file within the selected root. Progress counts staged
@@ -157,29 +157,31 @@ fn copy_new(
     Ok(copied)
 }
 
-struct StagingFile {
+pub(super) struct StagingFile {
     parent: Dir,
     name: String,
     destination: OsString,
 }
 
+pub(super) fn temporary_name(prefix: &str) -> Result<String, Error> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| Error::Unavailable)?;
+    Ok(format!("{prefix}-{:032x}", u128::from_be_bytes(bytes)))
+}
+
 impl StagingFile {
     fn at_destination(root: &Dir, destination: &Path) -> Result<(Self, File), Error> {
-        let name = destination.file_name().ok_or(Error::InvalidInput)?;
-        let parent_path = destination
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let parent = root.open_dir(parent_path).map_err(file_error)?;
+        let (parent, name) = open_parent(root, destination).map_err(file_error)?;
         match parent.symlink_metadata(name) {
             Ok(_) => return Err(Error::Conflict),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(file_error(error)),
         }
-        let destination = name.to_owned();
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).map_err(|_| Error::Unavailable)?;
-        let name = format!(".termera-copy-{:032x}", u128::from_be_bytes(bytes));
+        Self::create(parent, name.to_owned())
+    }
+
+    pub(super) fn create(parent: Dir, destination: OsString) -> Result<(Self, File), Error> {
+        let name = temporary_name(".termera-copy")?;
         let mut options = OpenOptions::new();
         options.create_new(true).write(true);
         #[cfg(unix)]
@@ -207,11 +209,40 @@ impl StagingFile {
             .hard_link(&self.name, &self.parent, &self.destination)
             .map_err(file_error)
     }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn replace(
+        mut self,
+        output: File,
+        target: &Dir,
+        validate_target: impl FnOnce(&Dir, &Path) -> Result<(), Error>,
+        check: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        use rustix::fs::{AtFlags, fstat, statat};
+
+        output.sync_all().map_err(file_error)?;
+        validate_target(target, Path::new(&self.destination))?;
+        let written = fstat(&output).map_err(|error| file_error(error.into()))?;
+        let staged = statat(&self.parent, self.name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|error| file_error(error.into()))?;
+        if (written.st_dev, written.st_ino) != (staged.st_dev, staged.st_ino) {
+            self.name.clear();
+            return Err(Error::Conflict);
+        }
+        check()?;
+        self.parent
+            .rename(&self.name, target, &self.destination)
+            .map_err(file_error)?;
+        self.name.clear();
+        Ok(())
+    }
 }
 
 impl Drop for StagingFile {
     fn drop(&mut self) {
-        let _ = self.parent.remove_file(&self.name);
+        if !self.name.is_empty() {
+            let _ = self.parent.remove_file(&self.name);
+        }
     }
 }
 

@@ -34,6 +34,8 @@ The desktop Files pane connects to one saved SSH profile at a time. Uploads and 
 
 The desktop viewer opens one regular file and reads through its original handle with an operation deadline and a 64 KiB byte limit. It accepts UTF-8 text with tabs and line breaks. Drafts stay in memory. Local and SFTP saves reuse the staged publication paths and the server extension checks described above. [Native file workspace](NATIVE_SHELL.md#files)
 
+On Linux, the local provider can save over a regular single-link file with basic Unix permissions. It opens the entry with `O_NOFOLLOW` and takes a nonblocking exclusive advisory lock. It stages and syncs the replacement in a private `0700` directory beside the original. It checks the loaded byte snapshot and the entry's identity and metadata before publishing with an atomic rename. It preserves the owner, group and permission bits. Files with extended attributes, special mode bits or multiple links can be saved as copies. The snapshot check and rename are separate filesystem operations. A writer outside the advisory lock can still change the file between them.
+
 ## Dependency and verification
 
 The adapter uses `cap-std` and `cap-primitives` 4.0.3 for handle-relative filesystem access. The upstream release supports Linux, macOS and Windows and offers MIT or Apache-2.0 licensing. Version 4.0.3 contains the upstream confinement fix. The OSV query on 2026-12-03 reported no advisory affecting the pinned versions. The Unix file opener reuses the workspace's `rustix` dependency to bound the effect of a path changing to a FIFO during a read. [cap-std release](https://docs.rs/crate/cap-std/4.0.3) · [OSV](https://osv.dev/)

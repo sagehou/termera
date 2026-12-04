@@ -2,8 +2,11 @@
 
 mod changes;
 mod copy;
+#[cfg(target_os = "linux")]
+mod replace;
 
 use std::{
+    ffi::OsStr,
     io::{self, Read, Seek, SeekFrom},
     num::NonZeroU32,
     path::{Path, PathBuf},
@@ -223,6 +226,15 @@ fn relative(path: &FilePath) -> PathBuf {
     } else {
         path.components().iter().map(FileName::as_os_str).collect()
     }
+}
+
+fn open_parent<'a>(root: &Dir, path: &'a Path) -> io::Result<(Dir, &'a OsStr)> {
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    Ok((root.open_dir(parent)?, name))
 }
 
 struct Work {

@@ -522,6 +522,8 @@ fn render_transfers(window: &ShellWindow, shell: &Shell) {
                     | "files-entry-refresh"
                     | "files-preview-saved"
                     | "files-preview-saved-refresh"
+                    | "files-preview-original-saved"
+                    | "files-preview-original-saved-refresh"
             ),
         ),
         Some(Notice::CopyCapacity(available)) => {
@@ -1008,7 +1010,10 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
         preview::close(&window, gui);
     });
     on!(on_files_preview_save, |window, gui, name, content| {
-        preview::save(&window, gui, name.as_str(), content.as_str());
+        preview::save(&window, gui, Some(name.as_str()), content.as_str());
+    });
+    on!(on_files_preview_save_original, |window, gui, content| {
+        preview::save(&window, gui, None, content.as_str());
     });
     on!(on_files_entry_request, |window, gui, side, action| {
         if let Ok(side @ 0..=1) = usize::try_from(side) {

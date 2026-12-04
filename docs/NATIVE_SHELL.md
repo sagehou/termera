@@ -34,6 +34,8 @@ Choose **New folder**, **Rename** for one selected entry, or **Delete** for one 
 
 Select one regular file and choose **Preview** to read and copy plain UTF-8 text up to 64 KiB. **Edit a copy** opens a draft in memory that stays available when switching workspaces. Enter an unused filename and choose **Save copy** to publish it in the same directory. **Discard draft** returns to the preview. SFTP copy publication requires the server's OpenSSH hard-link extension. [File providers](FILES.md#sftp-browsing-transfers-and-changes)
 
+For a local file on Linux, choose **Edit**, then **Save original** to publish the draft at the original name. A conflict keeps the editor and draft open so you can save a copy. [File providers](FILES.md#text-preview-and-copies)
+
 ## Checks
 
 ```sh

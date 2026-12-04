@@ -7,10 +7,47 @@ export struct FilesPreviewStrings {
     preview: string,
     close: string,
     edit: string,
+    edit-original: string,
     save: string,
+    save-original: string,
     discard: string,
     name: string,
     content: string,
+}
+
+component PreviewContentEditor inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> editor-read-only: true;
+    in property <bool> interactive: true;
+    in property <int> focus-revision: 0;
+    in-out property <string> content;
+
+    vertical-stretch: 1;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    min-height: 72px;
+
+    changed focus-revision => {
+        if root.focus-revision > 0 && root.interactive && !root.editor-read-only {
+            editor.focus();
+        }
+    }
+
+    editor := TextEdit {
+        vertical-stretch: 1;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        min-height: 72px;
+        read-only: root.editor-read-only;
+        enabled: root.interactive;
+        text <=> root.content;
+        accessible-label: root.label;
+        init => {
+            if root.focus-revision > 0 && root.interactive && !root.editor-read-only {
+                self.focus();
+            }
+        }
+    }
 }
 
 export component FilesPreview inherits Rectangle {
@@ -18,6 +55,7 @@ export component FilesPreview inherits Rectangle {
     in property <string> title;
     in property <string> working-label;
     in property <bool> ready: false;
+    in property <bool> can-save-original: false;
     in property <bool> busy: false;
     in property <bool> copying: false;
     in property <bool> compact: false;
@@ -29,13 +67,17 @@ export component FilesPreview inherits Rectangle {
     in-out property <bool> editing: false;
 
     callback save-copy(string, string);
+    callback save-original(string);
     callback close-preview();
 
+    private property <int> content-focus-revision: 0;
     private property <bool> can-close: root.interactive && (!root.busy || !root.ready);
     private property <bool> can-edit: root.interactive && root.ready && !root.busy && !root.copying;
     private property <bool> can-discard: root.interactive && !root.busy;
     private property <bool> can-save: root.interactive && root.ready && root.editing
         && !root.busy && !root.copying && !root.name.is-empty;
+    private property <bool> can-save-original-draft: root.interactive && root.ready && root.editing
+        && root.can-save-original && !root.busy && !root.copying;
 
     min-width: 0px;
     min-height: 160px;
@@ -59,8 +101,11 @@ export component FilesPreview inherits Rectangle {
     }
 
     changed editing => {
-        if !root.editing && root.interactive {
-            preview-scope.focus();
+        if !root.editing {
+            root.content-focus-revision = 0;
+            if root.interactive {
+                preview-scope.focus();
+            }
         }
     }
 
@@ -70,6 +115,9 @@ export component FilesPreview inherits Rectangle {
         }
         root.original-content = root.content;
         root.editing = true;
+        if root.can-save-original {
+            root.content-focus-revision += 1;
+        }
     }
 
     function discard-draft() {
@@ -87,6 +135,13 @@ export component FilesPreview inherits Rectangle {
             return;
         }
         root.save-copy(root.name, root.content);
+    }
+
+    function submit-save-original() {
+        if !root.can-save-original-draft {
+            return;
+        }
+        root.save-original(root.content);
     }
 
     function request-close() {
@@ -144,7 +199,8 @@ export component FilesPreview inherits Rectangle {
                 }
 
                 if !root.editing: Button {
-                    text: root.strings.edit;
+                    text: root.can-save-original ? root.strings.edit-original : root.strings.edit;
+                    primary: root.can-save-original;
                     min-height: 36px;
                     enabled: root.can-edit;
                     clicked => { root.enter-edit(); }
@@ -164,9 +220,17 @@ export component FilesPreview inherits Rectangle {
                     clicked => { root.discard-draft(); }
                 }
 
+                if root.editing && root.can-save-original: Button {
+                    text: root.strings.save-original;
+                    primary: true;
+                    min-height: 36px;
+                    enabled: root.can-save-original-draft;
+                    clicked => { root.submit-save-original(); }
+                }
+
                 if root.editing: Button {
                     text: root.strings.save;
-                    primary: true;
+                    primary: !root.can-save-original;
                     min-height: 36px;
                     enabled: root.can-save;
                     clicked => { root.submit-save(); }
@@ -198,7 +262,8 @@ export component FilesPreview inherits Rectangle {
                     if !root.editing: Button {
                         horizontal-stretch: 1;
                         min-width: 0px;
-                        text: root.strings.edit;
+                        text: root.can-save-original ? root.strings.edit-original : root.strings.edit;
+                        primary: root.can-save-original;
                         min-height: Theme.touch-height;
                         enabled: root.can-edit;
                         clicked => { root.enter-edit(); }
@@ -222,7 +287,17 @@ export component FilesPreview inherits Rectangle {
                         clicked => { root.discard-draft(); }
                     }
 
-                    if root.editing: Button {
+                    if root.editing && root.can-save-original: Button {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.strings.save-original;
+                        primary: true;
+                        min-height: Theme.touch-height;
+                        enabled: root.can-save-original-draft;
+                        clicked => { root.submit-save-original(); }
+                    }
+
+                    if root.editing && !root.can-save-original: Button {
                         horizontal-stretch: 1;
                         min-width: 0px;
                         text: root.strings.save;
@@ -234,32 +309,40 @@ export component FilesPreview inherits Rectangle {
                 }
             }
 
-            if root.editing: LineEdit {
-                min-width: 0px;
-                horizontal-stretch: 1;
-                text <=> root.name;
-                placeholder-text: root.strings.name;
-                accessible-label: root.strings.name;
-                enabled: root.interactive && !root.busy;
-                init => {
-                    if root.interactive && !root.busy {
-                        self.focus();
+            if root.editing: HorizontalLayout {
+                spacing: Theme.small-gap;
+
+                LineEdit {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    text <=> root.name;
+                    placeholder-text: root.strings.name;
+                    accessible-label: root.strings.name;
+                    enabled: root.interactive && !root.busy;
+                    init => {
+                        if root.interactive && !root.busy && !root.can-save-original {
+                            self.focus();
+                        }
+                    }
+                    accepted => {
+                        root.submit-save();
                     }
                 }
-                accepted => {
-                    root.submit-save();
+
+                if root.compact && root.can-save-original: Button {
+                    text: root.strings.save;
+                    min-height: Theme.touch-height;
+                    enabled: root.can-save;
+                    clicked => { root.submit-save(); }
                 }
             }
 
-            if root.ready: TextEdit {
-                vertical-stretch: 1;
-                horizontal-stretch: 1;
-                min-width: 0px;
-                min-height: 72px;
-                read-only: !root.editing || root.busy;
-                enabled: root.interactive;
-                text <=> root.content;
-                accessible-label: root.strings.content;
+            if root.ready: PreviewContentEditor {
+                label: root.strings.content;
+                editor-read-only: !root.editing || root.busy;
+                interactive: root.interactive;
+                focus-revision: root.content-focus-revision;
+                content <=> root.content;
             }
 
             if !root.ready: Rectangle {

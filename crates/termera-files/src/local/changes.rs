@@ -5,6 +5,8 @@ use std::{io, path::Path};
 use cap_std::fs::{Dir, DirBuilder};
 use termera_domain::{Error, RequestContext, files::FilePath};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::open_parent;
 use super::{LocalFiles, file_error, relative};
 
 impl LocalFiles {
@@ -86,14 +88,4 @@ impl LocalFiles {
             .start(request, move || change(&root, &path).map_err(file_error))?;
         self.work.wait(request.deadline(), job).await
     }
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn open_parent<'a>(root: &Dir, path: &'a Path) -> io::Result<(Dir, &'a std::ffi::OsStr)> {
-    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    Ok((root.open_dir(parent)?, name))
 }

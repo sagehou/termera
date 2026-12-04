@@ -121,6 +121,10 @@ pub(super) async fn run(window: &ShellWindow, gui: &Gui) -> Result<(), Box<dyn s
     applied(&mut finished).await?;
     assert!(window.get_files_preview_open());
     assert!(window.get_files_preview_ready());
+    assert_eq!(
+        window.get_files_preview_can_save_original(),
+        cfg!(target_os = "linux")
+    );
     assert_eq!(window.get_files_preview_title().as_str(), "report.txt");
     assert_eq!(window.get_files_preview_content().as_str(), original);
     assert!(window.get_files_notice().is_empty());
@@ -300,6 +304,44 @@ pub(super) async fn run(window: &ShellWindow, gui: &Gui) -> Result<(), Box<dyn s
     assert!(window.get_files_preview_content().is_empty());
     assert!(window.get_files_notice().is_empty());
     assert_eq!(names(&shared), before_cancel);
+
+    #[cfg(target_os = "linux")]
+    {
+        let original_path = shared.join("report.txt");
+        window.invoke_files_preview_request(0);
+        applied(&mut finished).await?;
+        assert!(window.get_files_preview_can_save_original());
+        window.set_files_preview_editing(true);
+        window.set_files_preview_content(edited.into());
+        let external = "External update\n";
+        fs::write(&original_path, external)?;
+
+        window.invoke_files_preview_save_original(edited.into());
+        applied(&mut finished).await?;
+        assert!(window.get_files_preview_editing());
+        assert_eq!(window.get_files_preview_content(), edited);
+        assert_eq!(
+            window.get_files_notice(),
+            gui.borrow().message("files-preview-original-conflict")
+        );
+        assert_eq!(fs::read_to_string(&original_path)?, external);
+        assert_eq!(names(&shared), before_cancel);
+        window.invoke_files_preview_close();
+
+        window.invoke_files_preview_request(0);
+        applied(&mut finished).await?;
+        assert_eq!(window.get_files_preview_content(), external);
+        window.set_files_preview_editing(true);
+        window.invoke_files_preview_save_original(edited.into());
+        applied(&mut finished).await?;
+        assert_eq!(
+            window.get_files_notice(),
+            gui.borrow().message("files-preview-original-saved")
+        );
+        assert!(!window.get_files_notice_error());
+        assert_eq!(fs::read_to_string(&original_path)?, edited);
+        assert_eq!(names(&shared), before_cancel);
+    }
 
     assert!(!window.get_files_busy());
     assert!(!window.get_files_copying());

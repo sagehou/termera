@@ -23,9 +23,16 @@ pub(super) struct Preview {
     side: usize,
     source: FileSource,
     directory: FilePath,
+    name: FileName,
     title: SharedString,
-    ready: bool,
+    original: Option<SharedString>,
     stop: CancellationToken,
+}
+
+impl Preview {
+    fn can_save_original(&self) -> bool {
+        cfg!(target_os = "linux") && matches!(self.source, FileSource::Local(_))
+    }
 }
 
 enum TextError {
@@ -150,7 +157,9 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
         preview: shell.message("files-preview-action"),
         close: shell.message("files-preview-close"),
         edit: shell.message("files-preview-edit"),
+        edit_original: shell.message("files-preview-edit-original"),
         save: shell.message("files-preview-save"),
+        save_original: shell.message("files-preview-save-original"),
         discard: shell.message("files-preview-discard"),
         name: shell.message("files-preview-name"),
         content: shell.message("files-preview-content"),
@@ -159,7 +168,9 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     window.set_files_preview_title(
         preview.map_or_else(SharedString::default, |preview| preview.title.clone()),
     );
-    window.set_files_preview_ready(preview.is_some_and(|preview| preview.ready));
+    let ready = preview.filter(|preview| preview.original.is_some());
+    window.set_files_preview_ready(ready.is_some());
+    window.set_files_preview_can_save_original(ready.is_some_and(Preview::can_save_original));
     window.set_files_preview_open(preview.is_some());
 }
 
@@ -193,8 +204,9 @@ pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
             side,
             source: source.clone(),
             directory,
+            name: entry.name.clone(),
             title: visible_label(&entry.name.as_os_str().to_string_lossy()),
-            ready: false,
+            original: None,
             stop: stop.clone(),
         });
         clear_draft(window);
@@ -218,8 +230,9 @@ pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
             };
             match text {
                 Ok(text) => {
-                    window.set_files_preview_content(text.into());
-                    preview.ready = true;
+                    let text = SharedString::from(text);
+                    window.set_files_preview_content(text.clone());
+                    preview.original = Some(text);
                 }
                 Err(error) => {
                     files.preview = None;
@@ -236,7 +249,12 @@ pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
 pub(super) fn close(window: &ShellWindow, gui: &Gui) {
     let mut shell = gui.borrow_mut();
     let files = &mut shell.files;
-    if files.busy && files.preview.as_ref().is_some_and(|preview| preview.ready) {
+    if files.busy
+        && files
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.original.is_some())
+    {
         return;
     }
     let Some(preview) = files.preview.take() else {
@@ -248,15 +266,18 @@ pub(super) fn close(window: &ShellWindow, gui: &Gui) {
     super::render(window, &shell);
 }
 
-pub(super) fn save(window: &ShellWindow, gui: &Gui, name: &str, content: &str) {
-    let (source, directory, destination, affected, owner, stop) = {
+pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content: &str) {
+    let (source, directory, destination, expected, affected, owner, stop) = {
         let mut shell = gui.borrow_mut();
         let owner = shell.owner;
         let files = &mut shell.files;
         if files.busy || files.active_copy.is_some() || !window.get_files_preview_editing() {
             return;
         }
-        let Some(preview) = files.preview.as_ref().filter(|preview| preview.ready) else {
+        let Some(preview) = files.preview.as_ref() else {
+            return;
+        };
+        let Some(original) = preview.original.as_ref() else {
             return;
         };
         if !files.shows_folder(preview.side, &preview.source, &preview.directory) {
@@ -264,10 +285,19 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: &str, content: &str) {
             render_transfers(window, &shell);
             return;
         }
-        let Ok(name) = FileName::new(name) else {
-            files.notice = Some("files-entry-invalid-name".into());
-            render_transfers(window, &shell);
-            return;
+        let (name, expected) = match name {
+            Some(name) => match FileName::new(name) {
+                Ok(name) => (name, None),
+                Err(_) => {
+                    files.notice = Some("files-entry-invalid-name".into());
+                    render_transfers(window, &shell);
+                    return;
+                }
+            },
+            None if preview.can_save_original() => {
+                (preview.name.clone(), Some(original.as_bytes().to_vec()))
+            }
+            None => return,
         };
         if let Err(error) = validate_text(content) {
             files.notice = Some(error.message().into());
@@ -280,12 +310,14 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: &str, content: &str) {
             preview.source.clone(),
             preview.directory.clone(),
             preview.directory.join(name),
+            expected,
             affected,
             owner,
             preview.stop.clone(),
         )
     };
 
+    let saving_original = expected.is_some();
     let mut input = TextFile(content.to_owned());
     run(
         window,
@@ -293,18 +325,40 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: &str, content: &str) {
         async move {
             let cancelled = || stop.is_cancelled();
             let request = RequestContext::new(owner, Instant::now() + BROWSE_TIMEOUT, &cancelled);
-            let progress = watch::channel(0).0;
-            let outcome = match &source {
-                FileSource::Local(files) => {
+            let outcome = match (&source, expected) {
+                #[cfg(target_os = "linux")]
+                (FileSource::Local(files), Some(expected)) => {
                     files
-                        .receive_new_file(request, &destination, &mut input, &stop, progress)
+                        .replace_small_file(
+                            request,
+                            &destination,
+                            expected,
+                            input.0.into_bytes(),
+                            &stop,
+                        )
                         .await
                 }
-                FileSource::Sftp(files) => {
-                    files
-                        .upload_new_file(request, &destination, &mut input, &stop, progress)
-                        .await
-                }
+                (FileSource::Local(files), None) => files
+                    .receive_new_file(
+                        request,
+                        &destination,
+                        &mut input,
+                        &stop,
+                        watch::channel(0).0,
+                    )
+                    .await
+                    .map(|_| ()),
+                (FileSource::Sftp(files), None) => files
+                    .upload_new_file(
+                        request,
+                        &destination,
+                        &mut input,
+                        &stop,
+                        watch::channel(0).0,
+                    )
+                    .await
+                    .map(|_| ()),
+                _ => Err(Error::Unsupported),
             };
             let refreshed = if outcome.is_ok()
                 || matches!(outcome, Err(Error::DeadlineExceeded | Error::Unavailable))
@@ -322,18 +376,23 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: &str, content: &str) {
             };
             Ok((outcome, refreshed))
         },
-        |window, files, (outcome, refreshed)| {
+        move |window, files, (outcome, refreshed)| {
             let refresh_failed = files.apply_refreshed_panes(refreshed);
             let notice = match outcome {
                 Ok(_) => {
                     files.preview = None;
                     clear_draft(window);
-                    if refresh_failed {
-                        "files-preview-saved-refresh"
-                    } else {
-                        "files-preview-saved"
+                    match (saving_original, refresh_failed) {
+                        (true, true) => "files-preview-original-saved-refresh",
+                        (true, false) => "files-preview-original-saved",
+                        (false, true) => "files-preview-saved-refresh",
+                        (false, false) => "files-preview-saved",
                     }
                 }
+                Err(Error::Conflict | Error::NotFound) if saving_original => {
+                    "files-preview-original-conflict"
+                }
+                Err(Error::Unsupported) if saving_original => "files-preview-original-unsupported",
                 Err(Error::Conflict) => "files-entry-name-taken",
                 Err(Error::InvalidInput) => "files-entry-invalid-name",
                 Err(error) => TextError::File(error).message(),

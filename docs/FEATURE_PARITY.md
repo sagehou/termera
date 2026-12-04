@@ -60,7 +60,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Dual-pane file manager | in-progress | The desktop shell browses a selected local root and an optional SFTP connection. Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |
 | Transfer queue | in-progress | Desktop local copies, SFTP uploads and SFTP downloads run in order with a bounded queue, progress, cancellation and retry. [Native file workspace](NATIVE_SHELL.md#files) |
 | Batch operations | in-progress | Desktop Files supports per-pane multiselect, queued copy/upload/download of regular files, and confirmed deletion of files or empty folders. [Native file workspace](NATIVE_SHELL.md#files) |
-| Preview and editor | in-progress | Desktop Files previews plain UTF-8 files up to 64 KiB in local and SFTP panes. Edit a copy holds a draft in memory and publishes it at a vacant name in the same folder. In-place updates remain tracked under P15. [Native file workspace](NATIVE_SHELL.md#files) |
+| Preview and editor | in-progress | Desktop Files previews plain UTF-8 files up to 64 KiB in local and SFTP panes and publishes draft copies at vacant names. Linux local Files also supports guarded original-file saves for regular single-link files with basic Unix permissions. [Native file workspace](NATIVE_SHELL.md#files) |
 
 ## Remote desktop
 

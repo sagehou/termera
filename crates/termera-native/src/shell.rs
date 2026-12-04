@@ -2076,6 +2076,7 @@ mod tests {
     fn compact_file_preview_switches_edit_mode_and_restores_pane_focus() {
         i_slint_backend_testing::init_no_event_loop();
         let window = ShellWindow::new().unwrap();
+        assert!(!window.get_files_preview_can_save_original());
         window.set_files_supported(true);
         window.set_file_strings(FileStrings {
             left_pane: "Left pane".into(),
@@ -2098,7 +2099,9 @@ mod tests {
             preview: "Preview".into(),
             close: "Close preview".into(),
             edit: "Edit a copy".into(),
+            edit_original: "Edit".into(),
             save: "Save copy".into(),
+            save_original: "Save original".into(),
             discard: "Discard draft".into(),
             name: "New file name".into(),
             content: "File content".into(),
@@ -2126,6 +2129,16 @@ mod tests {
                 .next()
                 .unwrap_or_else(|| panic!("missing element {label}"))
         };
+        let assert_fits_compact = |label| {
+            let element = item(label);
+            let origin = element.absolute_position();
+            let size = element.size();
+            let right = origin.x + size.width;
+            let bottom = origin.y + size.height;
+            assert!(size.width > 0.0 && size.height > 0.0, "{label}");
+            assert!(origin.x >= 0.0 && right <= 320.0, "{label}");
+            assert!(origin.y >= 0.0 && bottom <= 660.0, "{label}");
+        };
         let press = |key: Key| {
             window
                 .window()
@@ -2140,10 +2153,7 @@ mod tests {
 
         // At 320px width, Preview, Rename, and Delete all fit within the viewport unclipped.
         for label in ["Preview", "Rename", "Delete"] {
-            let element = item(label);
-            let origin = element.absolute_position();
-            let size = element.size();
-            assert!(origin.x >= 0.0 && origin.x + size.width <= 320.0, "{label}");
+            assert_fits_compact(label);
         }
 
         let requested = Rc::new(std::cell::Cell::new(None));
@@ -2156,6 +2166,11 @@ mod tests {
         let save_recorded = saved.clone();
         window.on_files_preview_save(move |name, content| {
             *save_recorded.borrow_mut() = Some((name, content));
+        });
+        let saved_original = Rc::new(RefCell::new(None));
+        let original_recorded = saved_original.clone();
+        window.on_files_preview_save_original(move |content| {
+            *original_recorded.borrow_mut() = Some(content);
         });
 
         assert_eq!(item("Preview").accessible_enabled(), Some(false));
@@ -2181,11 +2196,21 @@ mod tests {
         press(Key::Escape);
         assert_eq!(closed.take(), 1);
 
-        // Ready read-only state exposes read-only TextEdit with filename as the sole title.
+        // Ready read-only state exposes read-only TextEdit and hides original-save without capability.
         window.set_files_busy(false);
         window.set_files_preview_content("line one\n".into());
         window.set_files_preview_ready(true);
         item("notes.txt");
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "Edit")
+                .next()
+                .is_none()
+        );
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "Save original")
+                .next()
+                .is_none()
+        );
         let editor = item("File content");
         assert_eq!(editor.accessible_read_only(), Some(true));
         assert_eq!(editor.accessible_value().as_deref(), Some("line one\n"));
@@ -2193,6 +2218,11 @@ mod tests {
         // Edit a copy starts a draft. Escape and page changes preserve it.
         pointer_click(&window, &item("Edit a copy"));
         assert!(window.get_files_preview_editing());
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "Save original")
+                .next()
+                .is_none()
+        );
         assert_eq!(item("File content").accessible_read_only(), Some(false));
         assert_eq!(item("Save copy").accessible_enabled(), Some(false));
         item("File content").set_accessible_value("draft text\n");
@@ -2227,7 +2257,9 @@ mod tests {
             preview: "预览".into(),
             close: "关闭预览".into(),
             edit: "编辑副本".into(),
+            edit_original: "编辑".into(),
             save: "保存副本".into(),
+            save_original: "保存原文件".into(),
             discard: "放弃草稿".into(),
             name: "新文件名".into(),
             content: "文件内容".into(),
@@ -2239,30 +2271,97 @@ mod tests {
         assert_eq!(window.get_files_preview_content(), "line one\n");
         assert_eq!(item("文件内容").accessible_read_only(), Some(true));
 
-        // Re-entering edit mode submits (name, content) and disables Save/Discard/Escape while saving.
-        pointer_click(&window, &item("编辑副本"));
-        item("文件内容").set_accessible_value("saved copy\n");
+        // Original-save capability exposes 320px controls and submits draft independently of copy name.
+        window.set_files_preview_can_save_original(true);
+        for label in ["编辑", "关闭预览"] {
+            assert_fits_compact(label);
+        }
+        pointer_click(&window, &item("编辑"));
+        assert!(window.get_files_preview_editing());
+        for label in ["放弃草稿", "保存原文件", "保存副本"] {
+            assert_fits_compact(label);
+        }
+        for label in ["新文件名", "文件内容"] {
+            assert_fits_compact(label);
+        }
+        let original_save = item("保存原文件");
+        assert_eq!(original_save.accessible_enabled(), Some(true));
+        assert_eq!(item("保存副本").accessible_enabled(), Some(false));
+        item("文件内容").set_accessible_value("saved original\n");
+        pointer_click(&window, &original_save);
+        let first_original = saved_original.borrow_mut().take();
+        assert_eq!(first_original.as_deref(), Some("saved original\n"));
+        assert!(saved.borrow().is_none());
+
+        item("新文件名").set_accessible_value("unused-copy.txt");
+        item("文件内容").set_accessible_value("saved original again\n");
+        pointer_click(&window, &item("保存原文件"));
+        let second_original = saved_original.borrow_mut().take();
+        assert_eq!(second_original.as_deref(), Some("saved original again\n"));
+        assert!(saved.borrow().is_none());
+
+        pointer_click(&window, &item("放弃草稿"));
+        assert!(!window.get_files_preview_editing());
+        assert_eq!(window.get_files_preview_name(), "");
+        assert_eq!(window.get_files_preview_content(), "line one\n");
+
+        // Enter in filename saves a copy only when named; Save/Discard/Escape respect busy and capability.
+        pointer_click(&window, &item("编辑"));
+        pointer_click(&window, &item("新文件名"));
+        press(Key::Return);
+        assert!(saved.borrow().is_none());
+        assert!(saved_original.borrow().is_none());
+
+        window.set_files_preview_content("saved copy\n".into());
         item("新文件名").set_accessible_value("copy-zh.txt");
-        pointer_click(&window, &item("保存副本"));
+        press(Key::Return);
         assert_eq!(
             saved
-                .borrow()
+                .borrow_mut()
+                .take()
                 .as_ref()
                 .map(|(n, c)| (n.as_str(), c.as_str())),
             Some(("copy-zh.txt", "saved copy\n"))
         );
+        assert!(saved_original.borrow().is_none());
+
+        item("文件内容").set_accessible_value("saved copy button\n");
+        pointer_click(&window, &item("保存副本"));
+        assert_eq!(
+            saved
+                .borrow_mut()
+                .take()
+                .as_ref()
+                .map(|(n, c)| (n.as_str(), c.as_str())),
+            Some(("copy-zh.txt", "saved copy button\n"))
+        );
+        assert!(saved_original.borrow().is_none());
+
+        window.set_files_copying(true);
+        assert_eq!(item("保存原文件").accessible_enabled(), Some(false));
+        assert_eq!(item("保存副本").accessible_enabled(), Some(false));
+        window.set_files_copying(false);
 
         window.set_files_busy(true);
+        assert_eq!(item("保存原文件").accessible_enabled(), Some(false));
         assert_eq!(item("保存副本").accessible_enabled(), Some(false));
         assert_eq!(item("放弃草稿").accessible_enabled(), Some(false));
         press(Key::Escape);
         assert_eq!(closed.take(), 0);
 
+        window.set_files_busy(false);
+        window.set_files_preview_can_save_original(false);
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "保存原文件")
+                .next()
+                .is_none()
+        );
+        assert_eq!(item("保存副本").accessible_enabled(), Some(true));
+
         // Closing preview restores active Right pane and list keyboard focus in both compact and wide F6 modes.
         let selected = Rc::new(std::cell::Cell::new(None));
         let sel_recorded = selected.clone();
         window.on_files_select(move |side, row| sel_recorded.set(Some((side, row))));
-        window.set_files_busy(false);
         window.set_files_preview_editing(false);
         window.set_files_preview_open(false);
         item("notes.txt");
@@ -2280,7 +2379,9 @@ mod tests {
         assert!(!window.get_compact());
         press(Key::F6);
         press(Key::F6);
+        window.set_files_preview_can_save_original(true);
         window.set_files_preview_open(true);
+        item("编辑");
         press(Key::Escape);
         assert_eq!(closed.take(), 1);
         window.set_files_preview_open(false);
