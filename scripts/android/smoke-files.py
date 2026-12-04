@@ -33,8 +33,8 @@ def wait_for(description, operation, timeout=60):
 
 
 def smoke_messages():
-    messages = adb("logcat", "-d", "-s", f"{LOG_TAG}:I")
-    if "FAIL " in messages:
+    messages = adb("logcat", "-d", "-s", f"{LOG_TAG}:I", "RustStdoutStderr:I", "AndroidRuntime:E")
+    if any(error in messages for error in ("FAIL ", "Termera startup failed", "FATAL EXCEPTION")):
         raise RuntimeError(messages.strip())
     return messages
 
@@ -97,8 +97,13 @@ def main():
         adb("push", str(note), OUTSIDE)
 
     adb("logcat", "-c")
-    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.TermeraActivity",
-        "--ez", f"{PACKAGE}.files_smoke", "true")
+    launch = adb(
+        "shell", "am", "start", "-W", "-n", f"{PACKAGE}/.TermeraActivity",
+        "--ez", f"{PACKAGE}.files_smoke", "true",
+    )
+    print(launch.strip(), flush=True)
+    if "Status: ok" not in launch:
+        raise RuntimeError("Android did not start the Termera Activity")
 
     wait_marker("cancel-picker")
     wait_for("first system folder picker", picker_visible)
@@ -116,11 +121,13 @@ if __name__ == "__main__":
         main()
     except (RuntimeError, subprocess.SubprocessError):
         for command in (
-            ("logcat", "-d", "-t", "200", "-s", f"{LOG_TAG}:I", "AndroidRuntime:E"),
+            ("logcat", "-b", "crash", "-d", "-t", "100"),
+            ("logcat", "-d", "-s", f"{LOG_TAG}:I", "RustStdoutStderr:I", "AndroidRuntime:E",
+             "ActivityTaskManager:I", "ActivityManager:I"),
             ("shell", "dumpsys", "activity", "activities"),
         ):
             try:
-                print(adb(*command), file=sys.stderr)
-            except subprocess.SubprocessError:
-                pass
+                print(adb(*command)[-12_000:], file=sys.stderr)
+            except subprocess.SubprocessError as diagnostics_error:
+                print(diagnostics_error, file=sys.stderr)
         raise
