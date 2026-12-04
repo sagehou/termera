@@ -13,6 +13,8 @@ mod preview;
 #[cfg(feature = "shell-tests")]
 #[path = "files_view/preview_smoke.rs"]
 mod preview_smoke;
+#[path = "files_view/scp.rs"]
+mod scp;
 #[path = "files_view/selection.rs"]
 mod selection;
 #[path = "files_view/sftp.rs"]
@@ -42,8 +44,8 @@ use crate::domain::{
 };
 
 use super::{
-    FileRow, FileStrings, FilesSelectionStrings, FilesSftpStrings, Gui, Shell, ShellWindow,
-    WINDOW_FILES, model,
+    FileRow, FileStrings, FilesScpStrings, FilesSelectionStrings, FilesSftpStrings, Gui, Shell,
+    ShellWindow, WINDOW_FILES, model,
 };
 use selection::Selection;
 
@@ -111,14 +113,20 @@ impl FileSource {
 }
 
 struct CopyJob {
-    from: FileSource,
-    to: FileSource,
+    route: CopyRoute,
     source: FilePath,
     destination: FilePath,
-    target_directory: FilePath,
-    target_pane: usize,
     size: Option<NonZeroU64>,
     transfer: Option<StagedTransfer>,
+}
+
+enum CopyRoute {
+    Panes {
+        from: FileSource,
+        to: FileSource,
+        target_pane: usize,
+    },
+    Scp(Box<scp::Transfer>),
 }
 
 enum StagedTransfer {
@@ -127,11 +135,36 @@ enum StagedTransfer {
 }
 
 impl CopyJob {
-    fn remote(&self) -> Option<&Arc<SftpFiles>> {
-        match (&self.from, &self.to) {
-            (FileSource::Sftp(remote), _) | (_, FileSource::Sftp(remote)) => Some(remote),
+    fn sftp(&self) -> Option<&Arc<SftpFiles>> {
+        match &self.route {
+            CopyRoute::Panes {
+                from: FileSource::Sftp(remote),
+                ..
+            }
+            | CopyRoute::Panes {
+                to: FileSource::Sftp(remote),
+                ..
+            } => Some(remote),
             _ => None,
         }
+    }
+
+    fn destination_pane(&self) -> Option<(usize, FileSource, FilePath)> {
+        let (side, provider) = match &self.route {
+            CopyRoute::Panes {
+                to, target_pane, ..
+            } => (*target_pane, to.clone()),
+            CopyRoute::Scp(transfer) if !transfer.upload => {
+                (0, FileSource::Local(transfer.local.clone()))
+            }
+            CopyRoute::Scp(_) => return None,
+        };
+        let (_, parents) = self.destination.components().split_last()?;
+        let path = parents
+            .iter()
+            .cloned()
+            .fold(FilePath::default(), |path, name| path.join(name));
+        Some((side, provider, path))
     }
 
     fn offset(&self) -> u64 {
@@ -147,9 +180,25 @@ impl CopyJob {
         request: RequestContext<'_>,
         cancel: &CancellationToken,
         progress: watch::Sender<u64>,
+        total: watch::Sender<Option<NonZeroU64>>,
     ) -> Result<u64, Error> {
+        let (from, to) = match &self.route {
+            CopyRoute::Panes { from, to, .. } => (from, to),
+            CopyRoute::Scp(transfer) => {
+                return transfer
+                    .run(
+                        request,
+                        &self.source,
+                        &self.destination,
+                        cancel,
+                        progress,
+                        total,
+                    )
+                    .await;
+            }
+        };
         let open = async {
-            let source: Box<dyn FileReader> = match &self.from {
+            let source: Box<dyn FileReader> = match from {
                 FileSource::Local(from) => Box::new(from.open_read(request, &self.source).await?),
                 FileSource::Sftp(from) => Box::new(from.open_read(request, &self.source).await?),
             };
@@ -159,9 +208,10 @@ impl CopyJob {
             .run_until_cancelled(open)
             .await
             .ok_or(Error::Cancelled)??;
+        total.send_replace(source.size().and_then(NonZeroU64::new));
         if self.transfer.is_none() {
             let size = source.size().ok_or(Error::Unsupported)?;
-            self.transfer = Some(match &self.to {
+            self.transfer = Some(match to {
                 FileSource::Local(to) => StagedTransfer::Local(
                     to.start_transfer(request, &self.destination, size).await?,
                 ),
@@ -193,7 +243,7 @@ struct ActiveCopy {
     cancel: CancellationToken,
     filename: SharedString,
     progress: f32,
-    remote: bool,
+    sftp: bool,
 }
 
 #[derive(Default)]
@@ -252,16 +302,16 @@ impl Browser {
     fn disconnect_sftp(&mut self) {
         self.sftp.mounted = None;
         self.panes[1] = Pane::default();
-        self.pending_copies.retain(|copy| copy.remote().is_none());
+        self.pending_copies.retain(|copy| copy.sftp().is_none());
         if self
             .failed_copy
             .as_ref()
-            .is_some_and(|(copy, _)| copy.remote().is_some())
+            .is_some_and(|(copy, _)| copy.sftp().is_some())
         {
             self.failed_copy = None;
         }
         if let Some(copy) = &self.active_copy
-            && copy.remote
+            && copy.sftp
         {
             copy.cancel.cancel();
         }
@@ -316,12 +366,13 @@ impl Browser {
             return None;
         }
         Some(from.distinct_selection().map(move |entry| CopyJob {
-            from: source.clone(),
-            to: destination.clone(),
+            route: CopyRoute::Panes {
+                from: source.clone(),
+                to: destination.clone(),
+                target_pane,
+            },
             source: from.path.join(entry.name.clone()),
             destination: to.path.join(entry.name.clone()),
-            target_directory: to.path.clone(),
-            target_pane,
             size: entry.size.and_then(NonZeroU64::new),
             transfer: None,
         }))
@@ -397,6 +448,14 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
         working: shell.message("files-sftp-connecting"),
         upload: shell.message("files-sftp-upload"),
         download: shell.message("files-sftp-download"),
+    });
+    window.set_files_scp_text(FilesScpStrings {
+        transfer: shell.message("files-scp-open"),
+        sftp: shell.message("files-sftp-browse"),
+        local_path: shell.message("files-scp-local-path"),
+        remote_path: shell.message("files-scp-remote-path"),
+        upload: shell.message("files-scp-upload"),
+        download: shell.message("files-scp-download"),
     });
     window.set_files_sftp_open(files.sftp.profile.is_some());
     window.set_files_sftp_connecting(files.sftp.attempt.is_some());
@@ -668,6 +727,8 @@ fn run<T: Send + 'static>(
         render(&window, &shell);
         #[cfg(feature = "shell-tests")]
         shell.files.finished.send_modify(|revision| *revision += 1);
+        drop(shell);
+        start_next_copy(&window, &state);
     })
     .is_err()
     {
@@ -802,29 +863,51 @@ pub(super) fn select_sftp(window: &ShellWindow, gui: &Gui, id: ConnectionId) {
     render(window, &shell);
 }
 
+struct LoginAttempt {
+    login: sftp::Login,
+    owner: Owner,
+    keys: Arc<dyn HostKeyStore>,
+    shutdown: CancellationToken,
+    stop: CancellationToken,
+}
+
+fn prepare_login(
+    window: &ShellWindow,
+    gui: &Gui,
+    [user, password, pin]: [&str; 3],
+) -> Option<LoginAttempt> {
+    let mut shell = gui.borrow_mut();
+    if shell.files.browsing_blocked() {
+        return None;
+    }
+    let profile = shell.files.sftp.profile.as_ref()?;
+    let Ok(login) = sftp::Login::new(profile, user, password, pin) else {
+        shell.files.notice = Some("files-sftp-invalid-login".into());
+        render_transfers(window, &shell);
+        return None;
+    };
+    let shutdown = shell.files.shutdown.clone();
+    let stop = shutdown.child_token();
+    shell.files.sftp.attempt = Some(stop.clone());
+    Some(LoginAttempt {
+        login,
+        owner: shell.owner,
+        keys: shell.files.sftp.keys.clone(),
+        shutdown,
+        stop,
+    })
+}
+
 fn open_sftp(window: &ShellWindow, gui: &Gui, user: &str, password: &str, pin: &str) {
-    let (login, owner, keys, shutdown, stop) = {
-        let mut shell = gui.borrow_mut();
-        if shell.files.busy {
-            return;
-        }
-        let Some(profile) = &shell.files.sftp.profile else {
-            return;
-        };
-        let login = match sftp::Login::new(profile, user, password, pin) {
-            Ok(login) => login,
-            Err(_) => {
-                shell.files.notice = Some("files-sftp-invalid-login".into());
-                render_transfers(window, &shell);
-                return;
-            }
-        };
-        let owner = shell.owner;
-        let shutdown = shell.files.shutdown.clone();
-        let stop = shutdown.child_token();
-        let sftp = &mut shell.files.sftp;
-        sftp.attempt = Some(stop.clone());
-        (login, owner, sftp.keys.clone(), shutdown, stop)
+    let Some(LoginAttempt {
+        login,
+        owner,
+        keys,
+        shutdown,
+        stop,
+    }) = prepare_login(window, gui, [user, password, pin])
+    else {
+        return;
     };
     run(
         window,
@@ -932,7 +1015,7 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
             cancel: cancel.clone(),
             filename: visible_label(&filename.as_os_str().to_string_lossy()),
             progress: transfer_progress(copy.offset(), copy.size),
-            remote: copy.remote().is_some(),
+            sftp: copy.sftp().is_some(),
         });
         let runtime = files.runtime.clone();
         render_transfers(window, &shell);
@@ -940,17 +1023,21 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
         (copy, shell.owner, runtime, cancel)
     };
 
-    let size = copy.size;
     let (progress, mut bytes) = watch::channel(copy.offset());
+    let (total, mut size) = watch::channel(copy.size);
     let mut job = runtime.spawn(async move {
         let stopped = || cancel.is_cancelled();
         let request = RequestContext::new(owner, Instant::now() + COPY_TIMEOUT, &stopped);
-        let result = copy.transfer(request, &cancel, progress).await;
-        let refreshed = if result.is_ok() {
+        let result = copy.transfer(request, &cancel, progress, total).await;
+        let refreshed = if result.is_ok()
+            && let Some((side, source, path)) = copy.destination_pane()
+        {
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
-                pane = read_pane(copy.to.provider(), browse_request(owner), copy.target_directory.clone()) => pane.ok(),
+                pane = read_pane(source.provider(), browse_request(owner), path.clone()) => {
+                    pane.ok().map(|pane| (side, source, path, pane))
+                }
             }
         } else {
             None
@@ -960,22 +1047,20 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
     let weak = window.as_weak();
     let gui = gui.clone();
     let _ = slint::spawn_local(async move {
-        let mut watching = true;
+        let mut watching_bytes = true;
+        let mut watching_size = true;
         let result = loop {
             tokio::select! {
                 result = &mut job => break result,
-                change = bytes.changed(), if watching => {
-                    watching = change.is_ok();
-                    if watching {
-                        let progress = transfer_progress(*bytes.borrow_and_update(), size);
-                        if let Some(copy) = &mut gui.borrow_mut().files.active_copy {
-                            copy.progress = progress;
-                        }
-                        if let Some(window) = weak.upgrade() {
-                            window.set_files_progress(progress);
-                        }
-                    }
-                }
+                change = bytes.changed(), if watching_bytes => watching_bytes = change.is_ok(),
+                change = size.changed(), if watching_size => watching_size = change.is_ok(),
+            }
+            let progress = transfer_progress(*bytes.borrow_and_update(), *size.borrow_and_update());
+            if let Some(copy) = &mut gui.borrow_mut().files.active_copy {
+                copy.progress = progress;
+            }
+            if let Some(window) = weak.upgrade() {
+                window.set_files_progress(progress);
             }
         };
         let Some(window) = weak.upgrade() else {
@@ -987,22 +1072,19 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
             files.active_copy = None;
             match result {
                 Ok((copy, _, _))
-                    if copy.remote().is_some_and(|remote| {
+                    if copy.sftp().is_some_and(|remote| {
                         files
                             .sftp
                             .mounted
                             .as_ref()
                             .is_none_or(|mounted| !Arc::ptr_eq(&mounted.provider, remote))
                     }) => {}
-                Ok((copy, Ok(_), refreshed)) => {
-                    if let Some(pane) = refreshed
+                Ok((_, Ok(_), refreshed)) => {
+                    if let Some((side, source, path, pane)) = refreshed
                         && !files.busy
-                        && files
-                            .source_at(copy.target_pane)
-                            .is_some_and(|provider| provider.same_as(&copy.to))
-                        && files.panes[copy.target_pane].path == copy.target_directory
+                        && files.shows_folder(side, &source, &path)
                     {
-                        files.panes[copy.target_pane] = pane;
+                        files.panes[side] = pane;
                     }
                     if files.pending_copies.is_empty()
                         && files.failed_copy.is_none()
@@ -1055,6 +1137,18 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
     on!(on_files_sftp_connect, |window, gui, user, password, pin| {
         open_sftp(&window, gui, user.as_str(), password.as_str(), pin.as_str());
     });
+    on!(
+        on_files_scp_transfer,
+        |window, gui, upload, user, password, pin, local, remote| {
+            scp::enqueue(
+                &window,
+                gui,
+                upload,
+                [user.as_str(), password.as_str(), pin.as_str()],
+                [local.as_str(), remote.as_str()],
+            );
+        }
+    );
     on!(on_files_preview_request, |window, gui, side| {
         if let Ok(side @ 0..=1) = usize::try_from(side) {
             preview::open(&window, gui, side);
@@ -1390,7 +1484,11 @@ pub(super) async fn smoke(
     };
     let staged = runtime
         .spawn(async move {
-            let FileSource::Local(files) = &copy.from else {
+            let CopyRoute::Panes {
+                from: FileSource::Local(files),
+                ..
+            } = &copy.route
+            else {
                 return Err(Error::Internal);
             };
             let request = browse_request(owner);
@@ -1486,6 +1584,53 @@ pub(super) async fn smoke(
     assert_eq!(window.get_page(), WINDOW_FILES);
     assert!(window.get_files_sftp_open());
     assert_eq!(window.get_files_sftp_user(), "fixture");
+
+    let activate = |key| {
+        let label = gui.borrow().message(key);
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, label.as_str())
+            .next()
+            .expect("SSH Files mode action")
+            .invoke_accessible_default_action();
+    };
+    activate("files-scp-open");
+    let remote_path = gui.borrow().message("files-scp-remote-path");
+    assert!(
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            remote_path.as_str()
+        )
+        .next()
+        .is_some()
+    );
+    window.invoke_files_scp_transfer(
+        false,
+        "fixture".into(),
+        "fixture-password".into(),
+        SharedString::default(),
+        "../outside.txt".into(),
+        "remote.txt".into(),
+    );
+    assert_eq!(
+        window.get_files_notice(),
+        gui.borrow().message("files-scp-invalid-path")
+    );
+    assert!(!window.get_files_copying());
+    window.invoke_files_scp_transfer(
+        true,
+        "fixture".into(),
+        "fixture-password".into(),
+        SharedString::default(),
+        "source/sample.txt".into(),
+        "remote.txt".into(),
+    );
+    applied(&mut finished).await?;
+    assert_eq!(
+        window.get_files_notice(),
+        gui.borrow().message("files-sftp-host-unknown")
+    );
+    assert!(!window.get_files_copying());
+    activate("files-sftp-browse");
+
     window.invoke_files_sftp_connect(
         "fixture".into(),
         "fixture-password".into(),

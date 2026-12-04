@@ -3,6 +3,7 @@
 //! Protocol providers backed by the shared session and credential services.
 #![forbid(unsafe_code)]
 
+pub mod ftp;
 pub mod s3;
 pub mod ssh;
 pub mod webdav;

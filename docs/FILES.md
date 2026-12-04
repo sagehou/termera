@@ -36,6 +36,22 @@ The adapter supports directory creation, SFTP v3 rename, file removal and empty-
 
 The desktop Files pane connects to one saved SSH profile at a time. Uploads and downloads share the local copy queue. The desktop pane exposes directory creation, single-entry rename, and confirmed deletion of one or more entries. It uses the same non-recursive operations for single and batch deletion. Use the native connections list to select the SFTP endpoint and supply verified host trust for a new endpoint. [Native file workspace](NATIVE_SHELL.md#files)
 
+## FTP and explicit FTPS
+
+`termera_protocols::ftp::FtpFiles` implements the `FileProvider` and `FileReader` contracts for one validated `FtpEndpoint` and `FtpAccount`. The account references a password through the owner-scoped `SecretStore`; the provider never keeps the password after login. [P15 / #13](https://github.com/sagehou/termera/issues/13)
+
+Explicit FTPS is the default. The provider reads the greeting, sends `AUTH TLS`, verifies the server certificate and hostname with rustls and the bundled WebPKI roots (or caller-supplied DER roots), performs the TLS handshake, and only then sends `PBSZ 0` and `PROT P`. It reads the account password and sends `USER`/`PASS` only after those protections succeed. A refused `AUTH`, a failed handshake, or a refused `PBSZ`/`PROT` returns an error and closes the connection; it never retries the same connection as clear-text FTP. `FtpOptions::plaintext()` selects clear-text FTP explicitly and is the only way to send credentials without TLS.
+
+Passive transfers use `PASV` on IPv4 and `EPSV` on IPv6. The provider ignores the address advertised in the reply and connects the data socket to the control connection's peer address with the advertised port. It rejects port zero. An address supplied by the server cannot redirect the data connection to another host.
+
+Remote paths are built from validated filename components and sent as raw bytes on Unix. The provider rejects carriage returns, line feeds, NUL, slash and backslash in a component, plus `.` and `..`, and limits the joined path to 4,096 bytes. This prevents command injection and path traversal before any network operation. A file reader requests binary mode, uses `SIZE` when the server supports it, and returns at most 64 KiB per call. Sequential ranges continue the same `RETR` stream; jumping to another offset closes that transfer and opens a fresh connection with `REST`. A server without `REST` reports non-zero offsets as unsupported. Each operation observes the caller's deadline and the provider's shutdown token. Connections have a ten-second connect limit, response and data reads have a five-second limit, and the provider admits eight concurrent operations or readers. A dropped or cancelled transfer releases its connection; a later read on the same file reconnects at the requested offset.
+
+Directory enumeration uses `MLSD` only. The provider returns at most 128 entries per page and bounds each line to 8 KiB, each reader to 32 MiB, 262,144 entries and one million lines. It skips the `cdir`/`pdir` records and names that cannot be a single safe component. A malformed record or an exceeded bound makes the call report the error and releases the connection; later calls report the stored error. `LIST` and `NLST` output is not parsed because their format depends on server locale and options. Servers without `MLSD` report directory access as unsupported.
+
+This first batch is read-only. FTP `STOR` overwrites an existing name and has no portable operation that both creates and refuses an existing destination, so the provider exposes no upload or save operation. Keep file-manager write actions disabled for FTP until a server-specific no-overwrite guarantee is selected.
+
+The adapter uses bounded control replies and streams `MLSD` records a page at a time. The `suppaftp` 13.1.0 candidate collects the asynchronous `mlsd()` result in memory before returning it and traces control commands. [suppaftp source](https://docs.rs/crate/suppaftp/13.1.0/source/src/async_ftp/tokio_ftp.rs)
+
 ## Legacy SCP transfers
 
 `termera_protocols::ssh::ScpFiles` transfers individual files with the protocol used by OpenSSH `scp -O`. It reuses the saved SSH profile, scoped credentials, pinned host keys and configured jump hosts. Paths start in the remote account's initial directory and follow its filesystem permissions. Filename components containing carriage returns or newlines are rejected because SCP encodes metadata on one line. [OpenSSH scp](https://man.openbsd.org/scp)
@@ -84,10 +100,26 @@ The adapter uses `cap-std` and `cap-primitives` 4.0.3 for handle-relative filesy
 
 Windows original-file saves use the already locked `windows-sys` 0.61.2 bindings. Microsoft maintains the Windows-only bindings under MIT or Apache-2.0. The adapter enables the file and security APIs required for handle-relative publication and permission checks. The OSV query on 2026-12-04 returned no advisory for the pinned release. [windows-sys release](https://docs.rs/crate/windows-sys/0.61.2) · [Windows rename API](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information) · [OSV](https://osv.dev/)
 
+The FTP provider uses `rustls` 0.23.48 with the existing `ring` backend, `tokio-rustls` 0.26.6 and `webpki-roots` 1.0.12. The root bundle supports certificate and hostname verification on desktop, Android and the server. `FtpTls::with_der_roots` accepts a private CA while retaining hostname checks. [Rustls](https://docs.rs/rustls/0.23.48/rustls/) · [Tokio Rustls](https://docs.rs/tokio-rustls/0.26.6/tokio_rustls/) · [WebPKI roots](https://docs.rs/webpki-roots/1.0.12/webpki_roots/)
+
 ```sh
 cargo test --locked -p termera-domain -p termera-files
+cargo test --locked -p termera-protocols ftp
+cargo test --locked -p termera-test-fixtures --test ftp
 cargo test --locked -p termera-test-fixtures --test ssh sftp_pages_and_ranges
-cargo clippy --locked -p termera-files --all-targets -- -D warnings
+cargo clippy --locked -p termera-files -p termera-protocols --all-targets -- -D warnings
 ```
 
 The tests cover component validation, cancellation and retry, directory pagination, regular-file ranges, cross-owner denial, containment of symlinks, and complete publication, cancellation and overwrite conflicts during local copies. A loopback SSH peer exercises host trust, binary SFTP transfers and a 2 MiB download into a disposable local root. The local tests also check root-relative mutations, no-overwrite rename, and cleanup when a remote source stalls. Linux CI runs an independent OpenSSH SFTP server to verify raw filenames, uploads, cleanup after cancellation and short sources, creation modes, rename and deletion. Its original-save cases check replacement of a binary filename, metadata retention, snapshot conflicts, symlinks and staging cleanup. The server executable defaults to `/usr/lib/openssh/sftp-server`. Set `TERMERA_OPENSSH_SFTP_SERVER` to override that path when running `cargo test --locked -p termera-test-fixtures --test ssh interoperates_with_openssh_sftp_server -- --ignored`.
+
+The FTP loopback tests exercise explicit TLS refusal and handshake failure before any credential, passive data pinned to the control peer despite a forged `PASV` address, bounded ranges with `REST`, bounded `MLSD` pages and oversized-line rejection, owner and shutdown denial, cancellation during a stalled read, and credential/remote-text log exclusion. The Linux-only ignored interoperability test uses a real FTPS server and a caller-supplied DER root:
+
+```sh
+TERMERA_FTP_FIXTURE=127.0.0.1:2121 \
+TERMERA_FTP_USER=ftpfixture \
+TERMERA_FTP_PASSWORD="$fixture_password" \
+TERMERA_FTP_ROOT_CERT="$fixture_ca_der" \
+cargo test --locked -p termera-test-fixtures --test ftp explicit_tls_interoperates_with_proftpd -- --ignored
+```
+
+GitHub Actions starts ProFTPD on loopback with TLS required on both channels. It creates a temporary CA, a server certificate for `127.0.0.1` and an isolated account. The test rejects the untrusted certificate before using the fixture CA to read `hello.txt` and list its parent with `MLSD`.

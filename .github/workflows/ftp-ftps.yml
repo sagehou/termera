@@ -1,0 +1,109 @@
+name: FTP and FTPS
+
+on:
+  pull_request:
+    paths: &ftp-paths
+      - 'crates/termera-protocols/Cargo.toml'
+      - 'crates/termera-protocols/src/ftp.rs'
+      - 'crates/termera-protocols/src/ftp/**'
+      - 'crates/termera-test-fixtures/tests/ftp.rs'
+      - 'Cargo.lock'
+      - '.github/workflows/ftp-ftps.yml'
+  push:
+    branches: [main]
+    paths: *ftp-paths
+
+permissions:
+  contents: read
+
+jobs:
+  proftpd:
+    name: Explicit FTPS interoperability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install build and fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev openssl proftpd-core proftpd-mod-crypto
+
+      - name: Start a disposable loopback FTPS fixture
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d /tmp/termera-ftps.XXXXXX)
+          printf 'TERMERA_FTP_LOG=%s\n' "$fixture/proftpd.log" >> "$GITHUB_ENV"
+          mkdir -p "$fixture/root"
+          printf 'hello from ProFTPD\n' > "$fixture/root/hello.txt"
+          chmod 755 "$fixture" "$fixture/root"
+          chmod 644 "$fixture/root/hello.txt"
+
+          openssl req -x509 -newkey rsa:2048 -noenc -days 1 \
+            -keyout "$fixture/ca.key" -out "$fixture/ca.crt" -subj '/CN=Termera FTPS fixture CA' \
+            -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign'
+          openssl req -new -newkey rsa:2048 -noenc \
+            -keyout "$fixture/server.key" -out "$fixture/server.csr" -subj '/CN=127.0.0.1'
+          printf '%s\n' 'subjectAltName=IP:127.0.0.1' 'extendedKeyUsage=serverAuth' > "$fixture/server.ext"
+          openssl x509 -req -in "$fixture/server.csr" -days 1 -CA "$fixture/ca.crt" \
+            -CAkey "$fixture/ca.key" -CAcreateserial -extfile "$fixture/server.ext" -out "$fixture/server.crt"
+          openssl x509 -in "$fixture/ca.crt" -outform DER -out "$fixture/ca.der"
+
+          fixture_password=$(openssl rand -hex 24)
+          echo "::add-mask::$fixture_password"
+          sudo useradd --no-create-home --home-dir "$fixture/root" --shell /bin/bash ftpfixture
+          printf 'ftpfixture:%s\n' "$fixture_password" | sudo chpasswd
+
+          cat > "$fixture/proftpd.conf" <<EOF
+          ModulePath /usr/lib/proftpd
+          LoadModule mod_tls.c
+          ServerName "Termera FTPS fixture"
+          ServerType standalone
+          DefaultServer on
+          DefaultAddress 127.0.0.1
+          SocketBindTight on
+          UseIPv6 off
+          Port 2121
+          PassivePorts 30000 30010
+          User nobody
+          Group nogroup
+          AuthOrder mod_auth_unix.c
+          DefaultRoot ~
+          PidFile $fixture/proftpd.pid
+          ScoreboardFile $fixture/proftpd.scoreboard
+          SystemLog $fixture/proftpd.log
+          TLSEngine on
+          TLSProtocol TLSv1.2 TLSv1.3
+          TLSRequired on
+          TLSOptions NoSessionReuseRequired
+          TLSRSACertificateFile $fixture/server.crt
+          TLSRSACertificateKeyFile $fixture/server.key
+          EOF
+          chmod 600 "$fixture/server.key"
+          sudo proftpd --configtest -c "$fixture/proftpd.conf"
+          sudo proftpd -c "$fixture/proftpd.conf"
+
+          for _ in $(seq 1 50); do
+            if (exec 3<>/dev/tcp/127.0.0.1/2121) 2>/dev/null; then
+              printf 'TERMERA_FTP_PASSWORD=%s\n' "$fixture_password" >> "$GITHUB_ENV"
+              printf 'TERMERA_FTP_ROOT_CERT=%s\n' "$fixture/ca.der" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 0.1
+          done
+          echo 'ProFTPD did not start' >&2
+          exit 1
+
+      - name: Verify certificate, protected downloads and MLSD listings
+        env:
+          TERMERA_FTP_FIXTURE: 127.0.0.1:2121
+          TERMERA_FTP_USER: ftpfixture
+        run: |
+          cargo test --locked -p termera-test-fixtures --test ftp \
+            explicit_tls_interoperates_with_proftpd -- --ignored --nocapture
+
+      - name: Show fixture diagnostics
+        if: failure()
+        run: sudo tail -n 100 "${TERMERA_FTP_LOG:-/dev/null}" || true
