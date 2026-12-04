@@ -63,10 +63,10 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Feature | Status | Notes |
 |---|---|---|
-| RDP | validating | Evaluate IronRDP client integration |
-| VNC | validating | Protocol, encoding, clipboard, input |
-| SPICE | validating | Client library and rendering strategy |
-| X11 forwarding | validating | X11 transport and platform display integration |
+| RDP | validating | IronRDP candidate for native frame and input integration |
+| VNC | validating | P06 verifies a local TigerVNC frame stream with pointer, keyboard, clipboard, resize and reconnect. [Proof results](evidence/m0/remote-desktop/README.md) |
+| SPICE | validating | Evaluate spice-gtk display and input channels and target packaging |
+| X11 forwarding | validating | Separate SSH channel and platform display integration |
 
 ## Databases
 

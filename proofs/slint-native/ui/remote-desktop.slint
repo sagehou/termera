@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { Button, Palette } from "std-widgets.slint";
+
+export component RemoteDesktopWindow inherits Window {
+    title: @tr("Termera remote desktop proof");
+    preferred-width: 860px;
+    preferred-height: 620px;
+    min-width: 520px;
+    min-height: 360px;
+    background: Palette.background;
+
+    in property <image> desktop;
+    in property <int> desktop-width: 1;
+    in property <int> desktop-height: 1;
+    in property <bool> connected;
+    in property <string> status: @tr("Connecting");
+    in property <string> remote-clipboard;
+
+    callback send-key(string, bool);
+    callback send-pointer(float, float, PointerEventButton, bool);
+    callback move-pointer(float, float);
+    callback release-input();
+    callback send-clipboard(string);
+    callback resize-desktop();
+    callback reconnect();
+    out property <length> view-x: desktop-image.absolute-position.x;
+    out property <length> view-y: desktop-image.absolute-position.y;
+    out property <length> view-width: desktop-image.width;
+    out property <length> view-height: desktop-image.height;
+
+    public function focus-desktop() { controls.focus(); }
+    public function leave-desktop() { controls.clear-focus(); }
+    public function read-clipboard() -> string {
+        staging.text = "";
+        staging.paste();
+        let copied = staging.text;
+        staging.text = "";
+        return copied;
+    }
+    public function write-clipboard(value: string) {
+        staging.text = value;
+        staging.select-all();
+        staging.copy();
+        staging.text = "";
+    }
+
+    staging := TextInput {
+        visible: false;
+        single-line: false;
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                text: @tr("Reconnect");
+                clicked => { root.reconnect(); }
+            }
+            Button {
+                text: @tr("Resize desktop");
+                enabled: root.connected;
+                clicked => { root.resize-desktop(); }
+            }
+            Button {
+                text: @tr("Send clipboard");
+                enabled: root.connected;
+                clicked => { root.send-clipboard(root.read-clipboard()); }
+            }
+            Button {
+                text: @tr("Copy remote clipboard");
+                enabled: !root.remote-clipboard.is-empty;
+                clicked => { root.write-clipboard(root.remote-clipboard); }
+            }
+        }
+        viewport := Rectangle {
+            vertical-stretch: 1;
+            background: #121a28;
+            border-color: controls.has-focus ? #69c7b1 : transparent;
+            border-width: 1px;
+            clip: true;
+            desktop-image := Image {
+                private property <length> pixel-size: min(parent.width / root.desktop-width, parent.height / root.desktop-height);
+                width: root.desktop-width * self.pixel-size;
+                height: root.desktop-height * self.pixel-size;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: root.desktop;
+                image-fit: fill;
+                image-rendering: pixelated;
+                accessible-label: @tr("Remote desktop frame");
+            }
+            controls := FocusScope {
+                width: desktop-image.width;
+                height: desktop-image.height;
+                x: desktop-image.x;
+                y: desktop-image.y;
+                enabled: root.connected;
+                accessible-role: groupbox;
+                accessible-label: @tr("Remote desktop");
+                key-pressed(event) => {
+                    if event.text == Key.Tab { return reject; }
+                    root.send-key(event.text, true);
+                    return accept;
+                }
+                key-released(event) => {
+                    if event.text == Key.Tab { return reject; }
+                    root.send-key(event.text, false);
+                    return accept;
+                }
+                focus-lost(reason) => { root.release-input(); }
+                TouchArea {
+                    enabled: root.connected;
+                    moved => { root.move-pointer(self.mouse-x / self.width, self.mouse-y / self.height); }
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down || event.kind == PointerEventKind.up {
+                            if event.kind == PointerEventKind.down { controls.focus(); }
+                            root.send-pointer(self.mouse-x / self.width, self.mouse-y / self.height, event.button, event.kind == PointerEventKind.down);
+                        }
+                    }
+                }
+            }
+        }
+        Text {
+            text: root.status;
+            color: Palette.foreground;
+            accessible-role: text;
+        }
+    }
+}

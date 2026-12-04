@@ -74,6 +74,8 @@ Do not assume Ghostty's current feature set is identical to the reference termin
 
 Slint renders the native interface. Platform services provide secure credential storage, filesystem access, PTY, serial devices, notifications, global shortcuts, and packaging. Each service has a capability interface and platform adapter.
 
+Remote desktop providers own their connections and frame decoding. The native client consumes owned pixel buffers and coalesces pending frames before drawing them in Slint. The session receives input in remote framebuffer coordinates. X11 forwarding uses its own SSH transport and display integration. [Remote desktop decision](DECISIONS.md#adr-013-native-remote-desktop-frames-in-slint)
+
 ## Web
 
 The Web client is a separate Svelte application. It communicates with the Rust service using authenticated HTTP APIs and WebSockets. The server is a first-class deployment mode, not a desktop UI embedded in a browser.
