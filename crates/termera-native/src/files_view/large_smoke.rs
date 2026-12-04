@@ -15,7 +15,6 @@ use super::{Gui, ShellWindow, WINDOW_FILES, applied};
 const PAGE_ENTRIES: usize = 128;
 /// Enough pages to make a fully materialized list visible, without a slow fixture.
 const LARGE_ENTRIES: usize = 1_000;
-/// A 40-pixel row in the 1120x740 shell viewport needs fewer than 20 instances.
 /// Half a page leaves room for layout changes and catches a fully instantiated list.
 const MAX_MATERIALIZED_ROWS: usize = PAGE_ENTRIES / 2;
 const ROW_PREFIX: &str = "large-entry-";
@@ -38,14 +37,6 @@ fn instantiated_rows(window: &ShellWindow) -> Vec<SharedString> {
     rows
 }
 
-fn focus_left_pane(window: &ShellWindow, gui: &Gui) {
-    let label = gui.borrow().message("files-left");
-    ElementHandle::find_by_accessible_label(window, label.as_str())
-        .next()
-        .expect("left pane control")
-        .invoke_accessible_default_action();
-}
-
 /// Exercise a large local directory through the real Files callbacks. The
 /// assertions use bounded page and instance counts, not elapsed-time budgets:
 /// the first page and every later page are bounded, the window still accepts
@@ -61,15 +52,16 @@ pub(super) async fn run(window: &ShellWindow, gui: &Gui) -> Result<(), Box<dyn s
 
     let mut finished = gui.borrow().files.finished.subscribe();
     window.set_page(WINDOW_FILES);
-    let size = slint::LogicalSize::new(1120.0, 740.0);
-    window.window().set_size(size);
-    window
-        .window()
-        .dispatch_event(slint::platform::WindowEvent::Resized { size });
-    assert!(!window.get_compact());
     window.invoke_files_mount(fixture.path().to_string_lossy().as_ref().into());
     applied(&mut finished).await?;
     assert!(window.get_files_mounted());
+    if window.get_compact() {
+        let label = gui.borrow().message("files-left");
+        ElementHandle::find_by_accessible_label(window, label.as_str())
+            .next()
+            .expect("left Files pane switch")
+            .invoke_accessible_default_action();
+    }
 
     let large_row = window
         .get_files_left_rows()
@@ -155,7 +147,10 @@ pub(super) async fn run(window: &ShellWindow, gui: &Gui) -> Result<(), Box<dyn s
         .name;
     assert!(top_rows.contains(&first_name));
 
-    focus_left_pane(window, gui);
+    ElementHandle::find_by_accessible_label(window, first_name.as_str())
+        .next()
+        .expect("first visible Files row")
+        .invoke_accessible_default_action();
     window
         .window()
         .dispatch_event_with_result(slint::platform::WindowEvent::KeyPressed {
