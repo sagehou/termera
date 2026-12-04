@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+
+export struct TerminalBackground {
+    column: int,
+    columns: int,
+    color: color,
+}
+
+export struct TerminalGlyph {
+    column: int,
+    columns: int,
+    content: string,
+    color: color,
+    bold: bool,
+}
+
+export struct TerminalRow {
+    backgrounds: [TerminalBackground],
+    glyphs: [TerminalGlyph],
+}
+
+export struct TerminalPicture {
+    column: int,
+    row: int,
+    offset-x: float,
+    offset-y: float,
+    pixel-width: float,
+    pixel-height: float,
+    source: image,
+}
+
+export struct TerminalFrame {
+    columns: int,
+    rows: [TerminalRow],
+    cursor-row: int,
+    cursor-column: int,
+    cursor-visible: bool,
+    below-background: [TerminalPicture],
+    below-text: [TerminalPicture],
+    above-text: [TerminalPicture],
+}
+
+component PlacedImage inherits Image {
+    in property <TerminalPicture> placement;
+    in property <length> cell-width;
+    in property <length> cell-height;
+    x: placement.column * cell-width + placement.offset-x * 1px;
+    y: placement.row * cell-height + placement.offset-y * 1px;
+    width: placement.pixel-width * 1px;
+    height: placement.pixel-height * 1px;
+    source: placement.source;
+    image-fit: fill;
+}
+
+export component TerminalViewport inherits Rectangle {
+    in property <TerminalFrame> frame;
+    in property <length> cell-width: 9px;
+    in property <length> cell-height: 18px;
+    in property <length> glyph-size: 14px;
+    clip: true;
+    background: #111a22;
+
+    for picture in root.frame.below-background: PlacedImage {
+        placement: picture;
+        cell-width: root.cell-width;
+        cell-height: root.cell-height;
+    }
+
+    for row[row-index] in root.frame.rows: Rectangle {
+        y: row-index * root.cell-height;
+        width: root.width;
+        height: root.cell-height;
+        for color-run in row.backgrounds: Rectangle {
+            x: color-run.column * root.cell-width;
+            width: color-run.columns * root.cell-width;
+            height: root.cell-height;
+            background: color-run.color;
+        }
+    }
+
+    for picture in root.frame.below-text: PlacedImage {
+        placement: picture;
+        cell-width: root.cell-width;
+        cell-height: root.cell-height;
+    }
+
+    for row[row-index] in root.frame.rows: Rectangle {
+        y: row-index * root.cell-height;
+        width: root.width;
+        height: root.cell-height;
+        for cell in row.glyphs: Rectangle {
+            x: cell.column * root.cell-width;
+            width: cell.columns * root.cell-width;
+            height: root.cell-height;
+            clip: true;
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: cell.content;
+                font-family: "monospace";
+                font-size: root.glyph-size;
+                font-weight: cell.bold ? 700 : 400;
+                vertical-alignment: center;
+                color: cell.color;
+            }
+        }
+    }
+
+    for picture in root.frame.above-text: PlacedImage {
+        placement: picture;
+        cell-width: root.cell-width;
+        cell-height: root.cell-height;
+    }
+
+    if root.frame.cursor-visible: Rectangle {
+        x: root.frame.cursor-column * root.cell-width;
+        y: (root.frame.cursor-row + 1) * root.cell-height - 2px;
+        width: root.cell-width;
+        height: 2px;
+        background: #95e0ce;
+    }
+}
+
+export component TerminalPaneInput inherits VerticalLayout {
+    in property <bool> enabled: true;
+    in property <bool> can-capture: true;
+    in property <string> capture-label;
+    in property <string> release-label;
+    in property <string> input-label;
+    in property <string> select-label;
+    in property <string> find-label;
+    in property <string> find-result;
+    private property <bool> selecting;
+    private property <bool> finding;
+    private property <string> selected-text;
+    out property <bool> captured: source.has-focus;
+    callback committed(string);
+    callback pasted(string);
+    callback special-key(string);
+    callback focus-changed(bool);
+    callback select-text() -> string;
+    callback find(string);
+    callback scroll-page(int, bool);
+    callback commands-requested();
+
+    spacing: 4px;
+    accessible-role: groupbox;
+    accessible-description: root.input-label + " · Ctrl+Alt+Home";
+    changed captured => { root.focus-changed(root.captured); }
+    changed can-capture => {
+        if !root.can-capture {
+            root.selecting = false;
+            root.finding = false;
+            root.selected-text = "";
+            query.text = "";
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        capture := Button {
+            text: root.captured ? root.release-label : root.capture-label;
+            enabled: root.enabled && root.can-capture;
+            clicked => {
+                if root.captured { capture.focus(); }
+                else {
+                    root.selecting = false;
+                    root.selected-text = "";
+                    if root.finding { root.find(""); }
+                    root.finding = false;
+                    source.focus();
+                }
+            }
+        }
+        select := Button {
+            text: root.select-label;
+            enabled: root.enabled && root.can-capture;
+            checkable: true;
+            checked <=> root.selecting;
+            clicked => {
+                root.selected-text = root.selecting ? root.select-text() : "";
+                if root.selecting {
+                    if root.finding { root.find(""); }
+                    root.finding = false;
+                    selection.focus();
+                }
+                else { select.focus(); }
+            }
+        }
+        find := Button {
+            text: root.find-label;
+            enabled: root.enabled && root.can-capture;
+            checkable: true;
+            checked <=> root.finding;
+            clicked => {
+                if root.finding {
+                    root.selecting = false;
+                    root.selected-text = "";
+                    query.focus();
+                }
+                else {
+                    root.find("");
+                    find.focus();
+                }
+            }
+        }
+    }
+
+    selection := TextEdit {
+        visible: root.selecting;
+        enabled: root.enabled && root.selecting && root.can-capture;
+        height: root.selecting ? 96px : 0px;
+        min-width: 0px;
+        read-only: true;
+        text: root.selected-text;
+        accessible-label: root.select-label;
+    }
+
+    query := LineEdit {
+        visible: root.finding;
+        enabled: root.enabled && root.finding && root.can-capture;
+        height: root.finding ? 32px : 0px;
+        min-width: 0px;
+        placeholder-text: root.find-label;
+        accessible-label: root.find-label;
+        edited => { root.find(""); }
+        accepted => { if !self.text.is-empty { root.find(self.text); } }
+    }
+
+    if root.finding && !root.find-result.is-empty: Text { color: #f4f7f9; text: root.find-result; }
+
+    source := TextInput {
+        enabled: root.enabled && root.can-capture;
+        accessible-role: text-input;
+        accessible-label: root.input-label;
+        accessible-action-set-value(value) => {
+            if root.captured { root.committed(value); }
+        }
+        color: #f4f7f9;
+        single-line: true;
+        height: root.captured ? 24px : 0px;
+        horizontal-stretch: 1;
+        wrap: no-wrap;
+
+        edited => {
+            if !self.text.is-empty {
+                root.committed(self.text);
+                self.text = "";
+            }
+        }
+
+        key-pressed(event) => {
+            if event.text == Key.Home && event.modifiers.control && event.modifiers.alt {
+                capture.focus();
+                return accept;
+            }
+            if event.modifiers.shift && (event.modifiers.control || event.modifiers.meta)
+                && (event.text == "p" || event.text == "P") {
+                root.commands-requested();
+                return accept;
+            }
+            if event.modifiers.shift && (event.text == Key.PageUp || event.text == Key.PageDown) {
+                root.scroll-page(event.text == Key.PageUp ? -1 : 1, event.modifiers.control || event.modifiers.meta);
+                return accept;
+            }
+            if event.modifiers.control && (event.text == "c" || event.text == "C") {
+                root.special-key("interrupt");
+                return accept;
+            }
+            if (event.modifiers.control || event.modifiers.meta) && (event.text == "v" || event.text == "V") {
+                paste-input.paste();
+                root.pasted(paste-input.text);
+                paste-input.text = "";
+                return accept;
+            }
+            let key = event.text == Key.Return ? "enter"
+                : event.text == Key.Backspace ? "backspace"
+                : event.text == Key.Delete ? "delete"
+                : event.text == Key.UpArrow ? "up"
+                : event.text == Key.DownArrow ? "down"
+                : event.text == Key.LeftArrow ? "left"
+                : event.text == Key.RightArrow ? "right"
+                : event.text == Key.Home ? "home"
+                : event.text == Key.End ? "end"
+                : event.text == Key.PageUp ? "page-up"
+                : event.text == Key.PageDown ? "page-down"
+                : event.text == Key.Insert ? "insert"
+                : event.text == Key.Tab ? "tab"
+                : event.text == Key.Escape ? "escape"
+                : "";
+            if !key.is-empty && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                root.special-key(key);
+                return accept;
+            }
+            if event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    paste-input := TextInput {
+        height: 0px;
+        visible: false;
+        single-line: false;
+    }
+}
+
+export component TerminalProofWindow inherits Window {
+    title: "Termera";
+    preferred-width: 320px;
+    preferred-height: 180px;
+    in property <TerminalFrame> frame;
+    TerminalViewport { frame: root.frame; }
+}
+
+export component TerminalInputProbe inherits Window {
+    preferred-width: 360px;
+    preferred-height: 120px;
+    out property <bool> captured: controls.captured;
+    callback committed(string);
+    callback special-key(string);
+    callback pasted(string);
+    callback find(string);
+    callback scroll-page(int, bool);
+    callback commands-requested();
+    in property <string> selection-text;
+    public function set-clipboard(value: string) {
+        clipboard-source.text = value;
+        clipboard-source.select-all();
+        clipboard-source.copy();
+        clipboard-source.text = "";
+    }
+    public function read-clipboard() -> string {
+        clipboard-source.paste();
+        let value = clipboard-source.text;
+        clipboard-source.text = "";
+        return value;
+    }
+
+    clipboard-source := TextInput { visible: false; single-line: false; }
+
+    controls := TerminalPaneInput {
+        capture-label: "Capture input";
+        release-label: "Release input";
+        input-label: "Terminal input";
+        select-label: "Select text";
+        find-label: "Find in terminal";
+        select-text => { return root.selection-text; }
+        committed(value) => { root.committed(value); }
+        special-key(key) => { root.special-key(key); }
+        pasted(value) => { root.pasted(value); }
+        find(value) => { root.find(value); }
+        scroll-page(delta, prompts) => { root.scroll-page(delta, prompts); }
+        commands-requested => { root.commands-requested(); }
+    }
+}

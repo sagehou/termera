@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { Button, ComboBox, LineEdit, ListView, ScrollView, TextEdit } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
+import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
+
+export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
 
 export struct ShellStrings {
     commands: string,
@@ -36,6 +39,13 @@ export struct ShellStrings {
     about-warranty: string,
     preview-session: string,
     working: string,
+    capture-terminal: string,
+    release-terminal: string,
+    terminal-input: string,
+    terminal-select: string,
+    terminal-find: string,
+    terminal-broadcast: string,
+    terminal-open-link: string,
 }
 
 export struct ConnectionRow {
@@ -54,6 +64,8 @@ export struct PaneRow {
     width-ratio: float,
     height-ratio: float,
     active: bool,
+    broadcast: bool,
+    terminal-frames: [TerminalFrame],
 }
 
 export struct ActivityRow {
@@ -96,6 +108,14 @@ export component ShellWindow inherits Window {
     in-out property <int> selected-language;
     in-out property <int> active-tab: -1;
     in-out property <int> active-pane: -1;
+    in-out property <int> active-pane-id: -1;
+    in-out property <int> captured-pane: -1;
+    in-out property <int> terminal-search-revision;
+    in property <int> terminal-pane-count;
+    in property <bool> terminal-links-enabled;
+    in-out property <int> terminal-link-revision;
+    in-out property <string> terminal-link;
+    in-out property <string> terminal-search-result;
     in-out property <int> page: 0;
     in-out property <bool> busy;
     out property <bool> compact: self.width < 720px;
@@ -124,8 +144,35 @@ export component ShellWindow inherits Window {
     callback language-selected(int);
     callback filter-commands(string);
     callback activate-command(int);
+    callback terminal-committed(int, string);
+    callback terminal-pasted(int, string);
+    callback terminal-special-key(int, string);
+    callback terminal-focus(int, bool);
+    callback terminal-pointer(int, float, float, int, bool, bool, bool, bool);
+    callback terminal-scroll(int, int, bool);
+    callback terminal-resize(int, int, int);
+    callback terminal-text(TerminalFrame) -> string;
+    callback terminal-search(int, string);
+    callback terminal-broadcast(int, bool);
+    callback terminal-link-requested(int, int, int);
+    callback terminal-link-open-failed();
 
     changed compact => { root.workspace-resized(); }
+    changed page => {
+        root.captured-pane = -1;
+        root.terminal-search-revision += 1;
+        root.terminal-search-result = "";
+        root.terminal-link-revision += 1;
+        root.terminal-link = "";
+        root.workspace-resized();
+    }
+    changed active-pane-id => {
+        root.captured-pane = -1;
+        root.terminal-search-revision += 1;
+        root.terminal-search-result = "";
+        root.terminal-link-revision += 1;
+        root.terminal-link = "";
+    }
 
     public function show-commands() {
         root.commands-open = true;
@@ -358,6 +405,98 @@ export component ShellWindow inherits Window {
                                         clicked => { root.pane-selected(item.id); }
                                     }
                                     Label { text: root.text.preview-session; color: Theme.subtle; }
+                                    if root.terminal-pane-count > 1 && item.terminal-frames.length > 0: CheckBox {
+                                        text: root.text.terminal-broadcast;
+                                        checked: item.broadcast;
+                                        enabled: !root.commands-open;
+                                        toggled => { root.terminal-broadcast(item.id, self.checked); }
+                                    }
+                                    for terminal-frame in item.terminal-frames: ScrollView {
+                                        vertical-stretch: 1;
+                                        property <int> fit-columns: min(400, max(1, floor(self.visible-width / 9px)));
+                                        property <int> fit-rows: min(200, max(1, floor(self.visible-height / 18px)));
+                                        changed fit-columns => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
+                                        changed fit-rows => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
+                                        content-width: max(self.visible-width, terminal-frame.columns * 9px);
+                                        content-height: max(self.visible-height, terminal-frame.rows.length * 18px);
+                                        TerminalViewport {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            frame: terminal-frame;
+                                            TouchArea {
+                                                width: parent.width;
+                                                height: parent.height;
+                                                enabled: item.active && !root.commands-open;
+                                                pointer-event(event) => {
+                                                    if root.captured-pane == item.id && (event.kind == PointerEventKind.down || event.kind == PointerEventKind.up) {
+                                                        let button = event.button == PointerEventButton.left ? 1
+                                                            : event.button == PointerEventButton.right ? 2
+                                                            : event.button == PointerEventButton.middle ? 3 : 0;
+                                                        if button != 0 {
+                                                            root.terminal-pointer(item.id, self.mouse-x / 1px, self.mouse-y / 1px, button, event.kind == PointerEventKind.down,
+                                                                event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                                                        }
+                                                    } else if root.terminal-links-enabled && root.captured-pane != item.id
+                                                        && event.kind == PointerEventKind.up && event.button == PointerEventButton.left
+                                                        && (event.modifiers.control || event.modifiers.meta) {
+                                                        root.terminal-link-requested(item.id, floor(self.mouse-x / 9px), floor(self.mouse-y / 18px));
+                                                    }
+                                                }
+                                                scroll-event(event) => {
+                                                    if event.delta-y != 0px {
+                                                        root.terminal-scroll(item.id, event.delta-y > 0px ? -3 : 3, false);
+                                                        return accept;
+                                                    }
+                                                    return reject;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if item.active && !root.terminal-link.is-empty: HorizontalLayout {
+                                        spacing: Theme.small-gap;
+                                        Label { text: root.terminal-link; overflow: elide; horizontal-stretch: 1; }
+                                        Button {
+                                            text: root.text.terminal-open-link;
+                                            enabled: !root.commands-open;
+                                            clicked => {
+                                                if !Platform.open-url(root.terminal-link) { root.terminal-link-open-failed(); }
+                                                root.terminal-link = "";
+                                            }
+                                        }
+                                        Button {
+                                            text: root.text.cancel;
+                                            enabled: !root.commands-open;
+                                            clicked => { root.terminal-link = ""; }
+                                        }
+                                    }
+                                    if item.terminal-frames.length > 0: TerminalPaneInput {
+                                        enabled: !root.commands-open;
+                                        can-capture: item.active;
+                                        capture-label: root.text.capture-terminal;
+                                        release-label: root.text.release-terminal;
+                                        input-label: root.text.terminal-input;
+                                        select-label: root.text.terminal-select;
+                                        find-label: root.text.terminal-find;
+                                        select-text => { return root.terminal-text(item.terminal-frames[0]); }
+                                        find-result: item.active ? root.terminal-search-result : "";
+                                        committed(text) => { root.terminal-committed(item.id, text); }
+                                        pasted(text) => { root.terminal-pasted(item.id, text); }
+                                        special-key(key) => { root.terminal-special-key(item.id, key); }
+                                        find(query) => { root.terminal-search(item.id, query); }
+                                        scroll-page(delta, prompts) => {
+                                            root.terminal-scroll(item.id, prompts ? delta : delta * max(1, item.terminal-frames[0].rows.length - 1), prompts);
+                                        }
+                                        commands-requested => { root.show-commands(); }
+                                        focus-changed(active) => {
+                                            if active {
+                                                root.captured-pane = item.id;
+                                                root.terminal-link-revision += 1;
+                                                root.terminal-link = "";
+                                            }
+                                            else if root.captured-pane == item.id { root.captured-pane = -1; }
+                                            root.terminal-focus(item.id, active);
+                                        }
+                                    }
                                 }
                             }
                         }

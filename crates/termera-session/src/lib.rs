@@ -7,7 +7,10 @@ mod manager;
 mod stream;
 mod worker;
 
-pub use manager::{ConnectMode, Connector, MAX_SESSIONS, SessionManager, SessionPolicy, Transport};
+pub use manager::{
+    ConnectMode, Connector, MAX_SESSIONS, PtyResize, PtySize, SessionManager, SessionPolicy,
+    TerminalTransport, Transport,
+};
 pub use stream::{
     CHUNK_BYTES, INPUT_CAPACITY, Metrics, OUTPUT_CAPACITY, OutputChunk, OutputError, OutputStream,
     StateStream, Subscription,

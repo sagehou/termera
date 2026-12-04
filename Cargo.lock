@@ -5543,7 +5543,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6438,14 +6438,18 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "i-slint-backend-testing",
+ "i-slint-core",
  "jni 0.22.4",
  "slint",
  "slint-build",
  "sys-locale",
  "termera-core",
  "termera-i18n",
+ "termera-session",
  "termera-storage",
+ "termera-terminal",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -6521,6 +6525,13 @@ dependencies = [
 [[package]]
 name = "termera-terminal"
 version = "0.1.0"
+dependencies = [
+ "cc",
+ "termera-domain",
+ "termera-session",
+ "tokio",
+ "tokio-util",
+]
 
 [[package]]
 name = "termera-test-fixtures"
@@ -6538,6 +6549,7 @@ dependencies = [
  "termera-server",
  "termera-session",
  "termera-storage",
+ "termera-terminal",
  "tokio",
  "tokio-util",
 ]
@@ -7692,6 +7704,15 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
+dependencies = [
+ "windows-targets 0.52.6",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.59.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets 0.52.6",
 ]

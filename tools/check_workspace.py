@@ -19,8 +19,8 @@ BOUNDARIES = {
     "server": {"core", "domain"} | ADAPTERS,
     "session": {"domain"},
     "storage": {"domain", "security"},
-    "terminal": {"domain"},
-    "test-fixtures": {"domain"},
+    "terminal": {"domain", "session"},
+    "test-fixtures": {"domain", "terminal"},
 }
 FOUNDATIONS = {
     "core": set(),

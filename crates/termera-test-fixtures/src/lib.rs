@@ -3,6 +3,9 @@
 //! In-memory implementations for exercising the shared service contracts.
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "terminal-runtime")]
+pub use termera_terminal;
+
 use std::{collections::BTreeMap, sync::Mutex};
 
 use termera_domain::{

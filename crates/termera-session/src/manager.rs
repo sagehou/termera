@@ -33,6 +33,21 @@ pub trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PtySize {
+    pub columns: u16,
+    pub rows: u16,
+    pub width_px: u32,
+    pub height_px: u32,
+}
+
+pub type PtyResize = dyn Fn(PtySize) -> CapabilityFuture<'static, ()> + Send + Sync;
+
+pub struct TerminalTransport {
+    pub io: Box<dyn Transport>,
+    pub resize_pty: Option<Box<PtyResize>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectMode {
     Start,
     /// Resume the same logical interaction or return `Unsupported`.
@@ -50,6 +65,21 @@ pub trait Connector: Send + Sync + 'static {
         profile: &'a ConnectionProfile,
         mode: ConnectMode,
     ) -> CapabilityFuture<'a, Box<dyn Transport>>;
+
+    /// A terminal connector may also provide out-of-band PTY resize.
+    fn connect_terminal<'a>(
+        &'a self,
+        session: Session,
+        profile: &'a ConnectionProfile,
+        mode: ConnectMode,
+    ) -> CapabilityFuture<'a, TerminalTransport> {
+        Box::pin(async move {
+            Ok(TerminalTransport {
+                io: self.connect(session, profile, mode).await?,
+                resize_pty: None,
+            })
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

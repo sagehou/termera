@@ -4,10 +4,14 @@
 
 #[cfg(feature = "shell")]
 mod shell;
+#[cfg(feature = "terminal")]
+mod terminal;
 pub mod workspace;
 
 #[cfg(all(feature = "shell", not(target_os = "android")))]
 pub use shell::run_desktop;
+#[cfg(all(feature = "terminal", not(target_os = "android")))]
+pub use terminal::run_terminal_smoke;
 
 pub use termera_core::{Application, AvailableConnection, domain};
 

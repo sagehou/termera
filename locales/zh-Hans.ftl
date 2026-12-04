@@ -50,6 +50,16 @@ shell-permission-denied = 权限不足。
 shell-resource-limit = 已达到工作区的会话或窗格上限。
 shell-end-confirmation = 结束 { $profile } 的会话？
 shell-open-command = 打开 { $profile }
+shell-terminal-capture = 捕获输入
+shell-terminal-release = 释放输入
+shell-terminal-input = 终端输入
+shell-terminal-select = 选取文本
+shell-terminal-find = 查找终端文本
+shell-terminal-match-position = 第 { $index } 处，共 { $count } 处
+shell-terminal-no-matches = 没有匹配结果
+shell-terminal-broadcast = 广播输入
+shell-terminal-open-link = 打开链接
+shell-terminal-link-open-error = 无法打开链接。
 
 workspace-page-title = 终端工作区 · Termera
 workspace-skip-main = 跳到工作区
