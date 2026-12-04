@@ -10,7 +10,7 @@ cargo run --locked -p termera-native --features shell
 
 On Linux install the Fontconfig and D-Bus development packages. Termera opens its database under the platform's application data directory. Set `TERMERA_DATA_DIR` to use an alternate directory. The Android shell uses the application's internal directory and reads the ordered `LocaleList`. Set the interface language in Settings or select **System default**. About and legal shows the copyright, warranty and redistribution notice and the full GPLv3 license.
 
-Build the Android ARM64 debug APK with `bash scripts/android/build-debug-apk.sh` from the repository root. The build uses Cargo APK 0.10.0, JDK 17, Android API 35, NDK r29 and Build Tools 36.0.0. The script packages the NativeActivity subclass alongside the Slint library and signs the APK under Cargo's target directory. [Native shell workflow](../.github/workflows/native-shell.yml)
+Build the Android ARM64 debug APK with `bash scripts/android/build-debug-apk.sh` from the repository root. The build uses Cargo APK 0.10.0, JDK 17, Android API 35, NDK r30 and Build Tools 36.0.0. Slint's prebuilt Skia 0.157 binaries use the r30 C++ runtime. The script packages the NativeActivity subclass alongside the Slint library and signs the APK under Cargo's target directory. [Native shell workflow](../.github/workflows/native-shell.yml) · [Slint Android build requirements](https://github.com/slint-ui/slint/issues/14824)
 
 ## Components
 
