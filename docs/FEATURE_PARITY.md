@@ -55,7 +55,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | FTP / FTPS | in-progress | The Rust provider reads bounded ranges and `MLSD` pages over explicit FTPS or explicitly selected plain FTP. Explicit FTPS verifies the certificate and hostname before credentials. Uploads and saves wait for a server-specific no-overwrite operation. [File providers](FILES.md#ftp-and-explicit-ftps) |
 | SMB | validating |
 | WebDAV | in-progress | The Rust provider lists an owner-scoped WebDAV collection and reads bounded ranges. Native Files integration and mutations are pending. [File providers](FILES.md#webdav-browsing) |
-| S3-compatible storage | planned |
+| S3-compatible storage | in-progress | The Rust provider lists an owner-scoped bucket prefix and reads bounded ranges. Native Files integration and mutations are pending. [File providers](FILES.md#s3-compatible-browsing) |
 | Local filesystem | in-progress | Desktop Files supports rooted browsing, cancellable copy, folder creation and confirmed batch deletion. Linux and macOS provide no-overwrite rename. Android Files supports read-only browsing of a tree chosen through the system picker. [File providers](FILES.md) |
 | WSL filesystem | planned |
 | ZMODEM | validating |
