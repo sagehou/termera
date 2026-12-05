@@ -10,9 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use termera_domain::{
-    CapabilityFuture, ConnectionProfile, ConnectionTarget, Error, HostKeyStore, Owner,
-    RequestContext, SecretRef, SshEndpoint, SshFingerprint,
+use crate::domain::{
+    CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, HostKeyStore,
+    Owner, RequestContext, SecretRef, SshEndpoint, SshFingerprint,
     files::{DirectoryReader, FilePath, FileProvider, FileReader, MAX_READ_BYTES},
 };
 use termera_protocols::{
