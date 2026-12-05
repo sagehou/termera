@@ -980,7 +980,7 @@ async fn preserves_ordinary_output_and_requires_owner_scoped_sending() {
 
 #[tokio::test]
 async fn rejects_unsafe_send_metadata_and_unbounded_sources() {
-    let mut fixture = TerminalFixture::start().await;
+    let fixture = TerminalFixture::start().await;
     let runtime = &fixture.runtime;
     for (name, source, error) in [
         ("bad\nname", Source::new(b"file"), Error::InvalidInput),
