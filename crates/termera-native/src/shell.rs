@@ -27,7 +27,7 @@ use crate::{
     Application, AvailableConnection,
     domain::{
         Capability, ConnectionId, ConnectionProfile, ConnectionTarget, Error, LocalePreference,
-        Owner, RequestContext, SessionId, TenantId, UserId, files::FilePath,
+        Owner, RequestContext, SessionId, TenantId, UserId,
     },
     workspace::{SplitDirection, Workspace},
 };
