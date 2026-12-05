@@ -413,21 +413,27 @@ impl Shell {
             self.zmodem.as_ref().map(|transfer| transfer.direction),
             active_terminal(&self.workspace, window),
             self.files.local_root().is_some(),
-            self.files.selected_local_file(),
+            self.files.selected_local_files(),
         ) {
             match action {
                 ZmodemAction::Cancel => push(Command::ZmodemCancel, show("terminal-zmodem-cancel")),
                 ZmodemAction::Receive(id) => {
                     push(Command::Zmodem(id), show("terminal-zmodem-receive"))
                 }
-                ZmodemAction::Send(id, name, path) => {
+                ZmodemAction::Send(id, files) => {
                     let mut arguments = FluentArgs::new();
-                    arguments.set("name", name.clone());
-                    let label = self
-                        .text
-                        .message("terminal-zmodem-send", Some(&arguments))
-                        .expect("catalog");
-                    push(Command::ZmodemSend(id, name, path), label.into());
+                    let key = match files.as_slice() {
+                        [(name, _)] => {
+                            arguments.set("name", name.clone());
+                            "terminal-zmodem-send"
+                        }
+                        _ => {
+                            arguments.set("count", files.len() as i32);
+                            "terminal-zmodem-send-many"
+                        }
+                    };
+                    let label = self.text.message(key, Some(&arguments)).expect("catalog");
+                    push(Command::ZmodemSend(id, files), label.into());
                 }
             }
         }
