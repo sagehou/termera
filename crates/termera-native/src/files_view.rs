@@ -213,9 +213,7 @@ impl CopyJob {
         let open = async {
             let source: Box<dyn FileReader> = match from {
                 FileSource::Local(from) => Box::new(from.open_read(request, &self.source).await?),
-                FileSource::Remote(from) => {
-                    Box::new(from.open_read(request, &self.source, size).await?)
-                }
+                FileSource::Remote(from) => from.open_read(request, &self.source, size).await?,
             };
             Ok::<_, Error>(source)
         };
