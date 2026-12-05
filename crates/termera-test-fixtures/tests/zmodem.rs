@@ -5,6 +5,7 @@
 use std::{
     fs,
     io::{ErrorKind, Write},
+    num::NonZeroU32,
     path::PathBuf,
     process::Stdio,
     sync::{Arc, Mutex},
@@ -14,7 +15,8 @@ use std::{
 use tempfile::NamedTempFile;
 use termera_domain::{
     Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, Owner,
-    RequestContext, Session, SessionProvider, SessionState, TenantId, UserId,
+    RequestContext, Session, SessionId, SessionProvider, SessionState, TenantId, UserId,
+    files::FileReader,
 };
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
 use termera_terminal::{
@@ -92,17 +94,36 @@ impl ZmodemTarget for Target {
     }
 }
 
-#[tokio::test]
-#[ignore = "requires sz from lrzsz on Linux"]
-async fn receives_a_binary_file_from_lrzsz() {
-    let remote = tempfile::tempdir().unwrap();
-    let received = tempfile::tempdir().unwrap();
-    let name = "lrzsz fixture.bin";
-    let payload: Vec<_> = (0..32_789).map(|index| (index % 256) as u8).collect();
-    fs::write(remote.path().join(name), &payload).unwrap();
+struct Memory(Vec<u8>);
 
+impl FileReader for Memory {
+    fn size(&self) -> Option<u64> {
+        Some(self.0.len() as u64)
+    }
+
+    fn read_range<'a>(
+        &'a mut self,
+        _: RequestContext<'a>,
+        offset: u64,
+        limit: NonZeroU32,
+    ) -> CapabilityFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            let start = usize::try_from(offset).unwrap_or(usize::MAX);
+            let end = start.saturating_add(limit.get() as usize).min(self.0.len());
+            Ok(self.0.get(start..end).unwrap_or_default().to_vec())
+        })
+    }
+}
+
+async fn harness() -> (
+    TerminalRuntime,
+    SessionManager,
+    Owner,
+    SessionId,
+    DuplexStream,
+) {
     let runtime = TerminalRuntime::new().unwrap();
-    let (mut peer, stream) = io::duplex(4096);
+    let (peer, stream) = io::duplex(4096);
     let connector = runtime.connector(Arc::new(Fixture(Mutex::new(Some(stream)))));
     let manager = SessionManager::new(
         Handle::current(),
@@ -137,6 +158,19 @@ async fn receives_a_binary_file_from_lrzsz() {
     })
     .await
     .unwrap();
+    (runtime, manager, owner, id, peer)
+}
+
+#[tokio::test]
+#[ignore = "requires sz from lrzsz on Linux"]
+async fn receives_a_binary_file_from_lrzsz() {
+    let remote = tempfile::tempdir().unwrap();
+    let received = tempfile::tempdir().unwrap();
+    let name = "lrzsz fixture.bin";
+    let payload: Vec<_> = (0..32_789).map(|index| (index % 256) as u8).collect();
+    fs::write(remote.path().join(name), &payload).unwrap();
+
+    let (runtime, manager, owner, id, mut peer) = harness().await;
     let mut status = runtime
         .arm_zmodem(
             owner,
@@ -174,6 +208,67 @@ async fn receives_a_binary_file_from_lrzsz() {
     assert_eq!(outcome, ZmodemStatus::Completed);
     assert!(
         timeout(LIMIT, sender.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    assert!(fs::read(received.path().join(name)).unwrap() == payload);
+    assert_eq!(fs::read_dir(received.path()).unwrap().count(), 1);
+    manager.shutdown().await.unwrap();
+    runtime.shutdown().unwrap();
+    timeout(LIMIT, bridge).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires rz from lrzsz on Linux"]
+async fn sends_a_binary_file_to_lrzsz() {
+    let received = tempfile::tempdir().unwrap();
+    let name = "lrzsz send fixture.bin";
+    let payload: Vec<_> = (0..32_789).map(|index| (index % 256) as u8).collect();
+
+    let (runtime, manager, owner, id, mut peer) = harness().await;
+    let mut status = runtime
+        .arm_zmodem_send(
+            owner,
+            id,
+            name.into(),
+            Box::new(Memory(payload.clone())),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    let mut receiver = Command::new("rz")
+        .args(["-q", "-b"])
+        .current_dir(received.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut pipe = io::join(
+        receiver.stdout.take().unwrap(),
+        receiver.stdin.take().unwrap(),
+    );
+    let bridge = tokio::spawn(async move { io::copy_bidirectional(&mut peer, &mut pipe).await });
+    let outcome = timeout(
+        LIMIT,
+        status.wait_for(|state| {
+            matches!(
+                state,
+                ZmodemStatus::Completed | ZmodemStatus::Failed(_) | ZmodemStatus::Cancelled
+            )
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .clone();
+    assert_eq!(outcome, ZmodemStatus::Completed);
+    assert!(
+        timeout(LIMIT, receiver.wait())
             .await
             .unwrap()
             .unwrap()

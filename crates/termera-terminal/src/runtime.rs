@@ -13,7 +13,7 @@ use std::{
 
 use termera_domain::{
     Capability, CapabilityFuture, ConnectionProfile, ConnectionTarget, Error, Owner, Session,
-    SessionId,
+    SessionId, files::FileReader,
 };
 use termera_session::{
     CHUNK_BYTES, ConnectMode, Connector, INPUT_CAPACITY, MAX_SESSIONS, PtyResize, PtySize,
@@ -31,7 +31,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use crate::{
     Screen, Viewport,
     ghostty::{Error as VtError, Key, Limits, MouseButtonEvent, SearchMatch, Snapshot},
-    zmodem::{self, ZmodemSink, ZmodemStatus},
+    zmodem::{self, Kind, ZmodemSink, ZmodemStatus},
 };
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -118,6 +118,13 @@ enum Command {
     Snapshot(oneshot::Sender<Result<Snapshot, Error>>),
     ArmZmodem {
         sink: Box<dyn ZmodemSink>,
+        cancel_token: CancellationToken,
+        outcome: oneshot::Sender<Result<watch::Receiver<ZmodemStatus>, Error>>,
+    },
+    ArmZmodemSend {
+        owner: Owner,
+        name: String,
+        source: Box<dyn FileReader>,
         cancel_token: CancellationToken,
         outcome: oneshot::Sender<Result<watch::Receiver<ZmodemStatus>, Error>>,
     },
@@ -262,12 +269,41 @@ impl TerminalRuntime {
         result.await.map_err(|_| Error::Unavailable)?
     }
 
-    /// Signal cancellation of the current arm, including any pending target operation.
-    pub fn disarm_zmodem(&self, owner: Owner, id: SessionId) -> Result<(), Error> {
-        self.zmodem_handle(owner, id)?.disarm()
+    /// Allow one outgoing file on the current transport and subscribe to its status.
+    pub async fn arm_zmodem_send(
+        &self,
+        owner: Owner,
+        id: SessionId,
+        name: String,
+        source: Box<dyn FileReader>,
+        cancel_token: CancellationToken,
+    ) -> Result<watch::Receiver<ZmodemStatus>, Error> {
+        let (outcome, result) = oneshot::channel();
+        self.enqueue(
+            owner,
+            id,
+            Command::ArmZmodemSend {
+                owner,
+                name,
+                source,
+                cancel_token,
+                outcome,
+            },
+        )?;
+        result.await.map_err(|_| Error::Unavailable)?
     }
 
-    /// Subscribe to the current transport's latest receive status.
+    /// Signal cancellation of the current receive arm, including any pending target operation.
+    pub fn disarm_zmodem(&self, owner: Owner, id: SessionId) -> Result<(), Error> {
+        self.zmodem_handle(owner, id)?.disarm(Kind::Receive)
+    }
+
+    /// Signal cancellation of the current send arm, including any pending source read.
+    pub fn disarm_zmodem_send(&self, owner: Owner, id: SessionId) -> Result<(), Error> {
+        self.zmodem_handle(owner, id)?.disarm(Kind::Send)
+    }
+
+    /// Subscribe to the current transport's latest transfer status.
     pub fn zmodem_status(
         &self,
         owner: Owner,
@@ -406,7 +442,7 @@ fn register(
         return;
     }
     let (input, commands) = mpsc::channel(INPUT_CAPACITY);
-    let (zmodem, zmodem_handle) = zmodem::Receiver::new();
+    let (zmodem, zmodem_handle) = zmodem::Transfer::new();
     let opened = Screen::new(80, 24, Limits::default())
         .map_err(|_| Error::Unavailable)
         .and_then(|screen| {
@@ -480,7 +516,7 @@ async fn drive(
     source: TerminalTransport,
     manager: DuplexStream,
     mut commands: mpsc::Receiver<Command>,
-    mut zmodem: zmodem::Receiver,
+    mut zmodem: zmodem::Transfer,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let (mut output, mut input) = tokio::io::split(source.io);
@@ -515,10 +551,6 @@ async fn drive(
                     }
                     let (visible, replies) = zmodem.receive(&output_bytes[..size]).await;
                     forward_output(&mut screen, &mut manager_output, &writes, &visible, replies).await?;
-                }
-                reason = zmodem.wait() => {
-                    let (prefix, replies) = zmodem.stop(reason);
-                    forward_output(&mut screen, &mut manager_output, &writes, &prefix, replies).await?;
                 }
                 read = manager_input.read(&mut input_bytes), if accept_input => {
                     let size = read?;
@@ -567,6 +599,20 @@ async fn drive(
                     Command::ArmZmodem { sink, cancel_token, outcome } => {
                         if !outcome.is_closed() {
                             let _ = outcome.send(zmodem.arm(sink, cancel_token));
+                        }
+                    }
+                    Command::ArmZmodemSend { owner, name, source, cancel_token, outcome } => {
+                        if !outcome.is_closed() {
+                            let _ = outcome.send(zmodem.arm_send(owner, name, source, cancel_token));
+                        }
+                    }
+                },
+                produced = zmodem.pump(), if capacity > 0 => {
+                    match produced {
+                        Ok(bytes) => queue_bytes(&writes, bytes).await?,
+                        Err(reason) => {
+                            let (prefix, replies) = zmodem.stop(reason);
+                            forward_output(&mut screen, &mut manager_output, &writes, &prefix, replies).await?;
                         }
                     }
                 },

@@ -1809,6 +1809,16 @@ fn zmodem_message(shell: &Shell, status: &ZmodemStatus) -> SharedString {
                 .expect("embedded translations")
                 .into()
         }
+        ZmodemStatus::Sending { bytes, .. } => {
+            let mut arguments = FluentArgs::new();
+            arguments.set("name", name);
+            arguments.set("bytes", bytes.to_string());
+            shell
+                .text
+                .message("terminal-zmodem-sending", Some(&arguments))
+                .expect("embedded translations")
+                .into()
+        }
         ZmodemStatus::Completed => {
             let mut arguments = FluentArgs::new();
             arguments.set("name", name);
