@@ -35,6 +35,13 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
 
+      - name: Check dependency requirements
+        run: |
+          if grep -n '= "=' Cargo.toml crates/*/Cargo.toml; then
+            echo 'Direct dependencies use caret requirements; see ADR-014.' >&2
+            exit 1
+          fi
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
