@@ -102,7 +102,15 @@ impl FileSource {
     fn accepts_upload(&self) -> bool {
         match self {
             Self::Local(_) => true,
-            Self::Remote(provider) => provider.protocol().supports_upload(),
+            Self::Remote(provider) => provider.supports_upload(),
+        }
+    }
+
+    /// Whether the pane may offer folder creation, rename, delete and save.
+    fn can_modify(&self) -> bool {
+        match self {
+            Self::Local(_) => true,
+            Self::Remote(provider) => provider.supports_changes(),
         }
     }
 
@@ -222,6 +230,20 @@ impl CopyJob {
             .await
             .ok_or(Error::Cancelled)??;
         total.send_replace(source.size().and_then(NonZeroU64::new));
+        // A single-request provider publishes in one call, so nothing is staged.
+        if let FileSource::Remote(to) = to
+            && to.sftp().is_none()
+        {
+            return to
+                .upload_new_file(
+                    request,
+                    &self.destination,
+                    source.as_mut(),
+                    cancel,
+                    progress,
+                )
+                .await;
+        }
         if self.transfer.is_none() {
             let size = source.size().ok_or(Error::Unsupported)?;
             self.transfer = Some(match to {
@@ -299,6 +321,12 @@ impl Browser {
             #[cfg(feature = "shell-tests")]
             finished: watch::channel(0).0,
         }
+    }
+
+    /// The folder open on the local side, when the pane has one.
+    #[cfg(feature = "terminal")]
+    pub(super) fn local_root(&self) -> Option<Arc<LocalFiles>> {
+        self.root.as_ref().map(|(_, provider)| provider.clone())
     }
 
     pub(super) fn shutdown(&mut self) {
@@ -518,6 +546,8 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     );
     // Legacy SCP transfers are offered for a selected SSH endpoint, whether or
     // not the pane has finished mounting it.
+    window.set_files_left_can_modify(files.source_at(0).is_some_and(|source| source.can_modify()));
+    window.set_files_right_can_modify(files.source_at(1).is_some_and(|source| source.can_modify()));
     window.set_files_scp_capable(
         files
             .remote

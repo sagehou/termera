@@ -38,11 +38,27 @@ mod android_files;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[path = "files_view.rs"]
 mod files_view;
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+#[path = "zmodem.rs"]
+mod zmodem;
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+use termera_terminal::zmodem::ZmodemStatus;
 #[cfg(feature = "terminal")]
 use termera_terminal::{
     TerminalInput,
     ghostty::{MouseButton, MouseButtonEvent},
 };
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+use tokio_util::sync::CancellationToken;
 
 slint::include_modules!();
 
@@ -67,12 +83,39 @@ struct Shell {
     files: android_files::Browser,
     #[cfg(feature = "terminal")]
     terminals: PreviewTerminals,
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    zmodem: Option<ZmodemReceive>,
+}
+
+/// One armed ZMODEM receive for a session in the current workspace.
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+struct ZmodemReceive {
+    session: SessionId,
+    cancel: CancellationToken,
+    status: tokio::sync::watch::Receiver<ZmodemStatus>,
+    name: Option<String>,
 }
 
 enum Command {
     Page(i32),
     Open(ConnectionId, Capability),
     Session(SessionId),
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    Zmodem(SessionId),
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    ZmodemCancel,
 }
 
 impl Shell {
@@ -339,6 +382,21 @@ impl Shell {
                 Command::Session(session.id),
                 format!("{} · {name}", show("shell-workspace")).into(),
             );
+        }
+        #[cfg(all(
+            feature = "terminal",
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        ))]
+        if let Some(command) = zmodem_command(
+            self.zmodem.is_some(),
+            active_terminal(&self.workspace, window),
+            self.files.local_root().is_some(),
+        ) {
+            let label = match command {
+                Command::ZmodemCancel => show("terminal-zmodem-cancel"),
+                _ => show("terminal-zmodem-receive"),
+            };
+            push(command, label);
         }
         window.set_command_labels(model(labels));
     }
@@ -891,6 +949,16 @@ fn bind(window: &ShellWindow, state: &Gui) {
                 window.set_page(WINDOW_WORKSPACE);
                 Ok(())
             }),
+            #[cfg(all(
+                feature = "terminal",
+                any(target_os = "linux", target_os = "macos", target_os = "windows")
+            ))]
+            Some(Command::Zmodem(id)) => zmodem_arm(&window, state, id),
+            #[cfg(all(
+                feature = "terminal",
+                any(target_os = "linux", target_os = "macos", target_os = "windows")
+            ))]
+            Some(Command::ZmodemCancel) => zmodem_cancel(&window, state),
             None => {}
         }
     });
@@ -1093,6 +1161,11 @@ fn launch(
         files: android_files::Browser::new(&activity, runtime.handle().clone())?,
         #[cfg(feature = "terminal")]
         terminals,
+        #[cfg(all(
+            feature = "terminal",
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        ))]
+        zmodem: None,
     };
     if smoke {
         let session = runtime.block_on(async {
@@ -1547,6 +1620,210 @@ fn android_languages() -> Vec<String> {
         .collect()
 }
 
+/// Which ZMODEM command the palette offers, if any. Receiving needs a focused
+/// terminal pane and a local folder to publish into.
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+fn zmodem_command(armed: bool, terminal: Option<SessionId>, has_folder: bool) -> Option<Command> {
+    if armed {
+        return Some(Command::ZmodemCancel);
+    }
+    match terminal {
+        Some(id) if has_folder => Some(Command::Zmodem(id)),
+        _ => None,
+    }
+}
+
+/// The pane the user is working in, when it runs a terminal session.
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+fn active_terminal(workspace: &Workspace, window: &ShellWindow) -> Option<SessionId> {
+    workspace
+        .pane_layout(window.get_compact())
+        .into_iter()
+        .find(|item| item.active && workspace.is_terminal(item.pane.session))
+        .map(|item| item.pane.session)
+}
+
+/// Arms one ZMODEM receive for the focused session. The file lands in the
+/// folder the Files pane has open, so no second picker is involved.
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+fn zmodem_arm(window: &ShellWindow, state: &Gui, id: SessionId) {
+    let (owner, runtime, engine, files) = {
+        let shell = state.borrow();
+        if shell.zmodem.is_some() {
+            return;
+        }
+        let Some(files) = shell.files.local_root() else {
+            window.set_status(shell.message("terminal-zmodem-no-folder"));
+            return;
+        };
+        (
+            shell.owner,
+            shell.terminals.runtime().clone(),
+            shell.terminals.engine(),
+            files,
+        )
+    };
+    let cancel = CancellationToken::new();
+    let sink = Box::new(zmodem::LocalSink::new(files, owner, runtime));
+    let stop = cancel.clone();
+    let weak = window.as_weak();
+    let gui = state.clone();
+    // Arming only enqueues on the terminal thread and waits for its reply, so it
+    // runs on the UI executor and keeps the engine on its creating thread.
+    if slint::spawn_local(async move {
+        let result = engine.arm_zmodem(owner, id, sink, stop).await;
+        let Some(window) = weak.upgrade() else {
+            return;
+        };
+        let mut shell = gui.borrow_mut();
+        match result {
+            Ok(status) => {
+                window.set_status(shell.message("terminal-zmodem-waiting"));
+                shell.zmodem = Some(ZmodemReceive {
+                    session: id,
+                    cancel,
+                    status,
+                    name: None,
+                });
+                drop(shell);
+                watch_zmodem(&window, &gui);
+            }
+            Err(error) => shell.report(&window, error),
+        }
+    })
+    .is_err()
+    {
+        window.set_status(state.borrow().message("shell-failed"));
+    }
+}
+
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+fn zmodem_cancel(window: &ShellWindow, state: &Gui) {
+    let mut shell = state.borrow_mut();
+    let Some(armed) = shell.zmodem.take() else {
+        return;
+    };
+    armed.cancel.cancel();
+    let _ = shell
+        .terminals
+        .engine()
+        .disarm_zmodem(shell.owner, armed.session);
+    window.set_status(shell.message("terminal-zmodem-cancelled"));
+    shell.render_workspace(window);
+}
+
+/// Mirrors the receive state into the status line until the transfer ends.
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+fn watch_zmodem(window: &ShellWindow, gui: &Gui) {
+    let Some(mut status) = gui
+        .borrow()
+        .zmodem
+        .as_ref()
+        .map(|armed| armed.status.clone())
+    else {
+        return;
+    };
+    let weak = window.as_weak();
+    let state = gui.clone();
+    if slint::spawn_local(async move {
+        loop {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            let current = status.borrow_and_update().clone();
+            let finished = {
+                let mut shell = state.borrow_mut();
+                let finished = zmodem_status(&mut shell, &current);
+                window.set_status(zmodem_message(&shell, &current));
+                finished
+            };
+            if finished {
+                break;
+            }
+            if status.changed().await.is_err() {
+                break;
+            }
+        }
+        let Some(window) = weak.upgrade() else {
+            return;
+        };
+        let mut shell = state.borrow_mut();
+        shell.zmodem = None;
+        shell.render_workspace(&window);
+    })
+    .is_err()
+    {
+        window.set_status(gui.borrow().message("shell-failed"));
+    }
+}
+
+/// Records the received name and reports whether the transfer has ended.
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+fn zmodem_status(shell: &mut Shell, status: &ZmodemStatus) -> bool {
+    if let (Some(armed), ZmodemStatus::Receiving { name, .. }) = (&mut shell.zmodem, status) {
+        armed.name = Some(name.clone());
+    }
+    matches!(
+        status,
+        ZmodemStatus::Completed | ZmodemStatus::Failed(_) | ZmodemStatus::Cancelled
+    )
+}
+
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+fn zmodem_message(shell: &Shell, status: &ZmodemStatus) -> SharedString {
+    let name = shell
+        .zmodem
+        .as_ref()
+        .and_then(|armed| armed.name.clone())
+        .unwrap_or_default();
+    match status {
+        ZmodemStatus::Idle | ZmodemStatus::Waiting => shell.message("terminal-zmodem-waiting"),
+        ZmodemStatus::Receiving { bytes, .. } => {
+            let mut arguments = FluentArgs::new();
+            arguments.set("name", name);
+            arguments.set("bytes", bytes.to_string());
+            shell
+                .text
+                .message("terminal-zmodem-receiving", Some(&arguments))
+                .expect("embedded translations")
+                .into()
+        }
+        ZmodemStatus::Completed => {
+            let mut arguments = FluentArgs::new();
+            arguments.set("name", name);
+            shell
+                .text
+                .message("terminal-zmodem-completed", Some(&arguments))
+                .expect("embedded translations")
+                .into()
+        }
+        ZmodemStatus::Failed(Error::Conflict) => shell.message("terminal-zmodem-conflict"),
+        ZmodemStatus::Failed(_) => shell.message("terminal-zmodem-failed"),
+        ZmodemStatus::Cancelled => shell.message("terminal-zmodem-cancelled"),
+    }
+}
+
 #[cfg(all(test, feature = "shell-tests", not(target_os = "android")))]
 mod tests {
     use i_slint_backend_testing::ElementHandle;
@@ -1594,6 +1871,25 @@ mod tests {
                 Err(Error::InvalidInput)
             );
         }
+    }
+
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    #[test]
+    fn zmodem_commands_need_a_terminal_and_a_local_folder() {
+        let id = SessionId::new(1).unwrap();
+        assert!(matches!(
+            zmodem_command(false, Some(id), true),
+            Some(Command::Zmodem(_))
+        ));
+        assert!(zmodem_command(false, None, true).is_none());
+        assert!(zmodem_command(false, Some(id), false).is_none());
+        assert!(matches!(
+            zmodem_command(true, None, false),
+            Some(Command::ZmodemCancel)
+        ));
     }
 
     #[test]

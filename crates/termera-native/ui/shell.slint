@@ -150,6 +150,8 @@ export component ShellWindow inherits Window {
     in property <string> files-entry-label;
     in-out property <string> files-entry-name;
     in property <bool> files-left-can-rename;
+    in property <bool> files-left-can-modify: true;
+    in property <bool> files-right-can-modify: true;
     in property <bool> files-right-can-rename;
     in property <bool> files-left-can-preview;
     in property <bool> files-right-can-preview;
@@ -1284,6 +1286,8 @@ export component ShellWindow inherits Window {
                                 compact: root.compact;
                                 single-pane: root.files-system-picker;
                                 read-only: root.files-system-picker;
+                                left-can-modify: root.files-left-can-modify;
+                                right-can-modify: root.files-right-can-modify;
                                 file-strings: root.file-strings;
                                 entry-strings: root.files-entry-text;
                                 preview-strings: root.files-preview-strings;
