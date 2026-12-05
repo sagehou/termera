@@ -13,6 +13,7 @@
 - Every network operation needs cancellation, timeout policy, and clear error mapping.
 - Every long-lived task must be independent of a view's lifetime and have explicit shutdown semantics.
 - Do not add dependencies before reviewing maintenance, license, platform support, and security posture.
+- Use caret requirements for direct dependencies and let `Cargo.lock` pin the reviewed set. Prefer the latest stable release and never pin a pre-release or vendor a crate. See ADR-014.
 - Termera source files use SPDX identifier `GPL-3.0-only` unless an explicit documented exception applies.
 - Preserve all third-party licenses and notices; never assume every dependency is GPL-3.0-only.
 - Before distributing binaries, provide the Corresponding Source as required by GPLv3 and include the required legal notices in interactive UIs.
