@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use termera_files::{LocalFiles, LocalTransfer};
+use termera_files::LocalFiles;
 use termera_terminal::zmodem::{ZmodemSink, ZmodemTarget};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;

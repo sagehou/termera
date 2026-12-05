@@ -1768,7 +1768,7 @@ fn watch_zmodem(window: &ShellWindow, gui: &Gui) {
     })
     .is_err()
     {
-        window.set_status(state.borrow().message("shell-failed"));
+        window.set_status(gui.borrow().message("shell-failed"));
     }
 }
 
