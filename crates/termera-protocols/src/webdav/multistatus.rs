@@ -13,7 +13,9 @@
 //!
 //! Failed propstats are skipped, including malformed property values. A
 //! response without a successful propstat still yields a record whose
-//! `directory` is `false` and `size` is `None`.
+//! `directory` is `false` and `size` is `None`. An optional `getetag` or
+//! `getcontenttype` that cannot be sent back safely is omitted instead of
+//! failing the whole response.
 //!
 //! Malformed XML, a non-`DAV:multistatus` root, document type declarations with
 //! entities, and missing, duplicate, or empty `href` values are rejected with
@@ -29,6 +31,10 @@ const DAV_NAMESPACE: &str = "DAV:";
 pub(super) const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 /// Largest single `href` accepted by [`parse`].
 pub(super) const MAX_HREF_BYTES: usize = 8 * 1024;
+/// Largest `getetag` value accepted by [`parse`].
+pub(super) const MAX_ETAG_BYTES: usize = 512;
+/// Largest `getcontenttype` value accepted by [`parse`].
+pub(super) const MAX_CONTENT_TYPE_BYTES: usize = 255;
 /// Largest XML node count handed to the parser.
 const MAX_NODES: u32 = 200_000;
 
@@ -38,6 +44,8 @@ pub(super) struct Record {
     pub(super) href: String,
     pub(super) directory: bool,
     pub(super) size: Option<u64>,
+    pub(super) etag: Option<String>,
+    pub(super) content_type: Option<String>,
 }
 
 pub(super) fn parse(body: &[u8]) -> Result<Vec<Record>, Error> {
@@ -92,6 +100,8 @@ fn parse_response(response: Node<'_, '_>) -> Result<Record, Error> {
 
     let mut directory = false;
     let mut size = None;
+    let mut etag = None;
+    let mut content_type = None;
     for propstat in response.children().filter(Node::is_element) {
         if !is_dav(propstat, "propstat") || !propstat_succeeded(propstat) {
             continue;
@@ -105,6 +115,10 @@ fn parse_response(response: Node<'_, '_>) -> Result<Record, Error> {
                     directory |= is_collection(value);
                 } else if is_dav(value, "getcontentlength") && size.is_none() {
                     size = Some(parse_size(value)?);
+                } else if is_dav(value, "getetag") && etag.is_none() {
+                    etag = parse_property(value, MAX_ETAG_BYTES)?;
+                } else if is_dav(value, "getcontenttype") && content_type.is_none() {
+                    content_type = parse_property(value, MAX_CONTENT_TYPE_BYTES)?;
                 }
             }
         }
@@ -114,6 +128,8 @@ fn parse_response(response: Node<'_, '_>) -> Result<Record, Error> {
         href,
         directory,
         size,
+        etag,
+        content_type,
     })
 }
 
@@ -162,6 +178,31 @@ fn parse_size(node: Node<'_, '_>) -> Result<u64, Error> {
         return Err(Error::Unavailable);
     }
     value.parse().map_err(|_| Error::Unavailable)
+}
+
+/// Read a header-like property that is later sent back in a conditional request.
+///
+/// Only visible ASCII and space are accepted so a value cannot inject a header
+/// or a control character into an outgoing request. An empty or malformed value
+/// is treated as absent instead of failing the whole response, because these
+/// properties are optional metadata. An oversized value still counts against
+/// the parser bound and is reported as [`Error::ResourceExhausted`].
+fn parse_property(node: Node<'_, '_>, maximum: usize) -> Result<Option<String>, Error> {
+    let value = text_content(node)?;
+    let value = value.trim_matches(is_xml_whitespace);
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if value.len() > maximum {
+        return Err(Error::ResourceExhausted);
+    }
+    if !value
+        .bytes()
+        .all(|byte| byte == b' ' || (0x21..=0x7e).contains(&byte))
+    {
+        return Ok(None);
+    }
+    Ok(Some(value.to_owned()))
 }
 
 fn text_content(node: Node<'_, '_>) -> Result<String, Error> {
@@ -221,11 +262,15 @@ mod tests {
                     href: "/dav/".to_owned(),
                     directory: true,
                     size: Some(0),
+                    etag: None,
+                    content_type: None,
                 },
                 Record {
                     href: "/dav/report%20final.txt".to_owned(),
                     directory: false,
                     size: Some(1234),
+                    etag: None,
+                    content_type: None,
                 },
             ])
         );
@@ -251,6 +296,8 @@ mod tests {
                 href: "/share/".to_owned(),
                 directory: true,
                 size: None,
+                etag: None,
+                content_type: None,
             }])
         );
     }
@@ -301,11 +348,15 @@ mod tests {
                     href: "/dav/notes.txt".to_owned(),
                     directory: false,
                     size: Some(17),
+                    etag: None,
+                    content_type: None,
                 },
                 Record {
                     href: "/dav/subdir/".to_owned(),
                     directory: true,
                     size: None,
+                    etag: None,
+                    content_type: None,
                 },
             ])
         );
@@ -335,6 +386,8 @@ mod tests {
                 href: "/dav/file".to_owned(),
                 directory: false,
                 size: Some(5),
+                etag: None,
+                content_type: None,
             }])
         );
     }
@@ -358,11 +411,15 @@ mod tests {
                     href: "../share/a%2Fb/".to_owned(),
                     directory: false,
                     size: None,
+                    etag: None,
+                    content_type: None,
                 },
                 Record {
                     href: "/dav/space%20name".to_owned(),
                     directory: false,
                     size: None,
+                    etag: None,
+                    content_type: None,
                 },
             ])
         );
@@ -399,6 +456,74 @@ mod tests {
                 Err(Error::Unavailable),
                 "length {length:?}"
             );
+        }
+    }
+
+    #[test]
+    fn reads_etag_and_content_type_from_successful_propstats() {
+        let body = r#"<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/notes.txt</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:resourcetype/>
+        <D:getetag> "v1" </D:getetag>
+        <D:getcontenttype>text/plain; charset=utf-8</D:getcontenttype>
+      </D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+
+        assert_eq!(
+            parse(body.as_bytes()),
+            Ok(vec![Record {
+                href: "/dav/notes.txt".to_owned(),
+                directory: false,
+                size: None,
+                etag: Some("\"v1\"".to_owned()),
+                content_type: Some("text/plain; charset=utf-8".to_owned()),
+            }])
+        );
+        for (value, expected_etag, expected_type) in [
+            ("<D:getetag>\"a&#13;b\"</D:getetag>", None, None),
+            ("<D:getcontenttype></D:getcontenttype>", None, None),
+            (
+                "<D:getcontenttype>text/plain</D:getcontenttype>",
+                None,
+                Some("text/plain".to_owned()),
+            ),
+        ] {
+            let body = format!(
+                r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/file</D:href>
+                <D:propstat><D:prop>{value}</D:prop>
+                <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"#
+            );
+            assert_eq!(
+                parse(body.as_bytes()),
+                Ok(vec![Record {
+                    href: "/dav/file".to_owned(),
+                    directory: false,
+                    size: None,
+                    etag: expected_etag,
+                    content_type: expected_type,
+                }])
+            );
+        }
+
+        for value in [
+            format!("<D:getetag>\"{}\"</D:getetag>", "a".repeat(MAX_ETAG_BYTES)),
+            format!(
+                "<D:getcontenttype>{}</D:getcontenttype>",
+                "a".repeat(MAX_CONTENT_TYPE_BYTES + 1)
+            ),
+        ] {
+            let body = format!(
+                r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/file</D:href>
+                <D:propstat><D:prop>{value}</D:prop>
+                <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"#
+            );
+            assert_eq!(parse(body.as_bytes()), Err(Error::ResourceExhausted));
         }
     }
 

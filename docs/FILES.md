@@ -48,7 +48,7 @@ Remote paths are built from validated filename components and sent as raw bytes 
 
 Directory enumeration uses `MLSD` only. The provider returns at most 128 entries per page and bounds each line to 8 KiB, each reader to 32 MiB, 262,144 entries and one million lines. It skips the `cdir`/`pdir` records and names that cannot be a single safe component. A malformed record or an exceeded bound makes the call report the error and releases the connection; later calls report the stored error. `LIST` and `NLST` output is not parsed because their format depends on server locale and options. Servers without `MLSD` report directory access as unsupported.
 
-This first batch is read-only. FTP `STOR` overwrites an existing name and has no portable operation that both creates and refuses an existing destination, so the provider exposes no upload or save operation. Keep file-manager write actions disabled for FTP until a server-specific no-overwrite guarantee is selected.
+This provider is read-only. FTP `STOR` replaces an existing name (RFC 959), and neither RFC 959 nor RFC 3659 defines a conditional form of `STOR`. `APPE` appends to an existing file, and `STOU` lets the server choose a unique name, so neither can create a caller-selected name only when it is vacant. `REST`, `SIZE`, `MDTM` and `MLST` add resume and metadata support but no create-only store. A server-specific extension cannot be probed without sending a write. The provider therefore exposes no upload or save operation. Keep file-manager write actions disabled for FTP until a server-specific no-overwrite guarantee is selected and tested.
 
 The adapter uses bounded control replies and streams `MLSD` records a page at a time. The `suppaftp` 13.1.0 candidate collects the asynchronous `mlsd()` result in memory before returning it and traces control commands. [suppaftp source](https://docs.rs/crate/suppaftp/13.1.0/source/src/async_ftp/tokio_ftp.rs)
 
@@ -60,11 +60,33 @@ The adapter uses bounded control replies and streams `MLSD` records a page at a 
 
 `upload_new_file` streams a size-known file into a remote private directory at mode `0600` and reports byte progress. The server needs a POSIX-compatible login shell, `sh`, OpenSSH `scp`, `mktemp` and `ln -T`. Termera explicitly requests publication after SCP acknowledges the complete file. The hard link safely rejects an existing destination. The shell removes its private staging directory on exit. If the SSH connection is lost during publication, check the destination before retrying.
 
-## WebDAV browsing
+## WebDAV browsing and mutations
 
-`termera_protocols::webdav::WebDavFiles` lists and reads one collection for an owner. Use HTTPS and the bundled WebPKI trust roots when supplying Basic credentials. Plain HTTP is available for anonymous access. The client uses the configured origin directly and rejects redirects. The server enforces access to the collection and its backing filesystem. [WebDAV protocol](https://www.rfc-editor.org/rfc/rfc4918)
+`termera_protocols::webdav::WebDavFiles` lists, reads and changes one collection for an owner. Use HTTPS and the bundled WebPKI trust roots when supplying Basic credentials. Plain HTTP is available for anonymous access only. The client uses the configured origin directly and rejects redirects. The server enforces access to the collection and its backing filesystem. [WebDAV protocol](https://www.rfc-editor.org/rfc/rfc4918)
 
-The adapter requests a depth-one `PROPFIND` and checks each returned URI against the collection. It caps the response at 2 MiB and delivers up to 128 entries per page. Range reads require HTTP `206` and a matching `Content-Range`. An HTTP `416` with the file length marks EOF when the offset is at or beyond that length. Each request has a ten-second limit and also observes the caller's deadline and provider shutdown. Native Files integration and mutations are pending.
+The adapter requests a depth-one `PROPFIND` and checks each returned URI against the collection. It caps the response at 2 MiB and delivers up to 128 entries per page. Range reads require HTTP `206` and a matching `Content-Range`. An HTTP `416` with the file length marks EOF when the offset is at or beyond that length. Each request has a ten-second limit and also observes the caller's deadline and provider shutdown. The client admits eight concurrent operations.
+
+### Create-only and conditional changes
+
+`create_directory` sends `MKCOL` with `If-None-Match: *`. An existing mapping is a conflict: RFC 4918 requires `405 Method Not Allowed`, and the adapter also maps `409` and `412` to `Conflict`. A missing parent collection is usually reported as `409` and is therefore also a conflict.
+
+`upload_new_file` caps the source at 64 MiB, reads the complete source into memory, writes it to a random `.termera-upload-*` sibling with `PUT` and `If-None-Match: *`, and publishes it with `MOVE` and `Overwrite: F` to an absolute `Destination` on the configured origin. The destination is never replaced: an existing entry makes the `MOVE` fail with `412`, and the staging entry is removed. `rename_new` uses the same `MOVE` request after a depth-zero metadata probe that supplies the collection-aware trailing slash. A `207 Multi-Status` answer becomes `OutcomeUnknown` because it can describe a partial move.
+
+`remove_file` probes the entry first and refuses a collection, so a file action cannot trigger the recursive `DELETE` semantics of RFC 4918. It then sends `DELETE` with `If-Match` when the server reported a strong `ETag`; a weak or missing tag is omitted because `If-Match` never matches a weak tag. `remove_directory` requires a collection and an empty depth-one listing before the `DELETE`. The server performs the final deletion, so an entry created between the probe and the `DELETE` is removed with the collection.
+
+`replace_small_file` accepts at most 64 KiB for the snapshot and the replacement. It reads the current metadata, requires a strong `ETag`, performs a `GET` with `If-Match` and compares the bounded body with the caller's snapshot, then sends one `PUT` with the same `If-Match` and the original media type. A concurrent change is a conflict. Unquoted `getetag` values reported by some servers (WsgiDAV, for example) are normalized to the quoted HTTP form. A server that reports only a weak tag, or none, is reported as unsupported rather than replaced unconditionally. A server that ignores `If-Match` on `PUT` cannot provide the lost-update guarantee; the adapter cannot detect that from the response.
+
+Redirects are rejected, including redirects answered for a file. The only retry is the exact same-origin collection canonicalization that Apache-style servers return for a collection requested without its trailing slash: a `3xx` from a depth-zero `PROPFIND` is retried only when `Location` resolves to `url/` on the same origin with no user info, query, or fragment. A `MOVE` is never retried.
+
+Status mapping for every mutation: `401` is `AuthenticationFailed`, `403` is `PermissionDenied`, `404` is `NotFound`, `405` is a conflict for `MKCOL` and unsupported for the other methods, `409`, `412` and `423` are `Conflict`, `413` and `507` are `ResourceExhausted`, and `501` is `Unsupported`. A `207` answer to `MOVE` is `OutcomeUnknown`; other unexpected statuses are `Unavailable`. A request timeout is `DeadlineExceeded` before a commit point and `OutcomeUnknown` after it.
+
+Failure windows:
+
+- `create_directory`: a timeout or cancellation after `MKCOL` is sent can still have created the collection. Before the request is sent nothing is created.
+- `rename_new`: the `MOVE` may have been applied when its reply is lost; a retry then reports a conflict.
+- `remove_file` and `remove_directory`: a lost reply can still have deleted the entry; a retry reports `NotFound`. For a collection, a child created after the depth-one probe is deleted by the server together with the collection.
+- `upload_new_file`: if the staging `PUT` or the caller's source fails, the destination is never touched. The best-effort staging `DELETE` runs with a separate five-second limit; if the server cannot be reached, a hidden `.termera-upload-*` entry remains and the destination is still absent. Once the publish `MOVE` is in flight, a timeout or shutdown reports `OutcomeUnknown`, and the destination may exist. Progress counts source bytes; it can reach the total before the server acknowledges the publish.
+- `replace_small_file`: the metadata `GET`, the snapshot comparison and the conditional `PUT` are separate requests. Before the `PUT` is sent, no replacement is made. Once it is in flight, a lost reply reports `OutcomeUnknown`; the server may have stored a partial body, so reopen and compare the content before retrying.
 
 ## S3-compatible browsing
 
@@ -105,7 +127,9 @@ The FTP provider uses `rustls` 0.23.48 with the existing `ring` backend, `tokio-
 ```sh
 cargo test --locked -p termera-domain -p termera-files
 cargo test --locked -p termera-protocols ftp
+cargo test --locked -p termera-protocols webdav
 cargo test --locked -p termera-test-fixtures --test ftp
+cargo test --locked -p termera-test-fixtures --test webdav
 cargo test --locked -p termera-test-fixtures --test ssh sftp_pages_and_ranges
 cargo clippy --locked -p termera-files -p termera-protocols --all-targets -- -D warnings
 ```
@@ -123,3 +147,12 @@ cargo test --locked -p termera-test-fixtures --test ftp explicit_tls_interoperat
 ```
 
 GitHub Actions starts ProFTPD on loopback with TLS required on both channels. It creates a temporary CA, a server certificate for `127.0.0.1` and an isolated account. The test rejects the untrusted certificate before using the fixture CA to read `hello.txt` and list its parent with `MLSD`.
+
+The WebDAV loopback tests exercise header construction for `MKCOL`, the staged `PUT` plus `MOVE` publication, `If-Match` replacement and deletion, unquoted server ETags, conflict mapping, redirect rejection, response bounds, cancellation and shutdown. The Linux-only ignored interoperability test uses a real WebDAV server:
+
+```sh
+TERMERA_WEBDAV_URL=http://127.0.0.1:8080/ \
+cargo test --locked -p termera-test-fixtures --test webdav -- --ignored
+```
+
+GitHub Actions starts WsgiDAV 4.4.1 on a loopback port with an anonymous write-enabled root. The test creates a collection, publishes a 2 MiB file, refuses a duplicate upload and rename, conditionally replaces a small file, removes entries, verifies that no `.termera-upload-*` staging entry survives, and checks cancellation.

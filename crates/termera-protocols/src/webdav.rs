@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod changes;
 mod multistatus;
 mod path;
 
@@ -334,7 +335,13 @@ fn status_error(status: StatusCode) -> Error {
         StatusCode::UNAUTHORIZED => Error::AuthenticationFailed,
         StatusCode::FORBIDDEN => Error::PermissionDenied,
         StatusCode::NOT_FOUND => Error::NotFound,
+        StatusCode::CONFLICT | StatusCode::PRECONDITION_FAILED | StatusCode::LOCKED => {
+            Error::Conflict
+        }
         StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED => Error::Unsupported,
+        StatusCode::PAYLOAD_TOO_LARGE | StatusCode::INSUFFICIENT_STORAGE => {
+            Error::ResourceExhausted
+        }
         _ => Error::Unavailable,
     }
 }
