@@ -259,12 +259,12 @@ impl S3Files {
             self.config.bucket,
             utf8_percent_encode(key, &ENCODE_KEY)
         );
-        let mut signed = HttpRequest::builder()
-            .method(method)
-            .uri(uri)
-            .header(ACCEPT_ENCODING, "identity")
-            .body(body.into())
-            .map_err(|_| Error::InvalidInput)?;
+        let mut signed = HttpRequest::new(body.into());
+        *signed.method_mut() = method;
+        *signed.uri_mut() = uri.parse().map_err(|_| Error::InvalidInput)?;
+        signed
+            .headers_mut()
+            .insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
         signed.headers_mut().extend(headers);
         let credential = self
             .store
