@@ -348,7 +348,8 @@ impl Drop for Draft {
             let _ = set_info(
                 &self.file,
                 FileDispositionInfo,
-                &FILE_DISPOSITION_INFO { DeleteFile: true },
+                // `FILE_DISPOSITION_INFO::DeleteFile` is a `BOOLEAN` (u8) in this release.
+                &FILE_DISPOSITION_INFO { DeleteFile: 1 },
             );
         }
     }
