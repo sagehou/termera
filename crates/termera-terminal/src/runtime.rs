@@ -13,7 +13,7 @@ use std::{
 
 use termera_domain::{
     Capability, CapabilityFuture, ConnectionProfile, ConnectionTarget, Error, Owner, Session,
-    SessionId, files::FileReader,
+    SessionId,
 };
 use termera_session::{
     CHUNK_BYTES, ConnectMode, Connector, INPUT_CAPACITY, MAX_SESSIONS, PtyResize, PtySize,
@@ -31,7 +31,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use crate::{
     Screen, Viewport,
     ghostty::{Error as VtError, Key, Limits, MouseButtonEvent, SearchMatch, Snapshot},
-    zmodem::{self, Kind, ZmodemSink, ZmodemStatus},
+    zmodem::{self, Kind, ZmodemFile, ZmodemSink, ZmodemStatus},
 };
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -123,8 +123,7 @@ enum Command {
     },
     ArmZmodemSend {
         owner: Owner,
-        name: String,
-        source: Box<dyn FileReader>,
+        files: Vec<ZmodemFile>,
         cancel_token: CancellationToken,
         outcome: oneshot::Sender<Result<watch::Receiver<ZmodemStatus>, Error>>,
     },
@@ -269,13 +268,13 @@ impl TerminalRuntime {
         result.await.map_err(|_| Error::Unavailable)?
     }
 
-    /// Allow one outgoing file on the current transport and subscribe to its status.
+    /// Allow an ordered batch of outgoing files on the current transport and
+    /// subscribe to their batch status.
     pub async fn arm_zmodem_send(
         &self,
         owner: Owner,
         id: SessionId,
-        name: String,
-        source: Box<dyn FileReader>,
+        files: Vec<ZmodemFile>,
         cancel_token: CancellationToken,
     ) -> Result<watch::Receiver<ZmodemStatus>, Error> {
         let (outcome, result) = oneshot::channel();
@@ -284,8 +283,7 @@ impl TerminalRuntime {
             id,
             Command::ArmZmodemSend {
                 owner,
-                name,
-                source,
+                files,
                 cancel_token,
                 outcome,
             },
@@ -601,9 +599,9 @@ async fn drive(
                             let _ = outcome.send(zmodem.arm(sink, cancel_token));
                         }
                     }
-                    Command::ArmZmodemSend { owner, name, source, cancel_token, outcome } => {
+                    Command::ArmZmodemSend { owner, files, cancel_token, outcome } => {
                         if !outcome.is_closed() {
-                            let _ = outcome.send(zmodem.arm_send(owner, name, source, cancel_token));
+                            let _ = outcome.send(zmodem.arm_send(owner, files, cancel_token));
                         }
                     }
                 },

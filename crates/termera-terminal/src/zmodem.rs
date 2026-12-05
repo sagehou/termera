@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Single-file ZMODEM transfer capability for explicitly armed terminal sessions.
+//! Batch ZMODEM transfer capability for explicitly armed terminal sessions.
 
 mod wire;
 
@@ -28,6 +28,7 @@ use self::wire::{
 
 const START: [&[u8; 6]; 2] = [b"**\x18B00", b"**\x18B01"];
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_BATCH_FILES: u32 = 1024;
 const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_METADATA_BYTES: usize = 1024;
 const MAX_NAME_BYTES: usize = 255;
@@ -50,20 +51,46 @@ pub trait ZmodemTarget: Send + 'static {
     fn commit(self: Box<Self>) -> CapabilityFuture<'static, ()>;
 }
 
-/// Progress of the single armed transfer.
+/// Progress of the armed batch.
 ///
 /// Both directions start as `Waiting` and end as `Completed`, `Failed` or `Cancelled`.
-/// `Receiving` and `Sending` report the peer's file and the byte offset reached in the
-/// current direction; a `ZRPOS` restart can move a send offset backwards.
+/// `Receiving` and `Sending` report the peer's file, the byte offset reached in the
+/// current file and the number of files already published or acknowledged in the batch;
+/// a `ZRPOS` restart can move a send offset backwards.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ZmodemStatus {
     Idle,
     Waiting,
-    Receiving { name: String, size: u64, bytes: u64 },
-    Sending { name: String, size: u64, bytes: u64 },
+    Receiving {
+        name: String,
+        size: u64,
+        bytes: u64,
+        files: u32,
+    },
+    Sending {
+        name: String,
+        size: u64,
+        bytes: u64,
+        files: u32,
+    },
     Completed,
     Failed(Error),
     Cancelled,
+}
+
+/// One file of an armed send batch, offered in list order.
+pub struct ZmodemFile {
+    pub name: String,
+    pub source: Box<dyn FileReader>,
+}
+
+impl ZmodemFile {
+    pub fn new(name: impl Into<String>, source: Box<dyn FileReader>) -> Self {
+        Self {
+            name: name.into(),
+            source,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -157,6 +184,9 @@ impl Transfer {
             Direction::Receive(Receiving {
                 sink,
                 phase: Phase::AwaitFile,
+                offered: 0,
+                files: 0,
+                last: None,
             }),
             cancel_token,
         )
@@ -165,30 +195,43 @@ impl Transfer {
     pub(crate) fn arm_send(
         &mut self,
         owner: Owner,
-        name: String,
-        source: Box<dyn FileReader>,
+        files: Vec<ZmodemFile>,
         cancel_token: CancellationToken,
     ) -> Result<watch::Receiver<ZmodemStatus>, Error> {
         if cancel_token.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let size = source.size().ok_or(Error::InvalidInput)?;
-        if size > MAX_FILE_BYTES {
+        if files.is_empty() {
+            return Err(Error::InvalidInput);
+        }
+        if files.len() > MAX_BATCH_FILES as usize {
             return Err(Error::ResourceExhausted);
         }
-        let name = sanitized_name(&name)?.to_owned();
-        let metadata = file_metadata(&name, size);
-        if metadata.len() > MAX_METADATA_BYTES {
-            return Err(Error::ResourceExhausted);
+        let mut prepared = Vec::with_capacity(files.len());
+        for ZmodemFile { name, source } in files {
+            let size = source.size().ok_or(Error::InvalidInput)?;
+            if size > MAX_FILE_BYTES {
+                return Err(Error::ResourceExhausted);
+            }
+            let name = sanitized_name(&name)?.to_owned();
+            let metadata = file_metadata(&name, size);
+            if metadata.len() > MAX_METADATA_BYTES {
+                return Err(Error::ResourceExhausted);
+            }
+            prepared.push(PreparedFile {
+                name,
+                metadata,
+                size,
+                source,
+            });
         }
         self.begin(
             Kind::Send,
             Direction::Send(Sender {
                 owner,
-                name,
-                metadata,
-                size,
-                source,
+                files: prepared,
+                index: 0,
+                completed: 0,
                 phase: SendPhase::Ready,
                 crc: Crc::Crc16,
                 position: 0,
@@ -409,6 +452,12 @@ enum Direction {
 struct Receiving {
     sink: Box<dyn ZmodemSink>,
     phase: Phase,
+    /// Files offered by the peer, bounded by `MAX_BATCH_FILES`.
+    offered: u32,
+    /// Files published in this batch.
+    files: u32,
+    /// Declared size of the most recently published file.
+    last: Option<u64>,
 }
 
 enum Phase {
@@ -416,7 +465,7 @@ enum Phase {
     Attention,
     Metadata,
     File(File),
-    Published(u32),
+    Published,
     Finishing,
 }
 
@@ -428,11 +477,12 @@ struct File {
 }
 
 impl File {
-    fn status(&self) -> ZmodemStatus {
+    fn status(&self, files: u32) -> ZmodemStatus {
         ZmodemStatus::Receiving {
             name: self.name.clone(),
             size: self.size,
             bytes: self.bytes,
+            files,
         }
     }
 }
@@ -469,7 +519,12 @@ impl Attempt {
             } => match &mut self.direction {
                 Direction::Receive(receiving) => {
                     let wire = self.wire.as_mut().ok_or(Error::Internal)?;
-                    receive_header(receiving, wire, &control, kind, position, crc, replies).await?;
+                    let header = PeerHeader {
+                        kind,
+                        position,
+                        crc,
+                    };
+                    receive_header(receiving, wire, &control, header, status, replies).await?;
                 }
                 Direction::Send(sender) => {
                     if sender.handle(kind, position, status, replies)? {
@@ -494,15 +549,26 @@ impl Attempt {
     }
 }
 
+/// A header the peer sent, decoded by `Wire` and handed to the transfer state.
+struct PeerHeader {
+    kind: u8,
+    position: u32,
+    crc: Crc,
+}
+
 async fn receive_header(
     receiving: &mut Receiving,
     wire: &mut Wire,
     control: &Control,
-    kind: u8,
-    position: u32,
-    crc: Crc,
+    header: PeerHeader,
+    status: &watch::Sender<ZmodemStatus>,
     replies: &mut Vec<u8>,
 ) -> Result<(), Error> {
+    let PeerHeader {
+        kind,
+        position,
+        crc,
+    } = header;
     if matches!(kind, ZABORT | ZFERR) {
         return Err(if kind == ZABORT {
             Error::Cancelled
@@ -521,7 +587,7 @@ async fn receive_header(
             wire.expect_packet(crc);
             Phase::Attention
         }
-        (Phase::AwaitFile, ZFILE) => {
+        (Phase::AwaitFile | Phase::Published, ZFILE) => {
             wire.expect_packet(crc);
             Phase::Metadata
         }
@@ -533,14 +599,22 @@ async fn receive_header(
             if u64::from(position) == file.bytes && file.bytes == file.size =>
         {
             bounded(&control.cancel, control.deadline, file.target.commit()).await?;
+            receiving.files += 1;
+            receiving.last = Some(file.size);
+            status.send_replace(ZmodemStatus::Receiving {
+                name: file.name,
+                size: file.size,
+                bytes: file.size,
+                files: receiving.files,
+            });
             reply(replies, ZRINIT, ready);
-            Phase::Published(position)
+            Phase::Published
         }
-        (Phase::Published(size), ZEOF) if position == size => {
+        (Phase::Published, ZEOF) if receiving.last == Some(u64::from(position)) => {
             reply(replies, ZRINIT, ready);
-            Phase::Published(size)
+            Phase::Published
         }
-        (Phase::Published(_), ZFIN) => {
+        (Phase::AwaitFile | Phase::Published, ZFIN) => {
             reply(replies, ZFIN, 0);
             wire.expect_finish();
             Phase::Finishing
@@ -566,19 +640,35 @@ async fn receive_packet(
         }
         Phase::Metadata if end == ZCRCW => {
             let (name, size) = parse_metadata(chunk)?;
-            let target = bounded(
+            if receiving.offered == MAX_BATCH_FILES {
+                return Err(Error::ResourceExhausted);
+            }
+            receiving.offered += 1;
+            let opened = bounded(
                 &control.cancel,
                 control.deadline,
                 receiving.sink.open(name, size),
             )
-            .await?;
+            .await;
+            let target = match opened {
+                Ok(target) => target,
+                Err(error) => {
+                    if matches!(error, Error::Cancelled | Error::DeadlineExceeded) {
+                        return Err(error);
+                    }
+                    // A destination this sink will not open is skipped and the batch continues.
+                    reply(replies, ZSKIP, 0);
+                    receiving.phase = Phase::AwaitFile;
+                    return Ok(());
+                }
+            };
             let file = File {
                 name: name.into(),
                 size,
                 bytes: 0,
                 target,
             };
-            status.send_replace(file.status());
+            status.send_replace(file.status(receiving.files));
             receiving.phase = Phase::File(file);
             reply(replies, ZRPOS, 0);
         }
@@ -590,7 +680,7 @@ async fn receive_packet(
             if !chunk.is_empty() {
                 bounded(&control.cancel, control.deadline, file.target.write(chunk)).await?;
                 file.bytes = next;
-                status.send_replace(file.status());
+                status.send_replace(file.status(receiving.files));
             }
             if matches!(end, ZCRCQ | ZCRCW) {
                 reply(replies, ZACK, file.bytes as u32);
@@ -601,12 +691,21 @@ async fn receive_packet(
     Ok(())
 }
 
-struct Sender {
-    owner: Owner,
+/// One validated file of the armed send list.
+struct PreparedFile {
     name: String,
     metadata: String,
     size: u64,
     source: Box<dyn FileReader>,
+}
+
+struct Sender {
+    owner: Owner,
+    files: Vec<PreparedFile>,
+    /// Index of the file being sent, or `files.len()` once the batch is delivered.
+    index: usize,
+    /// Files acknowledged by the receiver in this batch.
+    completed: u32,
     phase: SendPhase,
     crc: Crc,
     position: u64,
@@ -622,6 +721,7 @@ enum SendPhase {
     Data,
     Ack,
     Eof,
+    Between,
     Finish,
     AwaitFin,
 }
@@ -641,8 +741,14 @@ impl Sender {
             ZNAK => self.on_nak(status, replies)?,
             ZRQINIT => {}
             ZABORT | ZCAN => return Err(Error::Cancelled),
-            ZFERR | ZSKIP => return Err(Error::Unavailable),
+            ZFERR | ZSKIP => self.skip(status, replies)?,
             ZFIN if matches!(self.phase, SendPhase::Finish | SendPhase::AwaitFin) => {
+                replies.extend_from_slice(b"OO");
+                return Ok(true);
+            }
+            // A receiver that ends the batch straight after `ZEOF`, without a `ZRINIT`.
+            ZFIN if self.phase == SendPhase::Between => {
+                self.complete(status);
                 replies.extend_from_slice(b"OO");
                 return Ok(true);
             }
@@ -659,6 +765,17 @@ impl Sender {
     ) -> Result<(), Error> {
         match self.phase {
             SendPhase::AwaitFin => return Ok(()),
+            SendPhase::Between => {
+                self.complete(status);
+                if self.index == self.files.len() {
+                    reply(replies, ZFIN, 0);
+                    self.phase = SendPhase::Finish;
+                } else {
+                    self.start_file(replies);
+                    self.report(status);
+                }
+                return Ok(());
+            }
             SendPhase::Finish => {
                 reply(replies, ZFIN, 0);
                 self.phase = SendPhase::AwaitFin;
@@ -672,12 +789,55 @@ impl Sender {
         } else {
             Crc::Crc16
         };
+        self.start_file(replies);
+        self.report(status);
+        Ok(())
+    }
+
+    /// Count the file whose `ZEOF` the receiver acknowledged and advance to the next.
+    fn complete(&mut self, status: &watch::Sender<ZmodemStatus>) {
+        self.completed = self.completed.saturating_add(1);
+        if let Some(file) = self.files.get(self.index) {
+            status.send_replace(ZmodemStatus::Sending {
+                name: file.name.clone(),
+                size: file.size,
+                bytes: file.size,
+                files: self.completed,
+            });
+        }
+        self.index += 1;
+        self.restarts = 0;
+    }
+
+    /// Emit `ZFILE` for the current file and wait for its `ZRPOS`.
+    fn start_file(&mut self, replies: &mut Vec<u8>) {
         self.position = 0;
         self.header_pending = true;
         self.sync_pending = true;
         self.phase = SendPhase::Position;
         self.send_file(replies);
-        status.send_replace(self.status());
+    }
+
+    /// Drop a file the receiver refused and continue with the next one.
+    fn skip(
+        &mut self,
+        status: &watch::Sender<ZmodemStatus>,
+        replies: &mut Vec<u8>,
+    ) -> Result<(), Error> {
+        if matches!(self.phase, SendPhase::Ready | SendPhase::AwaitFin)
+            || self.index >= self.files.len()
+        {
+            return Err(Error::InvalidInput);
+        }
+        self.index += 1;
+        self.restarts = 0;
+        if self.index == self.files.len() {
+            reply(replies, ZFIN, 0);
+            self.phase = SendPhase::Finish;
+        } else {
+            self.start_file(replies);
+            self.report(status);
+        }
         Ok(())
     }
 
@@ -686,7 +846,7 @@ impl Sender {
         position: u64,
         status: &watch::Sender<ZmodemStatus>,
     ) -> Result<(), Error> {
-        if position > self.size {
+        if position > self.size() {
             return Err(Error::InvalidInput);
         }
         match self.phase {
@@ -698,7 +858,7 @@ impl Sender {
         self.header_pending = true;
         self.sync_pending = true;
         self.phase = SendPhase::Data;
-        status.send_replace(self.status());
+        self.report(status);
         Ok(())
     }
 
@@ -717,7 +877,7 @@ impl Sender {
         self.header_pending = true;
         self.sync_pending = behind;
         self.phase = SendPhase::Data;
-        status.send_replace(self.status());
+        self.report(status);
         Ok(())
     }
 
@@ -736,7 +896,7 @@ impl Sender {
                 self.header_pending = true;
                 self.sync_pending = true;
                 self.phase = SendPhase::Data;
-                status.send_replace(self.status());
+                self.report(status);
             }
             _ => {}
         }
@@ -752,15 +912,24 @@ impl Sender {
     }
 
     fn send_file(&self, replies: &mut Vec<u8>) {
-        frame(replies, ZFILE, u32::from(ZCBIN) << 24, self.crc);
-        packet(replies, self.metadata.as_bytes(), ZCRCW, self.crc);
+        if let Some(file) = self.files.get(self.index) {
+            frame(replies, ZFILE, u32::from(ZCBIN) << 24, self.crc);
+            packet(replies, file.metadata.as_bytes(), ZCRCW, self.crc);
+        }
     }
 
-    fn status(&self) -> ZmodemStatus {
-        ZmodemStatus::Sending {
-            name: self.name.clone(),
-            size: self.size,
-            bytes: self.position,
+    fn size(&self) -> u64 {
+        self.files.get(self.index).map_or(0, |file| file.size)
+    }
+
+    fn report(&self, status: &watch::Sender<ZmodemStatus>) {
+        if let Some(file) = self.files.get(self.index) {
+            status.send_replace(ZmodemStatus::Sending {
+                name: file.name.clone(),
+                size: file.size,
+                bytes: self.position,
+                files: self.completed,
+            });
         }
     }
 
@@ -773,13 +942,14 @@ impl Sender {
             SendPhase::Data => self.data(control, status).await,
             SendPhase::Eof => {
                 let mut output = Vec::new();
-                frame(&mut output, ZEOF, self.size as u32, self.crc);
-                self.phase = SendPhase::Finish;
+                frame(&mut output, ZEOF, self.size() as u32, self.crc);
+                self.phase = SendPhase::Between;
                 Ok(output)
             }
             SendPhase::Ready
             | SendPhase::Position
             | SendPhase::Ack
+            | SendPhase::Between
             | SendPhase::Finish
             | SendPhase::AwaitFin => idle(control).await,
         }
@@ -796,24 +966,26 @@ impl Sender {
             self.header_pending = false;
             return Ok(output);
         }
-        let remaining = self.size - self.position;
+        let remaining = self.size() - self.position;
         if remaining == 0 {
             packet(&mut output, &[], ZCRCE, self.crc);
             self.phase = SendPhase::Eof;
             return Ok(output);
         }
-        // The declared size is bounded by `MAX_FILE_BYTES`, so it fits in `u32`.
+        // Every declared size is bounded by `MAX_FILE_BYTES`, so it fits in `u32`.
         let limit =
             NonZeroU32::new(SUBPACKET_BYTES.min(remaining as u32)).ok_or(Error::Internal)?;
         let cancelled = || control.cancel.is_cancelled();
         let request = RequestContext::new(self.owner, control.deadline.into_std(), &cancelled);
         let position = self.position;
-        let read = self.source.read_range(request, position, limit);
+        let index = self.index;
+        let file = self.files.get_mut(index).ok_or(Error::Internal)?;
+        let read = file.source.read_range(request, position, limit);
         let chunk = bounded(&control.cancel, control.deadline, read).await?;
         if chunk.is_empty() || chunk.len() > limit.get() as usize {
             return Err(Error::SourceChanged);
         }
-        let last = position + chunk.len() as u64 == self.size;
+        let last = position + chunk.len() as u64 == self.size();
         let end = if last {
             ZCRCE
         } else if self.sync_pending {
@@ -830,7 +1002,7 @@ impl Sender {
             ZCRCW => self.phase = SendPhase::Ack,
             _ => {}
         }
-        status.send_replace(self.status());
+        self.report(status);
         Ok(output)
     }
 }

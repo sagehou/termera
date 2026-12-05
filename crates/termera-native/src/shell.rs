@@ -53,7 +53,7 @@ use crate::domain::files::FilePath;
     feature = "terminal",
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
-use termera_terminal::zmodem::ZmodemStatus;
+use termera_terminal::zmodem::{ZmodemFile, ZmodemStatus};
 #[cfg(feature = "terminal")]
 use termera_terminal::{
     TerminalInput,
@@ -1815,9 +1815,9 @@ fn zmodem_send(window: &ShellWindow, state: &Gui, id: SessionId, name: String, p
                 return;
             }
         };
-        let result = engine
-            .arm_zmodem_send(owner, id, name.clone(), source, stop)
-            .await;
+        // The palette still arms one selected file; a richer selection is a follow-up.
+        let batch = vec![ZmodemFile::new(name.clone(), source)];
+        let result = engine.arm_zmodem_send(owner, id, batch, stop).await;
         let Some(window) = weak.upgrade() else {
             return;
         };
