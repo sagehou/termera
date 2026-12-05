@@ -44,13 +44,20 @@ mod files_view;
 ))]
 #[path = "zmodem.rs"]
 mod zmodem;
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+use termera_terminal::zmodem::ZmodemStatus;
 #[cfg(feature = "terminal")]
 use termera_terminal::{
     TerminalInput,
     ghostty::{MouseButton, MouseButtonEvent},
-    zmodem::ZmodemStatus,
 };
-#[cfg(feature = "terminal")]
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 use tokio_util::sync::CancellationToken;
 
 slint::include_modules!();
