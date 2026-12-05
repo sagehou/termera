@@ -12,6 +12,8 @@ pub use viewport::{BackgroundRun, Glyph, Screen, Viewport, ViewportRow};
 
 #[cfg(feature = "runtime")]
 mod runtime;
+#[cfg(feature = "runtime")]
+pub mod zmodem;
 
 #[cfg(feature = "runtime")]
 pub use runtime::{TerminalInput, TerminalRuntime};
