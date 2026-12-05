@@ -5,5 +5,6 @@
 
 pub mod ftp;
 pub mod s3;
+pub mod smb;
 pub mod ssh;
 pub mod webdav;

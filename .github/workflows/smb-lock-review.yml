@@ -15,12 +15,42 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Format provider sources on the runner
+        run: |
+          cargo fmt --all
+          git diff -- crates/termera-protocols/src crates/termera-test-fixtures/tests/smb.rs > "$RUNNER_TEMP/smb-format.patch"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: smb-format
+          path: ${{ runner.temp }}/smb-format.patch
+      - name: Check a candidate SSPI compatibility patch
+        run: |
+          set -euo pipefail
+          curl -fsSL https://static.crates.io/crates/sspi/sspi-0.23.1.crate -o "$RUNNER_TEMP/sspi.crate"
+          printf '%s  %s\n' 3d3fa5e1405884e88be309bd801760caa84c654be746fe4261ab407496263692 "$RUNNER_TEMP/sspi.crate" | sha256sum -c
+          tar -xf "$RUNNER_TEMP/sspi.crate" -C "$RUNNER_TEMP"
+          sed -i 's/=7.0.0-rc.27/=7.0.0-rc.30/g; s/=0.10.0-rc.18/^0.10/g; s/=0.8.0-rc.4/^0.8/g' "$RUNNER_TEMP/sspi-0.23.1/Cargo.toml"
+          cat >> Cargo.toml <<EOF
+
+          [patch.crates-io]
+          sspi = { path = "$RUNNER_TEMP/sspi-0.23.1" }
+          picky = { git = "https://github.com/Devolutions/picky-rs", rev = "9816dc5483709507898fe5d257386cb9eef8ce7c" }
+          picky-asn1 = { git = "https://github.com/Devolutions/picky-rs", rev = "9816dc5483709507898fe5d257386cb9eef8ce7c" }
+          picky-asn1-der = { git = "https://github.com/Devolutions/picky-rs", rev = "9816dc5483709507898fe5d257386cb9eef8ce7c" }
+          picky-asn1-x509 = { git = "https://github.com/Devolutions/picky-rs", rev = "9816dc5483709507898fe5d257386cb9eef8ce7c" }
+          EOF
       - name: Resolve workspace dependencies
         run: cargo update --workspace
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: smb-lockfile
           path: Cargo.lock
+      - name: Check SMB provider compilation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev
+          cargo clippy --locked -p termera-protocols --all-targets -- -D warnings
+          cargo test --locked -p termera-protocols smb
       - name: Review new registry versions
         run: |
           git show HEAD:Cargo.lock > "$RUNNER_TEMP/base-lock"

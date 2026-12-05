@@ -1,0 +1,107 @@
+name: SMB
+
+on:
+  pull_request:
+    paths: &smb-paths
+      - 'crates/termera-protocols/Cargo.toml'
+      - 'crates/termera-protocols/src/smb.rs'
+      - 'crates/termera-protocols/src/smb/**'
+      - 'crates/termera-test-fixtures/tests/smb.rs'
+      - 'Cargo.lock'
+      - '.github/workflows/smb.yml'
+  push:
+    branches: [main]
+    paths: *smb-paths
+
+permissions:
+  contents: read
+
+jobs:
+  samba:
+    name: Encrypted SMB3 interoperability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install build and fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev samba
+
+      - name: Start a disposable loopback Samba share
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d /tmp/termera-smb.XXXXXX)
+          printf 'TERMERA_SMB_LOG=%s\n' "$fixture/smbd.log" >> "$GITHUB_ENV"
+          mkdir -p "$fixture"/{share/nested,share/empty,lock,state,cache,private}
+          chmod 755 "$fixture" "$fixture/share" "$fixture/share/"{nested,empty}
+          chmod 700 "$fixture/private"
+          for index in $(seq -w 0 256); do
+            printf x > "$fixture/share/entry-$index.txt"
+          done
+          dd if=/dev/zero of="$fixture/share/nested/range.bin" bs=65536 count=1 status=none
+          printf 'end of range' >> "$fixture/share/nested/range.bin"
+          chmod 644 "$fixture/share/"*.txt "$fixture/share/nested/range.bin"
+
+          cat > "$fixture/smb.conf" <<EOF
+          [global]
+          server role = standalone server
+          security = user
+          interfaces = 127.0.0.1
+          bind interfaces only = yes
+          smb ports = 1445
+          disable netbios = yes
+          server min protocol = SMB3_00
+          server max protocol = SMB3_11
+          server signing = mandatory
+          server smb encrypt = required
+          map to guest = Never
+          pid directory = $fixture
+          lock directory = $fixture/lock
+          state directory = $fixture/state
+          cache directory = $fixture/cache
+          private dir = $fixture/private
+          logging = file
+          log file = $fixture/smbd.log
+          log level = 0
+
+          [fixture]
+          path = $fixture/share
+          read only = yes
+          guest ok = no
+          valid users = smbfixture
+          EOF
+
+          fixture_password=$(openssl rand -hex 24)
+          echo "::add-mask::$fixture_password"
+          sudo useradd --no-create-home --shell /usr/sbin/nologin smbfixture
+          printf '%s\n%s\n' "$fixture_password" "$fixture_password" \
+            | sudo smbpasswd -c "$fixture/smb.conf" -s -a smbfixture
+          sudo testparm -s "$fixture/smb.conf"
+          sudo smbd -D -s "$fixture/smb.conf"
+
+          for _ in $(seq 1 50); do
+            if (exec 3<>/dev/tcp/127.0.0.1/1445) 2>/dev/null; then
+              printf 'TERMERA_SMB_PASSWORD=%s\n' "$fixture_password" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 0.1
+          done
+          echo 'Samba did not start' >&2
+          exit 1
+
+      - name: Verify authenticated listings and range reads
+        env:
+          TERMERA_SMB_FIXTURE: 127.0.0.1:1445
+          TERMERA_SMB_SHARE: fixture
+          TERMERA_SMB_USER: smbfixture
+        run: |
+          cargo test --locked -p termera-test-fixtures --test smb \
+            interoperates_with_encrypted_samba -- --ignored
+
+      - name: Show fixture diagnostics
+        if: failure()
+        run: sudo tail -n 100 "${TERMERA_SMB_LOG:-/dev/null}" || true
