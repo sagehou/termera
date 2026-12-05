@@ -106,6 +106,7 @@ struct ZmodemTransfer {
     cancel: CancellationToken,
     status: tokio::sync::watch::Receiver<ZmodemStatus>,
     name: Option<String>,
+    files: u32,
 }
 
 #[cfg(all(
@@ -131,7 +132,7 @@ enum Command {
         feature = "terminal",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))]
-    ZmodemSend(SessionId, String, FilePath),
+    ZmodemSend(SessionId, Vec<(String, FilePath)>),
     #[cfg(all(
         feature = "terminal",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
@@ -412,21 +413,27 @@ impl Shell {
             self.zmodem.as_ref().map(|transfer| transfer.direction),
             active_terminal(&self.workspace, window),
             self.files.local_root().is_some(),
-            self.files.selected_local_file(),
+            self.files.selected_local_files(),
         ) {
             match action {
                 ZmodemAction::Cancel => push(Command::ZmodemCancel, show("terminal-zmodem-cancel")),
                 ZmodemAction::Receive(id) => {
                     push(Command::Zmodem(id), show("terminal-zmodem-receive"))
                 }
-                ZmodemAction::Send(id, name, path) => {
+                ZmodemAction::Send(id, files) => {
                     let mut arguments = FluentArgs::new();
-                    arguments.set("name", name.clone());
-                    let label = self
-                        .text
-                        .message("terminal-zmodem-send", Some(&arguments))
-                        .expect("catalog");
-                    push(Command::ZmodemSend(id, name, path), label.into());
+                    let key = match files.as_slice() {
+                        [(name, _)] => {
+                            arguments.set("name", name.clone());
+                            "terminal-zmodem-send"
+                        }
+                        _ => {
+                            arguments.set("count", files.len() as i32);
+                            "terminal-zmodem-send-many"
+                        }
+                    };
+                    let label = self.text.message(key, Some(&arguments)).expect("catalog");
+                    push(Command::ZmodemSend(id, files), label.into());
                 }
             }
         }
@@ -990,8 +997,8 @@ fn bind(window: &ShellWindow, state: &Gui) {
                 feature = "terminal",
                 any(target_os = "linux", target_os = "macos", target_os = "windows")
             ))]
-            Some(Command::ZmodemSend(id, name, path)) => {
-                zmodem_send(&window, state, id, name, path);
+            Some(Command::ZmodemSend(id, files)) => {
+                zmodem_send(&window, state, id, files);
             }
             #[cfg(all(
                 feature = "terminal",
@@ -1669,7 +1676,7 @@ fn zmodem_actions(
     armed: Option<ZmodemDirection>,
     terminal: Option<SessionId>,
     has_folder: bool,
-    file: Option<(String, FilePath)>,
+    files: Vec<(String, FilePath)>,
 ) -> Vec<ZmodemAction> {
     if armed.is_some() {
         return vec![ZmodemAction::Cancel];
@@ -1681,8 +1688,8 @@ fn zmodem_actions(
         return Vec::new();
     }
     let mut actions = vec![ZmodemAction::Receive(id)];
-    if let Some((name, path)) = file {
-        actions.push(ZmodemAction::Send(id, name, path));
+    if !files.is_empty() {
+        actions.push(ZmodemAction::Send(id, files));
     }
     actions
 }
@@ -1693,7 +1700,7 @@ fn zmodem_actions(
 ))]
 enum ZmodemAction {
     Receive(SessionId),
-    Send(SessionId, String, FilePath),
+    Send(SessionId, Vec<(String, FilePath)>),
     Cancel,
 }
 
@@ -1755,6 +1762,7 @@ fn zmodem_arm(window: &ShellWindow, state: &Gui, id: SessionId) {
                     cancel,
                     status,
                     name: None,
+                    files: 1,
                 });
                 drop(shell);
                 watch_zmodem(&window, &gui);
@@ -1773,13 +1781,13 @@ fn zmodem_arm(window: &ShellWindow, state: &Gui, id: SessionId) {
     feature = "terminal",
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
-fn zmodem_send(window: &ShellWindow, state: &Gui, id: SessionId, name: String, path: FilePath) {
-    let (owner, runtime, engine, files) = {
+fn zmodem_send(window: &ShellWindow, state: &Gui, id: SessionId, files: Vec<(String, FilePath)>) {
+    let (owner, runtime, engine, root) = {
         let shell = state.borrow();
-        if shell.zmodem.is_some() {
+        if shell.zmodem.is_some() || files.is_empty() {
             return;
         }
-        let Some(files) = shell.files.local_root() else {
+        let Some(root) = shell.files.local_root() else {
             window.set_status(shell.message("terminal-zmodem-no-folder"));
             return;
         };
@@ -1787,22 +1795,32 @@ fn zmodem_send(window: &ShellWindow, state: &Gui, id: SessionId, name: String, p
             shell.owner,
             shell.terminals.runtime().clone(),
             shell.terminals.engine(),
-            files,
+            root,
         )
     };
+    let count = files.len() as u32;
+    let name = files[0].0.clone();
     let opened = runtime.spawn(async move {
-        let cancelled = || false;
-        let request =
-            RequestContext::new(owner, Instant::now() + Duration::from_secs(30), &cancelled);
-        files.open_read(request, &path).await
+        let mut batch = Vec::with_capacity(files.len());
+        for (name, path) in files {
+            let cancelled = || false;
+            let request =
+                RequestContext::new(owner, Instant::now() + Duration::from_secs(30), &cancelled);
+            let source = root.open_read(request, &path).await?;
+            batch.push(ZmodemFile::new(
+                name,
+                Box::new(source) as Box<dyn crate::domain::files::FileReader>,
+            ));
+        }
+        Ok::<_, Error>(batch)
     });
     let cancel = CancellationToken::new();
     let stop = cancel.clone();
     let weak = window.as_weak();
     let gui = state.clone();
     if slint::spawn_local(async move {
-        let source = match opened.await {
-            Ok(Ok(source)) => Box::new(source) as Box<dyn crate::domain::files::FileReader>,
+        let batch = match opened.await {
+            Ok(Ok(batch)) => batch,
             Ok(Err(error)) => {
                 let Some(window) = weak.upgrade() else { return };
                 gui.borrow().report(&window, error);
@@ -1815,8 +1833,6 @@ fn zmodem_send(window: &ShellWindow, state: &Gui, id: SessionId, name: String, p
                 return;
             }
         };
-        // The palette still arms one selected file; a richer selection is a follow-up.
-        let batch = vec![ZmodemFile::new(name.clone(), source)];
         let result = engine.arm_zmodem_send(owner, id, batch, stop).await;
         let Some(window) = weak.upgrade() else {
             return;
@@ -1831,6 +1847,7 @@ fn zmodem_send(window: &ShellWindow, state: &Gui, id: SessionId, name: String, p
                     cancel,
                     status,
                     name: Some(name),
+                    files: count,
                 });
                 drop(shell);
                 watch_zmodem(&window, &gui);
@@ -1961,10 +1978,16 @@ fn zmodem_message(shell: &Shell, status: &ZmodemStatus) -> SharedString {
         ZmodemStatus::Completed => {
             let mut arguments = FluentArgs::new();
             arguments.set("name", name);
+            let batch = shell.zmodem.as_ref().is_some_and(|armed| armed.files > 1);
             let key = match shell.zmodem.as_ref().map(|armed| armed.direction) {
+                Some(ZmodemDirection::Send) if batch => "terminal-zmodem-sent-many",
                 Some(ZmodemDirection::Send) => "terminal-zmodem-sent",
                 _ => "terminal-zmodem-completed",
             };
+            if batch {
+                let files = shell.zmodem.as_ref().map_or(0, |armed| armed.files) as i32;
+                arguments.set("count", files);
+            }
             shell
                 .text
                 .message(key, Some(&arguments))
@@ -2033,18 +2056,18 @@ mod tests {
     #[test]
     fn zmodem_actions_need_a_terminal_and_a_local_folder() {
         let id = SessionId::new(1).unwrap();
-        let selected = || Some(("report.txt".to_owned(), FilePath::default()));
+        let selected = || vec![("report.txt".to_owned(), FilePath::default())];
         assert!(matches!(
-            zmodem_actions(None, Some(id), true, None).as_slice(),
+            zmodem_actions(None, Some(id), true, Vec::new()).as_slice(),
             [ZmodemAction::Receive(_)]
         ));
         let both = zmodem_actions(None, Some(id), true, selected());
         assert_eq!(both.len(), 2);
-        assert!(matches!(both[1], ZmodemAction::Send(..)));
+        assert!(matches!(&both[1], ZmodemAction::Send(_, files) if files.len() == 1));
         assert!(zmodem_actions(None, None, true, selected()).is_empty());
         assert!(zmodem_actions(None, Some(id), false, selected()).is_empty());
         assert!(matches!(
-            zmodem_actions(Some(ZmodemDirection::Receive), None, false, None).as_slice(),
+            zmodem_actions(Some(ZmodemDirection::Receive), None, false, Vec::new()).as_slice(),
             [ZmodemAction::Cancel]
         ));
     }
