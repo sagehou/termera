@@ -306,6 +306,98 @@ component ScpPathFields inherits VerticalLayout {
     }
 }
 
+component FingerprintRow inherits HorizontalLayout {
+    in property <string> placeholder;
+    in property <string> description;
+    in property <bool> fields-enabled: true;
+    in property <bool> interactive: true;
+    in property <bool> compact: false;
+    in property <int> focus-revision: 0;
+    in-out property <bool> info-open: false;
+    in-out property <string> pin;
+
+    callback advance();
+
+    spacing: Theme.small-gap;
+
+    changed focus-revision => {
+        if root.focus-revision > 0 && root.fields-enabled {
+            pin-input.focus();
+        }
+    }
+
+    pin-input := LineEdit {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        text <=> root.pin;
+        placeholder-text: root.placeholder;
+        accessible-label: root.placeholder;
+        accessible-description: root.description;
+        enabled: root.fields-enabled;
+        accepted => {
+            root.advance();
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+
+        info-badge := Rectangle {
+            width: root.compact ? Theme.touch-height : 36px;
+            height: root.compact ? Theme.touch-height : 36px;
+            background: (root.info-open || info-scope.has-focus) ? Theme.surface : Theme.canvas;
+            border-color: (root.info-open || info-scope.has-focus || info-touch.has-hover) ? Theme.accent : Theme.line;
+            border-width: 1px;
+            border-radius: Theme.radius;
+            accessible-role: button;
+            accessible-label: "ⓘ";
+            accessible-description: root.description;
+            accessible-action-default => {
+                if root.interactive {
+                    root.info-open = !root.info-open;
+                }
+            }
+
+            info-scope := FocusScope {
+                width: parent.width;
+                height: parent.height;
+                enabled: root.interactive;
+                key-pressed(event) => {
+                    if event.text == " " || event.text == Key.Return {
+                        root.info-open = !root.info-open;
+                        return accept;
+                    }
+                    if event.text == Key.Escape && root.info-open {
+                        root.info-open = false;
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: "ⓘ";
+                color: (root.info-open || info-scope.has-focus || info-touch.has-hover) ? Theme.accent : Theme.subtle;
+                font-size: 16px;
+                font-weight: 650;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            info-touch := TouchArea {
+                width: parent.width;
+                height: parent.height;
+                enabled: root.interactive;
+                clicked => {
+                    root.info-open = !root.info-open;
+                }
+            }
+        }
+    }
+}
+
 export component FilesRemoteForm inherits Rectangle {
     in property <FilesRemoteStrings> strings;
     in property <FilesScpStrings> scp-strings;
@@ -479,89 +571,22 @@ export component FilesRemoteForm inherits Rectangle {
                 }
             }
 
-            if !root.strings.fingerprint.is-empty: HorizontalLayout {
-                spacing: Theme.small-gap;
-
-                changed pin-focus-revision => {
-                    if root.pin-focus-revision > 0 && root.interactive && !root.connecting {
-                        pin-input.focus();
-                    }
-                }
-
-                pin-input := LineEdit {
-                    min-width: 0px;
-                    horizontal-stretch: 1;
-                    text <=> root.pin;
-                    placeholder-text: root.strings.fingerprint;
-                    accessible-label: root.strings.fingerprint;
-                    accessible-description: root.strings.fingerprint-info;
-                    enabled: root.interactive && !root.connecting;
-                    accepted => {
-                        if root.showing-scp {
-                            if root.interactive && !root.connecting {
-                                root.scp-path-focus-revision += 1;
-                            }
-                        } else {
-                            root.submit();
+            if !root.strings.fingerprint.is-empty: FingerprintRow {
+                placeholder: root.strings.fingerprint;
+                description: root.strings.fingerprint-info;
+                fields-enabled: root.interactive && !root.connecting;
+                interactive: root.interactive;
+                compact: root.compact;
+                focus-revision: root.pin-focus-revision;
+                info-open <=> root.info-open;
+                pin <=> root.pin;
+                advance => {
+                    if root.showing-scp {
+                        if root.interactive && !root.connecting {
+                            root.scp-path-focus-revision += 1;
                         }
-                    }
-                }
-
-                VerticalLayout {
-                    alignment: center;
-
-                    info-badge := Rectangle {
-                        width: root.compact ? Theme.touch-height : 36px;
-                        height: root.compact ? Theme.touch-height : 36px;
-                        background: (root.info-open || info-scope.has-focus) ? Theme.surface : Theme.canvas;
-                        border-color: (root.info-open || info-scope.has-focus || info-touch.has-hover) ? Theme.accent : Theme.line;
-                        border-width: 1px;
-                        border-radius: Theme.radius;
-                        accessible-role: button;
-                        accessible-label: "ⓘ";
-                        accessible-description: root.strings.fingerprint-info;
-                        accessible-action-default => {
-                            if root.interactive {
-                                root.info-open = !root.info-open;
-                            }
-                        }
-
-                        info-scope := FocusScope {
-                            width: parent.width;
-                            height: parent.height;
-                            enabled: root.interactive;
-                            key-pressed(event) => {
-                                if event.text == " " || event.text == Key.Return {
-                                    root.info-open = !root.info-open;
-                                    return accept;
-                                }
-                                if event.text == Key.Escape && root.info-open {
-                                    root.info-open = false;
-                                    return accept;
-                                }
-                                return reject;
-                            }
-                        }
-
-                        Text {
-                            width: parent.width;
-                            height: parent.height;
-                            text: "ⓘ";
-                            color: (root.info-open || info-scope.has-focus || info-touch.has-hover) ? Theme.accent : Theme.subtle;
-                            font-size: 16px;
-                            font-weight: 650;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-
-                        info-touch := TouchArea {
-                            width: parent.width;
-                            height: parent.height;
-                            enabled: root.interactive;
-                            clicked => {
-                                root.info-open = !root.info-open;
-                            }
-                        }
+                    } else {
+                        root.submit();
                     }
                 }
             }
