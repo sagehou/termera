@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Read-only access to one prefix of an S3-compatible bucket for one owner.
+//! Access to one prefix of an S3-compatible bucket for one owner.
 //!
 //! The provider uses `object_store`'s AWS implementation with explicit region,
 //! bucket, HTTPS origin, and credentials. It never reads AWS environment
@@ -9,12 +9,13 @@
 //! the caller's control. Reads perform a metadata request first so EOF is
 //! reported without requesting an unsatisfiable range; `object_store` validates
 //! the exact `Content-Range` and this module additionally verifies the body
-//! length. Only `GET`/`HEAD` requests without bodies reach the network.
+//! length. See [`S3Files`] for the supported object mutations.
 //!
 //! S3 keys are UTF-8. A [`FileName`] that is not UTF-8, or that contains a
 //! character the object-store path type rejects, is reported as
 //! [`Error::Unsupported`] instead of being lossily converted.
 
+mod changes;
 mod http;
 #[cfg(test)]
 mod tests;
@@ -34,6 +35,7 @@ use object_store::{
     list::{PaginatedListOptions, PaginatedListStore},
     path::Path as ObjectPath,
 };
+use rustls::pki_types::{CertificateDer, pem::PemObject};
 use termera_domain::{
     CapabilityFuture, Error, Owner, RequestContext, SecretRef,
     files::{
@@ -54,6 +56,7 @@ const LIST_PAGES_PER_CALL: usize = 4;
 const MAX_LIST_PAGES: usize = 256;
 const MAX_KEY_BYTES: usize = 1024;
 const MAX_ENDPOINT_BYTES: usize = 8192;
+const MAX_ROOT_CERTIFICATE_BYTES: usize = 64 * 1024;
 const MAX_ACCESS_KEY_BYTES: usize = 256;
 const MAX_SECRET_KEY_BYTES: usize = 4096;
 const MAX_SESSION_TOKEN_BYTES: usize = 16 * 1024;
@@ -74,12 +77,36 @@ pub struct S3Config {
     bucket: String,
     prefix: String,
     allow_http: bool,
+    root_certificate: Option<CertificateDer<'static>>,
+    conditional_put: bool,
 }
 
 impl S3Config {
     /// Build a configuration for an HTTPS S3-compatible endpoint.
     pub fn new(endpoint: &str, region: &str, bucket: &str, prefix: &str) -> Result<Self, Error> {
         Self::with_scheme(endpoint, region, bucket, prefix, false)
+    }
+
+    /// Add a private PEM-encoded CA for this endpoint. TLS still verifies the
+    /// certificate chain and hostname.
+    pub fn with_root_certificate(mut self, pem: &[u8]) -> Result<Self, Error> {
+        if pem.len() > MAX_ROOT_CERTIFICATE_BYTES {
+            return Err(Error::ResourceExhausted);
+        }
+        self.root_certificate =
+            Some(CertificateDer::from_pem_slice(pem).map_err(|_| Error::InvalidInput)?);
+        Ok(self)
+    }
+
+    /// Enable PUT mutations for a deployment verified to enforce both
+    /// `If-None-Match: *` and `If-Match` on `PutObject`.
+    ///
+    /// The caller supplies this capability. S3-compatible servers can ignore
+    /// preconditions and still report success, so PUT mutations default to
+    /// [`Error::Unsupported`].
+    pub fn with_verified_conditional_put(mut self) -> Self {
+        self.conditional_put = true;
+        self
     }
 
     /// Loopback HTTP is available only to this crate's hosted tests.
@@ -145,6 +172,8 @@ impl S3Config {
             bucket: bucket.to_owned(),
             prefix,
             allow_http,
+            root_certificate: None,
+            conditional_put: false,
         })
     }
 }
@@ -217,17 +246,18 @@ impl S3Credentials {
     }
 }
 
-/// Read access to one configured S3 prefix for one owner.
+/// File access and conditional mutations within one S3 prefix for one owner.
 pub struct S3Files {
     owner: Owner,
     store: AmazonS3,
+    client: reqwest::Client,
     config: S3Config,
     stop: CancellationToken,
     slots: Arc<Semaphore>,
 }
 
 impl S3Files {
-    /// Build a read-only provider. This does not perform network I/O.
+    /// Build a provider without performing network I/O.
     pub fn new(
         config: S3Config,
         credentials: S3Credentials,
@@ -235,8 +265,8 @@ impl S3Files {
     ) -> Result<Self, Error> {
         let owner = credentials.owner;
         let credential = credentials.into_aws()?;
-        let client = http::client()?;
-        let connector = http::S3Connector::new(client, config.origin.clone());
+        let client = http::client(config.root_certificate.clone())?;
+        let connector = http::S3Connector::new(client.clone(), config.origin.clone());
         let credentials: object_store::aws::AwsCredentialProvider =
             Arc::new(StaticCredentialProvider::new(credential));
         let store = AmazonS3Builder::new()
@@ -258,6 +288,7 @@ impl S3Files {
         Ok(Self {
             owner,
             store,
+            client,
             config,
             stop: shutdown.child_token(),
             slots: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
@@ -269,11 +300,16 @@ impl S3Files {
         request: RequestContext<'_>,
         work: impl Future<Output = Result<T, Error>> + Send,
     ) -> Result<T, Error> {
+        self.check_owner(request)?;
+        within(&self.slots, &self.stop, request, work).await
+    }
+
+    fn check_owner(&self, request: RequestContext<'_>) -> Result<(), Error> {
         request.check()?;
         if request.owner() != self.owner {
             return Err(Error::NotFound);
         }
-        within(&self.slots, &self.stop, request, work).await
+        Ok(())
     }
 
     async fn list(&self, request: RequestContext<'_>, path: &FilePath) -> Result<Listing, Error> {
@@ -538,12 +574,7 @@ fn direct_child<'a>(prefix: &str, key: &'a str) -> Result<Option<&'a str>, Error
 
 fn store_error(error: object_store::Error) -> Error {
     if let Some(http) = source_http_error(&error) {
-        return match http {
-            http::S3HttpError::TooLarge => Error::ResourceExhausted,
-            http::S3HttpError::Encoding => Error::Unsupported,
-            http::S3HttpError::Timeout => Error::DeadlineExceeded,
-            _ => Error::Unavailable,
-        };
+        return (*http).into();
     }
     match error {
         object_store::Error::NotFound { .. } => Error::NotFound,
