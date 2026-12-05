@@ -48,6 +48,11 @@ mod zmodem;
     feature = "terminal",
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
+use crate::domain::files::FilePath;
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 use termera_terminal::zmodem::ZmodemStatus;
 #[cfg(feature = "terminal")]
 use termera_terminal::{
