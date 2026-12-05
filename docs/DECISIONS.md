@@ -136,3 +136,17 @@ Termera targets Windows, macOS, Linux, Android, and server-backed Web, but indiv
 Use an owned framebuffer between a Rust session and Slint. Apply damage rectangles to the framebuffer, keep one pending complete image for the UI and map input through the displayed image geometry. Start with CPU pixel buffers and the software renderer. FemtoVG can upload the same buffers when its backend is available. Keep direct texture ownership and partial GPU uploads for a measured production follow-up.
 
 VNC is the first proven frame source. Evaluate IronRDP's decoded output against the same boundary. Evaluate SPICE display, input and audio channels with their native library and packaging constraints. Keep X11 forwarding separate. [P06 evidence and provider decisions](evidence/m0/remote-desktop/README.md)
+
+## ADR-014: Dependency requirements and update policy
+
+**Status:** Accepted
+
+`Cargo.toml` uses caret requirements (`"1.2.3"`) for direct dependencies and `Cargo.lock` records the reviewed, reproducible set. CI resolves and builds with `--locked`, so a manifest change cannot silently move a version, while a routine `cargo update` can take semver-compatible patch and minor releases without editing manifests.
+
+- Prefer the latest stable release of a dependency. Do not pin a pre-release (`-alpha`, `-beta`, `-rc`) or vendor a crate. A candidate that only resolves through pre-release cryptography is not adoptable; the read-only SMB provider stayed blocked on exactly that condition (see `FILES.md`).
+- Review maintenance status, license, platform support and security posture before adding a dependency, and record the result in the owning document (for example `FILES.md` for a file provider).
+- Keep the reviewed versions visible: the owning document names the locked version, and CI proves the lock still builds.
+- Update deliberately in small changes. A dependency change lands with the code and tests that exercise it, not as a drive-by edit in an unrelated pull request. A bump that changes a crate the proof workspaces include must update their separate lockfiles in the same change, and the lock diff must be reviewed: a targeted `cargo update` can re-resolve unrelated entries in a small graph, so keep only the intended version and checksum changes.
+- A known upstream advisory without a fixed release is recorded with its identifier and review date instead of being hidden. `RUSTSEC-2026-0542` (`humantime` is unmaintained, all versions affected) is tracked that way for the S3 adapter's `object_store` dependency.
+- Two current exceptions show the rule in practice. The SSH transport stays on `russh` 0.65.4 because 0.66.0 requires pre-release `ssh-cipher` and `ssh-encoding` builds; 0.65.4 is the latest release whose full graph is released crates. SMB stays unimplemented for the same reason (`sspi` pins pre-release `rsa`/`pkcs1`).
+- `cc` and `tower-http` follow the rule directly: both move to their current stable release in the same change that introduces this policy.
