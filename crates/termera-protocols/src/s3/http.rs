@@ -32,6 +32,7 @@ use reqwest::{
     header::{ACCEPT_ENCODING, CONTENT_ENCODING, HeaderValue, RANGE},
     redirect::Policy,
 };
+use rustls::pki_types::CertificateDer;
 use termera_domain::{Error, files::MAX_READ_BYTES};
 use url::{Origin, Url};
 
@@ -40,14 +41,18 @@ use super::IO_TIMEOUT;
 const MAX_LISTING_BYTES: usize = 2 * 1024 * 1024;
 
 /// Build the S3 HTTP client with the WebDAV TLS roots and transport policy.
-pub(super) fn client() -> Result<Client, Error> {
+pub(super) fn client(root: Option<CertificateDer<'static>>) -> Result<Client, Error> {
     let mut trust = rustls::RootCertStore::empty();
     trust.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    if let Some(root) = root {
+        trust.add(root).map_err(|_| Error::InvalidInput)?;
+    }
     let tls = rustls::ClientConfig::builder()
         .with_root_certificates(trust)
         .with_no_client_auth();
     Client::builder()
         .redirect(Policy::none())
+        .retry(reqwest::retry::never())
         .no_proxy()
         .connect_timeout(IO_TIMEOUT)
         .tls_backend_preconfigured(tls)
@@ -127,7 +132,7 @@ impl HttpService for S3Connector {
             } else {
                 MAX_LISTING_BYTES
             };
-            read_body(&mut response, limit).await?
+            read_body(&mut response, limit).await.map_err(http_error)?
         };
 
         let mut result = HttpResponse::new(HttpResponseBody::from(body));
@@ -138,24 +143,27 @@ impl HttpService for S3Connector {
 }
 
 /// Stream a response body, rejecting it before the cap is exceeded.
-async fn read_body(response: &mut Response, limit: usize) -> Result<Vec<u8>, HttpError> {
+pub(super) async fn read_body(
+    response: &mut Response,
+    limit: usize,
+) -> Result<Vec<u8>, S3HttpError> {
     if response
         .headers()
         .get(CONTENT_ENCODING)
         .is_some_and(|encoding| !encoding.as_bytes().eq_ignore_ascii_case(b"identity"))
     {
-        return Err(http_error(S3HttpError::Encoding));
+        return Err(S3HttpError::Encoding);
     }
     if response
         .content_length()
         .is_some_and(|length| length > limit as u64)
     {
-        return Err(http_error(S3HttpError::TooLarge));
+        return Err(S3HttpError::TooLarge);
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(network_error)? {
+    while let Some(chunk) = response.chunk().await.map_err(S3HttpError::from)? {
         if chunk.len() > limit - bytes.len() {
-            return Err(http_error(S3HttpError::TooLarge));
+            return Err(S3HttpError::TooLarge);
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -163,7 +171,11 @@ async fn read_body(response: &mut Response, limit: usize) -> Result<Vec<u8>, Htt
 }
 
 fn http_error(error: S3HttpError) -> HttpError {
-    HttpError::new(HttpErrorKind::Unknown, error)
+    let kind = match error {
+        S3HttpError::Timeout => HttpErrorKind::Timeout,
+        _ => HttpErrorKind::Unknown,
+    };
+    HttpError::new(kind, error)
 }
 
 fn policy_error() -> HttpError {
@@ -171,15 +183,11 @@ fn policy_error() -> HttpError {
 }
 
 fn network_error(error: reqwest::Error) -> HttpError {
-    if error.is_timeout() {
-        return HttpError::new(HttpErrorKind::Timeout, S3HttpError::Timeout);
-    }
-    let kind = if error.is_connect() {
-        HttpErrorKind::Connect
+    if error.is_connect() && !error.is_timeout() {
+        HttpError::new(HttpErrorKind::Connect, S3HttpError::Transport)
     } else {
-        HttpErrorKind::Unknown
-    };
-    HttpError::new(kind, S3HttpError::Transport)
+        http_error(error.into())
+    }
 }
 
 /// Transport failure that the S3 provider maps onto a domain error.
@@ -193,6 +201,27 @@ pub(super) enum S3HttpError {
     Protocol,
     Timeout,
     Transport,
+}
+
+impl From<reqwest::Error> for S3HttpError {
+    fn from(error: reqwest::Error) -> Self {
+        if error.is_timeout() {
+            Self::Timeout
+        } else {
+            Self::Transport
+        }
+    }
+}
+
+impl From<S3HttpError> for Error {
+    fn from(error: S3HttpError) -> Self {
+        match error {
+            S3HttpError::TooLarge => Self::ResourceExhausted,
+            S3HttpError::Encoding => Self::Unsupported,
+            S3HttpError::Timeout => Self::DeadlineExceeded,
+            S3HttpError::Protocol | S3HttpError::Transport => Self::Unavailable,
+        }
+    }
 }
 
 impl fmt::Display for S3HttpError {

@@ -88,13 +88,33 @@ Failure windows:
 - `upload_new_file`: if the staging `PUT` or the caller's source fails, the destination is never touched. The best-effort staging `DELETE` runs with a separate five-second limit; if the server cannot be reached, a hidden `.termera-upload-*` entry remains and the destination is still absent. Once the publish `MOVE` is in flight, a timeout or shutdown reports `OutcomeUnknown`, and the destination may exist. Progress counts source bytes; it can reach the total before the server acknowledges the publish.
 - `replace_small_file`: the metadata `GET`, the snapshot comparison and the conditional `PUT` are separate requests. Before the `PUT` is sent, no replacement is made. Once it is in flight, a lost reply reports `OutcomeUnknown`; the server may have stored a partial body, so reopen and compare the content before retrying.
 
-## S3-compatible browsing
+## S3-compatible browsing and mutations
 
-`termera_protocols::s3::S3Files` lists and reads one prefix in an S3-compatible bucket for an owner. Configure an HTTPS origin, a region, a bucket and explicit credentials. Requests use path-style bucket addressing and Signature Version 4. TLS uses the bundled WebPKI roots. [AWS Signature Version 4](https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-authenticating-requests.html)
+`termera_protocols::s3::S3Files` lists, reads and changes one prefix in an S3-compatible bucket for an owner. Configure an HTTPS origin, a region, a bucket and explicit credentials. Requests use path-style bucket addressing and Signature Version 4. TLS uses the bundled WebPKI roots and can also trust a private CA supplied through `S3Config::with_root_certificate`. [AWS Signature Version 4](https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-authenticating-requests.html)
 
-Listing sends `ListObjectsV2` with `/` as the delimiter and follows the service's continuation token. The provider checks each key against the selected prefix, caps response bodies and returns up to 128 entries per page. Reads use object metadata to identify EOF and request up to 64 KiB with a validated range response. Calls observe a ten-second limit, the caller's deadline and provider shutdown. Native Files integration and object mutations are pending. [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)
+Listing sends `ListObjectsV2` with `/` as the delimiter and follows the service's continuation token. The provider checks each key against the selected prefix, caps response bodies and returns up to 128 entries per page. Reads use object metadata to identify EOF and request up to 64 KiB with a validated range response. The provider admits four concurrent operations and observes a ten-second budget per operation, the caller's deadline and provider shutdown. [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)
 
 The adapter pins `object_store` 0.14.2 with the AWS, reqwest and `ring` features needed for signed requests. The crate offers MIT or Apache-2.0 licensing. The OSV review identified a maintenance advisory for the transitive `humantime` 2.4.0 dependency. [object_store](https://crates.io/crates/object_store/0.14.2) · [RUSTSEC-2026-0542](https://rustsec.org/advisories/RUSTSEC-2026-0542.html)
+
+### Create-only and conditional changes
+
+`S3Config::with_verified_conditional_put` enables PUT mutations for deployments where `PutObject` honors both `If-None-Match: *` and `If-Match`. An S3-compatible server can ignore these headers and return success, so the caller supplies the verified capability. PUT mutations return `Unsupported` by default. Each request signs the exact key and its precondition and stays on the configured origin, bucket and prefix. [S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+
+`create_directory` sends one zero-byte `PutObject` with `If-None-Match: *` to a key ending in `/`. An existing marker is a conflict. The unsuffixed object and any children are independent keys.
+
+`upload_new_file` buffers a size-known source of at most 64 MiB in reads of at most 64 KiB and sends one `PutObject` with `If-None-Match: *`. An occupied key is a conflict. Progress counts source bytes and can reach the total before the server acknowledges the upload.
+
+`remove_file` sends `HeadObject` so an absent key returns `NotFound`, then sends `DeleteObject` for that exact key. This operation only addresses unsuffixed keys. S3's path-style, general-purpose bucket API has no atomic rename, so `rename_new` returns `Unsupported`. Copying and deleting would use two separate commits even if the server guarded the destination copy. S3 Express `RenameObject` requires a directory bucket and a different endpoint and authentication model. [RenameObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_RenameObject.html)
+
+`replace_small_file` accepts up to 64 KiB each for the snapshot and the replacement. It performs a bounded `GetObject`, compares the body with the caller's snapshot and sends one `PutObject` with `If-Match` using the strong, quoted `ETag` from the same GET. It reuses the response media type, defaulting to `application/octet-stream` if absent. An absent or weak tag is unsupported. The precondition compares ETags and cannot detect a metadata-only change that preserves the tag.
+
+A `401` maps to `AuthenticationFailed`, `403` to `PermissionDenied` and `404` to `NotFound`. Codes `304`, `409`, `412` and `423` map to `Conflict`, `405` and `501` to `Unsupported`, and `413` and `507` to `ResourceExhausted`. Unexpected statuses map to `Unavailable` during probes and `OutcomeUnknown` after dispatching a mutation. A lost reply or provider shutdown at that point also maps to `OutcomeUnknown`. A timeout before dispatch is `DeadlineExceeded`. A timeout after dispatch is `OutcomeUnknown`.
+
+Failure windows
+
+- `create_directory` and `upload_new_file` send nothing until the source is ready and the request is signed. After dispatch, a lost reply can leave the complete marker or object at the target. The provider waits for the reply within the remaining budget even if the caller cancels. It never retries a mutation.
+- `remove_file` probes and deletes in separate requests. A writer can replace the object between them, and the deletion then applies to the key's current object. A lost reply can leave the object deleted.
+- `replace_small_file` sends the conditional PUT only after the snapshot comparison. A competing write that changes the ETag is a conflict. If the PUT reply is lost, reopen the object and compare the bytes before retrying.
 
 ## Remote endpoints in native files
 
@@ -102,7 +122,7 @@ The desktop Files pane mounts one saved endpoint in its right pane. A saved endp
 
 Browsing, pagination, preview and download share the local queue, progress, cancellation and retry paths with SFTP. WebDAV and S3 read a bounded range by path, so a download passes the listing's byte length to the staged local transfer and fails with `Unsupported` when the protocol reports no length.
 
-Folder creation, single-entry rename, confirmed delete, copy into the remote pane and **Save copy** are offered for SFTP and WebDAV. A WebDAV upload is one staged `PUT` followed by the publishing `MOVE`, capped at 64 MiB, so it has no resumable checkpoint: a failed or cancelled upload restarts from byte zero and the destination stays absent. **Save original** is offered when the server reports a strong `ETag`; a weak or missing tag makes the provider report `Unsupported` instead of replacing the file. FTP and S3 stay read-only in the pane because their create requests have no portable conditional form. [WebDAV browsing and mutations](#webdav-browsing-and-mutations)
+Folder creation, single-entry rename, confirmed delete, copy into the remote pane and **Save copy** are offered for SFTP and WebDAV. A WebDAV upload is one staged `PUT` followed by the publishing `MOVE`, capped at 64 MiB, so it has no resumable checkpoint: a failed or cancelled upload restarts from byte zero and the destination stays absent. **Save original** is offered when the server reports a strong `ETag`; a weak or missing tag makes the provider report `Unsupported` instead of replacing the file. FTP stays read-only in the pane because `STOR` has no portable conditional form. The S3 provider now has create-only requests, but the pane does not offer them yet. [WebDAV browsing and mutations](#webdav-browsing-and-mutations) · [S3-compatible browsing and mutations](#s3-compatible-browsing-and-mutations)
 
 ## Resuming an interrupted transfer
 
@@ -138,6 +158,7 @@ The FTP provider uses `rustls` 0.23.48 with the existing `ring` backend, `tokio-
 cargo test --locked -p termera-domain -p termera-files
 cargo test --locked -p termera-protocols ftp
 cargo test --locked -p termera-protocols webdav
+cargo test --locked -p termera-protocols s3
 cargo test --locked -p termera-test-fixtures --test ftp
 cargo test --locked -p termera-test-fixtures --test webdav
 cargo test --locked -p termera-test-fixtures --test ssh sftp_pages_and_ranges
@@ -166,3 +187,16 @@ cargo test --locked -p termera-test-fixtures --test webdav -- --ignored
 ```
 
 GitHub Actions starts WsgiDAV 4.4.1 on a loopback port with an anonymous write-enabled root. The test creates a collection, publishes a 2 MiB file, refuses a duplicate upload and rename, conditionally replaces a small file, removes entries, verifies that no `.termera-upload-*` staging entry survives, and checks cancellation.
+
+The S3 loopback tests cover signed conditional headers, confined keys, precondition conflicts, upload and snapshot limits, cancellation before dispatch and unknown outcomes after dispatch. The Linux-only ignored test uses an HTTPS loopback server with a disposable bucket. Supply its CA in PEM format and temporary alphanumeric credentials. It uses `curl` with SigV4 support to send independent requests to the same bucket.
+
+```sh
+TERMERA_S3_URL=https://127.0.0.1:9000 \
+TERMERA_S3_BUCKET=termera-fixture \
+TERMERA_S3_CA_CERT="$fixture_ca_pem" \
+TERMERA_S3_ACCESS_KEY_ID="$fixture_access_key" \
+TERMERA_S3_SECRET_ACCESS_KEY="$fixture_secret_key" \
+cargo test --locked -p termera-test-fixtures --test s3 mutates_a_real_s3_prefix -- --ignored
+```
+
+The hosted job runs MinIO `RELEASE.2025-09-07T16-13-09Z`. It checks that `If-None-Match: *` rejects duplicate directory markers and duplicate uploads and that the uploaded bytes stay intact. It checks that a current `If-Match` permits a small replacement with its media type preserved, then sends a PUT with the prior ETag directly to MinIO and requires `412 Precondition Failed` with the new object intact. The job also checks cancellation before PUT and `NotFound` after deletion. [MinIO workflow](../.github/workflows/s3-mutations.yml)
