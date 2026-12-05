@@ -125,13 +125,15 @@ terminal-input-too-long = 输入超过 4,096 字节 UTF-8 单帧上限。
 terminal-input-busy = 发送队列繁忙，未重发输入。
 terminal-input-disconnected = 请先重新连接终端流后再发送输入。
 terminal-zmodem-receive = 使用 ZMODEM 接收文件
+terminal-zmodem-send = 使用 ZMODEM 发送 { $name }
+terminal-zmodem-sent = 已发送 { $name }
 terminal-zmodem-cancel = 取消 ZMODEM 传输
 terminal-zmodem-waiting = 正在等待 ZMODEM 发送方…
 terminal-zmodem-receiving = 正在接收 { $name }（{ $bytes } 字节）
 terminal-zmodem-sending = 正在发送 { $name }（{ $bytes } 字节）
 terminal-zmodem-completed = 已接收 { $name }
 terminal-zmodem-conflict = 已存在同名文件。
-terminal-zmodem-failed = ZMODEM 接收失败。
+terminal-zmodem-failed = ZMODEM 传输失败。
 terminal-zmodem-cancelled = 已取消 ZMODEM 传输。
 terminal-zmodem-no-folder = 请先在“文件”中打开本地文件夹再接收文件。
 

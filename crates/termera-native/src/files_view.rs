@@ -329,6 +329,22 @@ impl Browser {
         self.root.as_ref().map(|(_, provider)| provider.clone())
     }
 
+    /// The single regular file selected in the local pane, if exactly one is.
+    #[cfg(feature = "terminal")]
+    pub(super) fn selected_local_file(&self) -> Option<(String, FilePath)> {
+        self.root.as_ref()?;
+        let pane = &self.panes[0];
+        let mut selected = pane.distinct_selection();
+        let entry = selected.next()?;
+        if selected.next().is_some() || entry.kind != FileKind::File {
+            return None;
+        }
+        Some((
+            entry.name.as_os_str().to_string_lossy().into_owned(),
+            pane.path.join(entry.name.clone()),
+        ))
+    }
+
     pub(super) fn shutdown(&mut self) {
         self.pending_copies.clear();
         self.failed_copy = None;
