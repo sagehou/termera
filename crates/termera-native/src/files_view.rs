@@ -329,20 +329,22 @@ impl Browser {
         self.root.as_ref().map(|(_, provider)| provider.clone())
     }
 
-    /// The single regular file selected in the local pane, if exactly one is.
+    /// The regular files selected in the local pane, in selection order.
     #[cfg(feature = "terminal")]
-    pub(super) fn selected_local_file(&self) -> Option<(String, FilePath)> {
-        self.root.as_ref()?;
-        let pane = &self.panes[0];
-        let mut selected = pane.distinct_selection();
-        let entry = selected.next()?;
-        if selected.next().is_some() || entry.kind != FileKind::File {
-            return None;
+    pub(super) fn selected_local_files(&self) -> Vec<(String, FilePath)> {
+        if self.root.is_none() {
+            return Vec::new();
         }
-        Some((
-            entry.name.as_os_str().to_string_lossy().into_owned(),
-            pane.path.join(entry.name.clone()),
-        ))
+        let pane = &self.panes[0];
+        pane.distinct_selection()
+            .filter(|entry| entry.kind == FileKind::File)
+            .map(|entry| {
+                (
+                    entry.name.as_os_str().to_string_lossy().into_owned(),
+                    pane.path.join(entry.name.clone()),
+                )
+            })
+            .collect()
     }
 
     pub(super) fn shutdown(&mut self) {
