@@ -2,6 +2,7 @@
 
 //! Read-only access to one authenticated, encrypted SMB share over TCP.
 
+mod directory;
 mod transport;
 
 use std::{
@@ -16,8 +17,8 @@ use std::{
 use futures_util::{Stream, StreamExt};
 use smb::{
     Connection, ConnectionConfig, CreateOptions, Dialect, Directory, FileAccessMask,
-    FileBasicInformation, FileCreateArgs, FileDirectoryInformation, GetLen, Guid, ReadAt, Resource,
-    ShareType, Status, Tree, UncPath,
+    FileBasicInformation, FileCreateArgs, GetLen, Guid, ReadAt, Resource, ShareType, Status, Tree,
+    UncPath,
     connection::{AuthMethodsConfig, EncryptionMode},
 };
 use sspi::{AuthIdentity, Username};
@@ -35,7 +36,10 @@ use tokio::{
 };
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use self::transport::{BoundedTcp, FrameLimit, SMB_ENVELOPE_BYTES};
+use self::{
+    directory::BoundedDirectoryInformation,
+    transport::{BoundedTcp, FrameLimit, SMB_ENVELOPE_BYTES},
+};
 
 const OPERATION_LIMIT: Duration = Duration::from_secs(10);
 const MAX_OPERATIONS: usize = 8;
@@ -398,7 +402,7 @@ impl Target {
         let Some(mut reply) = requests.recv().await else {
             return;
         };
-        let mut records = match Directory::query_with_options::<FileDirectoryInformation>(
+        let mut records = match Directory::query_with_options::<BoundedDirectoryInformation>(
             &directory, "*", query_size,
         )
         .await
@@ -574,9 +578,9 @@ async fn assemble_page(
     })
 }
 
-fn directory_record(result: smb::Result<FileDirectoryInformation>) -> Result<Record, Error> {
+fn directory_record(result: smb::Result<BoundedDirectoryInformation>) -> Result<Record, Error> {
     let info = match result {
-        Ok(info) => info,
+        Ok(info) => info.0,
         Err(error) if status(&error) == Some(Status::U32_NO_MORE_FILES) => return Ok(Record::End),
         Err(error) => return Err(smb_error(error)),
     };
