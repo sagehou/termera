@@ -200,3 +200,20 @@ cargo test --locked -p termera-test-fixtures --test s3 mutates_a_real_s3_prefix 
 ```
 
 The hosted job runs MinIO `RELEASE.2025-09-07T16-13-09Z`. It checks that `If-None-Match: *` rejects duplicate directory markers and duplicate uploads and that the uploaded bytes stay intact. It checks that a current `If-Match` permits a small replacement with its media type preserved, then sends a PUT with the prior ETag directly to MinIO and requires `412 Precondition Failed` with the new object intact. The job also checks cancellation before PUT and `NotFound` after deletion. [MinIO workflow](../.github/workflows/s3-mutations.yml)
+
+## Acceptance coverage for #13
+
+Each acceptance criterion in the P15 issue maps to a hosted check, so a claim of support can be traced to an automation run.
+
+| Criterion | Evidence | State |
+|---|---|---|
+| Listing, read, write, rename, delete per provider | `termera-test-fixtures`: `ssh::interoperates_with_openssh_sftp_server`, `scp::transfers_through_openssh_and_the_local_file_provider`, `ftp::explicit_tls_interoperates_with_proftpd`, `webdav::mutates_a_real_webdav_collection`, `s3::mutates_a_real_s3_prefix`; in-crate tests cover request construction, bounds and conflict mapping | Covered for local, SFTP, SCP, WebDAV and S3. FTP is read-only by design. SMB is blocked |
+| Permissions where supported | Cross-owner requests return `NotFound`; server-side denial maps to `PermissionDenied`; FTP and the remote adapters reject root escape, `.`, `..` and control characters | Covered at each provider boundary; the server remains authoritative |
+| Large transfer | The WebDAV fixture uploads just over 2 MiB and the S3 fixture just over 128 KiB; the SSH loopback reads a 2 MiB tree; local copies stream 64 KiB chunks | Covered within the documented limits (64 MiB uploads, 1 GiB ZMODEM) |
+| Interrupted transfer | SFTP resume through `copy-data`, local and SFTP partial checkpoints, staging cleanup on cancellation | Covered for local and SFTP. WebDAV and S3 uploads restart from zero by design |
+| Cancellation | Every provider has a cancellation test; the desktop queue's stop path has shell smoke coverage | Covered |
+| Partial failure | The batch-delete smoke reports deleted and total counts and keeps non-empty folders; the queue continues after a failed file | Covered |
+| Large directory responsiveness | `Files large directory` builds 100,000 entries, pages 128 at a time, scripts ten scroll pages over three trials and bounds both the browse deadline and the event-loop gap | Covered for the local provider; remote panes share the same page and retained-row limits |
+| Symlink and path traversal | The local provider denies symlink escape; every adapter rejects `.`, `..`, separators and control characters before a request | Covered |
+| Overwrite safety | Local, SFTP, SCP, WebDAV and S3 each have a no-overwrite publication path with a conflict test | Covered |
+| ZMODEM against rz/sz | `ZMODEM` workflow runs real `sz` against the runtime; the sender side is in progress | Receive verified, sending pending |
