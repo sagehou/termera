@@ -546,11 +546,12 @@ async fn receives_a_batch_and_skips_a_file_it_cannot_open() {
     send(peer, b"OO").await;
     status(&mut watched, ZmodemStatus::Completed, LIMIT).await;
 
-    let files = sink.files.lock().unwrap();
-    assert_eq!(files.len(), 2);
-    assert!(files["first.bin"] == b"one".as_slice());
-    assert!(files["second.bin"] == b"two2".as_slice());
-    drop(files);
+    {
+        let files = sink.files.lock().unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files["first.bin"] == b"one".as_slice());
+        assert!(files["second.bin"] == b"two2".as_slice());
+    }
     assert_eq!(sink.discarded.load(Ordering::Relaxed), 0);
     fixture.manager.shutdown().await.unwrap();
 }
@@ -584,10 +585,11 @@ async fn aborts_a_batch_when_a_later_file_cannot_be_written() {
     )
     .await;
 
-    let files = sink.files.lock().unwrap();
-    assert_eq!(files.len(), 1);
-    assert!(files["kept.bin"] == b"one".as_slice());
-    drop(files);
+    {
+        let files = sink.files.lock().unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files["kept.bin"] == b"one".as_slice());
+    }
     assert_eq!(sink.discarded.load(Ordering::Relaxed), 1);
     fixture.manager.shutdown().await.unwrap();
 }
