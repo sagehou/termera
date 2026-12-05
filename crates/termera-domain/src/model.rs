@@ -72,6 +72,8 @@ pub enum Capability {
     RemoteDesktop,
 }
 
+/// A saved endpoint. Secret material is never part of a target; it is supplied
+/// through the owner-scoped secret store or typed when the connection opens.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConnectionTarget {
     LocalShell,
@@ -84,6 +86,36 @@ pub enum ConnectionTarget {
         host: String,
         port: NonZeroU16,
     },
+    /// An FTP endpoint. Clear-text FTP is stored explicitly; explicit FTPS is the default.
+    Ftp {
+        host: String,
+        port: NonZeroU16,
+        username: String,
+        explicit_tls: bool,
+    },
+    /// An HTTP(S) WebDAV collection. Credentials are only sent over HTTPS.
+    WebDav {
+        url: String,
+        username: String,
+    },
+    /// An S3-compatible bucket prefix addressed with Signature Version 4.
+    S3 {
+        endpoint: String,
+        region: String,
+        bucket: String,
+        prefix: String,
+        access_key: String,
+    },
+}
+
+impl ConnectionTarget {
+    /// Whether the native Files workspace can browse this saved endpoint.
+    pub const fn supports_files(&self) -> bool {
+        matches!(
+            self,
+            Self::Ssh { .. } | Self::Ftp { .. } | Self::WebDav { .. } | Self::S3 { .. }
+        )
+    }
 }
 
 /// Saved metadata for a connection. Credentials are referenced by ID.
@@ -102,17 +134,7 @@ impl ConnectionProfile {
         target: ConnectionTarget,
         credential: Option<SecretRef>,
     ) -> Result<Self, Error> {
-        if !valid_label(&name) {
-            return Err(Error::InvalidInput);
-        }
-        let valid_target = match &target {
-            ConnectionTarget::LocalShell => true,
-            ConnectionTarget::Ssh { host, username, .. } => {
-                valid_host(host) && username.as_deref().is_none_or(valid_label)
-            }
-            ConnectionTarget::Vnc { host, .. } => valid_host(host),
-        };
-        if !valid_target {
+        if !valid_label(&name) || !valid_target(&target) {
             return Err(Error::InvalidInput);
         }
         Ok(Self {
@@ -149,6 +171,149 @@ pub(crate) fn valid_host(host: &str) -> bool {
         && !host.chars().any(|ch| ch.is_whitespace() || ch.is_control())
         && !host.contains(['@', '/', '?', '#', '\\'])
         && (!host.contains(':') || host.parse::<Ipv6Addr>().is_ok())
+}
+
+fn valid_target(target: &ConnectionTarget) -> bool {
+    match target {
+        ConnectionTarget::LocalShell => true,
+        ConnectionTarget::Ssh { host, username, .. } => {
+            valid_host(host) && username.as_deref().is_none_or(valid_label)
+        }
+        ConnectionTarget::Vnc { host, .. } => valid_host(host),
+        ConnectionTarget::Ftp { host, username, .. } => {
+            valid_host(host) && valid_account(username, false)
+        }
+        ConnectionTarget::WebDav { url, username } => {
+            valid_http_collection(url) && (username.is_empty() || valid_account(username, true))
+        }
+        ConnectionTarget::S3 {
+            endpoint,
+            region,
+            bucket,
+            prefix,
+            access_key,
+        } => {
+            valid_https_origin(endpoint)
+                && valid_region(region)
+                && valid_bucket(bucket)
+                && valid_prefix(prefix)
+                && valid_access_key(access_key)
+        }
+    }
+}
+
+/// An account name is sent on one protocol line, so control characters are rejected.
+fn valid_account(name: &str, forbid_colon: bool) -> bool {
+    !name.is_empty()
+        && name.len() <= 256
+        && !name.chars().any(char::is_control)
+        && !(forbid_colon && name.contains(':'))
+}
+
+/// Accept a host with an optional port, using the same rules as a bare host.
+fn valid_authority(authority: &str) -> bool {
+    if authority.is_empty()
+        || authority
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+        || authority.contains(['@', '/', '\\', '?', '#'])
+    {
+        return false;
+    }
+    let valid_port = |port: &str| port.parse::<NonZeroU16>().is_ok();
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((host, suffix)) = bracketed.split_once(']') else {
+            return false;
+        };
+        return host.parse::<Ipv6Addr>().is_ok()
+            && match suffix.strip_prefix(':') {
+                Some(port) => valid_port(port),
+                None => suffix.is_empty(),
+            };
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) => valid_port(port) && valid_host(host),
+        None => valid_host(authority),
+    }
+}
+
+/// An HTTP(S) WebDAV collection: a scheme, an authority and an optional path.
+fn valid_http_collection(url: &str) -> bool {
+    const MAX_URL_BYTES: usize = 2048;
+    if url.len() >= MAX_URL_BYTES
+        || url
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return false;
+    }
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let boundary = rest.find('/').unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(boundary);
+    valid_authority(authority)
+        && !path.contains(['?', '#', '\\'])
+        && !path.split('/').any(|segment| matches!(segment, "." | ".."))
+}
+
+/// An HTTPS origin without a path, query, fragment or user info.
+fn valid_https_origin(endpoint: &str) -> bool {
+    const MAX_ENDPOINT_BYTES: usize = 2048;
+    if endpoint.len() >= MAX_ENDPOINT_BYTES
+        || endpoint
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return false;
+    }
+    let Some(authority) = endpoint.strip_prefix("https://") else {
+        return false;
+    };
+    valid_authority(authority.strip_suffix('/').unwrap_or(authority))
+}
+
+fn valid_region(region: &str) -> bool {
+    !region.is_empty()
+        && region.len() <= 64
+        && region
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn valid_bucket(bucket: &str) -> bool {
+    !bucket.is_empty()
+        && bucket.len() <= 63
+        && bucket != "."
+        && bucket != ".."
+        && !bucket.starts_with(['.', '-'])
+        && !bucket.ends_with(['.', '-'])
+        && bucket
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+fn valid_prefix(prefix: &str) -> bool {
+    if prefix.len() >= 1024 || prefix.chars().any(char::is_control) {
+        return false;
+    }
+    let value = prefix.strip_prefix('/').unwrap_or(prefix);
+    let value = value.strip_suffix('/').unwrap_or(value);
+    value.is_empty()
+        || value
+            .split('/')
+            .all(|segment| !segment.is_empty() && !matches!(segment, "." | ".."))
+}
+
+fn valid_access_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 256
+        && !key
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
 }
 
 /// A saved locale override. The default leaves locale selection to the client environment.
@@ -258,6 +423,145 @@ mod tests {
         assert_eq!(
             ConnectionProfile::new(id, " \n".into(), ConnectionTarget::LocalShell, None),
             Err(Error::InvalidInput)
+        );
+    }
+
+    #[test]
+    fn remote_file_endpoints_reject_ambiguous_or_unsafe_metadata() {
+        let id = ConnectionId::new(1).unwrap();
+        let ftp = |host: &str, username: &str| ConnectionTarget::Ftp {
+            host: host.into(),
+            port: NonZeroU16::new(21).unwrap(),
+            username: username.into(),
+            explicit_tls: true,
+        };
+        assert!(ConnectionProfile::new(id, "FTP".into(), ftp("ftp.example", "user"), None).is_ok());
+        for (host, username) in [("", "user"), ("ftp example", "user"), ("ftp.example", "")] {
+            assert_eq!(
+                ConnectionProfile::new(id, "FTP".into(), ftp(host, username), None),
+                Err(Error::InvalidInput)
+            );
+        }
+
+        let webdav = |url: &str, username: &str| ConnectionTarget::WebDav {
+            url: url.into(),
+            username: username.into(),
+        };
+        for url in [
+            "https://dav.example",
+            "https://dav.example:8443/remote.php/dav/files/me/",
+            "http://127.0.0.1:8080/dav",
+        ] {
+            assert!(ConnectionProfile::new(id, "Dav".into(), webdav(url, "me"), None).is_ok());
+        }
+        assert!(ConnectionProfile::new(id, "Dav".into(), webdav("http://dav", ""), None).is_ok());
+        for url in [
+            "",
+            "ftp://dav.example",
+            "https://",
+            "https://user@dav.example/dav",
+            "https://dav.example/dav?query=1",
+            "https://dav.example/../etc",
+            "https://dav example/dav",
+            "https://dav.example/a b",
+        ] {
+            assert_eq!(
+                ConnectionProfile::new(id, "Dav".into(), webdav(url, "me"), None),
+                Err(Error::InvalidInput),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            ConnectionProfile::new(
+                id,
+                "Dav".into(),
+                webdav("https://dav.example", "user:name"),
+                None
+            ),
+            Err(Error::InvalidInput)
+        );
+
+        let s3 = |endpoint: &str, region: &str, bucket: &str, prefix: &str, key: &str| {
+            ConnectionTarget::S3 {
+                endpoint: endpoint.into(),
+                region: region.into(),
+                bucket: bucket.into(),
+                prefix: prefix.into(),
+                access_key: key.into(),
+            }
+        };
+        for (endpoint, prefix) in [
+            ("https://s3.example", ""),
+            ("https://s3.example:9000", "logs/2026"),
+            ("https://[2001:db8::1]:9000/", "logs"),
+        ] {
+            assert!(
+                ConnectionProfile::new(
+                    id,
+                    "S3".into(),
+                    s3(endpoint, "us-east-1", "bucket", prefix, "key"),
+                    None
+                )
+                .is_ok(),
+                "{endpoint}"
+            );
+        }
+        for (endpoint, region, bucket, prefix, key) in [
+            ("http://s3.example", "us-east-1", "bucket", "", "key"),
+            ("https://s3.example/path", "us-east-1", "bucket", "", "key"),
+            ("https://s3.example", "", "bucket", "", "key"),
+            ("https://s3.example", "us east", "bucket", "", "key"),
+            ("https://s3.example", "us-east-1", "", "", "key"),
+            ("https://s3.example", "us-east-1", "bucket", "../x", "key"),
+            ("https://s3.example", "us-east-1", "bucket", "", ""),
+        ] {
+            assert_eq!(
+                ConnectionProfile::new(
+                    id,
+                    "S3".into(),
+                    s3(endpoint, region, bucket, prefix, key),
+                    None
+                ),
+                Err(Error::InvalidInput)
+            );
+        }
+    }
+
+    #[test]
+    fn only_browsable_endpoints_offer_the_files_workspace() {
+        let port = NonZeroU16::new(22).unwrap();
+        let browsable = [
+            ConnectionTarget::Ssh {
+                host: "host.example".into(),
+                port,
+                username: None,
+            },
+            ConnectionTarget::Ftp {
+                host: "host.example".into(),
+                port: NonZeroU16::new(21).unwrap(),
+                username: "user".into(),
+                explicit_tls: true,
+            },
+            ConnectionTarget::WebDav {
+                url: "https://dav.example".into(),
+                username: String::new(),
+            },
+            ConnectionTarget::S3 {
+                endpoint: "https://s3.example".into(),
+                region: "us-east-1".into(),
+                bucket: "bucket".into(),
+                prefix: String::new(),
+                access_key: "key".into(),
+            },
+        ];
+        assert!(browsable.iter().all(ConnectionTarget::supports_files));
+        assert!(!ConnectionTarget::LocalShell.supports_files());
+        assert!(
+            !ConnectionTarget::Vnc {
+                host: "host.example".into(),
+                port,
+            }
+            .supports_files()
         );
     }
 

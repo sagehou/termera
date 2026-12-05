@@ -96,6 +96,12 @@ Listing sends `ListObjectsV2` with `/` as the delimiter and follows the service'
 
 The adapter pins `object_store` 0.14.2 with the AWS, reqwest and `ring` features needed for signed requests. The crate offers MIT or Apache-2.0 licensing. The OSV review identified a maintenance advisory for the transitive `humantime` 2.4.0 dependency. [object_store](https://crates.io/crates/object_store/0.14.2) · [RUSTSEC-2026-0542](https://rustsec.org/advisories/RUSTSEC-2026-0542.html)
 
+## Remote endpoints in native files
+
+The desktop Files pane mounts one saved endpoint in its right pane. A saved endpoint stores only routing metadata: host, port, collection URL, bucket prefix and account name. Secret material is supplied when the endpoint opens and is released with the mount. FTP profiles select explicit TLS or clear-text FTP; WebDAV profiles accept credentials only for HTTPS and browse plain HTTP anonymously; S3 profiles keep the access key id, region, bucket and prefix and require the secret access key. A typed secret is held in memory for that mount and is never written to the profile.
+
+Browsing, pagination, preview and download share the local queue, progress, cancellation and retry paths with SFTP. WebDAV and S3 read a bounded range by path, so a download passes the listing's byte length to the staged local transfer and fails with `Unsupported` when the protocol reports no length. The copy action into a remote pane, folder creation, rename and delete are still offered only for SFTP. FTP `STOR` and S3 `PutObject` replace an existing name through requests that have no portable conditional form, so those providers stay read-only in the pane. `WebDavFiles` now has create-only mutations, but the pane does not offer them yet; wiring them there is the next step for this section. [WebDAV browsing and mutations](#webdav-browsing-and-mutations)
+
 ## Resuming an interrupted transfer
 
 The desktop queue can keep the last interrupted transfer's confirmed bytes. On retry, local copies and SFTP downloads compare those bytes with the source through bounded reads and then append the suffix to the existing staging file. An SFTP download reads the prefix again over the connection to verify it. A different source length or prefix invalidates the checkpoint. The complete file is published at a vacant name by the same hard-link operation as a new transfer.

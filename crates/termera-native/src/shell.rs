@@ -141,6 +141,15 @@ impl Shell {
             save: message("shell-save"),
             name: message("shell-name"),
             host: message("shell-host"),
+            port: message("shell-port"),
+            username: message("shell-username"),
+            server_url: message("shell-server-url"),
+            endpoint: message("shell-endpoint"),
+            region: message("shell-region"),
+            bucket: message("shell-bucket"),
+            prefix: message("shell-prefix"),
+            access_key: message("shell-access-key"),
+            insecure_ftp: message("shell-insecure-ftp"),
             language: message("language-label"),
             legal: message("shell-legal"),
             license_text: message("shell-license-text"),
@@ -176,7 +185,20 @@ impl Shell {
             let endpoint = match item.profile.target() {
                 ConnectionTarget::LocalShell => message("shell-local-shell"),
                 ConnectionTarget::Ssh { host, .. } | ConnectionTarget::Vnc { host, .. } => {
-                    host.into()
+                    host.as_str().into()
+                }
+                ConnectionTarget::Ftp {
+                    host,
+                    port,
+                    explicit_tls,
+                    ..
+                } => {
+                    let scheme = if *explicit_tls { "ftps" } else { "ftp" };
+                    format!("{scheme}://{host}:{port}").into()
+                }
+                ConnectionTarget::WebDav { url, .. } => url.as_str().into(),
+                ConnectionTarget::S3 { region, bucket, .. } => {
+                    format!("s3://{bucket} · {region}").into()
                 }
             };
             ConnectionRow {
@@ -185,7 +207,7 @@ impl Shell {
                 terminal: item.capabilities.contains(&Capability::Terminal),
                 files: window.get_files_supported()
                     && !window.get_files_system_picker()
-                    && matches!(item.profile.target(), ConnectionTarget::Ssh { .. }),
+                    && item.profile.target().supports_files(),
                 desktop: item.capabilities.contains(&Capability::RemoteDesktop),
             }
         })));
@@ -345,7 +367,7 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
     }
     if capability == Capability::FileTransfer {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        files_view::select_sftp(window, state, id);
+        files_view::select_remote(window, state, id);
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         state.borrow().report(window, Error::Unsupported);
         return;
@@ -377,14 +399,13 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
     }
 }
 
-fn connection_target(address: &str) -> Result<ConnectionTarget, Error> {
-    let address = address.trim();
-    if address.is_empty() {
-        return Ok(ConnectionTarget::LocalShell);
-    }
-    let default_port = NonZeroU16::new(22).expect("SSH port");
+/// Split `host`, `host:port` or `[ipv6]:port` and fall back to the protocol default.
+fn host_and_port(address: &str, default_port: NonZeroU16) -> Result<(String, NonZeroU16), Error> {
     let parse_port = |port: &str| port.parse::<NonZeroU16>().map_err(|_| Error::InvalidInput);
-    let (host, port) = if let Some(bracketed) = address.strip_prefix('[') {
+    if address.is_empty() {
+        return Err(Error::InvalidInput);
+    }
+    if let Some(bracketed) = address.strip_prefix('[') {
         let (host, suffix) = bracketed.split_once(']').ok_or(Error::InvalidInput)?;
         host.parse::<std::net::Ipv6Addr>()
             .map_err(|_| Error::InvalidInput)?;
@@ -393,22 +414,63 @@ fn connection_target(address: &str) -> Result<ConnectionTarget, Error> {
         } else {
             parse_port(suffix.strip_prefix(':').ok_or(Error::InvalidInput)?)?
         };
-        (host, port)
-    } else if let Some((host, port)) = address.split_once(':')
+        return Ok((host.into(), port));
+    }
+    if let Some((host, port)) = address.split_once(':')
         && !port.contains(':')
     {
-        (host, parse_port(port)?)
-    } else {
-        (address, default_port)
-    };
-    Ok(ConnectionTarget::Ssh {
-        host: host.into(),
-        port,
-        username: None,
-    })
+        return Ok((host.into(), parse_port(port)?));
+    }
+    Ok((address.into(), default_port))
 }
 
-fn create(window: &ShellWindow, state: &Gui, name: SharedString, host: SharedString) {
+fn connection_target(draft: &ConnectionDraft) -> Result<ConnectionTarget, Error> {
+    let address = draft.address.trim();
+    let username = draft.username.trim();
+    match draft.protocol {
+        // SSH keeps the established habit: an empty address is a local shell.
+        0 => {
+            if address.is_empty() {
+                return Ok(ConnectionTarget::LocalShell);
+            }
+            let (host, port) = host_and_port(address, NonZeroU16::new(22).expect("SSH port"))?;
+            Ok(ConnectionTarget::Ssh {
+                host,
+                port,
+                username: None,
+            })
+        }
+        1 => {
+            let (host, parsed) = host_and_port(address, NonZeroU16::new(21).expect("FTP port"))?;
+            let port = match draft.port.trim() {
+                "" => parsed,
+                port => port
+                    .parse::<NonZeroU16>()
+                    .map_err(|_| Error::InvalidInput)?,
+            };
+            Ok(ConnectionTarget::Ftp {
+                host,
+                port,
+                username: username.into(),
+                explicit_tls: draft.explicit_tls,
+            })
+        }
+        2 => Ok(ConnectionTarget::WebDav {
+            url: address.into(),
+            username: username.into(),
+        }),
+        3 => Ok(ConnectionTarget::S3 {
+            endpoint: address.into(),
+            region: draft.region.trim().into(),
+            bucket: draft.bucket.trim().into(),
+            prefix: draft.prefix.trim().into(),
+            access_key: username.into(),
+        }),
+        _ => Err(Error::InvalidInput),
+    }
+}
+
+fn create(window: &ShellWindow, state: &Gui, draft: ConnectionDraft) {
     if window.get_busy() {
         return;
     }
@@ -417,9 +479,9 @@ fn create(window: &ShellWindow, state: &Gui, name: SharedString, host: SharedStr
         state.borrow().report(window, Error::Internal);
         return;
     }
-    let profile = connection_target(&host).and_then(|target| {
+    let profile = connection_target(&draft).and_then(|target| {
         let id = ConnectionId::new(u128::from_le_bytes(bytes))?;
-        ConnectionProfile::new(id, name.trim().into(), target, None)
+        ConnectionProfile::new(id, draft.name.trim().into(), target, None)
     });
     let Ok(profile) = profile else {
         window.set_status(state.borrow().message("shell-invalid-connection"));
@@ -446,7 +508,14 @@ fn create(window: &ShellWindow, state: &Gui, name: SharedString, host: SharedStr
             Ok(profiles) => {
                 state.profiles = profiles;
                 window.set_name_input(SharedString::default());
-                window.set_host_input(SharedString::default());
+                window.set_address_input(SharedString::default());
+                window.set_port_input(SharedString::default());
+                window.set_username_input(SharedString::default());
+                window.set_region_input(SharedString::default());
+                window.set_bucket_input(SharedString::default());
+                window.set_prefix_input(SharedString::default());
+                window.set_form_protocol(0);
+                window.set_form_tls(true);
                 window.set_creating(false);
                 window.set_status(SharedString::default());
                 state.render(&window);
@@ -798,8 +867,8 @@ fn bind(window: &ShellWindow, state: &Gui) {
             Ok(())
         });
     });
-    bind!(on_create_connection, |window, state, name, host| {
-        create(&window, state, name, host);
+    bind!(on_create_connection, |window, state, draft| {
+        create(&window, state, draft);
     });
     bind!(on_language_selected, |window, state, index| {
         let _ = save_language(&window, state, index);
@@ -918,6 +987,9 @@ pub(super) fn preview_capabilities(target: &ConnectionTarget) -> &'static [Capab
         ConnectionTarget::LocalShell => &[Capability::Terminal],
         ConnectionTarget::Ssh { .. } => &[Capability::Terminal],
         ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
+        ConnectionTarget::Ftp { .. }
+        | ConnectionTarget::WebDav { .. }
+        | ConnectionTarget::S3 { .. } => &[Capability::FileTransfer],
     }
 }
 
@@ -1482,9 +1554,20 @@ mod tests {
 
     use super::*;
 
+    fn draft(protocol: i32, address: &str) -> ConnectionDraft {
+        ConnectionDraft {
+            protocol,
+            address: address.into(),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn saved_ssh_endpoints_preserve_ipv6_and_explicit_ports() {
-        assert_eq!(connection_target(" "), Ok(ConnectionTarget::LocalShell));
+        assert_eq!(
+            connection_target(&draft(0, " ")),
+            Ok(ConnectionTarget::LocalShell)
+        );
         for (address, host, port) in [
             ("server.example", "server.example", 22),
             ("server.example:2222", "server.example", 2222),
@@ -1492,7 +1575,7 @@ mod tests {
             ("[2001:db8::3]:2223", "2001:db8::3", 2223),
         ] {
             assert_eq!(
-                connection_target(address),
+                connection_target(&draft(0, address)),
                 Ok(ConnectionTarget::Ssh {
                     host: host.into(),
                     port: NonZeroU16::new(port).unwrap(),
@@ -1506,8 +1589,85 @@ mod tests {
             "[::1]:x",
             "[server.example]:22",
         ] {
-            assert_eq!(connection_target(address), Err(Error::InvalidInput));
+            assert_eq!(
+                connection_target(&draft(0, address)),
+                Err(Error::InvalidInput)
+            );
         }
+    }
+
+    #[test]
+    fn saved_file_endpoints_keep_their_protocol_details() {
+        let ftp = ConnectionDraft {
+            protocol: 1,
+            address: "ftp.example".into(),
+            username: "operator".into(),
+            explicit_tls: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            connection_target(&ftp),
+            Ok(ConnectionTarget::Ftp {
+                host: "ftp.example".into(),
+                port: NonZeroU16::new(21).unwrap(),
+                username: "operator".into(),
+                explicit_tls: true,
+            })
+        );
+        assert_eq!(
+            connection_target(&ConnectionDraft {
+                port: "2121".into(),
+                ..ftp.clone()
+            }),
+            Ok(ConnectionTarget::Ftp {
+                host: "ftp.example".into(),
+                port: NonZeroU16::new(2121).unwrap(),
+                username: "operator".into(),
+                explicit_tls: true,
+            })
+        );
+        assert_eq!(
+            connection_target(&ConnectionDraft {
+                port: "0".into(),
+                ..ftp
+            }),
+            Err(Error::InvalidInput)
+        );
+
+        assert_eq!(
+            connection_target(&ConnectionDraft {
+                protocol: 2,
+                address: "https://dav.example/files/".into(),
+                username: "operator".into(),
+                ..Default::default()
+            }),
+            Ok(ConnectionTarget::WebDav {
+                url: "https://dav.example/files/".into(),
+                username: "operator".into(),
+            })
+        );
+        assert_eq!(
+            connection_target(&ConnectionDraft {
+                protocol: 3,
+                address: "https://s3.example".into(),
+                username: "access-key".into(),
+                region: "eu-west-2".into(),
+                bucket: "backups".into(),
+                prefix: "logs/2026".into(),
+                ..Default::default()
+            }),
+            Ok(ConnectionTarget::S3 {
+                endpoint: "https://s3.example".into(),
+                region: "eu-west-2".into(),
+                bucket: "backups".into(),
+                prefix: "logs/2026".into(),
+                access_key: "access-key".into(),
+            })
+        );
+        assert_eq!(
+            connection_target(&draft(4, "server.example")),
+            Err(Error::InvalidInput)
+        );
     }
 
     #[test]
@@ -1634,7 +1794,7 @@ mod tests {
             assert!(called.get(), "{label}");
         }
 
-        window.set_files_sftp_peer("Example SSH".into());
+        window.set_files_remote_peer("Example SSH".into());
         window.set_files_local_mounted(false);
         assert!(
             ElementHandle::find_by_accessible_label(&window, "right.txt")
@@ -1776,7 +1936,7 @@ mod tests {
             cancel: "Cancel copy".into(),
             ..Default::default()
         });
-        window.set_files_sftp_text(FilesSftpStrings {
+        window.set_files_remote_text(FilesRemoteStrings {
             upload: "Upload".into(),
             download: "Download".into(),
             ..Default::default()
@@ -1792,7 +1952,7 @@ mod tests {
             select_all: "Select all".into(),
             clear: "Clear selection".into(),
         });
-        window.set_files_sftp_peer("SFTP host".into());
+        window.set_files_remote_peer("Remote host".into());
         window.set_files_left_rows(model([
             FileRow {
                 name: "subdir".into(),
