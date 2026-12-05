@@ -21,7 +21,7 @@ use termera_domain::{
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
 use termera_terminal::{
     TerminalRuntime,
-    zmodem::{ZmodemSink, ZmodemStatus, ZmodemTarget},
+    zmodem::{ZmodemFile, ZmodemSink, ZmodemStatus, ZmodemTarget},
 };
 use tokio::{
     io::{self, DuplexStream},
@@ -163,12 +163,20 @@ async fn harness() -> (
 
 #[tokio::test]
 #[ignore = "requires sz from lrzsz on Linux"]
-async fn receives_a_binary_file_from_lrzsz() {
+async fn receives_binary_files_from_lrzsz() {
     let remote = tempfile::tempdir().unwrap();
     let received = tempfile::tempdir().unwrap();
-    let name = "lrzsz fixture.bin";
-    let payload: Vec<_> = (0..32_789).map(|index| (index % 256) as u8).collect();
-    fs::write(remote.path().join(name), &payload).unwrap();
+    let names = ["lrzsz fixture.bin", "lrzsz second.bin"];
+    let payloads: Vec<Vec<u8>> = (0..2)
+        .map(|file| {
+            (0..32_789)
+                .map(|index| ((index + file * 7) % 256) as u8)
+                .collect()
+        })
+        .collect();
+    for (name, payload) in names.iter().zip(&payloads) {
+        fs::write(remote.path().join(name), payload).unwrap();
+    }
 
     let (runtime, manager, owner, id, mut peer) = harness().await;
     let mut status = runtime
@@ -182,7 +190,7 @@ async fn receives_a_binary_file_from_lrzsz() {
         .unwrap();
 
     let mut sender = Command::new("sz")
-        .args(["-q", "-b", name])
+        .args(["-q", "-b", names[0], names[1]])
         .current_dir(remote.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -213,8 +221,10 @@ async fn receives_a_binary_file_from_lrzsz() {
             .unwrap()
             .success()
     );
-    assert!(fs::read(received.path().join(name)).unwrap() == payload);
-    assert_eq!(fs::read_dir(received.path()).unwrap().count(), 1);
+    for (name, payload) in names.iter().zip(&payloads) {
+        assert!(fs::read(received.path().join(name)).unwrap() == *payload);
+    }
+    assert_eq!(fs::read_dir(received.path()).unwrap().count(), 2);
     manager.shutdown().await.unwrap();
     runtime.shutdown().unwrap();
     timeout(LIMIT, bridge).await.unwrap().unwrap().unwrap();
@@ -222,20 +232,30 @@ async fn receives_a_binary_file_from_lrzsz() {
 
 #[tokio::test]
 #[ignore = "requires rz from lrzsz on Linux"]
-async fn sends_a_binary_file_to_lrzsz() {
+async fn sends_binary_files_to_lrzsz() {
     let received = tempfile::tempdir().unwrap();
-    let name = "lrzsz send fixture.bin";
-    let payload: Vec<_> = (0..32_789).map(|index| (index % 256) as u8).collect();
+    let names = ["lrzsz send fixture.bin", "lrzsz send second.bin"];
+    let payloads: Vec<Vec<u8>> = (0..2)
+        .map(|file| {
+            (0..32_789)
+                .map(|index| ((index + file * 7) % 256) as u8)
+                .collect()
+        })
+        .collect();
 
     let (runtime, manager, owner, id, mut peer) = harness().await;
+    let files = names
+        .iter()
+        .zip(&payloads)
+        .map(|(name, payload)| {
+            ZmodemFile::new(
+                *name,
+                Box::new(Memory(payload.clone())) as Box<dyn FileReader>,
+            )
+        })
+        .collect();
     let mut status = runtime
-        .arm_zmodem_send(
-            owner,
-            id,
-            name.into(),
-            Box::new(Memory(payload.clone())),
-            CancellationToken::new(),
-        )
+        .arm_zmodem_send(owner, id, files, CancellationToken::new())
         .await
         .unwrap();
 
@@ -274,8 +294,10 @@ async fn sends_a_binary_file_to_lrzsz() {
             .unwrap()
             .success()
     );
-    assert!(fs::read(received.path().join(name)).unwrap() == payload);
-    assert_eq!(fs::read_dir(received.path()).unwrap().count(), 1);
+    for (name, payload) in names.iter().zip(&payloads) {
+        assert!(fs::read(received.path().join(name)).unwrap() == *payload);
+    }
+    assert_eq!(fs::read_dir(received.path()).unwrap().count(), 2);
     manager.shutdown().await.unwrap();
     runtime.shutdown().unwrap();
     timeout(LIMIT, bridge).await.unwrap().unwrap().unwrap();

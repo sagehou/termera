@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     future::pending,
     mem,
     num::NonZeroU32,
@@ -14,7 +14,7 @@ use std::{
 
 use termera_domain::{CapabilityFuture, Error, Owner, RequestContext, UserId, files::FileReader};
 use termera_session::OutputStream;
-use termera_terminal::zmodem::{ZmodemSink, ZmodemStatus, ZmodemTarget};
+use termera_terminal::zmodem::{ZmodemFile, ZmodemSink, ZmodemStatus, ZmodemTarget};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
     sync::{Notify, watch},
@@ -34,11 +34,16 @@ struct Sink {
     files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     discarded: Arc<AtomicUsize>,
     blocked: Option<Arc<Notify>>,
+    refused: Arc<BTreeSet<String>>,
+    failing: Arc<BTreeSet<String>>,
 }
 
 impl ZmodemSink for Sink {
     fn open<'a>(&'a self, name: &'a str, _: u64) -> CapabilityFuture<'a, Box<dyn ZmodemTarget>> {
         Box::pin(async move {
+            if self.refused.contains(name) {
+                return Err(Error::Unavailable);
+            }
             Ok(Box::new(Target {
                 sink: self.clone(),
                 name: name.into(),
@@ -59,6 +64,9 @@ struct Target {
 impl ZmodemTarget for Target {
     fn write<'a>(&'a mut self, chunk: &'a [u8]) -> CapabilityFuture<'a, ()> {
         Box::pin(async move {
+            if self.sink.failing.contains(&self.name) {
+                return Err(Error::Unavailable);
+            }
             if let Some(blocked) = &self.sink.blocked {
                 blocked.notify_one();
                 pending::<()>().await;
@@ -356,10 +364,15 @@ fn file_metadata(name: &str, size: usize) -> String {
 }
 
 fn sending(name: &str, size: usize, bytes: u64) -> ZmodemStatus {
+    sending_in_batch(name, size, bytes, 0)
+}
+
+fn sending_in_batch(name: &str, size: usize, bytes: u64, files: u32) -> ZmodemStatus {
     ZmodemStatus::Sending {
         name: name.into(),
         size: size as u64,
         bytes,
+        files,
     }
 }
 
@@ -369,15 +382,21 @@ async fn arm_send(
     source: Source,
     cancel: CancellationToken,
 ) -> watch::Receiver<ZmodemStatus> {
+    arm_batch(fixture, vec![(name, source)], cancel).await
+}
+
+async fn arm_batch(
+    fixture: &TerminalFixture,
+    files: Vec<(&str, Source)>,
+    cancel: CancellationToken,
+) -> watch::Receiver<ZmodemStatus> {
+    let files = files
+        .into_iter()
+        .map(|(name, source)| ZmodemFile::new(name, Box::new(source) as Box<dyn FileReader>))
+        .collect();
     let status = fixture
         .runtime
-        .arm_zmodem_send(
-            fixture.owner,
-            fixture.id,
-            name.into(),
-            Box::new(source),
-            cancel,
-        )
+        .arm_zmodem_send(fixture.owner, fixture.id, files, cancel)
         .await
         .unwrap();
     assert_eq!(*status.borrow(), ZmodemStatus::Waiting);
@@ -420,7 +439,8 @@ async fn receives_crc32_with_a_split_start_and_hides_the_transfer() {
         ZmodemStatus::Receiving {
             name: "asset.bin".into(),
             size: payload.len() as u64,
-            bytes: 0
+            bytes: 0,
+            files: 0,
         }
     );
     data(peer, Encoding::Crc32, 0, payload).await;
@@ -471,6 +491,106 @@ async fn receives_subpackets_across_reads_and_acknowledges_stream_positions() {
     finish(peer, payload.len(), b"").await;
     status(&mut watched, ZmodemStatus::Completed, LIMIT).await;
     assert!(sink.files.lock().unwrap()["segments"] == payload);
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn receives_a_batch_and_skips_a_file_it_cannot_open() {
+    let mut fixture = TerminalFixture::start().await;
+    let sink = Sink {
+        refused: Arc::new(["skipped.bin".to_owned()].into_iter().collect()),
+        ..Sink::default()
+    };
+    let mut watched = arm(&fixture, &sink, CancellationToken::new()).await;
+    let peer = &mut fixture.peer;
+    let encoding = Encoding::Crc32;
+    init(peer, 0).await;
+
+    offer(peer, encoding, "first.bin", 3).await;
+    expect(peer, &hex(9, 0)).await;
+    data(peer, encoding, 0, b"one").await;
+    send(peer, &hex(11, 3)).await;
+    expect(peer, &hex(1, ZRINIT_FLAGS)).await;
+    status(
+        &mut watched,
+        ZmodemStatus::Receiving {
+            name: "first.bin".into(),
+            size: 3,
+            bytes: 3,
+            files: 1,
+        },
+        LIMIT,
+    )
+    .await;
+
+    // A destination the sink refuses is answered with ZSKIP and the batch continues.
+    offer(peer, encoding, "skipped.bin", 3).await;
+    expect(peer, &hex(5, 0)).await;
+
+    offer(peer, encoding, "second.bin", 4).await;
+    expect(peer, &hex(9, 0)).await;
+    assert_eq!(
+        *watched.borrow(),
+        ZmodemStatus::Receiving {
+            name: "second.bin".into(),
+            size: 4,
+            bytes: 0,
+            files: 1,
+        }
+    );
+    data(peer, encoding, 0, b"two2").await;
+    send(peer, &hex(11, 4)).await;
+    expect(peer, &hex(1, ZRINIT_FLAGS)).await;
+    send(peer, &hex(8, 0)).await;
+    expect(peer, &hex(8, 0)).await;
+    send(peer, b"OO").await;
+    status(&mut watched, ZmodemStatus::Completed, LIMIT).await;
+
+    {
+        let files = sink.files.lock().unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files["first.bin"] == b"one".as_slice());
+        assert!(files["second.bin"] == b"two2".as_slice());
+    }
+    assert_eq!(sink.discarded.load(Ordering::Relaxed), 0);
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn aborts_a_batch_when_a_later_file_cannot_be_written() {
+    let mut fixture = TerminalFixture::start().await;
+    let sink = Sink {
+        failing: Arc::new(["broken.bin".to_owned()].into_iter().collect()),
+        ..Sink::default()
+    };
+    let mut watched = arm(&fixture, &sink, CancellationToken::new()).await;
+    let peer = &mut fixture.peer;
+    let encoding = Encoding::Crc32;
+    init(peer, 0).await;
+
+    offer(peer, encoding, "kept.bin", 3).await;
+    expect(peer, &hex(9, 0)).await;
+    data(peer, encoding, 0, b"one").await;
+    send(peer, &hex(11, 3)).await;
+    expect(peer, &hex(1, ZRINIT_FLAGS)).await;
+
+    offer(peer, encoding, "broken.bin", 3).await;
+    expect(peer, &hex(9, 0)).await;
+    data(peer, encoding, 0, b"two").await;
+    expect_abort(peer).await;
+    status(
+        &mut watched,
+        ZmodemStatus::Failed(Error::Unavailable),
+        LIMIT,
+    )
+    .await;
+
+    {
+        let files = sink.files.lock().unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files["kept.bin"] == b"one".as_slice());
+    }
+    assert_eq!(sink.discarded.load(Ordering::Relaxed), 1);
     fixture.manager.shutdown().await.unwrap();
 }
 
@@ -841,6 +961,183 @@ async fn segments_subpackets_and_bounds_each_source_read() {
 }
 
 #[tokio::test]
+async fn sends_a_batch_after_each_receiver_acknowledgement() {
+    let mut fixture = TerminalFixture::start().await;
+    let first = b"one".to_vec();
+    let second = b"second".to_vec();
+    let mut watched = arm_batch(
+        &fixture,
+        vec![
+            ("one.bin", Source::new(&first)),
+            ("two.bin", Source::new(&second)),
+        ],
+        CancellationToken::new(),
+    )
+    .await;
+    let peer = &mut fixture.peer;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect_file_header(peer, Encoding::Crc32, "one.bin", first.len()).await;
+    send(peer, &hex(9, 0)).await;
+    let mut first_wire = binary(Encoding::Crc32, 10, 0);
+    first_wire.extend(packet(Encoding::Crc32, &first, b'h'));
+    expect(peer, &first_wire).await;
+    expect(peer, &binary(Encoding::Crc32, 11, first.len() as u32)).await;
+    assert_eq!(*watched.borrow(), sending("one.bin", first.len(), 3));
+
+    // The receiver's post-ZEOF ZRINIT starts the next file of the batch.
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect_file_header(peer, Encoding::Crc32, "two.bin", second.len()).await;
+    status(
+        &mut watched,
+        sending_in_batch("two.bin", second.len(), 0, 1),
+        LIMIT,
+    )
+    .await;
+    send(peer, &hex(9, 0)).await;
+    let mut second_wire = binary(Encoding::Crc32, 10, 0);
+    second_wire.extend(packet(Encoding::Crc32, &second, b'h'));
+    expect(peer, &second_wire).await;
+    expect(peer, &binary(Encoding::Crc32, 11, second.len() as u32)).await;
+    status(
+        &mut watched,
+        sending_in_batch("two.bin", second.len(), second.len() as u64, 1),
+        LIMIT,
+    )
+    .await;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect(peer, &hex(8, 0)).await;
+    send(peer, &hex(8, 0)).await;
+    expect(peer, b"OO").await;
+    status(&mut watched, ZmodemStatus::Completed, LIMIT).await;
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn skips_a_refused_file_and_offers_the_next_one() {
+    let mut fixture = TerminalFixture::start().await;
+    let first = b"refused".to_vec();
+    let second = b"kept".to_vec();
+    let mut watched = arm_batch(
+        &fixture,
+        vec![
+            ("refused.bin", Source::new(&first)),
+            ("kept.bin", Source::new(&second)),
+        ],
+        CancellationToken::new(),
+    )
+    .await;
+    let peer = &mut fixture.peer;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect_file_header(peer, Encoding::Crc32, "refused.bin", first.len()).await;
+    send(peer, &hex(5, 0)).await;
+    expect_file_header(peer, Encoding::Crc32, "kept.bin", second.len()).await;
+    status(
+        &mut watched,
+        sending_in_batch("kept.bin", second.len(), 0, 0),
+        LIMIT,
+    )
+    .await;
+
+    send(peer, &hex(9, 0)).await;
+    let mut wire = binary(Encoding::Crc32, 10, 0);
+    wire.extend(packet(Encoding::Crc32, &second, b'h'));
+    expect(peer, &wire).await;
+    expect(peer, &binary(Encoding::Crc32, 11, second.len() as u32)).await;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect(peer, &hex(8, 0)).await;
+    send(peer, &hex(8, 0)).await;
+    expect(peer, b"OO").await;
+    status(&mut watched, ZmodemStatus::Completed, LIMIT).await;
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn aborts_the_batch_when_the_second_source_disagrees_with_its_size() {
+    let mut fixture = TerminalFixture::start().await;
+    let first = b"first".to_vec();
+    let second = b"second".to_vec();
+    let mut watched = arm_batch(
+        &fixture,
+        vec![
+            ("first.bin", Source::new(&first)),
+            (
+                "second.bin",
+                Source::new(&second).declared(second.len() as u64 + 4),
+            ),
+        ],
+        CancellationToken::new(),
+    )
+    .await;
+    let peer = &mut fixture.peer;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect_file_header(peer, Encoding::Crc32, "first.bin", first.len()).await;
+    send(peer, &hex(9, 0)).await;
+    let mut first_wire = binary(Encoding::Crc32, 10, 0);
+    first_wire.extend(packet(Encoding::Crc32, &first, b'h'));
+    expect(peer, &first_wire).await;
+    expect(peer, &binary(Encoding::Crc32, 11, first.len() as u32)).await;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect_file_header(peer, Encoding::Crc32, "second.bin", second.len() + 4).await;
+    send(peer, &hex(9, 0)).await;
+    let mut second_wire = binary(Encoding::Crc32, 10, 0);
+    second_wire.extend(packet(Encoding::Crc32, &second, b'k'));
+    expect(peer, &second_wire).await;
+    // The source ends before its declared size, so the whole batch aborts.
+    send(peer, &hex(3, second.len() as u32)).await;
+    expect(peer, &binary(Encoding::Crc32, 10, second.len() as u32)).await;
+    expect_abort(peer).await;
+    status(
+        &mut watched,
+        ZmodemStatus::Failed(Error::SourceChanged),
+        LIMIT,
+    )
+    .await;
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn rejects_an_empty_or_oversized_send_batch() {
+    let fixture = TerminalFixture::start().await;
+    let runtime = &fixture.runtime;
+    assert_eq!(
+        runtime
+            .arm_zmodem_send(
+                fixture.owner,
+                fixture.id,
+                Vec::new(),
+                CancellationToken::new(),
+            )
+            .await
+            .err(),
+        Some(Error::InvalidInput)
+    );
+    let files = (0..1025)
+        .map(|index| {
+            ZmodemFile::new(
+                format!("file-{index}"),
+                Box::new(Source::new(b"file")) as Box<dyn FileReader>,
+            )
+        })
+        .collect();
+    assert_eq!(
+        runtime
+            .arm_zmodem_send(fixture.owner, fixture.id, files, CancellationToken::new())
+            .await
+            .err(),
+        Some(Error::ResourceExhausted)
+    );
+    let observed = runtime.zmodem_status(fixture.owner, fixture.id).unwrap();
+    assert_eq!(*observed.borrow(), ZmodemStatus::Idle);
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn cancels_a_blocked_source_read_and_aborts_the_transfer() {
     for disarm in [false, true] {
         let mut fixture = TerminalFixture::start().await;
@@ -938,8 +1235,7 @@ async fn preserves_ordinary_output_and_requires_owner_scoped_sending() {
             .arm_zmodem_send(
                 foreign,
                 id,
-                "file".into(),
-                Box::new(source.clone()),
+                vec![ZmodemFile::new("file", Box::new(source.clone()))],
                 CancellationToken::new(),
             )
             .await
@@ -958,8 +1254,7 @@ async fn preserves_ordinary_output_and_requires_owner_scoped_sending() {
             .arm_zmodem_send(
                 owner,
                 id,
-                "file".into(),
-                Box::new(source),
+                vec![ZmodemFile::new("file", Box::new(source))],
                 CancellationToken::new(),
             )
             .await
@@ -1002,8 +1297,7 @@ async fn rejects_unsafe_send_metadata_and_unbounded_sources() {
                 .arm_zmodem_send(
                     fixture.owner,
                     fixture.id,
-                    name.into(),
-                    Box::new(source),
+                    vec![ZmodemFile::new(name, Box::new(source))],
                     CancellationToken::new(),
                 )
                 .await
