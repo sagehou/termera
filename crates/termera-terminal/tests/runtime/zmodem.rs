@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     future::pending,
     mem,
+    num::NonZeroU32,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -11,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use termera_domain::{CapabilityFuture, Error, Owner, UserId};
+use termera_domain::{CapabilityFuture, Error, Owner, RequestContext, UserId, files::FileReader};
 use termera_session::OutputStream;
 use termera_terminal::zmodem::{ZmodemSink, ZmodemStatus, ZmodemTarget};
 use tokio::{
@@ -24,6 +25,9 @@ use tokio_util::sync::CancellationToken;
 use super::{LIMIT, TerminalFixture, latest};
 
 const ZRINIT_FLAGS: u32 = 0x2100_0000;
+const ZRINIT_CRC32: u32 = 0x2300_0000;
+const ZRINIT_CRC16: u32 = 0x0300_0000;
+const MAX_FILE: u64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Default)]
 struct Sink {
@@ -260,6 +264,130 @@ async fn expect_abort(peer: &mut DuplexStream) {
     let mut reply = hex(7, 0);
     reply.extend_from_slice(&[0x18; 8]);
     expect(peer, &reply).await;
+}
+
+#[derive(Clone)]
+struct Source {
+    bytes: Arc<Vec<u8>>,
+    reads: Arc<AtomicUsize>,
+    largest: Arc<AtomicUsize>,
+    short: Option<usize>,
+    blocked: Option<Arc<Notify>>,
+    declared: Option<u64>,
+    unknown: bool,
+}
+
+impl Source {
+    fn new(bytes: &[u8]) -> Self {
+        Self {
+            bytes: Arc::new(bytes.to_vec()),
+            reads: Arc::default(),
+            largest: Arc::default(),
+            short: None,
+            blocked: None,
+            declared: None,
+            unknown: false,
+        }
+    }
+
+    fn short(mut self, bytes: usize) -> Self {
+        self.short = Some(bytes);
+        self
+    }
+
+    fn blocked(mut self, notify: Arc<Notify>) -> Self {
+        self.blocked = Some(notify);
+        self
+    }
+
+    fn declared(mut self, size: u64) -> Self {
+        self.declared = Some(size);
+        self
+    }
+
+    fn unknown_size(mut self) -> Self {
+        self.unknown = true;
+        self
+    }
+
+    fn reads(&self) -> usize {
+        self.reads.load(Ordering::Relaxed)
+    }
+
+    fn largest(&self) -> usize {
+        self.largest.load(Ordering::Relaxed)
+    }
+}
+
+impl FileReader for Source {
+    fn size(&self) -> Option<u64> {
+        if self.unknown {
+            None
+        } else {
+            self.declared.or(Some(self.bytes.len() as u64))
+        }
+    }
+
+    fn read_range<'a>(
+        &'a mut self,
+        _: RequestContext<'a>,
+        offset: u64,
+        limit: NonZeroU32,
+    ) -> CapabilityFuture<'a, Vec<u8>> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.largest
+            .fetch_max(limit.get() as usize, Ordering::Relaxed);
+        Box::pin(async move {
+            if let Some(blocked) = &self.blocked {
+                blocked.notify_one();
+                pending::<()>().await;
+            }
+            let start = usize::try_from(offset).unwrap_or(usize::MAX);
+            let requested = limit.get() as usize;
+            let cap = self.short.map_or(requested, |short| requested.min(short));
+            let end = start.saturating_add(cap).min(self.bytes.len());
+            Ok(self.bytes.get(start..end).unwrap_or_default().to_vec())
+        })
+    }
+}
+
+fn file_metadata(name: &str, size: usize) -> String {
+    format!("{name}\0{size} 0 100644 0 0\0")
+}
+
+fn sending(name: &str, size: usize, bytes: u64) -> ZmodemStatus {
+    ZmodemStatus::Sending {
+        name: name.into(),
+        size: size as u64,
+        bytes,
+    }
+}
+
+async fn arm_send(
+    fixture: &TerminalFixture,
+    name: &str,
+    source: Source,
+    cancel: CancellationToken,
+) -> watch::Receiver<ZmodemStatus> {
+    let status = fixture
+        .runtime
+        .arm_zmodem_send(
+            fixture.owner,
+            fixture.id,
+            name.into(),
+            Box::new(source),
+            cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(*status.borrow(), ZmodemStatus::Waiting);
+    status
+}
+
+async fn expect_file_header(peer: &mut DuplexStream, encoding: Encoding, name: &str, size: usize) {
+    let mut wire = binary(encoding, 4, 0x0100_0000);
+    wire.extend(packet(encoding, file_metadata(name, size).as_bytes(), b'k'));
+    expect(peer, &wire).await;
 }
 
 #[tokio::test]
@@ -550,5 +678,340 @@ async fn preserves_ordinary_output_and_requires_owner_scoped_arming() {
     runtime.disarm_zmodem(owner, id).unwrap();
     expect_output(&mut output, b"**").await;
     status(&mut watched, ZmodemStatus::Cancelled, LIMIT).await;
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn sends_crc32_and_finishes_with_the_over_and_out_sequence() {
+    let mut fixture = TerminalFixture::start().await;
+    let payload = b"hidden\x18\x11\x13\x7f\xff\x91\x90bytes".to_vec();
+    let source = Source::new(&payload);
+    let mut watched = arm_send(&fixture, "asset.bin", source, CancellationToken::new()).await;
+    let mut output = fixture
+        .manager
+        .subscribe(fixture.owner, fixture.id)
+        .unwrap()
+        .output;
+    let peer = &mut fixture.peer;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect_file_header(peer, Encoding::Crc32, "asset.bin", payload.len()).await;
+    assert_eq!(*watched.borrow(), sending("asset.bin", payload.len(), 0));
+
+    send(peer, &hex(9, 0)).await;
+    let mut data = binary(Encoding::Crc32, 10, 0);
+    data.extend(packet(Encoding::Crc32, &payload, b'h'));
+    expect(peer, &data).await;
+    expect(peer, &binary(Encoding::Crc32, 11, payload.len() as u32)).await;
+    status(
+        &mut watched,
+        sending("asset.bin", payload.len(), payload.len() as u64),
+        LIMIT,
+    )
+    .await;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect(peer, &hex(8, 0)).await;
+    send(peer, &hex(8, 0)).await;
+    expect(peer, b"OO").await;
+    status(&mut watched, ZmodemStatus::Completed, LIMIT).await;
+    send(peer, b"prompt").await;
+    expect_output(&mut output, b"prompt").await;
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn falls_back_to_crc16_when_the_receiver_lacks_canfc32() {
+    let mut fixture = TerminalFixture::start().await;
+    let payload = b"123456789".to_vec();
+    let source = Source::new(&payload);
+    let mut watched = arm_send(
+        &fixture,
+        r"C:\root/../note.txt",
+        source,
+        CancellationToken::new(),
+    )
+    .await;
+    let peer = &mut fixture.peer;
+
+    send(peer, &hex(1, ZRINIT_CRC16)).await;
+    expect_file_header(peer, Encoding::Crc16, "note.txt", payload.len()).await;
+    send(peer, &hex(9, 0)).await;
+    let mut data = binary(Encoding::Crc16, 10, 0);
+    data.extend(packet(Encoding::Crc16, &payload, b'h'));
+    expect(peer, &data).await;
+    expect(peer, &binary(Encoding::Crc16, 11, payload.len() as u32)).await;
+
+    send(peer, &hex(1, ZRINIT_CRC16)).await;
+    expect(peer, &hex(8, 0)).await;
+    send(peer, &hex(8, 0)).await;
+    expect(peer, b"OO").await;
+    status(&mut watched, ZmodemStatus::Completed, LIMIT).await;
+    assert_eq!(Encoding::Crc16.checksum(&payload), [0x31, 0xc3]);
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn restarts_the_data_phase_at_the_offset_the_receiver_requests() {
+    let mut fixture = TerminalFixture::start().await;
+    let payload: Vec<_> = (0..20_000).map(|index| (index % 251) as u8).collect();
+    let source = Source::new(&payload);
+    let mut watched = arm_send(
+        &fixture,
+        "restart.bin",
+        source.clone(),
+        CancellationToken::new(),
+    )
+    .await;
+    let peer = &mut fixture.peer;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect_file_header(peer, Encoding::Crc32, "restart.bin", payload.len()).await;
+    send(peer, &hex(9, 0)).await;
+    let mut first = binary(Encoding::Crc32, 10, 0);
+    first.extend(packet(Encoding::Crc32, &payload[..8192], b'k'));
+    expect(peer, &first).await;
+    assert_eq!(
+        *watched.borrow(),
+        sending("restart.bin", payload.len(), 8192)
+    );
+
+    send(peer, &hex(9, 5000)).await;
+    let mut restarted = binary(Encoding::Crc32, 10, 5000);
+    restarted.extend(packet(Encoding::Crc32, &payload[5000..13_192], b'k'));
+    expect(peer, &restarted).await;
+    assert_eq!(
+        *watched.borrow(),
+        sending("restart.bin", payload.len(), 13_192)
+    );
+
+    send(peer, &hex(3, 13_192)).await;
+    let mut tail = binary(Encoding::Crc32, 10, 13_192);
+    tail.extend(packet(Encoding::Crc32, &payload[13_192..], b'h'));
+    expect(peer, &tail).await;
+    expect(peer, &binary(Encoding::Crc32, 11, payload.len() as u32)).await;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect(peer, &hex(8, 0)).await;
+    send(peer, &hex(8, 0)).await;
+    expect(peer, b"OO").await;
+    status(&mut watched, ZmodemStatus::Completed, LIMIT).await;
+    assert_eq!(source.largest(), 8192);
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn segments_subpackets_and_bounds_each_source_read() {
+    let mut fixture = TerminalFixture::start().await;
+    let payload: Vec<_> = (0..5000).map(|index| (index % 199) as u8).collect();
+    let source = Source::new(&payload).short(1000);
+    let mut watched = arm_send(
+        &fixture,
+        "segments.bin",
+        source.clone(),
+        CancellationToken::new(),
+    )
+    .await;
+    let peer = &mut fixture.peer;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect_file_header(peer, Encoding::Crc32, "segments.bin", payload.len()).await;
+    send(peer, &hex(9, 0)).await;
+    let mut first = binary(Encoding::Crc32, 10, 0);
+    first.extend(packet(Encoding::Crc32, &payload[..1000], b'k'));
+    expect(peer, &first).await;
+
+    send(peer, &hex(3, 1000)).await;
+    let mut second = binary(Encoding::Crc32, 10, 1000);
+    second.extend(packet(Encoding::Crc32, &payload[1000..2000], b'i'));
+    expect(peer, &second).await;
+    expect(peer, &packet(Encoding::Crc32, &payload[2000..3000], b'i')).await;
+    expect(peer, &packet(Encoding::Crc32, &payload[3000..4000], b'i')).await;
+    expect(peer, &packet(Encoding::Crc32, &payload[4000..], b'h')).await;
+    expect(peer, &binary(Encoding::Crc32, 11, payload.len() as u32)).await;
+
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect(peer, &hex(8, 0)).await;
+    send(peer, &hex(8, 0)).await;
+    expect(peer, b"OO").await;
+    status(&mut watched, ZmodemStatus::Completed, LIMIT).await;
+    assert!(source.largest() <= 8192);
+    assert!(source.reads() >= 5);
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cancels_a_blocked_source_read_and_aborts_the_transfer() {
+    for disarm in [false, true] {
+        let mut fixture = TerminalFixture::start().await;
+        let blocked = Arc::new(Notify::new());
+        let source = Source::new(b"cancelled").blocked(blocked.clone());
+        let cancel = CancellationToken::new();
+        let mut watched = arm_send(&fixture, "file", source, cancel.clone()).await;
+        let peer = &mut fixture.peer;
+        send(peer, &hex(1, ZRINIT_CRC32)).await;
+        expect_file_header(peer, Encoding::Crc32, "file", 9).await;
+        send(peer, &hex(9, 0)).await;
+        expect(peer, &binary(Encoding::Crc32, 10, 0)).await;
+        timeout(LIMIT, blocked.notified()).await.unwrap();
+        if disarm {
+            fixture
+                .runtime
+                .disarm_zmodem_send(fixture.owner, fixture.id)
+                .unwrap();
+            assert!(!cancel.is_cancelled());
+        } else {
+            cancel.cancel();
+        }
+        expect_abort(peer).await;
+        status(&mut watched, ZmodemStatus::Cancelled, LIMIT).await;
+        fixture.manager.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn times_out_an_idle_receiver_after_the_end_of_file() {
+    let mut fixture = TerminalFixture::start().await;
+    let payload = b"timeout".to_vec();
+    let source = Source::new(&payload);
+    let mut watched = arm_send(&fixture, "file", source, CancellationToken::new()).await;
+    let peer = &mut fixture.peer;
+    send(peer, &hex(1, ZRINIT_CRC32)).await;
+    expect_file_header(peer, Encoding::Crc32, "file", payload.len()).await;
+    send(peer, &hex(9, 0)).await;
+    let mut data = binary(Encoding::Crc32, 10, 0);
+    data.extend(packet(Encoding::Crc32, &payload, b'h'));
+    expect(peer, &data).await;
+    expect(peer, &binary(Encoding::Crc32, 11, payload.len() as u32)).await;
+    status(
+        &mut watched,
+        ZmodemStatus::Failed(Error::DeadlineExceeded),
+        Duration::from_secs(15),
+    )
+    .await;
+    expect_abort(peer).await;
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn times_out_an_arm_whose_peer_never_starts() {
+    let mut fixture = TerminalFixture::start().await;
+    let source = Source::new(b"file");
+    let mut watched = arm_send(&fixture, "file", source, CancellationToken::new()).await;
+    status(
+        &mut watched,
+        ZmodemStatus::Failed(Error::DeadlineExceeded),
+        Duration::from_secs(15),
+    )
+    .await;
+    let mut output = fixture
+        .manager
+        .subscribe(fixture.owner, fixture.id)
+        .unwrap()
+        .output;
+    send(&mut fixture.peer, b"prompt").await;
+    expect_output(&mut output, b"prompt").await;
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn preserves_ordinary_output_and_requires_owner_scoped_sending() {
+    let mut fixture = TerminalFixture::start().await;
+    let source = Source::new(b"file");
+    let runtime = &fixture.runtime;
+    let id = fixture.id;
+    let owner = fixture.owner;
+    let foreign = Owner {
+        user_id: UserId::new(2).unwrap(),
+        ..owner
+    };
+    assert_eq!(
+        runtime.zmodem_status(foreign, id).err(),
+        Some(Error::NotFound)
+    );
+    assert_eq!(
+        runtime.disarm_zmodem_send(foreign, id),
+        Err(Error::NotFound)
+    );
+    assert_eq!(
+        runtime
+            .arm_zmodem_send(
+                foreign,
+                id,
+                "file".into(),
+                Box::new(source.clone()),
+                CancellationToken::new(),
+            )
+            .await
+            .err(),
+        Some(Error::NotFound)
+    );
+    assert_eq!(runtime.disarm_zmodem_send(owner, id), Err(Error::NotFound));
+
+    let mut output = fixture.manager.subscribe(owner, id).unwrap().output;
+    send(&mut fixture.peer, b"before **\x18B00 ordinary").await;
+    expect_output(&mut output, b"before **\x18B00 ordinary").await;
+
+    let mut watched = arm_send(&fixture, "file", source.clone(), CancellationToken::new()).await;
+    assert_eq!(
+        runtime
+            .arm_zmodem_send(
+                owner,
+                id,
+                "file".into(),
+                Box::new(source),
+                CancellationToken::new(),
+            )
+            .await
+            .err(),
+        Some(Error::Conflict)
+    );
+    send(&mut fixture.peer, b"armed **").await;
+    expect_output(&mut output, b"armed ").await;
+    send(&mut fixture.peer, b"? ordinary**").await;
+    expect_output(&mut output, b"**? ordinary").await;
+    runtime.disarm_zmodem_send(owner, id).unwrap();
+    expect_output(&mut output, b"**").await;
+    status(&mut watched, ZmodemStatus::Cancelled, LIMIT).await;
+    send(&mut fixture.peer, b"after").await;
+    expect_output(&mut output, b"after").await;
+    fixture.manager.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn rejects_unsafe_send_metadata_and_unbounded_sources() {
+    let mut fixture = TerminalFixture::start().await;
+    let runtime = &fixture.runtime;
+    for (name, source, error) in [
+        ("bad\nname", Source::new(b"file"), Error::InvalidInput),
+        ("", Source::new(b"file"), Error::InvalidInput),
+        ("..", Source::new(b"file"), Error::InvalidInput),
+        (
+            "file",
+            Source::new(b"file").unknown_size(),
+            Error::InvalidInput,
+        ),
+        (
+            "file",
+            Source::new(b"").declared(MAX_FILE + 1),
+            Error::ResourceExhausted,
+        ),
+    ] {
+        assert_eq!(
+            runtime
+                .arm_zmodem_send(
+                    fixture.owner,
+                    fixture.id,
+                    name.into(),
+                    Box::new(source),
+                    CancellationToken::new(),
+                )
+                .await
+                .err(),
+            Some(error)
+        );
+    }
+    let observed = runtime.zmodem_status(fixture.owner, fixture.id).unwrap();
+    assert_eq!(*observed.borrow(), ZmodemStatus::Idle);
     fixture.manager.shutdown().await.unwrap();
 }

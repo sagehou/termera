@@ -43,4 +43,6 @@ jobs:
           python3 proofs/ghostty-vt/install-pinned.py "$ghostty_prefix"
           echo "GHOSTTY_VT_DIR=$ghostty_prefix" >> "$GITHUB_ENV"
       - name: Receive a file from sz
-        run: cargo test --locked -p termera-test-fixtures --features terminal-runtime --test zmodem -- --ignored
+        run: cargo test --locked -p termera-test-fixtures --features terminal-runtime --test zmodem -- --ignored receives_a_binary_file_from_lrzsz
+      - name: Send a file to rz
+        run: cargo test --locked -p termera-test-fixtures --features terminal-runtime --test zmodem -- --ignored sends_a_binary_file_to_lrzsz

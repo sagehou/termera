@@ -9,15 +9,19 @@ pub(super) const ZRINIT: u8 = 1;
 pub(super) const ZSINIT: u8 = 2;
 pub(super) const ZACK: u8 = 3;
 pub(super) const ZFILE: u8 = 4;
+pub(super) const ZSKIP: u8 = 5;
+pub(super) const ZNAK: u8 = 6;
 pub(super) const ZABORT: u8 = 7;
 pub(super) const ZFIN: u8 = 8;
 pub(super) const ZRPOS: u8 = 9;
 pub(super) const ZDATA: u8 = 10;
 pub(super) const ZEOF: u8 = 11;
 pub(super) const ZFERR: u8 = 12;
+pub(super) const ZCAN: u8 = 16;
 
 pub(super) const CANFDX: u8 = 0x01;
 pub(super) const CANFC32: u8 = 0x20;
+pub(super) const ZCBIN: u8 = 1;
 pub(super) const ZCRCE: u8 = b'h';
 pub(super) const ZCRCG: u8 = b'i';
 pub(super) const ZCRCQ: u8 = b'j';
@@ -26,6 +30,10 @@ pub(super) const ZCRCW: u8 = b'k';
 pub(super) const ZDLE: u8 = 0x18;
 pub(super) const CAN_LIMIT: u8 = 5;
 const XON: u8 = 0x11;
+const ZBIN: u8 = b'A';
+const ZBIN32: u8 = b'C';
+const ZRUB0: u8 = b'l';
+const ZRUB1: u8 = b'm';
 const HEADER_LIMIT: usize = 256;
 const PACKET_LIMIT: usize = 8 * 1024;
 const ENCODED_PACKET_LIMIT: usize = 2 * (PACKET_LIMIT + 5) + HEADER_LIMIT;
@@ -317,6 +325,69 @@ pub(super) fn reply(output: &mut Vec<u8>, kind: u8, position: u32) {
 pub(super) fn abort(output: &mut Vec<u8>) {
     reply(output, ZABORT, 0);
     output.extend_from_slice(&[ZDLE; 8]);
+}
+
+/// Encode a binary header with the sender's negotiated frame check.
+pub(super) fn frame(output: &mut Vec<u8>, kind: u8, position: u32, crc: Crc) {
+    output.extend_from_slice(&[
+        b'*',
+        ZDLE,
+        match crc {
+            Crc::Crc16 => ZBIN,
+            Crc::Crc32 => ZBIN32,
+        },
+    ]);
+    let [p0, p1, p2, p3] = position.to_le_bytes();
+    let header = [kind, p0, p1, p2, p3];
+    for byte in header {
+        escape(output, byte);
+    }
+    match crc {
+        Crc::Crc16 => {
+            for byte in crc16(header).to_be_bytes() {
+                escape(output, byte);
+            }
+        }
+        Crc::Crc32 => {
+            for byte in crc32(header).to_le_bytes() {
+                escape(output, byte);
+            }
+        }
+    }
+}
+
+/// Encode one data subpacket. The end marker is covered by the frame check.
+pub(super) fn packet(output: &mut Vec<u8>, data: &[u8], end: u8, crc: Crc) {
+    for &byte in data {
+        escape(output, byte);
+    }
+    output.push(ZDLE);
+    output.push(end);
+    match crc {
+        Crc::Crc16 => {
+            for byte in crc16(data.iter().copied().chain([end])).to_be_bytes() {
+                escape(output, byte);
+            }
+        }
+        Crc::Crc32 => {
+            for byte in crc32(data.iter().copied().chain([end])).to_le_bytes() {
+                escape(output, byte);
+            }
+        }
+    }
+    if end == ZCRCW {
+        output.push(XON);
+    }
+}
+
+/// Escape control characters and the two rubout forms that must not pass raw.
+fn escape(output: &mut Vec<u8>, byte: u8) {
+    match byte {
+        0x7f => output.extend_from_slice(&[ZDLE, ZRUB0]),
+        0xff => output.extend_from_slice(&[ZDLE, ZRUB1]),
+        _ if (byte & 0x7f) < 0x20 => output.extend_from_slice(&[ZDLE, byte ^ 0x40]),
+        _ => output.push(byte),
+    }
 }
 
 fn crc16(bytes: impl IntoIterator<Item = u8>) -> u16 {

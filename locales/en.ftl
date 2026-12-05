@@ -137,13 +137,14 @@ terminal-input-too-long = Input exceeds the 4,096-byte UTF-8 frame limit.
 terminal-input-busy = Send queue is busy; input was not resent.
 terminal-input-disconnected = Reconnect the stream before sending input.
 terminal-zmodem-receive = Receive a file with ZMODEM
-terminal-zmodem-cancel = Cancel ZMODEM receive
+terminal-zmodem-cancel = Cancel ZMODEM transfer
 terminal-zmodem-waiting = Waiting for the ZMODEM sender…
 terminal-zmodem-receiving = Receiving { $name } ({ $bytes } bytes)
+terminal-zmodem-sending = Sending { $name } ({ $bytes } bytes)
 terminal-zmodem-completed = Received { $name }
 terminal-zmodem-conflict = A file with that name already exists.
 terminal-zmodem-failed = The ZMODEM receive failed.
-terminal-zmodem-cancelled = The ZMODEM receive was cancelled.
+terminal-zmodem-cancelled = The ZMODEM transfer was cancelled.
 terminal-zmodem-no-folder = Open a local folder in Files before receiving a file.
 
 status-authenticated = Access token verified.
