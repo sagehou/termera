@@ -109,7 +109,8 @@ async fn open_text(
             let mut file = files.open_read(request, path).await?;
             (read_text(&mut file, request).await?, true)
         }
-        // Only SFTP can republish an original file in place.
+        // SFTP reports whether the server has an atomic replace extension;
+        // WebDAV replaces only when the server reports a strong snapshot tag.
         FileSource::Remote(remote) => match remote.sftp() {
             Some(files) => {
                 let mut file = files.open_read(request, path).await?;
@@ -118,7 +119,8 @@ async fn open_text(
             }
             None => {
                 let mut file = remote.open_read(request, path, size).await?;
-                (read_text(file.as_mut(), request).await?, false)
+                let can_save_original = remote.supports_replace();
+                (read_text(file.as_mut(), request).await?, can_save_original)
             }
         },
     };
@@ -361,8 +363,6 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content:
                     .map(|_| ()),
                 (FileSource::Remote(remote), Some(expected)) => {
                     remote
-                        .sftp()
-                        .ok_or(Error::Unsupported)?
                         .replace_small_file(
                             request,
                             &destination,
@@ -373,8 +373,6 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content:
                         .await
                 }
                 (FileSource::Remote(remote), None) => remote
-                    .sftp()
-                    .ok_or(Error::Unsupported)?
                     .upload_new_file(
                         request,
                         &destination,

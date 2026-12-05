@@ -2091,6 +2091,8 @@ export component FileWorkspace inherits Rectangle {
     in property <bool> left-mounted: true;
     in property <bool> single-pane: false;
     in property <bool> read-only: false;
+    in property <bool> left-can-modify: true;
+    in property <bool> right-can-modify: true;
     in property <bool> remote-connected: false;
     in property <[FileRow]> left-rows;
     in property <[FileRow]> right-rows;
@@ -2346,7 +2348,7 @@ export component FileWorkspace inherits Rectangle {
                     copy-available: root.left-mounted && root.left-copy-available;
                     can-rename: root.left-can-rename;
                     can-preview: root.left-mounted && root.left-can-preview;
-                    read-only: root.read-only;
+                    read-only: root.read-only || !root.left-can-modify;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 0; }
                     focus-changed(focused) => { root.left-focused-state = focused; }
@@ -2388,7 +2390,7 @@ export component FileWorkspace inherits Rectangle {
                     copy-available: root.left-mounted && root.right-copy-available;
                     can-rename: root.right-can-rename;
                     can-preview: root.right-can-preview;
-                    read-only: root.read-only;
+                    read-only: root.read-only || !root.right-can-modify;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 1; }
                     focus-changed(focused) => { root.right-focused-state = focused; }
