@@ -118,7 +118,7 @@ async fn open_text(
             }
             None => {
                 let mut file = remote.open_read(request, path, size).await?;
-                (read_text(&mut file, request).await?, false)
+                (read_text(file.as_mut(), request).await?, false)
             }
         },
     };
@@ -206,6 +206,7 @@ pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
         let Some(source) = files.source_at(side) else {
             return;
         };
+        let size = entry.size;
         let directory = files.panes[side].path.clone();
         let path = directory.join(entry.name.clone());
         let stop = files.shutdown.child_token();
@@ -220,7 +221,7 @@ pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
             stop: stop.clone(),
         });
         clear_draft(window);
-        (source, path, entry.size, shell.owner, stop)
+        (source, path, size, shell.owner, stop)
     };
 
     run(

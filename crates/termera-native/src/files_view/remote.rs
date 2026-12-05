@@ -11,8 +11,8 @@ use std::{
 };
 
 use crate::domain::{
-    CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, HostKeyStore,
-    Owner, RequestContext, SecretRef, SshEndpoint, SshFingerprint,
+    CapabilityFuture, ConnectionProfile, ConnectionTarget, Error, HostKeyStore, Owner,
+    RequestContext, SecretRef, SshEndpoint, SshFingerprint,
     files::{DirectoryReader, FilePath, FileProvider, FileReader, MAX_READ_BYTES},
 };
 use termera_protocols::{
@@ -91,7 +91,7 @@ impl RemoteProtocol {
 /// One mounted provider. Every variant implements the shared `FileProvider`
 /// contract; adapter-specific handles are opened only through `open_read`.
 pub(super) enum RemoteProvider {
-    Sftp(SftpFiles),
+    Sftp(Arc<SftpFiles>),
     Ftp(FtpFiles),
     WebDav(Arc<WebDavFiles>),
     S3(Arc<S3Files>),
@@ -109,7 +109,7 @@ impl RemoteProvider {
 
     /// The SFTP adapter when this endpoint can mutate entries. Every other
     /// provider is read-only until it can refuse an existing destination.
-    pub fn sftp(&self) -> Option<&SftpFiles> {
+    pub fn sftp(&self) -> Option<&Arc<SftpFiles>> {
         match self {
             Self::Sftp(files) => Some(files),
             _ => None,
@@ -360,7 +360,7 @@ impl Login {
     }
 
     pub async fn open(
-        self,
+        mut self,
         owner: Owner,
         keys: Arc<dyn HostKeyStore>,
         shutdown: CancellationToken,
@@ -384,7 +384,7 @@ impl Login {
     /// Opens the SCP adapter over the same authorised SSH route. Only an SSH
     /// endpoint can start a legacy SCP transfer.
     pub async fn open_scp(
-        self,
+        mut self,
         owner: Owner,
         keys: Arc<dyn HostKeyStore>,
         shutdown: CancellationToken,
@@ -407,36 +407,41 @@ impl Login {
     }
 
     async fn connect(
-        &self,
+        &mut self,
         owner: Owner,
         keys: Arc<dyn HostKeyStore>,
         shutdown: &CancellationToken,
         stop: &CancellationToken,
         request: RequestContext<'_>,
     ) -> Result<RemoteProvider, Error> {
-        match self.profile.target() {
+        // The saved target is cloned so that the SSH branch can take the login
+        // by mutable reference without overlapping borrows.
+        let target = self.profile.target().clone();
+        match target {
             ConnectionTarget::Ssh { .. } => {
                 let (ssh, profile) = self.authorize(request, keys, stop).await?;
-                Ok(RemoteProvider::Sftp(SftpFiles::new(
+                Ok(RemoteProvider::Sftp(Arc::new(SftpFiles::new(
                     ssh,
                     owner,
                     profile,
                     SshOptions::default(),
                     shutdown,
-                )?))
+                )?)))
             }
-            ConnectionTarget::Ftp { explicit_tls, .. } => {
-                let ConnectionTarget::Ftp { host, port, .. } = self.profile.target() else {
-                    return Err(Error::Internal);
-                };
-                let endpoint = FtpEndpoint::new(host, *port)?;
+            ConnectionTarget::Ftp {
+                host,
+                port,
+                explicit_tls,
+                ..
+            } => {
+                let endpoint = FtpEndpoint::new(&host, port)?;
                 let account = FtpAccount::new(self.username.clone(), SecretRef::new(1)?)?;
-                let options = if *explicit_tls {
+                let options = if explicit_tls {
                     FtpOptions::explicit_tls()
                 } else {
                     FtpOptions::plaintext()
                 };
-                let secret = self.secret.clone().ok_or(Error::AuthenticationFailed)?;
+                let secret = self.secret.take().ok_or(Error::AuthenticationFailed)?;
                 let credentials: Arc<dyn SecretStore> = Arc::new(SessionSecret {
                     owner,
                     reference: SecretRef::new(1)?,
@@ -452,16 +457,13 @@ impl Login {
                 )?))
             }
             ConnectionTarget::WebDav { url, .. } => {
-                let credentials = match &self.secret {
-                    Some(secret) => Some(WebDavCredentials::new(
-                        self.username.clone(),
-                        secret.clone(),
-                    )?),
+                let credentials = match self.secret.take() {
+                    Some(secret) => Some(WebDavCredentials::new(self.username.clone(), secret)?),
                     None => None,
                 };
                 Ok(RemoteProvider::WebDav(Arc::new(WebDavFiles::new(
                     owner,
-                    url,
+                    &url,
                     credentials,
                     shutdown,
                 )?)))
@@ -471,16 +473,13 @@ impl Login {
                 region,
                 bucket,
                 prefix,
-                ..
+                access_key,
             } => {
-                let config = S3Config::new(endpoint, region, bucket, prefix)?;
-                let ConnectionTarget::S3 { access_key, .. } = self.profile.target() else {
-                    return Err(Error::Internal);
-                };
-                let secret = self.secret.clone().ok_or(Error::AuthenticationFailed)?;
+                let config = S3Config::new(&endpoint, &region, &bucket, &prefix)?;
+                let secret = self.secret.take().ok_or(Error::AuthenticationFailed)?;
                 let credentials = S3Credentials::new(
                     owner,
-                    SecretBytes::new(access_key.as_bytes().to_vec())?,
+                    SecretBytes::new(access_key.into_bytes())?,
                     secret,
                     None,
                 )?;
@@ -495,7 +494,7 @@ impl Login {
     }
 
     async fn authorize(
-        &self,
+        &mut self,
         request: RequestContext<'_>,
         keys: Arc<dyn HostKeyStore>,
         stop: &CancellationToken,
@@ -506,11 +505,11 @@ impl Login {
             .profile
             .credential()
             .ok_or(Error::AuthenticationFailed)?;
-        let credentials: Arc<dyn SecretStore> = match &self.secret {
-            Some(password) => Arc::new(SessionSecret {
+        let credentials: Arc<dyn SecretStore> = match self.secret.take() {
+            Some(secret) => Arc::new(SessionSecret {
                 owner: request.owner(),
                 reference,
-                secret: password.clone(),
+                secret,
             }),
             None => Arc::new(
                 tokio::task::spawn_blocking(OsVault::open)
@@ -590,7 +589,7 @@ mod tests {
     use termera_storage::SqliteStore;
     use tokio::runtime::Handle;
 
-    use crate::domain::{TenantId, UserId};
+    use crate::domain::{ConnectionId, TenantId, UserId};
 
     use super::*;
 
@@ -701,10 +700,10 @@ mod tests {
             Err(Error::Unsupported)
         ));
         let oversized = "s".repeat(MAX_SECRET_BYTES + 1);
-        assert_eq!(
+        assert!(matches!(
             Login::new(&profile(ftp_target(true)), "user", &oversized, ""),
             Err(Error::InvalidInput)
-        );
+        ));
     }
 
     #[test]
