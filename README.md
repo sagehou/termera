@@ -54,6 +54,7 @@ iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
 - [Web service deployment](docs/WEB_SERVICE.md)
 - [Shared Rust service and API contract](docs/CORE_API.md)
 - [Feature parity matrix](docs/FEATURE_PARITY.md)
+- [Database providers](docs/DATABASES.md)
 - [Architecture decisions](docs/DECISIONS.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Execution order and dependencies](docs/EXECUTION_ORDER.md)

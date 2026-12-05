@@ -6873,6 +6873,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "termera-databases"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "tempfile",
+ "termera-domain",
+ "termera-security",
+ "tokio",
+]
+
+[[package]]
 name = "termera-domain"
 version = "0.1.0"
 

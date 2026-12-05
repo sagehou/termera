@@ -81,7 +81,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | PostgreSQL / CockroachDB | planned |
 | Oracle | validating |
 | SQL Server | validating |
-| SQLite | planned |
+| SQLite | in-progress | Provider contract, validated profiles, checked parameter binding, bounded streaming, cancellation/timeouts, transactions through SQL and read-only mode are implemented. Workbench UI, schema tree and row editing are pending. [Database providers](DATABASES.md) |
 | ClickHouse | validating |
 | rqlite | planned |
 | DM (Dameng) | validating |
@@ -90,7 +90,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | MongoDB | planned |
 | Elasticsearch | planned |
 
-Database scope includes connection profiles, schema/tree navigation, query editor, result grid, pagination, safe row editing, transactions where supported, import/export, query history, and AI-assisted query generation.
+Database scope includes connection profiles, schema/tree navigation, query editor, result grid, pagination, safe row editing, transactions where supported, import/export, query history, and AI-assisted query generation. The first provider framework and SQLite adapter are in progress; the remaining engines are planned.
 
 ## Containers and infrastructure
 
