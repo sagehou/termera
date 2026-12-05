@@ -481,6 +481,8 @@ async fn compare(
     expected: &[u8],
     cancel: &CancellationToken,
 ) -> Result<(), Error> {
+    // The snapshot read is not a commit point, so an expired budget stops it.
+    request.check()?;
     let url = path::request_url(&files.root, path, false)?;
     let response = tokio::select! {
         biased;
