@@ -74,8 +74,15 @@ impl BoundedTcp {
     pub(super) fn new(socket: TcpStream, limit: FrameLimit, stop: CancellationToken) -> Self {
         let (reader, writer) = socket.into_split();
         Self {
-            reader: Reader { socket: reader, limit, stop: stop.clone() },
-            writer: Writer { socket: writer, stop },
+            reader: Reader {
+                socket: reader,
+                limit,
+                stop: stop.clone(),
+            },
+            writer: Writer {
+                socket: writer,
+                stop,
+            },
         }
     }
 }

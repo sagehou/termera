@@ -256,7 +256,10 @@ async fn pending_reply_observes_caller_and_shutdown() {
 
     let (_send, receive) = oneshot::channel::<Result<(), Error>>();
     stop.cancel();
-    assert_eq!(wait(self::request(1), &stop, receive).await, Err(Error::Cancelled));
+    assert_eq!(
+        wait(self::request(1), &stop, receive).await,
+        Err(Error::Cancelled)
+    );
 }
 
 #[test]
