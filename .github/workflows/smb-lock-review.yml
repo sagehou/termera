@@ -34,7 +34,7 @@ jobs:
 
           [patch.crates-io]
           sspi = { path = "$RUNNER_TEMP/sspi-0.23.1" }
-          picky = { git = "https://github.com/Devolutions/picky-rs", rev = "9816dc5483709507898fe5d257386cb9eef8ce7c" }
+          picky = { version = "=7.0.0-rc.30", git = "https://github.com/Devolutions/picky-rs", rev = "9816dc5483709507898fe5d257386cb9eef8ce7c" }
           picky-asn1 = { git = "https://github.com/Devolutions/picky-rs", rev = "9816dc5483709507898fe5d257386cb9eef8ce7c" }
           picky-asn1-der = { git = "https://github.com/Devolutions/picky-rs", rev = "9816dc5483709507898fe5d257386cb9eef8ce7c" }
           picky-asn1-x509 = { git = "https://github.com/Devolutions/picky-rs", rev = "9816dc5483709507898fe5d257386cb9eef8ce7c" }
