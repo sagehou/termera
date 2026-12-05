@@ -88,10 +88,15 @@ jobs:
           "$fixture/minio" server --address 127.0.0.1:9000 --console-address 127.0.0.1:9001 \
             --certs-dir "$fixture/certs" "$fixture/data" >"$fixture/server.log" 2>&1 &
           minio_pid=$!
-          for _ in $(seq 1 100); do
-            if curl -fsS --noproxy '*' --max-time 1 --cacert "$TERMERA_S3_CA_CERT" \
-              "$TERMERA_S3_URL/minio/health/ready" >/dev/null 2>&1; then
-              ready=true
+          # The health endpoints can answer before the S3 API accepts requests,
+          # so the first real request is retried until the bucket exists.
+          created=false
+          for _ in $(seq 1 200); do
+            if printf 'user = "%s:%s"\n' "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" |
+              curl -q -fsS --config - --noproxy '*' --max-time 5 \
+                --cacert "$TERMERA_S3_CA_CERT" --aws-sigv4 'aws:amz:us-east-1:s3' \
+                --request PUT --data-binary '' "$TERMERA_S3_URL/$TERMERA_S3_BUCKET" >/dev/null 2>&1; then
+              created=true
               break
             fi
             if ! kill -0 "$minio_pid" 2>/dev/null; then
@@ -99,14 +104,11 @@ jobs:
             fi
             sleep 0.1
           done
-          if [[ ${ready:-false} != true ]]; then
-            echo 'MinIO did not become ready over loopback TLS' >&2
+          if [[ "$created" != true ]]; then
+            echo 'MinIO did not accept the fixture bucket' >&2
+            tail -n 40 "$fixture/server.log" >&2 || true
             exit 1
           fi
 
-          printf 'user = "%s:%s"\n' "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" |
-            curl -q -fsS --config - --noproxy '*' --max-time 5 \
-              --cacert "$TERMERA_S3_CA_CERT" --aws-sigv4 'aws:amz:us-east-1:s3' \
-              --request PUT --data-binary '' "$TERMERA_S3_URL/$TERMERA_S3_BUCKET" >/dev/null
           cargo test --locked -p termera-test-fixtures --test s3 \
             mutates_a_real_s3_prefix -- --ignored --nocapture
