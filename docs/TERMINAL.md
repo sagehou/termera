@@ -22,6 +22,16 @@ On desktop, release captured input and Ctrl-click an OSC 8 link to inspect its d
 
 The recording integration can request a same-version, in-memory checkpoint via `TerminalRuntime::snapshot` and subscribe to output through the session manager. The checkpoint is owner-scoped and capped at 4 MiB. The output stream signals lag or generation changes so a replay consumer can detect discontinuities. Native terminal content stays in memory by default.
 
+## ZMODEM receive
+
+`TerminalRuntime::arm_zmodem` allows one incoming file on the current transport for an owner and session. It takes a destination `ZmodemSink` and a cancellation token. The returned watch channel and `zmodem_status` expose idle, waiting, receiving with name, size and byte count, completed, failed or cancelled. `disarm_zmodem` signals cancellation of the active arm. Reconnecting starts unarmed.
+
+The runtime detects the hex start header across PTY reads before forwarding output to Ghostty or the session manager. Transfer bytes stay out of both streams. Receiver replies use the terminal's ordered write queue. The receiver accepts CRC16 and CRC32 subpackets and uses the last component of the UTF-8 filename after stripping Unix and Windows paths. It rejects control characters and requires a declared decimal size. Limits are 255 bytes for the basename, 1 KiB for metadata, 256 wire bytes for a header and its framing, 8 KiB for decoded subpackets and 1 GiB for the file. Five consecutive CAN characters cancel a transfer.
+
+The sink stages the file until a valid `ZEOF` confirms the size. `ZmodemTarget::commit` publishes atomically and returns `Error::Conflict` if the destination exists. Dropping a staged target discards it. The receive times out after 10 seconds waiting for a start or 10 seconds without transfer activity. After aborting an active transfer, the runtime suppresses in-flight bytes through the peer's cancel sequence or until the stream has been idle for 10 seconds. Completion follows the `ZFIN` and `OO` exchange. An interruption during that exchange leaves an already published file intact.
+
+This receive capability covers one file per arm. Sending, batch transfers, resume, and shell UI integration are outside its current scope. The scripted tests cover filtering, framing, checksums, path handling, conflict, cancellation and timeout. The Linux interoperability workflow connects a real `sz` process to the runtime and verifies the published bytes. [ZMODEM interoperability workflow](../.github/workflows/zmodem.yml)
+
 ## Checks
 
 ```sh
@@ -29,6 +39,7 @@ python3 proofs/ghostty-vt/install-pinned.py "$GHOSTTY_VT_DIR"
 cargo test --locked --manifest-path proofs/ghostty-vt/Cargo.toml
 cargo test --locked -p termera-terminal --features runtime
 cargo test --locked -p termera-test-fixtures --features terminal-runtime --test ssh ssh_output_keeps_its_terminal_and_style_through_detachment
+cargo test --locked -p termera-test-fixtures --features terminal-runtime --test zmodem -- --ignored
 cargo test --locked -p termera-native --features shell-tests,terminal
 SLINT_BACKEND=winit-software SLINT_SCALE_FACTOR=2 cargo run --locked -p termera-native --features shell-tests,terminal -- --terminal-smoke
 SLINT_BACKEND=winit-software cargo run --locked -p termera-native --features terminal -- --smoke

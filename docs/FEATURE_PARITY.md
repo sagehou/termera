@@ -58,7 +58,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | S3-compatible storage | in-progress | Desktop Files mounts a saved bucket prefix for read-only browsing, preview and queued downloads. Object mutations are pending. [File providers](FILES.md#s3-compatible-browsing) |
 | Local filesystem | in-progress | Desktop Files supports rooted browsing, cancellable copy, folder creation and confirmed batch deletion. Linux and macOS provide no-overwrite rename. Android Files supports read-only browsing of a tree chosen through the system picker. [File providers](FILES.md) |
 | WSL filesystem | planned |
-| ZMODEM | validating |
+| ZMODEM | in-progress | Explicitly armed single-file receive in the terminal runtime. The Linux fixture exercises `sz` from lrzsz. Shell UI integration, sending and batch transfers are pending. [ZMODEM receive](TERMINAL.md#zmodem-receive) |
 | Dual-pane file manager | in-progress | The desktop shell browses a selected local root and one optional remote endpoint (SFTP, FTP/FTPS, WebDAV or S3). Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |
 | Transfer queue | in-progress | Desktop local copies and SFTP downloads can resume a retained partial in the current session. SFTP upload resume requires the server's `copy-data` extension. [File provider checks](FILES.md#resuming-an-interrupted-transfer) |
 | Batch operations | in-progress | Desktop Files supports per-pane multiselect, queued copy/upload/download of regular files, and confirmed deletion of files or empty folders. [Native file workspace](NATIVE_SHELL.md#files) |

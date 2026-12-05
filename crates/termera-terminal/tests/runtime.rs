@@ -7,7 +7,7 @@ use std::{
 
 use termera_domain::{
     Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, Owner,
-    RequestContext, Session, SessionProvider, SessionState, TenantId, UserId,
+    RequestContext, Session, SessionId, SessionProvider, SessionState, TenantId, UserId,
 };
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
 use termera_terminal::{
@@ -20,6 +20,9 @@ use tokio::{
     sync::watch,
     time::timeout,
 };
+
+#[path = "runtime/zmodem.rs"]
+mod zmodem;
 
 const LIMIT: Duration = Duration::from_secs(5);
 
@@ -47,6 +50,62 @@ impl Connector for Fixture {
     }
 }
 
+struct TerminalFixture {
+    owner: Owner,
+    id: SessionId,
+    runtime: TerminalRuntime,
+    manager: SessionManager,
+    peer: DuplexStream,
+}
+
+impl TerminalFixture {
+    async fn start() -> Self {
+        let owner = Owner {
+            tenant_id: TenantId::new(1).unwrap(),
+            user_id: UserId::new(1).unwrap(),
+        };
+        let runtime = TerminalRuntime::new().unwrap();
+        let (peer, stream) = duplex(1024);
+        let connector = runtime.connector(Arc::new(Fixture(Mutex::new(Some(stream)))));
+        let manager = SessionManager::new(
+            Handle::current(),
+            Arc::new(connector),
+            SessionPolicy {
+                max_retries: 0,
+                ..Default::default()
+            },
+        );
+        let profile = ConnectionProfile::new(
+            ConnectionId::new(1).unwrap(),
+            "Fixture".into(),
+            ConnectionTarget::LocalShell,
+            None,
+        )
+        .unwrap();
+        let request = RequestContext::new(owner, Instant::now() + LIMIT, &|| false);
+        let id = manager
+            .start(request, profile, Capability::Terminal)
+            .await
+            .unwrap()
+            .id;
+        let mut state = manager.subscribe(owner, id).unwrap().state;
+        timeout(LIMIT, async {
+            while state.current().state != SessionState::Active {
+                state.recv().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        Self {
+            owner,
+            id,
+            runtime,
+            manager,
+            peer,
+        }
+    }
+}
+
 async fn latest(view: &mut watch::Receiver<Option<Arc<Viewport>>>, prefix: &str) -> Arc<Viewport> {
     timeout(LIMIT, async {
         loop {
@@ -71,43 +130,13 @@ async fn latest(view: &mut watch::Receiver<Option<Arc<Viewport>>>, prefix: &str)
 
 #[tokio::test]
 async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
-    let owner = Owner {
-        tenant_id: TenantId::new(1).unwrap(),
-        user_id: UserId::new(1).unwrap(),
-    };
-    let runtime = TerminalRuntime::new().unwrap();
-    let (mut peer, stream) = duplex(1024);
-    let connector = runtime.connector(Arc::new(Fixture(Mutex::new(Some(stream)))));
-    let manager = SessionManager::new(
-        Handle::current(),
-        Arc::new(connector),
-        SessionPolicy {
-            max_retries: 0,
-            ..Default::default()
-        },
-    );
-    let profile = ConnectionProfile::new(
-        ConnectionId::new(1).unwrap(),
-        "Fixture".into(),
-        ConnectionTarget::LocalShell,
-        None,
-    )
-    .unwrap();
-    let request = RequestContext::new(owner, Instant::now() + LIMIT, &|| false);
-    let id = manager
-        .start(request, profile, Capability::Terminal)
-        .await
-        .unwrap()
-        .id;
-    let mut state = manager.subscribe(owner, id).unwrap().state;
-    timeout(LIMIT, async {
-        while state.current().state != SessionState::Active {
-            state.recv().await.unwrap();
-        }
-    })
-    .await
-    .unwrap();
-
+    let TerminalFixture {
+        owner,
+        id,
+        runtime,
+        manager,
+        mut peer,
+    } = TerminalFixture::start().await;
     let foreign = Owner {
         user_id: UserId::new(2).unwrap(),
         ..owner
