@@ -16,14 +16,17 @@ use std::{
 use futures_util::{Stream, StreamExt};
 use smb::{
     Connection, ConnectionConfig, CreateOptions, Dialect, Directory, FileAccessMask,
-    FileBasicInformation, FileCreateArgs, FileDirectoryInformation, GetLen, Guid, ReadAt,
-    Resource, ShareType, Status, Tree, UncPath,
+    FileBasicInformation, FileCreateArgs, FileDirectoryInformation, GetLen, Guid, ReadAt, Resource,
+    ShareType, Status, Tree, UncPath,
     connection::{AuthMethodsConfig, EncryptionMode},
 };
 use sspi::{AuthIdentity, Username};
 use termera_domain::{
     CapabilityFuture, Error, Owner, RequestContext, SecretRef,
-    files::{DirectoryPage, DirectoryReader, FileEntry, FileKind, FileName, FilePath, FileProvider, MAX_READ_BYTES},
+    files::{
+        DirectoryPage, DirectoryReader, FileEntry, FileKind, FileName, FilePath, FileProvider,
+        MAX_READ_BYTES,
+    },
 };
 use termera_security::{SecretBytes, SecretStore};
 use tokio::{
@@ -53,12 +56,16 @@ impl SmbEndpoint {
         let host = if let Ok(address) = host.parse::<IpAddr>() {
             address.to_string()
         } else {
-            let labels = host.strip_suffix('.').unwrap_or(host).split('.');
-            if host.len() > 253 || !labels.into_iter().all(|label| {
-                !label.is_empty() && label.len() <= 63 && label.bytes().all(|byte| {
-                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+            let mut labels = host.strip_suffix('.').unwrap_or(host).split('.');
+            if host.len() > 253
+                || !labels.all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && label
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
                 })
-            }) {
+            {
                 return Err(Error::InvalidInput);
             }
             host.to_ascii_lowercase()
@@ -113,7 +120,10 @@ impl SmbAccount {
         if username.account_name().trim().is_empty() {
             return Err(Error::InvalidInput);
         }
-        Ok(Self { username, credential })
+        Ok(Self {
+            username,
+            credential,
+        })
     }
 
     pub fn username(&self) -> &str {
@@ -139,7 +149,10 @@ impl SmbOptions {
             compression_enabled: false,
             disable_notifications: true,
             smb2_only_negotiate: true,
-            auth_methods: AuthMethodsConfig { ntlm: true, kerberos: false },
+            auth_methods: AuthMethodsConfig {
+                ntlm: true,
+                kerberos: false,
+            },
             ..ConnectionConfig::default()
         }
     }
@@ -180,11 +193,16 @@ impl SmbFiles {
         })
     }
 
-    fn worker<F>(&self, work: impl FnOnce(Arc<Target>) -> F + Send + 'static) -> Result<Operation, Error>
+    fn worker<F>(
+        &self,
+        work: impl FnOnce(Arc<Target>) -> F + Send + 'static,
+    ) -> Result<Operation, Error>
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let permit = Arc::clone(&self.slots).try_acquire_owned().map_err(|_| Error::ResourceExhausted)?;
+        let permit = Arc::clone(&self.slots)
+            .try_acquire_owned()
+            .map_err(|_| Error::ResourceExhausted)?;
         let stop = self.stop.child_token();
         let guard = stop.clone().drop_guard();
         let cancel = stop.clone();
@@ -197,7 +215,10 @@ impl SmbFiles {
                 () = work(target) => {},
             }
         });
-        Ok(Operation { stop, _guard: guard })
+        Ok(Operation {
+            stop,
+            _guard: guard,
+        })
     }
 }
 
@@ -270,6 +291,7 @@ struct Target {
 }
 
 struct Peer {
+    _io: DropGuard,
     connection: Connection,
     _session: smb::Session,
     tree: Tree,
@@ -281,15 +303,23 @@ impl Target {
         let tcp = TcpStream::connect((self.endpoint.host(), self.endpoint.port()))
             .await
             .map_err(io_error)?;
+        let stop = CancellationToken::new();
+        let io = stop.clone().drop_guard();
         let limit = FrameLimit::new();
         let connection = Connection::from_transport(
-            Box::new(BoundedTcp::new(tcp, limit.clone())),
+            Box::new(BoundedTcp::new(tcp, limit.clone(), stop)),
             self.endpoint.host(),
             Guid::generate(),
             self.config.clone(),
-        ).await.map_err(|error| limit.map_error(error))?;
+        )
+        .await
+        .map_err(|error| limit.map_error(error))?;
 
-        let slot = self.credential_slots.clone().try_acquire_owned().map_err(|_| Error::ResourceExhausted)?;
+        let slot = self
+            .credential_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::ResourceExhausted)?;
         let store = Arc::clone(&self.credentials);
         let owner = self.owner;
         let reference = self.account.credential();
@@ -297,10 +327,13 @@ impl Target {
             let _slot = slot;
             store.read(owner, reference)
         })
-            .await.map_err(|_| Error::Internal)??;
+        .await
+        .map_err(|_| Error::Internal)??;
         let identity = AuthIdentity {
             username: self.account.username.clone(),
-            password: valid_password(SecretBytes::as_bytes(&password))?.to_owned().into(),
+            password: valid_password(SecretBytes::as_bytes(&password))?
+                .to_owned()
+                .into(),
         };
         drop(password);
         let session = connection.authenticate(identity).await.map_err(|error| {
@@ -310,26 +343,46 @@ impl Target {
             limit.map_error(error)
         })?;
         // A direct tree connection has no referral resolution or extra shares.
-        let tree = session.tree_connect(&self.share).await.map_err(|error| limit.map_error(error))?;
+        let tree = session
+            .tree_connect(&self.share)
+            .await
+            .map_err(|error| limit.map_error(error))?;
         if tree.is_dfs_root().map_err(smb_error)? {
             return Err(Error::Unsupported);
         }
-        Ok(Peer { connection, _session: session, tree, limit })
+        Ok(Peer {
+            _io: io,
+            connection,
+            _session: session,
+            tree,
+            limit,
+        })
     }
 
-    async fn list(&self, path: &str, opened: oneshot::Sender<Result<(), Error>>, mut requests: mpsc::Receiver<PageReply>) {
+    async fn list(
+        &self,
+        path: &str,
+        opened: oneshot::Sender<Result<(), Error>>,
+        mut requests: mpsc::Receiver<PageReply>,
+    ) {
         let result = async {
             let peer = self.connect().await?;
             let Resource::Directory(directory) = peer.open(path, true).await? else {
                 return Err(Error::InvalidInput);
             };
-            let query_size = peer.connection.conn_info().ok_or(Error::Unavailable)?
-                .negotiation.max_transact_size.min(DIRECTORY_BUFFER);
+            let query_size = peer
+                .connection
+                .conn_info()
+                .ok_or(Error::Unavailable)?
+                .negotiation
+                .max_transact_size
+                .min(DIRECTORY_BUFFER);
             if query_size == 0 {
                 return Err(Error::Unsupported);
             }
             Ok((peer, Arc::new(directory), query_size))
-        }.await;
+        }
+        .await;
         let (peer, directory, query_size) = match result {
             Ok(value) => value,
             Err(error) => {
@@ -342,27 +395,36 @@ impl Target {
         }
         // QUERY_DIRECTORY adds an eight-byte response header inside the SMB envelope.
         peer.limit.set(SMB_ENVELOPE_BYTES + 8 + query_size as usize);
-        let mut records = None;
+        let Some(mut reply) = requests.recv().await else {
+            return;
+        };
+        let mut records = match Directory::query_with_options::<FileDirectoryInformation>(
+            &directory, "*", query_size,
+        )
+        .await
+        {
+            Ok(stream) => stream.map(directory_record),
+            Err(error) => {
+                let _ = reply.send(Err(peer.limit.map_error(error)));
+                return;
+            }
+        };
         let mut lookahead = None;
-        while let Some(reply) = requests.recv().await {
-            let records = match &mut records {
-                Some(records) => records,
-                slot @ None => match Directory::query_with_options::<FileDirectoryInformation>(
-                    &directory, "*", query_size,
-                ).await {
-                    Ok(stream) => slot.insert(stream.map(directory_record)),
-                    Err(error) => {
-                        let _ = reply.send(Err(peer.limit.map_error(error)));
-                        break;
-                    }
-                },
+        loop {
+            let result = assemble_page(&mut records, &mut lookahead).await;
+            let result = if peer.limit.exceeded() {
+                Err(Error::ResourceExhausted)
+            } else {
+                result
             };
-            let result = assemble_page(records, &mut lookahead).await;
-            let result = if peer.limit.exceeded() { Err(Error::ResourceExhausted) } else { result };
             let more = result.as_ref().is_ok_and(|page| page.has_more);
             if reply.send(result).is_err() || !more {
                 break;
             }
+            let Some(next) = requests.recv().await else {
+                break;
+            };
+            reply = next;
         }
     }
 
@@ -371,16 +433,33 @@ impl Target {
         let Resource::File(file) = peer.open(path, false).await? else {
             return Err(Error::InvalidInput);
         };
-        let max_read = peer.connection.conn_info().ok_or(Error::Unavailable)?.negotiation.max_read_size;
-        let available = file.get_len().await.map_err(smb_error)?.saturating_sub(offset);
+        let max_read = peer
+            .connection
+            .conn_info()
+            .ok_or(Error::Unavailable)?
+            .negotiation
+            .max_read_size;
+        let available = file
+            .get_len()
+            .await
+            .map_err(smb_error)?
+            .saturating_sub(offset);
         let count = available.min(u64::from(limit.get().min(max_read))) as usize;
         if count == 0 {
-            return if available == 0 { Ok(Vec::new()) } else { Err(Error::Unsupported) };
+            return if available == 0 {
+                Ok(Vec::new())
+            } else {
+                Err(Error::Unsupported)
+            };
         }
         // read_at copies into the supplied slice, so cap the response to the requested payload.
-        peer.limit.set(SMB_ENVELOPE_BYTES + smb::ReadResponse::STRUCT_SIZE - 1 + count);
+        peer.limit
+            .set(SMB_ENVELOPE_BYTES + smb::ReadResponse::STRUCT_SIZE - 1 + count);
         let mut buffer = vec![0; count];
-        let read = file.read_at(&mut buffer, offset).await.map_err(|error| peer.limit.map_error(error))?;
+        let read = file
+            .read_at(&mut buffer, offset)
+            .await
+            .map_err(|error| peer.limit.map_error(error))?;
         buffer.truncate(read);
         Ok(buffer)
     }
@@ -388,12 +467,17 @@ impl Target {
 
 impl Peer {
     async fn open(&self, path: &str, directory: bool) -> Result<Resource, Error> {
-        let mut args = FileCreateArgs::make_open_existing(FileAccessMask::new().with_generic_read(true));
+        let mut args =
+            FileCreateArgs::make_open_existing(FileAccessMask::new().with_generic_read(true));
         args.options = CreateOptions::new()
             .with_directory_file(directory)
             .with_non_directory_file(!directory)
             .with_open_reparse_point(true);
-        let resource = self.tree.create(path, &args).await.map_err(|error| self.limit.map_error(error))?;
+        let resource = self
+            .tree
+            .create(path, &args)
+            .await
+            .map_err(|error| self.limit.map_error(error))?;
         let handle = match &resource {
             Resource::Directory(directory) => directory.handle(),
             Resource::File(file) => file.handle(),
@@ -402,7 +486,10 @@ impl Peer {
         if handle.share_type() != ShareType::Disk {
             return Err(Error::Unsupported);
         }
-        let info = handle.query_info::<FileBasicInformation>().await.map_err(|error| self.limit.map_error(error))?;
+        let info = handle
+            .query_info::<FileBasicInformation>()
+            .await
+            .map_err(|error| self.limit.map_error(error))?;
         if info.file_attributes.reparse_point() {
             return Err(Error::Unsupported);
         }
@@ -421,12 +508,18 @@ struct Listing {
 }
 
 impl DirectoryReader for Listing {
-    fn next_page<'a>(&'a mut self, request: RequestContext<'a>) -> CapabilityFuture<'a, DirectoryPage> {
+    fn next_page<'a>(
+        &'a mut self,
+        request: RequestContext<'a>,
+    ) -> CapabilityFuture<'a, DirectoryPage> {
         Box::pin(async move {
             check_request(request, self.owner, &self.shutdown)?;
             if let Some(end) = self.end {
                 end?;
-                return Ok(DirectoryPage { entries: Vec::new(), has_more: false });
+                return Ok(DirectoryPage {
+                    entries: Vec::new(),
+                    has_more: false,
+                });
             }
             check_request(request, self.owner, &self.operation.stop)?;
             let cancel = self.operation.stop.clone().drop_guard();
@@ -465,12 +558,20 @@ async fn assemble_page(
         };
         match record {
             Some(Record::Entry(entry)) => entries.push(entry),
-            Some(Record::Skip) => {},
-            Some(Record::End) | None => return Ok(DirectoryPage { entries, has_more: false }),
+            Some(Record::Skip) => {}
+            Some(Record::End) | None => {
+                return Ok(DirectoryPage {
+                    entries,
+                    has_more: false,
+                });
+            }
         }
     }
     *lookahead = records.next().await.transpose()?;
-    Ok(DirectoryPage { entries, has_more: matches!(lookahead, Some(Record::Entry(_) | Record::Skip)) })
+    Ok(DirectoryPage {
+        entries,
+        has_more: matches!(lookahead, Some(Record::Entry(_) | Record::Skip)),
+    })
 }
 
 fn directory_record(result: smb::Result<FileDirectoryInformation>) -> Result<Record, Error> {
@@ -479,8 +580,11 @@ fn directory_record(result: smb::Result<FileDirectoryInformation>) -> Result<Rec
         Err(error) if status(&error) == Some(Status::U32_NO_MORE_FILES) => return Ok(Record::End),
         Err(error) => return Err(smb_error(error)),
     };
-    let Some(name) = String::try_from(info.file_name).ok()
-        .filter(|value| valid_component(value, 255)).and_then(|value| FileName::new(value).ok()) else {
+    let Some(name) = String::try_from(info.file_name)
+        .ok()
+        .filter(|value| valid_component(value, 255))
+        .and_then(|value| FileName::new(value).ok())
+    else {
         return Ok(Record::Skip);
     };
     let kind = if info.file_attributes.reparse_point() {
@@ -490,10 +594,18 @@ fn directory_record(result: smb::Result<FileDirectoryInformation>) -> Result<Rec
     } else {
         FileKind::File
     };
-    Ok(Record::Entry(FileEntry { name, kind, size: (kind == FileKind::File).then_some(info.end_of_file) }))
+    Ok(Record::Entry(FileEntry {
+        name,
+        kind,
+        size: (kind == FileKind::File).then_some(info.end_of_file),
+    }))
 }
 
-fn check_request(request: RequestContext<'_>, owner: Owner, stop: &CancellationToken) -> Result<(), Error> {
+fn check_request(
+    request: RequestContext<'_>,
+    owner: Owner,
+    stop: &CancellationToken,
+) -> Result<(), Error> {
     request.check()?;
     if owner != request.owner() {
         return Err(Error::NotFound);
@@ -504,7 +616,11 @@ fn check_request(request: RequestContext<'_>, owner: Owner, stop: &CancellationT
     Ok(())
 }
 
-async fn wait<T>(request: RequestContext<'_>, stop: &CancellationToken, mut reply: oneshot::Receiver<Result<T, Error>>) -> Result<T, Error> {
+async fn wait<T>(
+    request: RequestContext<'_>,
+    stop: &CancellationToken,
+    mut reply: oneshot::Receiver<Result<T, Error>>,
+) -> Result<T, Error> {
     let deadline = request.deadline().min(Instant::now() + OPERATION_LIMIT);
     let timer = tokio::time::sleep_until(deadline.into());
     tokio::pin!(timer);
@@ -550,8 +666,11 @@ fn remote_path(path: &FilePath) -> Result<String, Error> {
 }
 
 fn valid_password(bytes: &[u8]) -> Result<&str, Error> {
-    if bytes.is_empty() || bytes.len() > MAX_PASSWORD_BYTES || bytes.contains(&0)
-        || bytes.starts_with(str::as_bytes(sspi::NTLM_HASH_PREFIX)) {
+    if bytes.is_empty()
+        || bytes.len() > MAX_PASSWORD_BYTES
+        || bytes.contains(&0)
+        || bytes.starts_with(str::as_bytes(sspi::NTLM_HASH_PREFIX))
+    {
         return Err(Error::AuthenticationFailed);
     }
     std::str::from_utf8(bytes).map_err(|_| Error::AuthenticationFailed)
@@ -559,7 +678,9 @@ fn valid_password(bytes: &[u8]) -> Result<&str, Error> {
 
 fn status(error: &smb::Error) -> Option<u32> {
     match error {
-        smb::Error::ReceivedErrorMessage(code, _) | smb::Error::UnexpectedMessageStatus(code) => Some(*code),
+        smb::Error::ReceivedErrorMessage(code, _) | smb::Error::UnexpectedMessageStatus(code) => {
+            Some(*code)
+        }
         _ => None,
     }
 }
@@ -567,21 +688,47 @@ fn status(error: &smb::Error) -> Option<u32> {
 fn smb_error(error: smb::Error) -> Error {
     match error {
         smb::Error::IoError(error) => io_error(error),
-        smb::Error::MissingPermissions(_) | smb::Error::SignatureVerificationFailed => Error::PermissionDenied,
+        smb::Error::MissingPermissions(_) | smb::Error::SignatureVerificationFailed => {
+            Error::PermissionDenied
+        }
         smb::Error::SspiError(_) => Error::AuthenticationFailed,
         smb::Error::NotFound(_) => Error::NotFound,
-        smb::Error::OperationTimeout(..) | smb::Error::TransportError(smb::transport::TransportError::Timeout(_)) => Error::DeadlineExceeded,
+        smb::Error::OperationTimeout(..)
+        | smb::Error::TransportError(smb::transport::TransportError::Timeout(_)) => {
+            Error::DeadlineExceeded
+        }
         smb::Error::Cancelled(_) => Error::Cancelled,
-        smb::Error::DfsError(_) | smb::Error::NegotiationError(_) | smb::Error::UnsupportedOperation(_)
+        smb::Error::DfsError(_)
+        | smb::Error::NegotiationError(_)
+        | smb::Error::UnsupportedOperation(_)
         | smb::Error::UnsupportedAuthenticationMechanism(_) => Error::Unsupported,
         smb::Error::BufferTooSmall { .. } => Error::ResourceExhausted,
         _ => match status(&error) {
-            Some(Status::U32_OBJECT_NAME_NOT_FOUND | Status::U32_OBJECT_PATH_NOT_FOUND | Status::U32_BAD_NETWORK_NAME) => Error::NotFound,
+            Some(
+                Status::U32_OBJECT_NAME_NOT_FOUND
+                | Status::U32_OBJECT_PATH_NOT_FOUND
+                | Status::U32_BAD_NETWORK_NAME,
+            ) => Error::NotFound,
             Some(Status::U32_ACCESS_DENIED) => Error::PermissionDenied,
-            Some(Status::U32_LOGON_FAILURE | Status::U32_USER_ACCOUNT_LOCKED_OUT) => Error::AuthenticationFailed,
-            Some(Status::U32_INVALID_PARAMETER | Status::U32_OBJECT_NAME_INVALID | Status::U32_FILE_IS_A_DIRECTORY) => Error::InvalidInput,
-            Some(Status::U32_NOT_SUPPORTED | Status::U32_NOT_IMPLEMENTED | Status::U32_PATH_NOT_COVERED | Status::U32_STOPPED_ON_SYMLINK) => Error::Unsupported,
-            Some(Status::U32_BUFFER_TOO_SMALL | Status::U32_BUFFER_OVERFLOW | Status::U32_INFO_LENGTH_MISMATCH) => Error::ResourceExhausted,
+            Some(Status::U32_LOGON_FAILURE | Status::U32_USER_ACCOUNT_LOCKED_OUT) => {
+                Error::AuthenticationFailed
+            }
+            Some(
+                Status::U32_INVALID_PARAMETER
+                | Status::U32_OBJECT_NAME_INVALID
+                | Status::U32_FILE_IS_A_DIRECTORY,
+            ) => Error::InvalidInput,
+            Some(
+                Status::U32_NOT_SUPPORTED
+                | Status::U32_NOT_IMPLEMENTED
+                | Status::U32_PATH_NOT_COVERED
+                | Status::U32_STOPPED_ON_SYMLINK,
+            ) => Error::Unsupported,
+            Some(
+                Status::U32_BUFFER_TOO_SMALL
+                | Status::U32_BUFFER_OVERFLOW
+                | Status::U32_INFO_LENGTH_MISMATCH,
+            ) => Error::ResourceExhausted,
             Some(Status::U32_CANCELLED) => Error::Cancelled,
             Some(Status::U32_IO_TIMEOUT) => Error::DeadlineExceeded,
             _ => Error::Unavailable,

@@ -40,6 +40,7 @@ jobs:
           picky-asn1-x509 = { git = "https://github.com/Devolutions/picky-rs", rev = "9816dc5483709507898fe5d257386cb9eef8ce7c" }
           EOF
       - name: Resolve workspace dependencies
+        id: resolve
         run: cargo update --workspace
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -48,10 +49,26 @@ jobs:
       - name: Check SMB provider compilation
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdbus-1-dev
+          sudo apt-get install -y libdbus-1-dev openssl samba
           cargo clippy --locked -p termera-protocols --all-targets -- -D warnings
           cargo test --locked -p termera-protocols smb
+      - name: Run the encrypted Samba fixture against the candidate graph
+        env:
+          TERMERA_SMB_FIXTURE: 127.0.0.1:1445
+          TERMERA_SMB_SHARE: fixture
+          TERMERA_SMB_USER: smbfixture
+        run: |
+          awk '/^      - name: Start a disposable loopback Samba share/ {found=1; next}
+               found && /^      - name:/ {exit}
+               found && !/^        run: / {sub(/^          /, ""); print}' \
+            .github/workflows/smb.yml > "$RUNNER_TEMP/start-samba.sh"
+          bash "$RUNNER_TEMP/start-samba.sh"
+          source "$GITHUB_ENV"
+          export TERMERA_SMB_PASSWORD
+          cargo test --locked -p termera-test-fixtures --test smb \
+            interoperates_with_encrypted_samba -- --ignored
       - name: Review new registry versions
+        if: always() && steps.resolve.outcome == 'success'
         run: |
           git show HEAD:Cargo.lock > "$RUNNER_TEMP/base-lock"
           cargo metadata --locked --format-version 1 > "$RUNNER_TEMP/cargo-metadata.json"

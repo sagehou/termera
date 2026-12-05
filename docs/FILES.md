@@ -74,6 +74,18 @@ Listing sends `ListObjectsV2` with `/` as the delimiter and follows the service'
 
 The adapter pins `object_store` 0.14.2 with the AWS, reqwest and `ring` features needed for signed requests. The crate offers MIT or Apache-2.0 licensing. The OSV review identified a maintenance advisory for the transitive `humantime` 2.4.0 dependency. [object_store](https://crates.io/crates/object_store/0.14.2) · [RUSTSEC-2026-0542](https://rustsec.org/advisories/RUSTSEC-2026-0542.html)
 
+## SMB browsing
+
+`termera_protocols::smb::SmbFiles` lists directories and reads regular files from one disk share over direct TCP. It uses a named NTLM account with an owner-scoped `SecretStore` reference. The retrieved bytes and the SSPI password copy are zeroized on drop. Session setup verifies SMB signing, and the provider requires encryption for established sessions. SMB 3.0 is the minimum dialect because it introduced encryption. Guest and anonymous sessions are rejected. The provider connects directly to the configured share and disables DFS referral resolution. [SMB2/3 protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/5606ad47-5ee0-437a-817e-70c366052962)
+
+Paths are built from `FileName` components that have valid Unicode and SMB filename syntax. Joined paths are capped at 4,096 bytes. The provider omits invalid names from listings and rejects final-component reparse points on open. The server enforces access to the share and its backing filesystem. Authenticated servers can still resolve intermediate components according to their own link policy.
+
+Directory queries request up to 8 KiB and return pages of up to 128 entries. Incoming TCP frames are capped before allocation. Range reads return up to 64 KiB. Open directory readers and active range calls share eight slots per provider. Each open, read or page call observes a ten-second limit, the caller's deadline and provider shutdown. Discarding a reader releases its SMB session. Native Files integration and mutations are pending.
+
+`smb` 0.12.2 was published on 2026-12-02 and is MIT licensed. Termera enables its async, signing, and encryption features and uses SSPI for NTLM. SSPI is available under MIT or Apache-2.0. The OSV review on 2026-12-05 returned no matches for `smb` 0.12.2 or `sspi` 0.23.1. Upstream lists Linux, macOS, and Windows. The hosted Samba fixture exercises Linux interoperability. Desktop builds and Android cross-compilation are covered by the workspace workflow. Windows Server and Android SMB interoperability require separate tests. [smb release and features](https://docs.rs/crate/smb/0.12.2/features) · [SSPI release](https://docs.rs/crate/sspi/0.23.1) · [OSV](https://osv.dev/)
+
+The Linux interoperability test uses a Samba share on loopback with SMB3, mandatory signing, and required encryption. It checks multipage and empty directories, offsets, EOF, a denied owner, a wrong password, and shutdown. `.github/workflows/smb.yml` creates the fixture and supplies `TERMERA_SMB_FIXTURE`, `TERMERA_SMB_SHARE`, `TERMERA_SMB_USER`, and `TERMERA_SMB_PASSWORD` to the ignored `interoperates_with_encrypted_samba` test. [Samba configuration](https://www.samba.org/samba/docs/4.19/man-html/smb.conf.5.html)
+
 ## Resuming an interrupted transfer
 
 The desktop queue can keep the last interrupted transfer's confirmed bytes. On retry, local copies and SFTP downloads compare those bytes with the source through bounded reads and then append the suffix to the existing staging file. An SFTP download reads the prefix again over the connection to verify it. A different source length or prefix invalidates the checkpoint. The complete file is published at a vacant name by the same hard-link operation as a new transfer.

@@ -56,6 +56,8 @@ P06 exercises remote desktop presentation with synthetic frames on desktop and a
 
 P15 adds the rooted desktop adapter and SFTP v3 transfer support. Local no-overwrite rename uses the Linux and macOS filesystem APIs. Guarded original-file saves use the Linux, macOS and Windows filesystem APIs and the SFTP server's OpenSSH atomic rename extension. The SFTP adapter gates uploads on the server's OpenSSH hard-link extension. The Rust SCP adapter transfers individual files with a verified SSH profile and requires server-side hard links for new destinations. The read-only FTP provider supports explicit FTPS and `MLSD` listings. GitHub Actions verifies both TLS channels against ProFTPD on Linux. [File provider checks](FILES.md)
 
+The SMB provider targets direct TCP on native hosts. The Samba fixture covers encrypted SMB3 browsing on Linux. Windows Server and Android SMB interoperability require separate tests. [SMB provider checks](FILES.md#smb-browsing)
+
 ### Windows
 - Support Windows x64 first; ARM64 is a target but must be validated for all native dependencies.
 - WSL and Windows-specific credential, PTY, serial, firewall, and system integration use dedicated adapters.
