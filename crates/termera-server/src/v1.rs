@@ -137,6 +137,12 @@ impl From<AvailableConnection> for Connection {
             ConnectionTarget::LocalShell => "local_shell",
             ConnectionTarget::Ssh { .. } => "ssh",
             ConnectionTarget::Vnc { .. } => "vnc",
+            ConnectionTarget::Ftp {
+                explicit_tls: true, ..
+            } => "ftps",
+            ConnectionTarget::Ftp { .. } => "ftp",
+            ConnectionTarget::WebDav { .. } => "webdav",
+            ConnectionTarget::S3 { .. } => "s3",
         };
         Self {
             id: profile.id().to_string(),
