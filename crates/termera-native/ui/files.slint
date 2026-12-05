@@ -35,7 +35,7 @@ export struct FileStrings {
     working: string,
 }
 
-export struct FilesSftpStrings {
+export struct FilesRemoteStrings {
     choose: string,
     connect: string,
     disconnect: string,
@@ -306,8 +306,100 @@ component ScpPathFields inherits VerticalLayout {
     }
 }
 
-export component FilesSftpForm inherits Rectangle {
-    in property <FilesSftpStrings> strings;
+component FingerprintRow inherits HorizontalLayout {
+    in property <string> placeholder;
+    in property <string> description;
+    in property <bool> fields-enabled: true;
+    in property <bool> interactive: true;
+    in property <bool> compact: false;
+    in property <int> focus-revision: 0;
+    in-out property <bool> info-open: false;
+    in-out property <string> pin;
+
+    callback advance();
+
+    spacing: Theme.small-gap;
+
+    changed focus-revision => {
+        if root.focus-revision > 0 && root.fields-enabled {
+            pin-input.focus();
+        }
+    }
+
+    pin-input := LineEdit {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        text <=> root.pin;
+        placeholder-text: root.placeholder;
+        accessible-label: root.placeholder;
+        accessible-description: root.description;
+        enabled: root.fields-enabled;
+        accepted => {
+            root.advance();
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+
+        info-badge := Rectangle {
+            width: root.compact ? Theme.touch-height : 36px;
+            height: root.compact ? Theme.touch-height : 36px;
+            background: (root.info-open || info-scope.has-focus) ? Theme.surface : Theme.canvas;
+            border-color: (root.info-open || info-scope.has-focus || info-touch.has-hover) ? Theme.accent : Theme.line;
+            border-width: 1px;
+            border-radius: Theme.radius;
+            accessible-role: button;
+            accessible-label: "ⓘ";
+            accessible-description: root.description;
+            accessible-action-default => {
+                if root.interactive {
+                    root.info-open = !root.info-open;
+                }
+            }
+
+            info-scope := FocusScope {
+                width: parent.width;
+                height: parent.height;
+                enabled: root.interactive;
+                key-pressed(event) => {
+                    if event.text == " " || event.text == Key.Return {
+                        root.info-open = !root.info-open;
+                        return accept;
+                    }
+                    if event.text == Key.Escape && root.info-open {
+                        root.info-open = false;
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: "ⓘ";
+                color: (root.info-open || info-scope.has-focus || info-touch.has-hover) ? Theme.accent : Theme.subtle;
+                font-size: 16px;
+                font-weight: 650;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            info-touch := TouchArea {
+                width: parent.width;
+                height: parent.height;
+                enabled: root.interactive;
+                clicked => {
+                    root.info-open = !root.info-open;
+                }
+            }
+        }
+    }
+}
+
+export component FilesRemoteForm inherits Rectangle {
+    in property <FilesRemoteStrings> strings;
     in property <FilesScpStrings> scp-strings;
     in property <string> profile;
     in property <string> cancel-label;
@@ -317,6 +409,7 @@ export component FilesSftpForm inherits Rectangle {
     in property <bool> interactive: true;
     in property <int> clear-revision: 0;
     in-out property <string> username;
+    in-out property <string> pin;
 
     callback connect(string, string, string);
     callback scp-transfer(bool, string, string, string, string, string);
@@ -328,6 +421,7 @@ export component FilesSftpForm inherits Rectangle {
     private property <string> remote-path;
     private property <int> scp-path-focus-revision: 0;
     private property <int> scp-action-focus-revision: 0;
+    private property <int> pin-focus-revision: 0;
     private property <bool> showing-scp: root.scp-enabled && root.scp-mode;
     private property <bool> can-scp-transfer: root.interactive && !root.connecting
         && root.showing-scp && !root.local-path.is-empty && !root.remote-path.is-empty;
@@ -339,7 +433,7 @@ export component FilesSftpForm inherits Rectangle {
 
     function reset-transient(preserve-scp-draft: bool) {
         password-input.text = "";
-        fingerprint-input.text = "";
+        root.pin = "";
         root.info-open = false;
         if !preserve-scp-draft {
             root.local-path = "";
@@ -375,8 +469,9 @@ export component FilesSftpForm inherits Rectangle {
             return;
         }
         let password = password-input.text;
-        let fingerprint = fingerprint-input.text;
+        let fingerprint = root.pin;
         password-input.text = "";
+        root.pin = "";
         root.connect(root.username, password, fingerprint);
     }
 
@@ -385,10 +480,11 @@ export component FilesSftpForm inherits Rectangle {
             return;
         }
         let password = password-input.text;
-        let fingerprint = fingerprint-input.text;
+        let fingerprint = root.pin;
         let local = root.local-path;
         let remote = root.remote-path;
         password-input.text = "";
+        root.pin = "";
         root.scp-transfer(upload, root.username, password, fingerprint, local, remote);
     }
 
@@ -467,7 +563,7 @@ export component FilesSftpForm inherits Rectangle {
                 accepted => {
                     if root.showing-scp {
                         if root.interactive && !root.connecting {
-                            fingerprint-input.focus();
+                            root.pin-focus-revision += 1;
                         }
                     } else {
                         root.submit();
@@ -475,87 +571,27 @@ export component FilesSftpForm inherits Rectangle {
                 }
             }
 
-            HorizontalLayout {
-                spacing: Theme.small-gap;
-
-                fingerprint-input := LineEdit {
-                    min-width: 0px;
-                    horizontal-stretch: 1;
-                    placeholder-text: root.strings.fingerprint;
-                    accessible-label: root.strings.fingerprint;
-                    accessible-description: root.strings.fingerprint-info;
-                    enabled: root.interactive && !root.connecting;
-                    accepted => {
-                        if root.showing-scp {
-                            if root.interactive && !root.connecting {
-                                root.scp-path-focus-revision += 1;
-                            }
-                        } else {
-                            root.submit();
+            if !root.strings.fingerprint.is-empty: FingerprintRow {
+                placeholder: root.strings.fingerprint;
+                description: root.strings.fingerprint-info;
+                fields-enabled: root.interactive && !root.connecting;
+                interactive: root.interactive;
+                compact: root.compact;
+                focus-revision: root.pin-focus-revision;
+                info-open <=> root.info-open;
+                pin <=> root.pin;
+                advance => {
+                    if root.showing-scp {
+                        if root.interactive && !root.connecting {
+                            root.scp-path-focus-revision += 1;
                         }
-                    }
-                }
-
-                VerticalLayout {
-                    alignment: center;
-
-                    info-badge := Rectangle {
-                        width: root.compact ? Theme.touch-height : 36px;
-                        height: root.compact ? Theme.touch-height : 36px;
-                        background: (root.info-open || info-scope.has-focus) ? Theme.surface : Theme.canvas;
-                        border-color: (root.info-open || info-scope.has-focus || info-touch.has-hover) ? Theme.accent : Theme.line;
-                        border-width: 1px;
-                        border-radius: Theme.radius;
-                        accessible-role: button;
-                        accessible-label: "ⓘ";
-                        accessible-description: root.strings.fingerprint-info;
-                        accessible-action-default => {
-                            if root.interactive {
-                                root.info-open = !root.info-open;
-                            }
-                        }
-
-                        info-scope := FocusScope {
-                            width: parent.width;
-                            height: parent.height;
-                            enabled: root.interactive;
-                            key-pressed(event) => {
-                                if event.text == " " || event.text == Key.Return {
-                                    root.info-open = !root.info-open;
-                                    return accept;
-                                }
-                                if event.text == Key.Escape && root.info-open {
-                                    root.info-open = false;
-                                    return accept;
-                                }
-                                return reject;
-                            }
-                        }
-
-                        Text {
-                            width: parent.width;
-                            height: parent.height;
-                            text: "ⓘ";
-                            color: (root.info-open || info-scope.has-focus || info-touch.has-hover) ? Theme.accent : Theme.subtle;
-                            font-size: 16px;
-                            font-weight: 650;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-
-                        info-touch := TouchArea {
-                            width: parent.width;
-                            height: parent.height;
-                            enabled: root.interactive;
-                            clicked => {
-                                root.info-open = !root.info-open;
-                            }
-                        }
+                    } else {
+                        root.submit();
                     }
                 }
             }
 
-            if (root.info-open || info-touch.has-hover) && !root.strings.fingerprint-info.is-empty: Rectangle {
+            if root.info-open && !root.strings.fingerprint-info.is-empty: Rectangle {
                 background: Theme.canvas;
                 border-color: Theme.line;
                 border-width: 1px;
@@ -2051,11 +2087,11 @@ export component FileWorkspace inherits Rectangle {
     in property <FilesEntryStrings> entry-strings;
     in property <FilesPreviewStrings> preview-strings;
     in property <FilesSelectionStrings> selection-strings;
-    in property <FilesSftpStrings> sftp-strings;
+    in property <FilesRemoteStrings> remote-strings;
     in property <bool> left-mounted: true;
     in property <bool> single-pane: false;
     in property <bool> read-only: false;
-    in property <bool> sftp-connected: false;
+    in property <bool> remote-connected: false;
     in property <[FileRow]> left-rows;
     in property <[FileRow]> right-rows;
     in property <string> left-path;
@@ -2107,10 +2143,10 @@ export component FileWorkspace inherits Rectangle {
     private property <bool> has-queued: !root.queue-label.is-empty;
     private property <bool> show-progress-ratio: root.copying
         && root.copy-ratio >= 0.0 && root.copy-ratio <= 1.0;
-    private property <string> left-copy-label: (root.sftp-connected && !root.sftp-strings.upload.is-empty)
-        ? root.sftp-strings.upload : root.file-strings.copy-to-other;
-    private property <string> right-copy-label: (root.sftp-connected && !root.sftp-strings.download.is-empty)
-        ? root.sftp-strings.download : root.file-strings.copy-to-other;
+    private property <string> left-copy-label: (root.remote-connected && !root.remote-strings.upload.is-empty)
+        ? root.remote-strings.upload : root.file-strings.copy-to-other;
+    private property <string> right-copy-label: (root.remote-connected && !root.remote-strings.download.is-empty)
+        ? root.remote-strings.download : root.file-strings.copy-to-other;
 
     callback navigate(int, int);
     callback select-row(int, int);

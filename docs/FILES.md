@@ -86,6 +86,12 @@ Directory queries request up to 8 KiB and return pages of up to 128 entries. Inc
 
 The Linux interoperability test uses a Samba share on loopback with SMB3, mandatory signing, and required encryption. It checks multipage and empty directories, offsets, EOF, a denied owner, a wrong password, and shutdown. `.github/workflows/smb.yml` creates the fixture and supplies `TERMERA_SMB_FIXTURE`, `TERMERA_SMB_SHARE`, `TERMERA_SMB_USER`, and `TERMERA_SMB_PASSWORD` to the ignored `interoperates_with_encrypted_samba` test. [Samba configuration](https://www.samba.org/samba/docs/4.19/man-html/smb.conf.5.html)
 
+## Remote endpoints in native files
+
+The desktop Files pane mounts one saved endpoint in its right pane. A saved endpoint stores only routing metadata: host, port, collection URL, bucket prefix and account name. Secret material is supplied when the endpoint opens and is released with the mount. FTP profiles select explicit TLS or clear-text FTP; WebDAV profiles accept credentials only for HTTPS and browse plain HTTP anonymously; S3 profiles keep the access key id, region, bucket and prefix and require the secret access key. A typed secret is held in memory for that mount and is never written to the profile.
+
+Browsing, pagination, preview and download share the local queue, progress, cancellation and retry paths with SFTP. WebDAV and S3 read a bounded range by path, so a download passes the listing's byte length to the staged local transfer and fails with `Unsupported` when the protocol reports no length. The copy action into a remote pane, folder creation, rename and delete are offered only for SFTP: FTP `STOR`, WebDAV `PUT` and S3 `PutObject` all replace an existing name, so these providers stay read-only until a create-only publication path is verified for each of them. [WebDAV mutations](https://github.com/sagehou/termera/issues/13)
+
 ## Resuming an interrupted transfer
 
 The desktop queue can keep the last interrupted transfer's confirmed bytes. On retry, local copies and SFTP downloads compare those bytes with the source through bounded reads and then append the suffix to the existing staging file. An SFTP download reads the prefix again over the connection to verify it. A different source length or prefix invalidates the checkpoint. The complete file is published at a vacant name by the same hard-link operation as a new transfer.

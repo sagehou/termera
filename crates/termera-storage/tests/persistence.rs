@@ -298,3 +298,71 @@ async fn cancellation_and_expired_deadlines_prevent_writes() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn remote_file_targets_survive_a_reopen_without_losing_fields() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("config.sqlite3");
+    let port = NonZeroU16::new(21).unwrap();
+    let targets = [
+        ConnectionTarget::Ftp {
+            host: "ftp.example".into(),
+            port,
+            username: "operator".into(),
+            explicit_tls: true,
+        },
+        ConnectionTarget::Ftp {
+            host: "legacy.example".into(),
+            port,
+            username: "anonymous".into(),
+            explicit_tls: false,
+        },
+        ConnectionTarget::WebDav {
+            url: "https://dav.example/remote.php/dav/files/me/".into(),
+            username: "operator".into(),
+        },
+        ConnectionTarget::S3 {
+            endpoint: "https://s3.example:9000".into(),
+            region: "eu-west-2".into(),
+            bucket: "backups".into(),
+            prefix: "logs/2026".into(),
+            access_key: "termera-test-access-key".into(),
+        },
+    ];
+    let profiles: Vec<_> = targets
+        .into_iter()
+        .enumerate()
+        .map(|(index, target)| {
+            ConnectionProfile::new(
+                ConnectionId::new(index as u128 + 1).unwrap(),
+                format!("Remote {index}"),
+                target,
+                Some(SecretRef::new(index as u128 + 10).unwrap()),
+            )
+            .unwrap()
+        })
+        .collect();
+    {
+        let store = SqliteStore::open(&path, Handle::current()).unwrap();
+        for profile in &profiles {
+            store
+                .save_connection(request(1, 1), profile.clone())
+                .await
+                .unwrap();
+        }
+    }
+    let store = SqliteStore::open(&path, Handle::current()).unwrap();
+    let restored = store.list_connections(request(1, 1)).await.unwrap();
+    assert_eq!(restored.len(), profiles.len());
+    for profile in &profiles {
+        let restarted = restored
+            .iter()
+            .find(|item| item.id() == profile.id())
+            .unwrap();
+        assert_eq!(restarted, profile);
+    }
+    assert_eq!(
+        store.list_connections(request(1, 2)).await.unwrap().len(),
+        0
+    );
+}

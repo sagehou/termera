@@ -42,6 +42,10 @@ Choose **New folder**, **Rename** for one selected entry, or **Delete** for one 
 
 Select one regular file and choose **Preview** to read and copy plain UTF-8 text up to 64 KiB. **Edit a copy** opens a draft in memory that stays available when switching workspaces. Enter an unused filename and choose **Save copy** to publish it in the same directory. **Discard draft** returns to the preview. SFTP copy publication requires the server's OpenSSH hard-link extension. [File providers](FILES.md#sftp-browsing-transfers-and-changes)
 
+Create an FTP, WebDAV or S3-compatible entry under **Connections** by choosing the protocol and filling in its endpoint fields. The endpoint metadata is saved with the connection; the password, WebDAV credential or S3 secret access key is typed when the endpoint opens and is kept only for that mount. FTP defaults to explicit TLS with certificate and hostname checks, and clear-text FTP is a separate choice with a warning. WebDAV accepts credentials only over HTTPS; a plain HTTP collection is browsed anonymously. S3 stores the access key id, region, bucket and prefix with the connection and requires the secret access key at connect time. [File providers](FILES.md#remote-endpoints-in-native-files)
+
+On any saved FTP, WebDAV or S3 connection, choose **Open files** to mount it in the right pane. Browsing, pagination, preview and downloads use the same local queue, cancellation and retry paths as SFTP. These providers are read-only in this batch: the copy action into their pane, folder creation, rename and delete stay unavailable until a provider can refuse an existing destination. [File providers](FILES.md#remote-endpoints-in-native-files)
+
 On Linux, macOS and Windows, choose **Edit**, then **Save original** for a supported local file. The same action is available in the SFTP pane when the server supports atomic replacement. A conflict keeps the draft open. If the provider cannot replace the original or cannot confirm the save, you can save a copy or reopen the original to check it. [File providers](FILES.md#text-preview-and-copies)
 
 ## Checks

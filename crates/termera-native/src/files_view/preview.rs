@@ -101,6 +101,7 @@ async fn read_text(
 async fn open_text(
     source: &FileSource,
     path: &FilePath,
+    size: Option<u64>,
     request: RequestContext<'_>,
 ) -> Result<(String, bool), TextError> {
     let (text, can_save_original) = match source {
@@ -108,11 +109,18 @@ async fn open_text(
             let mut file = files.open_read(request, path).await?;
             (read_text(&mut file, request).await?, true)
         }
-        FileSource::Sftp(files) => {
-            let mut file = files.open_read(request, path).await?;
-            let can_save_original = file.supports_atomic_replace();
-            (read_text(&mut file, request).await?, can_save_original)
-        }
+        // Only SFTP can republish an original file in place.
+        FileSource::Remote(remote) => match remote.sftp() {
+            Some(files) => {
+                let mut file = files.open_read(request, path).await?;
+                let can_save_original = file.supports_atomic_replace();
+                (read_text(&mut file, request).await?, can_save_original)
+            }
+            None => {
+                let mut file = remote.open_read(request, path, size).await?;
+                (read_text(file.as_mut(), request).await?, false)
+            }
+        },
     };
     Ok((text, can_save_original))
 }
@@ -182,12 +190,12 @@ fn clear_draft(window: &ShellWindow) {
 }
 
 pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
-    let (source, path, owner, stop) = {
+    let (source, path, size, owner, stop) = {
         let mut shell = gui.borrow_mut();
         let files = &mut shell.files;
         if files.browsing_blocked()
             || files.active_copy.is_some()
-            || files.sftp.profile.is_some()
+            || files.remote.profile.is_some()
             || window.get_files_edit_root()
         {
             return;
@@ -198,6 +206,7 @@ pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
         let Some(source) = files.source_at(side) else {
             return;
         };
+        let size = entry.size;
         let directory = files.panes[side].path.clone();
         let path = directory.join(entry.name.clone());
         let stop = files.shutdown.child_token();
@@ -212,7 +221,7 @@ pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
             stop: stop.clone(),
         });
         clear_draft(window);
-        (source, path, shell.owner, stop)
+        (source, path, size, shell.owner, stop)
     };
 
     run(
@@ -222,7 +231,7 @@ pub(super) fn open(window: &ShellWindow, gui: &Gui, side: usize) {
             let cancelled = || stop.is_cancelled();
             let request = RequestContext::new(owner, Instant::now() + BROWSE_TIMEOUT, &cancelled);
             Ok(stop
-                .run_until_cancelled(open_text(&source, &path, request))
+                .run_until_cancelled(open_text(&source, &path, size, request))
                 .await
                 .unwrap_or(Err(Error::Cancelled.into())))
         },
@@ -350,8 +359,10 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content:
                     )
                     .await
                     .map(|_| ()),
-                (FileSource::Sftp(files), Some(expected)) => {
-                    files
+                (FileSource::Remote(remote), Some(expected)) => {
+                    remote
+                        .sftp()
+                        .ok_or(Error::Unsupported)?
                         .replace_small_file(
                             request,
                             &destination,
@@ -361,7 +372,9 @@ pub(super) fn save(window: &ShellWindow, gui: &Gui, name: Option<&str>, content:
                         )
                         .await
                 }
-                (FileSource::Sftp(files), None) => files
+                (FileSource::Remote(remote), None) => remote
+                    .sftp()
+                    .ok_or(Error::Unsupported)?
                     .upload_new_file(
                         request,
                         &destination,
