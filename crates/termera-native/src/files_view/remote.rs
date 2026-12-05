@@ -22,7 +22,7 @@ use termera_protocols::{
     webdav::{WebDavCredentials, WebDavFiles},
 };
 use termera_security::{MAX_SECRET_BYTES, OsVault, SecretBytes, SecretStore};
-use tokio::time::timeout_at;
+use tokio::{sync::watch, time::timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use super::{Pane, read_pane};
@@ -70,8 +70,14 @@ pub(super) enum RemoteProtocol {
 }
 
 impl RemoteProtocol {
+    /// Whether the provider can refuse an existing destination, which is what
+    /// every write action in the Files workspace depends on.
+    pub const fn supports_changes(self) -> bool {
+        matches!(self, Self::Sftp | Self::WebDav)
+    }
+
     pub const fn supports_upload(self) -> bool {
-        matches!(self, Self::Sftp)
+        self.supports_changes()
     }
 
     /// The SCP form is only meaningful for an SSH mount.
@@ -107,12 +113,127 @@ impl RemoteProvider {
         }
     }
 
-    /// The SFTP adapter when this endpoint can mutate entries. Every other
-    /// provider is read-only until it can refuse an existing destination.
+    /// The SFTP adapter when this endpoint can resume an upload through its
+    /// staged publication path.
     pub fn sftp(&self) -> Option<&Arc<SftpFiles>> {
         match self {
             Self::Sftp(files) => Some(files),
             _ => None,
+        }
+    }
+
+    /// Whether the endpoint can change entries at all. FTP and S3 stay
+    /// read-only until their providers can refuse an existing destination.
+    pub fn supports_changes(&self) -> bool {
+        self.protocol().supports_changes()
+    }
+
+    pub fn supports_rename(&self) -> bool {
+        self.protocol().supports_changes()
+    }
+
+    pub fn supports_upload(&self) -> bool {
+        self.protocol().supports_upload()
+    }
+
+    /// Whether saving over an original file is offered for this endpoint.
+    pub fn supports_replace(&self) -> bool {
+        self.protocol().supports_changes()
+    }
+
+    /// Create one directory. Only a provider with a create-only request takes part.
+    pub async fn create_directory(
+        &self,
+        request: RequestContext<'_>,
+        path: &FilePath,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Sftp(files) => files.create_directory(request, path).await,
+            Self::WebDav(files) => files.create_directory(request, path).await,
+            Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
+        }
+    }
+
+    /// Move one entry to a vacant name.
+    pub async fn rename_new(
+        &self,
+        request: RequestContext<'_>,
+        source: &FilePath,
+        destination: &FilePath,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Sftp(files) => files.rename_new(request, source, destination).await,
+            Self::WebDav(files) => files.rename_new(request, source, destination).await,
+            Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
+        }
+    }
+
+    pub async fn remove_file(
+        &self,
+        request: RequestContext<'_>,
+        path: &FilePath,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Sftp(files) => files.remove_file(request, path).await,
+            Self::WebDav(files) => files.remove_file(request, path).await,
+            Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
+        }
+    }
+
+    /// Remove one empty directory.
+    pub async fn remove_directory(
+        &self,
+        request: RequestContext<'_>,
+        path: &FilePath,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Sftp(files) => files.remove_directory(request, path).await,
+            Self::WebDav(files) => files.remove_directory(request, path).await,
+            Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
+        }
+    }
+
+    /// Publish a new file. SFTP uploads go through its staged, resumable path
+    /// instead, so this handles the single-request providers.
+    pub async fn upload_new_file(
+        &self,
+        request: RequestContext<'_>,
+        destination: &FilePath,
+        source: &mut dyn FileReader,
+        cancel: &CancellationToken,
+        progress: watch::Sender<u64>,
+    ) -> Result<u64, Error> {
+        match self {
+            Self::WebDav(files) => {
+                files
+                    .upload_new_file(request, destination, source, cancel, progress)
+                    .await
+            }
+            Self::Sftp(_) | Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
+        }
+    }
+
+    /// Replace a small original only when the server offers a strong snapshot tag.
+    pub async fn replace_small_file(
+        &self,
+        request: RequestContext<'_>,
+        path: &FilePath,
+        expected: &[u8],
+        replacement: &[u8],
+        cancel: &CancellationToken,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Sftp(files) => {
+                files
+                    .replace_small_file(request, path, expected, replacement, cancel)
+                    .await
+            }
+            Self::WebDav(files) => {
+                files
+                    .replace_small_file(request, path, expected, replacement, cancel)
+                    .await
+            }
+            Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
         }
     }
 
@@ -669,15 +790,21 @@ mod tests {
     }
 
     #[test]
-    fn read_only_protocols_never_offer_an_upload() {
-        assert!(RemoteProtocol::Sftp.supports_upload());
+    fn only_providers_that_refuse_an_existing_name_offer_changes() {
+        for protocol in [RemoteProtocol::Sftp, RemoteProtocol::WebDav] {
+            assert!(protocol.supports_changes());
+            assert!(protocol.supports_upload());
+        }
+        for protocol in [RemoteProtocol::Ftp, RemoteProtocol::S3] {
+            assert!(!protocol.supports_changes());
+            assert!(!protocol.supports_upload());
+        }
         assert!(RemoteProtocol::Sftp.supports_scp());
         for protocol in [
             RemoteProtocol::Ftp,
             RemoteProtocol::WebDav,
             RemoteProtocol::S3,
         ] {
-            assert!(!protocol.supports_upload());
             assert!(!protocol.supports_scp());
         }
     }

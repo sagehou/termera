@@ -38,8 +38,8 @@ enum Operation {
 impl FileSource {
     fn can_rename(&self) -> bool {
         match self {
-            // Only SFTP currently renames without replacing an existing entry.
-            Self::Remote(remote) => remote.sftp().is_some(),
+            // Rename must refuse an existing destination.
+            Self::Remote(remote) => remote.supports_rename(),
             Self::Local(_) => cfg!(any(target_os = "linux", target_os = "macos")),
         }
     }
@@ -64,32 +64,16 @@ impl Operation {
                 files.remove_directory(request, path).await
             }
             (FileSource::Remote(remote), Self::Create(path)) => {
-                remote
-                    .sftp()
-                    .ok_or(Error::Unsupported)?
-                    .create_directory(request, path)
-                    .await
+                remote.create_directory(request, path).await
             }
             (FileSource::Remote(remote), Self::Rename(from, to)) => {
-                remote
-                    .sftp()
-                    .ok_or(Error::Unsupported)?
-                    .rename_new(request, from, to)
-                    .await
+                remote.rename_new(request, from, to).await
             }
             (FileSource::Remote(remote), Self::RemoveFile(path)) => {
-                remote
-                    .sftp()
-                    .ok_or(Error::Unsupported)?
-                    .remove_file(request, path)
-                    .await
+                remote.remove_file(request, path).await
             }
             (FileSource::Remote(remote), Self::RemoveDirectory(path)) => {
-                remote
-                    .sftp()
-                    .ok_or(Error::Unsupported)?
-                    .remove_directory(request, path)
-                    .await
+                remote.remove_directory(request, path).await
             }
         }
     }
