@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+#![cfg(all(target_os = "linux", feature = "terminal-runtime"))]
+
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    path::PathBuf,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use tempfile::NamedTempFile;
+use termera_domain::{
+    Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, Owner,
+    RequestContext, Session, SessionProvider, SessionState, TenantId, UserId,
+};
+use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
+use termera_terminal::{
+    TerminalRuntime,
+    zmodem::{ZmodemSink, ZmodemStatus, ZmodemTarget},
+};
+use tokio::{
+    io::{self, DuplexStream},
+    process::Command,
+    runtime::Handle,
+    time::timeout,
+};
+use tokio_util::sync::CancellationToken;
+
+const LIMIT: Duration = Duration::from_secs(15);
+
+struct Fixture(Mutex<Option<DuplexStream>>);
+
+impl Connector for Fixture {
+    fn capabilities(&self, _: &ConnectionTarget) -> &[Capability] {
+        &[Capability::Terminal]
+    }
+
+    fn connect<'a>(
+        &'a self,
+        _: Session,
+        _: &'a ConnectionProfile,
+        _: ConnectMode,
+    ) -> CapabilityFuture<'a, Box<dyn Transport>> {
+        Box::pin(async move {
+            self.0
+                .lock()
+                .unwrap()
+                .take()
+                .map(|stream| Box::new(stream) as Box<dyn Transport>)
+                .ok_or(Error::Unavailable)
+        })
+    }
+}
+
+struct Files(PathBuf);
+
+impl ZmodemSink for Files {
+    fn open<'a>(&'a self, name: &'a str, _: u64) -> CapabilityFuture<'a, Box<dyn ZmodemTarget>> {
+        Box::pin(async move {
+            let file = NamedTempFile::new_in(&self.0).map_err(|_| Error::Unavailable)?;
+            Ok(Box::new(Target {
+                file,
+                destination: self.0.join(name),
+            }) as Box<dyn ZmodemTarget>)
+        })
+    }
+}
+
+struct Target {
+    file: NamedTempFile,
+    destination: PathBuf,
+}
+
+impl ZmodemTarget for Target {
+    fn write<'a>(&'a mut self, chunk: &'a [u8]) -> CapabilityFuture<'a, ()> {
+        Box::pin(async move { self.file.write_all(chunk).map_err(|_| Error::Unavailable) })
+    }
+
+    fn commit(self: Box<Self>) -> CapabilityFuture<'static, ()> {
+        Box::pin(async move {
+            self.file
+                .persist_noclobber(self.destination)
+                .map(|_| ())
+                .map_err(|error| match error.error.kind() {
+                    ErrorKind::AlreadyExists => Error::Conflict,
+                    _ => Error::Unavailable,
+                })
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires sz from lrzsz on Linux"]
+async fn receives_a_binary_file_from_lrzsz() {
+    let remote = tempfile::tempdir().unwrap();
+    let received = tempfile::tempdir().unwrap();
+    let name = "lrzsz fixture.bin";
+    let payload: Vec<_> = (0..32_789).map(|index| (index % 256) as u8).collect();
+    fs::write(remote.path().join(name), &payload).unwrap();
+
+    let runtime = TerminalRuntime::new().unwrap();
+    let (mut peer, stream) = io::duplex(4096);
+    let connector = runtime.connector(Arc::new(Fixture(Mutex::new(Some(stream)))));
+    let manager = SessionManager::new(
+        Handle::current(),
+        Arc::new(connector),
+        SessionPolicy {
+            max_retries: 0,
+            ..Default::default()
+        },
+    );
+    let owner = Owner {
+        tenant_id: TenantId::new(1).unwrap(),
+        user_id: UserId::new(1).unwrap(),
+    };
+    let profile = ConnectionProfile::new(
+        ConnectionId::new(1).unwrap(),
+        "lrzsz fixture".into(),
+        ConnectionTarget::LocalShell,
+        None,
+    )
+    .unwrap();
+    let request = RequestContext::new(owner, Instant::now() + LIMIT, &|| false);
+    let id = manager
+        .start(request, profile, Capability::Terminal)
+        .await
+        .unwrap()
+        .id;
+    let mut state = manager.subscribe(owner, id).unwrap().state;
+    timeout(LIMIT, async {
+        while state.current().state != SessionState::Active {
+            state.recv().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    let mut status = runtime
+        .arm_zmodem(
+            owner,
+            id,
+            Box::new(Files(received.path().into())),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    let mut sender = Command::new("sz")
+        .args(["-q", "-b", name])
+        .current_dir(remote.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut pipe = io::join(sender.stdout.take().unwrap(), sender.stdin.take().unwrap());
+    let bridge = tokio::spawn(async move { io::copy_bidirectional(&mut peer, &mut pipe).await });
+    let outcome = timeout(
+        LIMIT,
+        status.wait_for(|state| {
+            matches!(
+                state,
+                ZmodemStatus::Completed | ZmodemStatus::Failed(_) | ZmodemStatus::Cancelled
+            )
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .clone();
+    assert_eq!(outcome, ZmodemStatus::Completed);
+    assert!(
+        timeout(LIMIT, sender.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    assert!(fs::read(received.path().join(name)).unwrap() == payload);
+    assert_eq!(fs::read_dir(received.path()).unwrap().count(), 1);
+    manager.shutdown().await.unwrap();
+    runtime.shutdown().unwrap();
+    timeout(LIMIT, bridge).await.unwrap().unwrap().unwrap();
+}

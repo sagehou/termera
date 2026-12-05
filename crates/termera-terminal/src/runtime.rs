@@ -31,10 +31,12 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use crate::{
     Screen, Viewport,
     ghostty::{Error as VtError, Key, Limits, MouseButtonEvent, SearchMatch, Snapshot},
+    zmodem::{self, ZmodemSink, ZmodemStatus},
 };
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const ABORT_WRITE_GRACE: Duration = Duration::from_millis(100);
 const CELL_WIDTH: u32 = 9;
 const CELL_HEIGHT: u32 = 18;
 
@@ -114,12 +116,18 @@ enum Command {
         outcome: oneshot::Sender<Result<Option<String>, Error>>,
     },
     Snapshot(oneshot::Sender<Result<Snapshot, Error>>),
+    ArmZmodem {
+        sink: Box<dyn ZmodemSink>,
+        cancel_token: CancellationToken,
+        outcome: oneshot::Sender<Result<watch::Receiver<ZmodemStatus>, Error>>,
+    },
 }
 
 struct Entry {
     frames: Frames,
     active: Weak<()>,
     input: mpsc::Sender<Command>,
+    zmodem: zmodem::Handle,
 }
 
 /// Owns the terminal state independently of a rendering surface.
@@ -233,6 +241,50 @@ impl TerminalRuntime {
         result.await.map_err(|_| Error::Unavailable)?
     }
 
+    /// Allow one incoming file on the current transport and subscribe to its status.
+    pub async fn arm_zmodem(
+        &self,
+        owner: Owner,
+        id: SessionId,
+        sink: Box<dyn ZmodemSink>,
+        cancel_token: CancellationToken,
+    ) -> Result<watch::Receiver<ZmodemStatus>, Error> {
+        let (outcome, result) = oneshot::channel();
+        self.enqueue(
+            owner,
+            id,
+            Command::ArmZmodem {
+                sink,
+                cancel_token,
+                outcome,
+            },
+        )?;
+        result.await.map_err(|_| Error::Unavailable)?
+    }
+
+    /// Signal cancellation of the current arm, including any pending target operation.
+    pub fn disarm_zmodem(&self, owner: Owner, id: SessionId) -> Result<(), Error> {
+        self.zmodem_handle(owner, id)?.disarm()
+    }
+
+    /// Subscribe to the current transport's latest receive status.
+    pub fn zmodem_status(
+        &self,
+        owner: Owner,
+        id: SessionId,
+    ) -> Result<watch::Receiver<ZmodemStatus>, Error> {
+        Ok(self.zmodem_handle(owner, id)?.status)
+    }
+
+    fn zmodem_handle(&self, owner: Owner, id: SessionId) -> Result<zmodem::Handle, Error> {
+        self.sessions
+            .lock()
+            .map_err(|_| Error::Internal)?
+            .get(&(owner, id))
+            .map(|entry| entry.zmodem.clone())
+            .ok_or(Error::NotFound)
+    }
+
     fn enqueue(&self, owner: Owner, id: SessionId, command: Command) -> Result<(), Error> {
         self.sessions
             .lock()
@@ -325,18 +377,24 @@ async fn run(
             _ = stop.cancelled() => break,
             _ = workers.join_next(), if !workers.is_empty() => {},
             registration = registrations.recv() => match registration {
-                Some(registration) => register(registration, &sessions, &mut workers),
+                Some(registration) => register(registration, &sessions, &mut workers, &stop),
                 None => break,
             },
         }
     }
-    workers.shutdown().await;
+    stop.cancel();
+    while workers.join_next().await.is_some() {}
     if let Ok(mut registry) = sessions.lock() {
         registry.clear();
     }
 }
 
-fn register(registration: Registration, sessions: &Sessions, workers: &mut JoinSet<()>) {
+fn register(
+    registration: Registration,
+    sessions: &Sessions,
+    workers: &mut JoinSet<()>,
+    runtime_stop: &CancellationToken,
+) {
     let Registration {
         session,
         ready,
@@ -348,10 +406,11 @@ fn register(registration: Registration, sessions: &Sessions, workers: &mut JoinS
         return;
     }
     let (input, commands) = mpsc::channel(INPUT_CAPACITY);
+    let (zmodem, zmodem_handle) = zmodem::Receiver::new();
     let opened = Screen::new(80, 24, Limits::default())
         .map_err(|_| Error::Unavailable)
         .and_then(|screen| {
-            let (frames, active) = admit(sessions, session, input)?;
+            let (frames, active) = admit(sessions, session, input, zmodem_handle)?;
             Ok((screen, frames, active))
         });
     match opened {
@@ -359,13 +418,16 @@ fn register(registration: Registration, sessions: &Sessions, workers: &mut JoinS
             if ready.send(Ok(())).is_err() {
                 return;
             }
+            let runtime_stop = runtime_stop.clone();
             workers.spawn_local(async move {
                 let _active = active;
-                tokio::select! {
-                    biased;
-                    _ = stop.cancelled() => {},
-                    _ = drive(screen, frames, source, manager, commands) => {},
-                }
+                let shutdown = async {
+                    tokio::select! {
+                        _ = stop.cancelled() => {},
+                        _ = runtime_stop.cancelled() => {},
+                    }
+                };
+                let _ = drive(screen, frames, source, manager, commands, zmodem, shutdown).await;
             });
         }
         Err(error) => {
@@ -378,6 +440,7 @@ fn admit(
     sessions: &Sessions,
     session: Session,
     input: mpsc::Sender<Command>,
+    zmodem: zmodem::Handle,
 ) -> Result<(Frames, Arc<()>), Error> {
     let mut entries = sessions.lock().map_err(|_| Error::Internal)?;
     let id = (session.owner, session.id);
@@ -388,6 +451,7 @@ fn admit(
         }
         entry.active = Arc::downgrade(&active);
         entry.input = input;
+        entry.zmodem = zmodem;
         entry.frames.send_replace(None);
         return Ok((entry.frames.clone(), active));
     }
@@ -404,6 +468,7 @@ fn admit(
             frames: frames.clone(),
             active: Arc::downgrade(&active),
             input,
+            zmodem,
         },
     );
     Ok((frames, active))
@@ -415,6 +480,8 @@ async fn drive(
     source: TerminalTransport,
     manager: DuplexStream,
     mut commands: mpsc::Receiver<Command>,
+    mut zmodem: zmodem::Receiver,
+    shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let (mut output, mut input) = tokio::io::split(source.io);
     let resize_pty = source.resize_pty;
@@ -432,24 +499,26 @@ async fn drive(
         let mut input_bytes = [0; CHUNK_BYTES];
         let mut next_frame = Instant::now();
         loop {
-            // Reserve capacity for VT replies while user input is backpressured.
-            let accept_input = writes.capacity() > 1;
+            // Reserve capacity for protocol replies while user input is backpressured.
+            let capacity = writes.capacity();
+            let accept_input = capacity > 1;
             tokio::select! {
-                read = output.read(&mut output_bytes) => {
+                read = output.read(&mut output_bytes), if capacity > 0 => {
                     let size = read?;
                     if size == 0 {
+                        let prefix = zmodem.take_prefix();
+                        forward_output(&mut screen, &mut manager_output, &writes, &prefix, Vec::new()).await?;
                         let now = Instant::now().into_std();
                         let last_frame = screen.synchronized_deadline().map_or(now, |deadline| deadline.max(now));
                         let _ = publish(&mut screen, &frames, last_frame)?;
                         return Ok(());
                     }
-                    let bytes = &output_bytes[..size];
-                    match screen.ingest(bytes, Instant::now().into_std()) {
-                        Ok(replies) => queue_bytes(&writes, replies).await?,
-                        Err(VtError::ReplyLimit) => {},
-                        Err(_) => return Err(io::ErrorKind::InvalidData.into()),
-                    }
-                    manager_output.write_all(bytes).await?;
+                    let (visible, replies) = zmodem.receive(&output_bytes[..size]).await;
+                    forward_output(&mut screen, &mut manager_output, &writes, &visible, replies).await?;
+                }
+                reason = zmodem.wait() => {
+                    let (prefix, replies) = zmodem.stop(reason);
+                    forward_output(&mut screen, &mut manager_output, &writes, &prefix, replies).await?;
                 }
                 read = manager_input.read(&mut input_bytes), if accept_input => {
                     let size = read?;
@@ -495,8 +564,13 @@ async fn drive(
                             let _ = outcome.send(result);
                         }
                     }
+                    Command::ArmZmodem { sink, cancel_token, outcome } => {
+                        if !outcome.is_closed() {
+                            let _ = outcome.send(zmodem.arm(sink, cancel_token));
+                        }
+                    }
                 },
-                _ = writes.reserve_many(2), if !accept_input => {},
+                _ = writes.reserve_many(capacity + 1), if !accept_input => {},
                 _ = wait_for_frame(screen.next_frame(next_frame.into_std()).map(Instant::from_std)) => {
                     let now = Instant::now();
                     if publish(&mut screen, &frames, now.into_std())? {
@@ -506,10 +580,50 @@ async fn drive(
             }
         }
     };
-    tokio::select! {
-        result = parse => result,
-        result = transmit => result,
+    let receive = async {
+        tokio::select! {
+            biased;
+            _ = shutdown => (Ok(()), Error::Cancelled),
+            result = parse => (result, Error::Unavailable),
+        }
+    };
+    tokio::pin!(transmit);
+    let (result, reason, can_reply) = tokio::select! {
+        (result, reason) = receive => (result, reason, true),
+        result = &mut transmit => (result, Error::Unavailable, false),
+    };
+    let (_, abort) = zmodem.stop(reason);
+    if can_reply && !abort.is_empty() {
+        // Release the target immediately and give the ordered writer a short chance to send CAN.
+        let enqueue_abort = async {
+            let _ = queue_bytes(&writes, abort).await;
+            drop(writes);
+        };
+        let flush = async { tokio::join!(enqueue_abort, transmit) };
+        let _ = timeout(ABORT_WRITE_GRACE, flush).await;
     }
+    result
+}
+
+async fn forward_output(
+    screen: &mut Screen,
+    manager_output: &mut (impl AsyncWrite + Unpin),
+    writes: &mpsc::Sender<WriteRequest>,
+    visible: &[u8],
+    mut replies: Vec<u8>,
+) -> io::Result<()> {
+    if !visible.is_empty() {
+        match screen.ingest(visible, Instant::now().into_std()) {
+            Ok(mut vt_replies) => {
+                vt_replies.append(&mut replies);
+                replies = vt_replies;
+            }
+            Err(VtError::ReplyLimit) => {},
+            Err(_) => return Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+    queue_bytes(writes, replies).await?;
+    manager_output.write_all(visible).await
 }
 
 struct WriteRequest {
