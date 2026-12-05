@@ -38,7 +38,8 @@ enum Operation {
 impl FileSource {
     fn can_rename(&self) -> bool {
         match self {
-            Self::Sftp(_) => true,
+            // Only SFTP currently renames without replacing an existing entry.
+            Self::Remote(remote) => remote.sftp().is_some(),
             Self::Local(_) => cfg!(any(target_os = "linux", target_os = "macos")),
         }
     }
@@ -62,17 +63,33 @@ impl Operation {
             (FileSource::Local(files), Self::RemoveDirectory(path)) => {
                 files.remove_directory(request, path).await
             }
-            (FileSource::Sftp(files), Self::Create(path)) => {
-                files.create_directory(request, path).await
+            (FileSource::Remote(remote), Self::Create(path)) => {
+                remote
+                    .sftp()
+                    .ok_or(Error::Unsupported)?
+                    .create_directory(request, path)
+                    .await
             }
-            (FileSource::Sftp(files), Self::Rename(from, to)) => {
-                files.rename_new(request, from, to).await
+            (FileSource::Remote(remote), Self::Rename(from, to)) => {
+                remote
+                    .sftp()
+                    .ok_or(Error::Unsupported)?
+                    .rename_new(request, from, to)
+                    .await
             }
-            (FileSource::Sftp(files), Self::RemoveFile(path)) => {
-                files.remove_file(request, path).await
+            (FileSource::Remote(remote), Self::RemoveFile(path)) => {
+                remote
+                    .sftp()
+                    .ok_or(Error::Unsupported)?
+                    .remove_file(request, path)
+                    .await
             }
-            (FileSource::Sftp(files), Self::RemoveDirectory(path)) => {
-                files.remove_directory(request, path).await
+            (FileSource::Remote(remote), Self::RemoveDirectory(path)) => {
+                remote
+                    .sftp()
+                    .ok_or(Error::Unsupported)?
+                    .remove_directory(request, path)
+                    .await
             }
         }
     }
@@ -165,7 +182,7 @@ pub(super) fn request(window: &ShellWindow, gui: &Gui, side: usize, action: i32)
     let files = &mut shell.files;
     if files.browsing_blocked()
         || files.active_copy.is_some()
-        || files.sftp.profile.is_some()
+        || files.remote.profile.is_some()
         || window.get_files_edit_root()
     {
         return;

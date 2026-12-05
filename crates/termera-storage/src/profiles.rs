@@ -34,6 +34,26 @@ enum Target {
         host: String,
         port: NonZeroU16,
     },
+    #[serde(rename = "ftp")]
+    Ftp {
+        host: String,
+        port: NonZeroU16,
+        username: String,
+        explicit_tls: bool,
+    },
+    #[serde(rename = "webdav")]
+    WebDav {
+        url: String,
+        username: String,
+    },
+    #[serde(rename = "s3")]
+    S3 {
+        endpoint: String,
+        region: String,
+        bucket: String,
+        prefix: String,
+        access_key: String,
+    },
 }
 
 impl ProfileMetadata {
@@ -52,6 +72,34 @@ impl ProfileMetadata {
             ConnectionTarget::Vnc { host, port } => Target::Vnc {
                 host: host.clone(),
                 port: *port,
+            },
+            ConnectionTarget::Ftp {
+                host,
+                port,
+                username,
+                explicit_tls,
+            } => Target::Ftp {
+                host: host.clone(),
+                port: *port,
+                username: username.clone(),
+                explicit_tls: *explicit_tls,
+            },
+            ConnectionTarget::WebDav { url, username } => Target::WebDav {
+                url: url.clone(),
+                username: username.clone(),
+            },
+            ConnectionTarget::S3 {
+                endpoint,
+                region,
+                bucket,
+                prefix,
+                access_key,
+            } => Target::S3 {
+                endpoint: endpoint.clone(),
+                region: region.clone(),
+                bucket: bucket.clone(),
+                prefix: prefix.clone(),
+                access_key: access_key.clone(),
             },
         };
         Self {
@@ -77,6 +125,31 @@ impl ProfileMetadata {
                 username,
             },
             Target::Vnc { host, port } => ConnectionTarget::Vnc { host, port },
+            Target::Ftp {
+                host,
+                port,
+                username,
+                explicit_tls,
+            } => ConnectionTarget::Ftp {
+                host,
+                port,
+                username,
+                explicit_tls,
+            },
+            Target::WebDav { url, username } => ConnectionTarget::WebDav { url, username },
+            Target::S3 {
+                endpoint,
+                region,
+                bucket,
+                prefix,
+                access_key,
+            } => ConnectionTarget::S3 {
+                endpoint,
+                region,
+                bucket,
+                prefix,
+                access_key,
+            },
         };
         ConnectionProfile::new(id, self.name, target, credential)
     }

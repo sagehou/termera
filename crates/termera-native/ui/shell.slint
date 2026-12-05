@@ -5,9 +5,9 @@ import { Theme } from "tokens.slint";
 import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
 
 export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
-import { FileRow, FileSelectionAction, FileStrings, FilesEntryForm, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesSftpForm, FilesSftpStrings, FileWorkspace } from "files.slint";
+import { FileRow, FileSelectionAction, FileStrings, FilesEntryForm, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesRemoteForm, FilesRemoteStrings, FileWorkspace } from "files.slint";
 import { FilesPreview, FilesPreviewStrings } from "files-preview.slint";
-export { FileRow, FileSelectionAction, FileStrings, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesSftpStrings } from "files.slint";
+export { FileRow, FileSelectionAction, FileStrings, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesRemoteStrings } from "files.slint";
 export { FilesPreviewStrings } from "files-preview.slint";
 
 export struct ShellStrings {
@@ -36,6 +36,15 @@ export struct ShellStrings {
     save: string,
     name: string,
     host: string,
+    port: string,
+    username: string,
+    server-url: string,
+    endpoint: string,
+    region: string,
+    bucket: string,
+    prefix: string,
+    access-key: string,
+    insecure-ftp: string,
     language: string,
     legal: string,
     license-text: string,
@@ -50,6 +59,18 @@ export struct ShellStrings {
     terminal-find: string,
     terminal-broadcast: string,
     terminal-open-link: string,
+}
+
+export struct ConnectionDraft {
+    protocol: int,
+    name: string,
+    address: string,
+    port: string,
+    username: string,
+    region: string,
+    bucket: string,
+    prefix: string,
+    explicit-tls: bool,
 }
 
 export struct ConnectionRow {
@@ -123,7 +144,7 @@ export component ShellWindow inherits Window {
     in property <FilesEntryStrings> files-entry-text;
     in property <FilesPreviewStrings> files-preview-strings;
     in property <FilesSelectionStrings> files-selection-text;
-    in property <FilesSftpStrings> files-sftp-text;
+    in property <FilesRemoteStrings> files-remote-text;
     in property <FilesScpStrings> files-scp-text;
     in property <int> files-entry-action: 0;
     in property <string> files-entry-label;
@@ -155,11 +176,12 @@ export component ShellWindow inherits Window {
     in property <bool> files-discard-partial-available: false;
     in property <bool> files-mounted;
     in property <bool> files-local-mounted;
-    in property <bool> files-sftp-open;
-    in property <bool> files-sftp-connecting;
-    in property <string> files-sftp-profile;
-    in property <string> files-sftp-peer;
-    in-out property <string> files-sftp-user;
+    in property <bool> files-remote-open;
+    in property <bool> files-scp-capable: false;
+    in property <bool> files-remote-connecting;
+    in property <string> files-remote-profile;
+    in property <string> files-remote-peer;
+    in-out property <string> files-remote-user;
     in property <bool> files-busy;
     in property <bool> files-copying;
     in property <bool> files-cancel-requested;
@@ -188,14 +210,14 @@ export component ShellWindow inherits Window {
     private property <int> files-unmounted-focus: 0;
     private property <int> files-preview-focus: 0;
     private property <int> files-active-side: 0;
-    private property <int> files-sftp-clear-revision: 0;
+    private property <int> files-remote-clear-revision: 0;
     private property <string> files-preview-original-content;
-    private property <bool> files-has-sftp: !root.files-sftp-peer.is-empty;
+    private property <bool> files-has-remote: !root.files-remote-peer.is-empty;
     private property <bool> files-entry-open: root.files-entry-action >= 1 && root.files-entry-action <= 3;
     private property <bool> files-notice-has-actions: root.files-retry-available || root.files-discard-partial-available;
     private property <bool> files-notice-interactive: !root.files-busy && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
-    private property <bool> files-show-folder-action: root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open;
-    private property <bool> files-show-choose-ssh: !root.files-has-sftp && !root.files-sftp-open && !root.files-sftp-text.choose.is-empty;
+    private property <bool> files-show-folder-action: root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open;
+    private property <bool> files-show-choose-remote: !root.files-has-remote && !root.files-remote-open && !root.files-remote-text.choose.is-empty;
     in-out property <int> terminal-link-revision;
     in-out property <string> terminal-link;
     in-out property <string> terminal-search-result;
@@ -211,7 +233,14 @@ export component ShellWindow inherits Window {
     out property <bool> commands-focused: commands-button.has-focus;
     out property <bool> search-focused: command-input.has-focus;
     in-out property <string> name-input;
-    in-out property <string> host-input;
+    in-out property <string> address-input;
+    in-out property <string> port-input;
+    in-out property <string> username-input;
+    in-out property <string> region-input;
+    in-out property <string> bucket-input;
+    in-out property <string> prefix-input;
+    in-out property <int> form-protocol: 0;
+    in-out property <bool> form-tls: true;
     callback connection-requested(int, int);
     callback split-requested(int);
     callback split-cancelled();
@@ -223,7 +252,7 @@ export component ShellWindow inherits Window {
     callback reattach(int);
     callback end-session(int);
     callback end-requested(int);
-    callback create-connection(string, string);
+    callback create-connection(ConnectionDraft);
     callback language-selected(int);
     callback filter-commands(string);
     callback activate-command(int);
@@ -241,10 +270,10 @@ export component ShellWindow inherits Window {
     callback terminal-link-open-failed();
     callback files-mount(string);
     callback files-pick-folder();
-    callback files-sftp-connect(string, string, string);
+    callback files-remote-connect(string, string, string);
     callback files-scp-transfer(bool, string, string, string, string, string);
-    callback files-sftp-cancel();
-    callback files-sftp-disconnect();
+    callback files-remote-cancel();
+    callback files-remote-disconnect();
     callback files-select(int, int);
     callback files-change-selection(int, int, FileSelectionAction);
     callback files-navigate(int, int);
@@ -275,23 +304,23 @@ export component ShellWindow inherits Window {
         if root.page == 4 && !root.commands-open {
             if root.files-preview-open {
                 root.files-preview-focus += 1;
-            } else if root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open {
+            } else if root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open {
                 root.files-focus-request += 1;
             }
         }
     }
     changed files-mounted => {
-        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
             root.files-focus-request += 1;
         }
     }
     changed files-local-mounted => {
-        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
             root.files-focus-request += 1;
         }
     }
     changed files-edit-root => {
-        if root.page == 4 && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+        if root.page == 4 && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -299,8 +328,8 @@ export component ShellWindow inherits Window {
             }
         }
     }
-    changed files-sftp-open => {
-        if root.page == 4 && !root.files-sftp-open && !root.files-edit-root && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+    changed files-remote-open => {
+        if root.page == 4 && !root.files-remote-open && !root.files-edit-root && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -308,8 +337,8 @@ export component ShellWindow inherits Window {
             }
         }
     }
-    changed files-sftp-peer => {
-        if root.page == 4 && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+    changed files-remote-peer => {
+        if root.page == 4 && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -318,7 +347,7 @@ export component ShellWindow inherits Window {
         }
     }
     changed files-entry-action => {
-        if root.page == 4 && !root.files-entry-open && !root.files-edit-root && !root.files-sftp-open && !root.files-preview-open && !root.commands-open {
+        if root.page == 4 && !root.files-entry-open && !root.files-edit-root && !root.files-remote-open && !root.files-preview-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -329,7 +358,7 @@ export component ShellWindow inherits Window {
     changed files-preview-open => {
         if !root.files-preview-open {
             root.files-preview-original-content = "";
-            if root.page == 4 && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.commands-open {
+            if root.page == 4 && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.commands-open {
                 if root.files-mounted {
                     root.files-focus-request += 1;
                 } else {
@@ -373,7 +402,7 @@ export component ShellWindow inherits Window {
     }
 
     function focus-files-after-notice-action() {
-        if root.files-mounted && !root.files-edit-root && !root.files-sftp-open {
+        if root.files-mounted && !root.files-edit-root && !root.files-remote-open {
             root.files-focus-request += 1;
         }
     }
@@ -430,9 +459,9 @@ export component ShellWindow inherits Window {
                     root.files-edit-root = false;
                     return accept;
                 }
-                if root.files-sftp-open || root.files-sftp-connecting {
-                    root.files-sftp-clear-revision += 1;
-                    root.files-sftp-cancel();
+                if root.files-remote-open || root.files-remote-connecting {
+                    root.files-remote-clear-revision += 1;
+                    root.files-remote-cancel();
                     return accept;
                 }
                 if root.files-copying {
@@ -529,10 +558,86 @@ export component ShellWindow inherits Window {
                                 placeholder-text: root.text.name;
                                 accessible-label: root.text.name;
                             }
+                            HorizontalLayout {
+                                spacing: Theme.small-gap;
+                                for protocol[index] in ["SSH", "FTP", "WebDAV", "S3"]: Button {
+                                    text: protocol;
+                                    primary: root.form-protocol == index;
+                                    enabled: !root.busy && !root.commands-open;
+                                    clicked => {
+                                        root.form-protocol = index;
+                                        root.port-input = "";
+                                        root.username-input = "";
+                                        root.region-input = "";
+                                        root.bucket-input = "";
+                                        root.prefix-input = "";
+                                        root.form-tls = true;
+                                    }
+                                }
+                            }
                             LineEdit {
-                                text <=> root.host-input;
-                                placeholder-text: root.text.host;
-                                accessible-label: root.text.host;
+                                text <=> root.address-input;
+                                placeholder-text: root.form-protocol == 2
+                                    ? root.text.server-url
+                                    : (root.form-protocol == 3 ? root.text.endpoint : root.text.host);
+                                accessible-label: root.form-protocol == 2
+                                    ? root.text.server-url
+                                    : (root.form-protocol == 3 ? root.text.endpoint : root.text.host);
+                            }
+                            if root.form-protocol == 1: HorizontalLayout {
+                                spacing: Theme.small-gap;
+                                LineEdit {
+                                    min-width: 0px;
+                                    horizontal-stretch: 1;
+                                    text <=> root.port-input;
+                                    placeholder-text: root.text.port;
+                                    accessible-label: root.text.port;
+                                }
+                                LineEdit {
+                                    min-width: 0px;
+                                    horizontal-stretch: 2;
+                                    text <=> root.username-input;
+                                    placeholder-text: root.text.username;
+                                    accessible-label: root.text.username;
+                                }
+                                for mode[index] in ["FTPS", "FTP"]: Button {
+                                    text: mode;
+                                    primary: (index == 0) == root.form-tls;
+                                    clicked => { root.form-tls = index == 0; }
+                                }
+                            }
+                            if root.form-protocol == 1 && !root.form-tls: Label {
+                                text: root.text.insecure-ftp;
+                                color: Theme.danger;
+                                wrap: word-wrap;
+                            }
+                            if root.form-protocol == 2: LineEdit {
+                                text <=> root.username-input;
+                                placeholder-text: root.text.username;
+                                accessible-label: root.text.username;
+                            }
+                            if root.form-protocol == 3: VerticalLayout {
+                                spacing: Theme.small-gap;
+                                LineEdit {
+                                    text <=> root.region-input;
+                                    placeholder-text: root.text.region;
+                                    accessible-label: root.text.region;
+                                }
+                                LineEdit {
+                                    text <=> root.bucket-input;
+                                    placeholder-text: root.text.bucket;
+                                    accessible-label: root.text.bucket;
+                                }
+                                LineEdit {
+                                    text <=> root.prefix-input;
+                                    placeholder-text: root.text.prefix;
+                                    accessible-label: root.text.prefix;
+                                }
+                                LineEdit {
+                                    text <=> root.username-input;
+                                    placeholder-text: root.text.access-key;
+                                    accessible-label: root.text.access-key;
+                                }
                             }
                             HorizontalLayout {
                                 alignment: end;
@@ -545,7 +650,19 @@ export component ShellWindow inherits Window {
                                     text: root.text.save;
                                     primary: true;
                                     enabled: !root.busy && !root.commands-open;
-                                    clicked => { root.create-connection(root.name-input, root.host-input); }
+                                    clicked => {
+                                        root.create-connection({
+                                            protocol: root.form-protocol,
+                                            name: root.name-input,
+                                            address: root.address-input,
+                                            port: root.port-input,
+                                            username: root.username-input,
+                                            region: root.region-input,
+                                            bucket: root.bucket-input,
+                                            prefix: root.prefix-input,
+                                            explicit-tls: root.form-tls,
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -831,7 +948,7 @@ export component ShellWindow inherits Window {
                                 vertical-alignment: center;
                                 text: root.files-title;
                             }
-                            if root.files-has-sftp: Rectangle {
+                            if root.files-has-remote: Rectangle {
                                 min-height: 36px;
                                 background: Theme.panel;
                                 border-color: Theme.line;
@@ -843,7 +960,7 @@ export component ShellWindow inherits Window {
                                     Label {
                                         max-width: 240px;
                                         vertical-alignment: center;
-                                        text: root.files-sftp-peer;
+                                        text: root.files-remote-peer;
                                         color: Theme.accent;
                                         font-weight: 600;
                                         overflow: elide;
@@ -857,17 +974,17 @@ export component ShellWindow inherits Window {
                                 enabled: !root.files-busy && !root.commands-open;
                                 clicked => { root.open-local-folder-form(); }
                             }
-                            if root.files-show-choose-ssh: Button {
-                                text: root.files-sftp-text.choose;
+                            if root.files-show-choose-remote: Button {
+                                text: root.files-remote-text.choose;
                                 min-height: 36px;
-                                enabled: !root.files-sftp-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                enabled: !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
                                 clicked => { root.page = 0; }
                             }
-                            if root.files-has-sftp: Button {
-                                text: root.files-sftp-text.disconnect;
+                            if root.files-has-remote: Button {
+                                text: root.files-remote-text.disconnect;
                                 min-height: 36px;
-                                enabled: !root.files-busy && !root.files-sftp-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
-                                clicked => { root.files-sftp-disconnect(); }
+                                enabled: !root.files-busy && !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                clicked => { root.files-remote-disconnect(); }
                             }
                         }
                         if root.compact: VerticalLayout {
@@ -881,17 +998,17 @@ export component ShellWindow inherits Window {
                                     vertical-alignment: center;
                                     text: root.files-title;
                                 }
-                                if root.files-has-sftp: Label {
+                                if root.files-has-remote: Label {
                                     max-width: 176px;
                                     vertical-alignment: center;
-                                    text: root.files-sftp-peer;
+                                    text: root.files-remote-peer;
                                     color: Theme.accent;
                                     font-weight: 600;
                                     overflow: elide;
                                     wrap: no-wrap;
                                 }
                             }
-                            if root.files-show-folder-action || root.files-show-choose-ssh || root.files-has-sftp: ScrollView {
+                            if root.files-show-folder-action || root.files-show-choose-remote || root.files-has-remote: ScrollView {
                                 height: Theme.touch-height;
                                 HorizontalLayout {
                                     spacing: Theme.small-gap;
@@ -902,17 +1019,17 @@ export component ShellWindow inherits Window {
                                         enabled: !root.files-busy && !root.commands-open;
                                         clicked => { root.open-local-folder-form(); }
                                     }
-                                    if root.files-show-choose-ssh: Button {
-                                        text: root.files-sftp-text.choose;
+                                    if root.files-show-choose-remote: Button {
+                                        text: root.files-remote-text.choose;
                                         min-height: Theme.touch-height;
-                                        enabled: !root.files-sftp-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                        enabled: !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
                                         clicked => { root.page = 0; }
                                     }
-                                    if root.files-has-sftp: Button {
-                                        text: root.files-sftp-text.disconnect;
+                                    if root.files-has-remote: Button {
+                                        text: root.files-remote-text.disconnect;
                                         min-height: Theme.touch-height;
-                                        enabled: !root.files-busy && !root.files-sftp-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
-                                        clicked => { root.files-sftp-disconnect(); }
+                                        enabled: !root.files-busy && !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                        clicked => { root.files-remote-disconnect(); }
                                     }
                                 }
                             }
@@ -991,25 +1108,25 @@ export component ShellWindow inherits Window {
                                 }
                             }
                         }
-                        if root.files-sftp-open: FilesSftpForm {
-                            strings: root.files-sftp-text;
+                        if root.files-remote-open: FilesRemoteForm {
+                            strings: root.files-remote-text;
                             scp-strings: root.files-scp-text;
-                            scp-enabled: root.files-local-mounted && !root.files-system-picker;
-                            profile: root.files-sftp-profile;
+                            scp-enabled: root.files-scp-capable && root.files-local-mounted && !root.files-system-picker;
+                            profile: root.files-remote-profile;
                             cancel-label: root.text.cancel;
-                            connecting: root.files-sftp-connecting;
+                            connecting: root.files-remote-connecting;
                             compact: root.compact;
-                            interactive: !root.commands-open && (!root.files-busy || root.files-sftp-connecting);
-                            clear-revision: root.files-sftp-clear-revision;
-                            username <=> root.files-sftp-user;
+                            interactive: !root.commands-open && (!root.files-busy || root.files-remote-connecting);
+                            clear-revision: root.files-remote-clear-revision;
+                            username <=> root.files-remote-user;
                             connect(user, password, fingerprint) => {
-                                root.files-sftp-connect(user, password, fingerprint);
+                                root.files-remote-connect(user, password, fingerprint);
                             }
                             scp-transfer(upload, user, password, fingerprint, local, remote) => {
                                 root.files-scp-transfer(upload, user, password, fingerprint, local, remote);
                             }
                             cancel => {
-                                root.files-sftp-cancel();
+                                root.files-remote-cancel();
                             }
                         }
                         if root.files-entry-open: FilesEntryForm {
@@ -1114,7 +1231,7 @@ export component ShellWindow inherits Window {
                                 }
                             }
                         }
-                        if !root.files-mounted && !root.files-edit-root && !root.files-sftp-open && !root.files-entry-open && !root.files-preview-open: Rectangle {
+                        if !root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open: Rectangle {
                             background: Theme.panel;
                             border-color: Theme.line;
                             border-width: 1px;
@@ -1171,9 +1288,9 @@ export component ShellWindow inherits Window {
                                 entry-strings: root.files-entry-text;
                                 preview-strings: root.files-preview-strings;
                                 selection-strings: root.files-selection-text;
-                                sftp-strings: root.files-sftp-text;
+                                remote-strings: root.files-remote-text;
                                 left-mounted: root.files-local-mounted;
-                                sftp-connected: root.files-has-sftp;
+                                remote-connected: root.files-has-remote;
                                 left-rows: root.files-left-rows;
                                 right-rows: root.files-right-rows;
                                 left-path: root.files-left-path;
@@ -1196,8 +1313,8 @@ export component ShellWindow inherits Window {
                                 right-selection-label: root.files-right-selection-label;
                                 left-copy-available: root.files-left-copy-available;
                                 right-copy-available: root.files-right-copy-available;
-                                busy: root.files-busy && !root.files-sftp-connecting && !root.files-entry-open && !root.files-preview-open;
-                                interactive: !root.commands-open && !root.files-sftp-open && !root.files-edit-root && !root.files-entry-open && !root.files-preview-open;
+                                busy: root.files-busy && !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open;
+                                interactive: !root.commands-open && !root.files-remote-open && !root.files-edit-root && !root.files-entry-open && !root.files-preview-open;
                                 copying: root.files-copying;
                                 cancel-requested: root.files-cancel-requested;
                                 copy-progress: root.files-copying ? root.files-copy-label : "";
@@ -1230,7 +1347,7 @@ export component ShellWindow inherits Window {
                                 busy: root.files-busy;
                                 copying: root.files-copying;
                                 compact: root.compact;
-                                interactive: !root.commands-open && !root.files-sftp-open && !root.files-edit-root && !root.files-entry-open;
+                                interactive: !root.commands-open && !root.files-remote-open && !root.files-edit-root && !root.files-entry-open;
                                 focus-revision: root.files-preview-focus;
                                 original-content <=> root.files-preview-original-content;
                                 content <=> root.files-preview-content;
