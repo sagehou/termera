@@ -323,6 +323,12 @@ impl Browser {
         }
     }
 
+    /// The folder open on the local side, when the pane has one.
+    #[cfg(feature = "terminal")]
+    pub(super) fn local_root(&self) -> Option<Arc<LocalFiles>> {
+        self.root.as_ref().map(|(_, provider)| provider.clone())
+    }
+
     pub(super) fn shutdown(&mut self) {
         self.pending_copies.clear();
         self.failed_copy = None;

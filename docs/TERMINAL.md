@@ -30,7 +30,9 @@ The runtime detects the hex start header across PTY reads before forwarding outp
 
 The sink stages the file until a valid `ZEOF` confirms the size. `ZmodemTarget::commit` publishes atomically and returns `Error::Conflict` if the destination exists. Dropping a staged target discards it. The receive times out after 10 seconds waiting for a start or 10 seconds without transfer activity. After aborting an active transfer, the runtime suppresses in-flight bytes through the peer's cancel sequence or until the stream has been idle for 10 seconds. Completion follows the `ZFIN` and `OO` exchange. An interruption during that exchange leaves an already published file intact.
 
-This receive capability covers one file per arm. Sending, batch transfers, resume, and shell UI integration are outside its current scope. The scripted tests cover filtering, framing, checksums, path handling, conflict, cancellation and timeout. The Linux interoperability workflow connects a real `sz` process to the runtime and verifies the published bytes. [ZMODEM interoperability workflow](../.github/workflows/zmodem.yml)
+The native shell offers the capability from its command palette. With a terminal pane focused and a local folder open in Files, **Receive a file with ZMODEM** arms the focused session and saves the incoming file into that folder, so a second folder picker is not involved. The status line follows the transfer through waiting, receiving with byte progress, completion or failure, and the palette then offers **Cancel ZMODEM receive**. A published name is never replaced: an existing file is reported as a conflict and the partial staging file is discarded. Without a local folder the action is not offered.
+
+This receive capability covers one file per arm. Sending, batch transfers, resume, and simultaneous transfers in several sessions are outside its current scope. The scripted tests cover filtering, framing, checksums, path handling, conflict, cancellation and timeout. The Linux interoperability workflow connects a real `sz` process to the runtime and verifies the published bytes. [ZMODEM interoperability workflow](../.github/workflows/zmodem.yml)
 
 ## Checks
 
