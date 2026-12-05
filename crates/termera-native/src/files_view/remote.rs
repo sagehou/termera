@@ -73,6 +73,12 @@ impl RemoteProtocol {
     /// Whether the provider can refuse an existing destination, which is what
     /// every write action in the Files workspace depends on.
     pub const fn supports_changes(self) -> bool {
+        matches!(self, Self::Sftp | Self::WebDav | Self::S3)
+    }
+
+    /// Whether the provider can move an entry without replacing a destination.
+    /// S3 buckets have no atomic no-overwrite rename.
+    pub const fn supports_rename(self) -> bool {
         matches!(self, Self::Sftp | Self::WebDav)
     }
 
@@ -122,14 +128,14 @@ impl RemoteProvider {
         }
     }
 
-    /// Whether the endpoint can change entries at all. FTP and S3 stay
-    /// read-only until their providers can refuse an existing destination.
+    /// Whether the endpoint can change entries at all. FTP stays read-only
+    /// until a server-specific no-overwrite store exists.
     pub fn supports_changes(&self) -> bool {
         self.protocol().supports_changes()
     }
 
     pub fn supports_rename(&self) -> bool {
-        self.protocol().supports_changes()
+        self.protocol().supports_rename()
     }
 
     pub fn supports_upload(&self) -> bool {
@@ -150,7 +156,8 @@ impl RemoteProvider {
         match self {
             Self::Sftp(files) => files.create_directory(request, path).await,
             Self::WebDav(files) => files.create_directory(request, path).await,
-            Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
+            Self::S3(files) => files.create_directory(request, path).await,
+            Self::Ftp(_) => Err(Error::Unsupported),
         }
     }
 
@@ -164,7 +171,9 @@ impl RemoteProvider {
         match self {
             Self::Sftp(files) => files.rename_new(request, source, destination).await,
             Self::WebDav(files) => files.rename_new(request, source, destination).await,
-            Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
+            // The adapter reports its own limit instead of pretending to move.
+            Self::S3(files) => files.rename_new(request, source, destination).await,
+            Self::Ftp(_) => Err(Error::Unsupported),
         }
     }
 
@@ -176,7 +185,8 @@ impl RemoteProvider {
         match self {
             Self::Sftp(files) => files.remove_file(request, path).await,
             Self::WebDav(files) => files.remove_file(request, path).await,
-            Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
+            Self::S3(files) => files.remove_file(request, path).await,
+            Self::Ftp(_) => Err(Error::Unsupported),
         }
     }
 
@@ -189,6 +199,7 @@ impl RemoteProvider {
         match self {
             Self::Sftp(files) => files.remove_directory(request, path).await,
             Self::WebDav(files) => files.remove_directory(request, path).await,
+            // A bucket prefix has no empty-collection delete.
             Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
         }
     }
@@ -209,7 +220,12 @@ impl RemoteProvider {
                     .upload_new_file(request, destination, source, cancel, progress)
                     .await
             }
-            Self::Sftp(_) | Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
+            Self::S3(files) => {
+                files
+                    .upload_new_file(request, destination, source, cancel, progress)
+                    .await
+            }
+            Self::Sftp(_) | Self::Ftp(_) => Err(Error::Unsupported),
         }
     }
 
@@ -233,7 +249,12 @@ impl RemoteProvider {
                     .replace_small_file(request, path, expected, replacement, cancel)
                     .await
             }
-            Self::Ftp(_) | Self::S3(_) => Err(Error::Unsupported),
+            Self::S3(files) => {
+                files
+                    .replace_small_file(request, path, expected, replacement, cancel)
+                    .await
+            }
+            Self::Ftp(_) => Err(Error::Unsupported),
         }
     }
 
@@ -791,14 +812,20 @@ mod tests {
 
     #[test]
     fn only_providers_that_refuse_an_existing_name_offer_changes() {
-        for protocol in [RemoteProtocol::Sftp, RemoteProtocol::WebDav] {
+        for protocol in [
+            RemoteProtocol::Sftp,
+            RemoteProtocol::WebDav,
+            RemoteProtocol::S3,
+        ] {
             assert!(protocol.supports_changes());
             assert!(protocol.supports_upload());
         }
-        for protocol in [RemoteProtocol::Ftp, RemoteProtocol::S3] {
-            assert!(!protocol.supports_changes());
-            assert!(!protocol.supports_upload());
-        }
+        assert!(!RemoteProtocol::Ftp.supports_changes());
+        assert!(!RemoteProtocol::Ftp.supports_upload());
+        // A bucket prefix has no atomic no-overwrite rename.
+        assert!(RemoteProtocol::Sftp.supports_rename());
+        assert!(RemoteProtocol::WebDav.supports_rename());
+        assert!(!RemoteProtocol::S3.supports_rename());
         assert!(RemoteProtocol::Sftp.supports_scp());
         for protocol in [
             RemoteProtocol::Ftp,
