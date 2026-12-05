@@ -144,7 +144,11 @@ impl Wire {
         };
         let event = match &mut self.input {
             Input::Pad | Input::Prefix if !escaped => {
-                self.input = if byte == b'*' { Input::Prefix } else { Input::Pad };
+                self.input = if byte == b'*' {
+                    Input::Prefix
+                } else {
+                    Input::Pad
+                };
                 None
             }
             Input::Prefix => {
@@ -176,9 +180,12 @@ impl Wire {
         };
         if let Some(event) = &event {
             self.input = match (event, &self.input) {
-                (Event::Packet { end: ZCRCG | ZCRCQ, .. }, Input::Packet(packet)) => {
-                    Input::Packet(Packet::new(packet.crc))
-                }
+                (
+                    Event::Packet {
+                        end: ZCRCG | ZCRCQ, ..
+                    },
+                    Input::Packet(packet),
+                ) => Input::Packet(Packet::new(packet.crc)),
                 _ => Input::Pad,
             };
             self.length = 0;
@@ -210,7 +217,9 @@ impl Header {
             if escaped {
                 return Err(Error::InvalidInput);
             }
-            let digit = char::from(byte & 0x7f).to_digit(16).ok_or(Error::InvalidInput)? as u8;
+            let digit = char::from(byte & 0x7f)
+                .to_digit(16)
+                .ok_or(Error::InvalidInput)? as u8;
             let slot = &mut self.bytes[self.length / 2];
             *slot = (*slot << 4) | digit;
             self.length += 1;

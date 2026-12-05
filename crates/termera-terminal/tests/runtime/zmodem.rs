@@ -268,7 +268,11 @@ async fn receives_crc32_with_a_split_start_and_hides_the_transfer() {
     let sink = Sink::default();
     let mut watched = arm(&fixture, &sink, CancellationToken::new()).await;
     let mut view = fixture.runtime.attach(fixture.owner, fixture.id).unwrap();
-    let mut output = fixture.manager.subscribe(fixture.owner, fixture.id).unwrap().output;
+    let mut output = fixture
+        .manager
+        .subscribe(fixture.owner, fixture.id)
+        .unwrap()
+        .output;
     let peer = &mut fixture.peer;
 
     let start = hex(0, 0);
@@ -398,7 +402,12 @@ async fn aborts_on_a_bad_checksum_without_publishing() {
     bad[0] = b'b';
     send(peer, &bad).await;
     expect_abort(peer).await;
-    status(&mut watched, ZmodemStatus::Failed(Error::InvalidInput), LIMIT).await;
+    status(
+        &mut watched,
+        ZmodemStatus::Failed(Error::InvalidInput),
+        LIMIT,
+    )
+    .await;
     assert!(sink.files.lock().unwrap().is_empty());
     assert_eq!(sink.discarded.load(Ordering::Relaxed), 1);
     fixture.manager.shutdown().await.unwrap();
@@ -443,7 +452,11 @@ async fn handles_a_peer_cancel_and_preserves_the_next_prompt() {
     let mut fixture = TerminalFixture::start().await;
     let sink = Sink::default();
     let mut watched = arm(&fixture, &sink, CancellationToken::new()).await;
-    let mut output = fixture.manager.subscribe(fixture.owner, fixture.id).unwrap().output;
+    let mut output = fixture
+        .manager
+        .subscribe(fixture.owner, fixture.id)
+        .unwrap()
+        .output;
     let peer = &mut fixture.peer;
     init(peer, 0).await;
     offer(peer, Encoding::Crc32, "file", 4).await;
@@ -504,11 +517,19 @@ async fn preserves_ordinary_output_and_requires_owner_scoped_arming() {
         user_id: UserId::new(2).unwrap(),
         ..owner
     };
-    assert_eq!(runtime.zmodem_status(foreign, id).err(), Some(Error::NotFound));
+    assert_eq!(
+        runtime.zmodem_status(foreign, id).err(),
+        Some(Error::NotFound)
+    );
     assert_eq!(runtime.disarm_zmodem(foreign, id), Err(Error::NotFound));
     assert_eq!(
         runtime
-            .arm_zmodem(foreign, id, Box::new(sink.clone()), CancellationToken::new())
+            .arm_zmodem(
+                foreign,
+                id,
+                Box::new(sink.clone()),
+                CancellationToken::new()
+            )
             .await
             .err(),
         Some(Error::NotFound)

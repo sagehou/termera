@@ -618,7 +618,7 @@ async fn forward_output(
                 vt_replies.append(&mut replies);
                 replies = vt_replies;
             }
-            Err(VtError::ReplyLimit) => {},
+            Err(VtError::ReplyLimit) => {}
             Err(_) => return Err(io::ErrorKind::InvalidData.into()),
         }
     }
