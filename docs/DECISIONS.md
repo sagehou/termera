@@ -37,18 +37,18 @@ The Web client is a separate Svelte application consuming the shared Rust servic
 
 ## ADR-004: Ghostty libghostty-vt as terminal state engine
 
-**Status:** Accepted for technical validation; production adoption conditional
+**Status:** Conditional go for renderer and session integration
 
 Use a small, version-pinned adapter around libghostty-vt. The current upstream release is 1.0.2 (2026-11-24), MIT licensed, and the C ABI is stable across 1.x releases from 1.0. This removes the earlier concern that the released C ABI is still experimental; it does not remove the need to validate behavior and platform packaging.
 
-M0 must validate required escape sequences, image protocols, Unicode, keyboard modes, clipboard, search, selection, shell integration, scrollback, recording, snapshot compatibility, and platform packaging. Keep a fallback option until the acceptance matrix passes.
+P05 validated the pinned ABI, core terminal fixtures, a Slint cell renderer, and platform packaging. Continue with the engine for text terminal integration. Route clipboard effects through application policy. Design image composition and ZMODEM stream handling in their owning features. Keep production support conditional on their acceptance results. [Protocol evidence and follow-ups](evidence/m0/ghostty/README.md)
 
 Packaging constraints to account for:
 - Linux has no official prebuilt package; build from source.
 - The documented build requires a pinned Zig 0.17 toolchain.
-- Windows x86_64 and ARM64 archives exist, but upstream notes that the ARM64 archive is built but not run at release.
-- macOS ships an XCFramework; Android is listed as a supported/tested target, but Termera must prove its own build and runtime integration.
-- Verify release signatures/checksums and pin a tagged release; never ship the moving tip build.
+- Windows x64 uses the pinned DLL and MSVC import library. Windows ARM64 runtime verification is tracked in #20.
+- macOS uses the universal static XCFramework slice. Android uses a shared library to isolate the Wuffs symbols from Slint's Skia renderer.
+- Use release tags and verify upstream signatures and checksums.
 
 Official references:
 - https://lib.ghostty.org/vt/
@@ -84,7 +84,7 @@ Termera will establish its own information architecture, visual language, naviga
 
 **Status:** Accepted
 
-M0 must produce reproducible build, licensing, platform, terminal, rendering, and performance evidence. A prototype that merely launches is not sufficient. Any unresolved critical blocker requires an explicit scope or architecture decision before M1.
+M0 uses reproducible builds, automated proofs, license reviews and synthetic measurements to make integration decisions. Record an owner and fallback for each remaining capability gap. P22 owns matched hardware measurements and P23 owns device-specific release checks. [Execution order](EXECUTION_ORDER.md)
 
 
 ## ADR-010: Shared internationalization and environment-aware locale selection
@@ -97,7 +97,7 @@ Chinese locale matching must distinguish Simplified and Traditional scripts. Lan
 
 Terminal output, remote host data, SQL content, paths, identifiers, and user-generated data are not automatically translated.
 
-The translation resource format/toolchain is selected during #24 after a short compatibility proof against Slint and Svelte; it must not result in manually maintained duplicate translation catalogs.
+P10A selects Fluent FTL because the Rust and Svelte adapters can load the same message IDs, text and plural forms. The application stores the user's locale override separately from the active catalog language. [Interface language contract](I18N.md)
 
 
 ## ADR-011: GPL-3.0-only for Termera and Slint GPLv3
@@ -128,3 +128,25 @@ Official references:
 **Status:** Accepted
 
 Termera targets Windows, macOS, Linux, Android, and server-backed Web, but individual capabilities are not assumed to be universally available. The platform capability matrix is authoritative for intended support and must be updated with evidence from technical proofs and implementation tests.
+
+## ADR-013: Native remote desktop frames in Slint
+
+**Status:** Conditional go for native frame and input integration
+
+Use an owned framebuffer between a Rust session and Slint. Apply damage rectangles to the framebuffer, keep one pending complete image for the UI and map input through the displayed image geometry. Start with CPU pixel buffers and the software renderer. FemtoVG can upload the same buffers when its backend is available. Keep direct texture ownership and partial GPU uploads for a measured production follow-up.
+
+VNC is the first proven frame source. Evaluate IronRDP's decoded output against the same boundary. Evaluate SPICE display, input and audio channels with their native library and packaging constraints. Keep X11 forwarding separate. [P06 evidence and provider decisions](evidence/m0/remote-desktop/README.md)
+
+## ADR-014: Dependency requirements and update policy
+
+**Status:** Accepted
+
+`Cargo.toml` uses caret requirements (`"1.2.3"`) for direct dependencies and `Cargo.lock` records the reviewed, reproducible set. CI resolves and builds with `--locked`, so a manifest change cannot silently move a version, while a routine `cargo update` can take semver-compatible patch and minor releases without editing manifests.
+
+- Prefer the latest stable release of a dependency. Do not pin a pre-release (`-alpha`, `-beta`, `-rc`) or vendor a crate. A candidate that only resolves through pre-release cryptography is not adoptable; the read-only SMB provider stayed blocked on exactly that condition (see `FILES.md`).
+- Review maintenance status, license, platform support and security posture before adding a dependency, and record the result in the owning document (for example `FILES.md` for a file provider).
+- Keep the reviewed versions visible: the owning document names the locked version, and CI proves the lock still builds.
+- Update deliberately in small changes. A dependency change lands with the code and tests that exercise it, not as a drive-by edit in an unrelated pull request. A bump that changes a crate the proof workspaces include must update their separate lockfiles in the same change, and the lock diff must be reviewed: a targeted `cargo update` can re-resolve unrelated entries in a small graph, so keep only the intended version and checksum changes.
+- A known upstream advisory without a fixed release is recorded with its identifier and review date instead of being hidden. `RUSTSEC-2026-0542` (`humantime` is unmaintained, all versions affected) is tracked that way for the S3 adapter's `object_store` dependency.
+- Two current exceptions show the rule in practice. The SSH transport stays on `russh` 0.65.4 because 0.66.0 requires pre-release `ssh-cipher` and `ssh-encoding` builds; 0.65.4 is the latest release whose full graph is released crates. SMB stays unimplemented for the same reason (`sspi` pins pre-release `rsa`/`pkcs1`).
+- `cc` and `tower-http` follow the rule directly: both move to their current stable release in the same change that introduces this policy.

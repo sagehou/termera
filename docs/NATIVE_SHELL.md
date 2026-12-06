@@ -1,0 +1,64 @@
+# Native shell
+
+P10 implements the Connections, Workspace, Activity and Settings surfaces in Slint. The shell uses the scoped Rust application service and SQLite settings. The first shell opens preview sessions so the workspace can be exercised before SSH and terminal integration. [P10 / #7](https://github.com/sagehou/termera/issues/7) · [Interaction specification](https://github.com/sagehou/termera/blob/docs/p10b-workflows/docs/PRODUCT_UX.md)
+
+## Run
+
+```sh
+cargo run --locked -p termera-native --features shell
+```
+
+On Linux install the Fontconfig and D-Bus development packages. Termera opens its database under the platform's application data directory. Set `TERMERA_DATA_DIR` to use an alternate directory. The Android shell uses the application's internal directory and reads the ordered `LocaleList`. Set the interface language in Settings or select **System default**. About and legal shows the copyright, warranty and redistribution notice and the full GPLv3 license.
+
+Build the Android ARM64 debug APK with `bash scripts/android/build-debug-apk.sh` from the repository root. The build uses Cargo APK 0.10.0, JDK 17, Android API 35, NDK r30 and Build Tools 36.0.0. Slint's prebuilt Skia 0.157 binaries use the r30 C++ runtime. The script packages the NativeActivity subclass alongside the Slint library and signs the APK under Cargo's target directory. [Native shell workflow](../.github/workflows/native-shell.yml) · [Slint Android build requirements](https://github.com/slint-ui/slint/issues/14824)
+
+## Components
+
+- Use the canvas behind the panels, subtle borders for inactive panes and the mint accent for active panes and focus. Spacing and radius come from [the Slint theme](../crates/termera-native/ui/tokens.slint). Labels and headings wrap. Surface controls use the built-in Slint semantics and platform focus behavior.
+- The navigation bar and tab strip scroll horizontally. At widths below 720 logical pixels the workspace shows the active pane and a pane selector.
+- The command palette opens with its button or `Ctrl+Shift+P` on Windows/Linux and `⌘⇧P` on macOS. Arrow keys select, Enter opens the result and Escape returns focus to Commands.
+- Split right or below opens the connection list for the new pane. Closing a pane or tab detaches it. Activity can focus or reattach a session and confirms its target before ending it.
+- Use the shared [English and Simplified Chinese catalog](I18N.md) for controls and messages. Profile names and addresses retain their saved text.
+
+## Files
+
+On Android, choose **Open folder** and approve a folder in the system picker. Tap a folder to select it, then choose **Open folder** to navigate into it. Use **Parent folder** to move up and **Preview** to read a selected text file. **Change folder** opens the system picker again. Cancelling keeps the current folder open. [Android scoped browsing](FILES.md#android-scoped-browsing)
+
+On Linux, macOS and Windows, open **Files** and enter an absolute folder path. Browse and select entries within that folder. The desktop shows both panes and the compact layout switches between them. Use F6 to switch panes, the arrow keys to select a row and Enter to open a directory.
+
+To transfer a single file with SCP, choose a local folder, open **Files** on a saved SSH connection and choose **Transfer with SCP**. Enter both file paths with `/` between folder names. The local path starts in the selected folder and the remote path starts in the SSH account's home folder. Choose **Upload file** or **Download file**. The shared queue shows progress and lets you cancel or retry from the beginning. [SCP transfer requirements](FILES.md#legacy-scp-transfers)
+
+Each pane keeps its own selection. Ctrl-click or Cmd-click toggles a row, Shift-click selects a range, and Ctrl+A or Cmd+A selects the currently loaded entries. The compact layout also provides a touch multiselect control. Loading another page preserves the selection of retained rows. A new listing starts with a clear selection.
+
+Select one or more regular files and choose **Copy to other pane** when the other pane shows a different folder. A batch fits entirely in the available queue or is declined. Up to 16 more copies can wait while you browse or switch workspaces. Copies show progress, run in order, retain their original source and destination, and publish completed files at vacant destinations. The queue continues after a failed file. **Clear queue** removes waiting copies.
+
+Choose **Stop transfer** to stop an active transfer. When Files retains a partial, **Resume transfer** checks it against the source before continuing, and **Discard partial** releases it. **Retry copy** is available when the last retryable transfer has no checkpoint. [File providers](FILES.md#resuming-an-interrupted-transfer)
+
+On a saved SSH connection, choose **Open files** to open an SFTP session in the right pane. Files uses the profile's host and port. To create a profile on a nondefault port, enter `host:2222` or `[2001:db8::1]:2222` in the Host field. Enter the SSH username and a password, or leave the password blank to use a password reference already backed by the desktop credential store. A password entered in Files remains in memory for that SFTP session. On first use, enter the SHA256 host fingerprint obtained through a trusted channel. Files saves the fingerprint after verifying the offered key and reuses existing trust for that endpoint. Host-key changes require separate verification. [SSH host trust](SSH.md#host-trust-and-authentication)
+
+Browse the right pane with or without a local folder. With a local folder open on the left, **Upload** and **Download** use the same bounded transfer queue as local copies. **Disconnect SFTP** cancels the active copy to or from that connection and removes its waiting copies. [SFTP file provider](FILES.md#sftp-browsing-transfers-and-changes)
+
+Choose **New folder**, **Rename** for one selected entry, or **Delete** for one or more entries. From the file list, Ctrl+Shift+N or Cmd+Shift+N opens the new folder form, F2 opens rename, and Delete opens confirmation. Confirming a batch deletes the entries captured for that pane. A folder must be empty before it can be deleted. The operation reports how many entries it deleted and attempts to refresh panes showing that directory. Rename requires an unused name. Desktop SFTP and the Linux and macOS local adapters support rename. Finish or cancel an active transfer before making a change.
+
+Select one regular file and choose **Preview** to read and copy plain UTF-8 text up to 64 KiB. **Edit a copy** opens a draft in memory that stays available when switching workspaces. Enter an unused filename and choose **Save copy** to publish it in the same directory. **Discard draft** returns to the preview. SFTP copy publication requires the server's OpenSSH hard-link extension. [File providers](FILES.md#sftp-browsing-transfers-and-changes)
+
+Create an FTP, WebDAV or S3-compatible entry under **Connections** by choosing the protocol and filling in its endpoint fields. The endpoint metadata is saved with the connection; the password, WebDAV credential or S3 secret access key is typed when the endpoint opens and is kept only for that mount. FTP defaults to explicit TLS with certificate and hostname checks, and clear-text FTP is a separate choice with a warning. WebDAV accepts credentials only over HTTPS; a plain HTTP collection is browsed anonymously. S3 stores the access key id, region, bucket and prefix with the connection and requires the secret access key at connect time. [File providers](FILES.md#remote-endpoints-in-native-files)
+
+On any saved FTP, WebDAV or S3 connection, choose **Open files** to mount it in the right pane. Browsing, pagination, preview and downloads use the same local queue, cancellation and retry paths as SFTP. A WebDAV mount also offers **New folder**, **Rename**, **Delete**, **Upload** and **Save copy**, and an S3 mount offers the same actions except rename. An S3 bucket prefix has no atomic no-overwrite move and no empty-collection delete, so those two actions stay unavailable there. An FTP mount reports its pane read-only. Neither a WebDAV nor an S3 upload can resume: after a failure, start it again from the beginning. [File providers](FILES.md#remote-endpoints-in-native-files)
+
+On Linux, macOS and Windows, choose **Edit**, then **Save original** for a supported local file. The same action is available in the SFTP pane when the server supports atomic replacement, and in a WebDAV pane when the server reports a strong entity tag. A conflict keeps the draft open. If the provider cannot replace the original or cannot confirm the save, you can save a copy or reopen the original to check it. [File providers](FILES.md#text-preview-and-copies)
+
+## Checks
+
+```sh
+cargo test --locked -p termera-native --features shell-tests
+cargo run --locked -p termera-native --features shell-tests -- --smoke
+```
+
+The tests cover nested split placement, compact view, detachment and reattachment, owner scope, accessible navigation and keyboard focus. The smoke shows a native window, switches between Simplified Chinese and the system language, and reads the saved preference back from SQLite. It opens a disposable file root, pages through a directory, fills and clears the copy queue, verifies that queued copies finish after switching pages, and exercises retry and overwrite conflicts. It checks filename validation, selection across pages, atomic admission to the copy queue, dual-pane refresh, rename conflicts, delete confirmation and partial batch deletion that preserves non-empty folders. It opens the SFTP form from a saved SSH profile and verifies that invalid or missing trust leaves the connection closed.
+
+The preview smoke checks UTF-8, the byte limit, cancelling an active read, and saving a copy after a name conflict. It also checks successful original saves and verifies that a stale snapshot or hard-linked file keeps the draft available. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
+
+The Android Files workflow runs an x86_64 emulator on GitHub Actions. The test opens the system picker, cancels a selection, then grants the app a disposable document tree. It exercises directory navigation, pagination, UTF-8 preview and rejection of access outside that tree. [Android Files workflow](../.github/workflows/android-files.yml)
+
+The shell uses Slint 1.19.1 and the platform backends validated in P04. The `shell-tests` feature adds the matching Slint test backend for accessibility probes. Android uses `jni` 0.22.4, also used by the P04 Android backend. [Slint platform proof](https://github.com/sagehou/termera/pull/30) · [GPLv3 dependency review](https://github.com/sagehou/termera/pull/28)

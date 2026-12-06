@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Native remote desktop proof
+
+on:
+  pull_request:
+    paths:
+      - proofs/remote-desktop/**
+      - proofs/slint-native/**
+      - .github/workflows/remote-desktop-proof.yml
+      - rust-toolchain.toml
+  push:
+    branches: [main]
+    paths:
+      - proofs/remote-desktop/**
+      - proofs/slint-native/**
+      - .github/workflows/remote-desktop-proof.yml
+      - rust-toolchain.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Remote desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    env:
+      SLINT_BACKEND: winit-software
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        working-directory: proofs/slint-native
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Load pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Install Linux native and VNC test prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libgl1-mesa-dri xvfb xauth tigervnc-standalone-server python3-tk time
+      - name: Check formatting and lint proof targets
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --all --manifest-path ../remote-desktop/Cargo.toml -- --check
+          cargo clippy --locked --all-targets --features remote-desktop -- -D warnings
+          cargo clippy --locked --all-targets --manifest-path ../remote-desktop/Cargo.toml -- -D warnings
+      - name: Test framebuffer geometry and the Slint adapter
+        run: |
+          cargo test --locked --manifest-path ../remote-desktop/Cargo.toml
+          cargo test --locked --features remote-desktop
+          cargo build --locked --features remote-desktop
+      - name: Exercise synthetic frames and TigerVNC
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a -s '-screen 0 1280x800x24' target/debug/termera-slint-proof --remote-desktop-smoke
+          xvfb-run -a -s '-screen 0 1280x800x24' /usr/bin/python3 ../remote-desktop/tigervnc-smoke.py target/debug/termera-slint-proof
+      - name: Exercise synthetic frames
+        if: runner.os != 'Linux'
+        run: cargo run --locked --features remote-desktop -- --remote-desktop-smoke
+      - name: Compare software rendering and FemtoVG uploads
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          cargo build --locked --features remote-desktop,gpu
+          for backend in winit-software winit-femtovg; do
+            for sample in 1 2 3; do
+              echo "backend=$backend sample=$sample"
+              SLINT_BACKEND="$backend" xvfb-run -a -s '-screen 0 1280x800x24' \
+                /usr/bin/time -f 'elapsed_s=%e user_s=%U system_s=%S peak_rss_kib=%M' \
+                target/debug/termera-slint-proof --remote-desktop-smoke
+            done
+          done

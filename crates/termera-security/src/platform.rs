@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::sync::Arc;
+
+use keyring_core::{CredentialStore, Entry};
+use termera_domain::{Error, Owner, SecretRef};
+use zeroize::Zeroize;
+
+use crate::{SecretBytes, SecretStore, account};
+
+pub struct OsVault(Arc<CredentialStore>);
+
+impl OsVault {
+    /// Open the current user's native credential store.
+    pub fn open() -> Result<Self, Error> {
+        #[cfg(target_os = "linux")]
+        let store = dbus_secret_service_keyring_store::Store::new_with_configuration(
+            &std::collections::HashMap::from([("connect-timeout", "5")]),
+        );
+        #[cfg(target_os = "macos")]
+        let store = apple_native_keyring_store::keychain::Store::new();
+        #[cfg(target_os = "windows")]
+        let store = windows_native_keyring_store::Store::new();
+        Ok(Self(store.map_err(keyring_error)?))
+    }
+
+    fn entry(&self, owner: Owner, reference: SecretRef) -> Result<Entry, Error> {
+        self.0
+            .build("com.sagehou.termera", &account(owner, reference), None)
+            .map_err(keyring_error)
+    }
+}
+
+impl SecretStore for OsVault {
+    fn read(&self, owner: Owner, reference: SecretRef) -> Result<SecretBytes, Error> {
+        SecretBytes::new(
+            self.entry(owner, reference)?
+                .get_secret()
+                .map_err(keyring_error)?,
+        )
+    }
+
+    fn write(&self, owner: Owner, reference: SecretRef, secret: &SecretBytes) -> Result<(), Error> {
+        self.entry(owner, reference)?
+            .set_secret(secret.as_bytes())
+            .map_err(keyring_error)
+    }
+
+    fn delete(&self, owner: Owner, reference: SecretRef) -> Result<(), Error> {
+        self.entry(owner, reference)?
+            .delete_credential()
+            .map_err(keyring_error)
+    }
+}
+
+fn keyring_error(error: keyring_core::Error) -> Error {
+    use keyring_core::Error as Keyring;
+    match error {
+        Keyring::NoEntry => Error::NotFound,
+        Keyring::NoStorageAccess(_) => Error::PermissionDenied,
+        Keyring::Invalid(..) | Keyring::TooLong(..) => Error::InvalidInput,
+        Keyring::Ambiguous(_) => Error::Conflict,
+        Keyring::NotSupportedByStore(_) => Error::Unsupported,
+        Keyring::BadEncoding(mut data) | Keyring::BadDataFormat(mut data, _) => {
+            data.zeroize();
+            Error::Internal
+        }
+        _ => Error::Unavailable,
+    }
+}

@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+
+#[cfg(not(target_os = "android"))]
+use std::{
+    cell::Cell,
+    error::Error as StdError,
+    time::{Duration, Instant},
+};
+
+#[cfg(not(target_os = "android"))]
+use slint::ComponentHandle;
+use slint::{Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
+use termera_terminal::ghostty::ImageLayer;
+#[cfg(not(target_os = "android"))]
+use termera_terminal::{Screen, ghostty::Limits};
+use termera_terminal::{TerminalRuntime, Viewport};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    runtime::Handle,
+    sync::{oneshot, watch},
+};
+
+use super::domain::{
+    Capability, CapabilityFuture, ConnectionProfile, ConnectionTarget, Error, Owner, Session,
+    SessionId, SessionState,
+};
+#[cfg(not(target_os = "android"))]
+use super::shell::TerminalProofWindow;
+use super::shell::{
+    TerminalBackground, TerminalFrame, TerminalGlyph, TerminalPicture, TerminalRow, model,
+    preview_capabilities,
+};
+
+const FIXTURE: &str =
+    "\x1b[?2027h\x1b[1;38;2;240;245;250;48;2;24;64;92m e\u{301}界👩\u{200d}💻 \x1b[0m";
+
+struct PreviewConnector;
+
+impl Connector for PreviewConnector {
+    fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
+        preview_capabilities(target)
+    }
+
+    fn connect<'a>(
+        &'a self,
+        session: Session,
+        _: &'a ConnectionProfile,
+        mode: ConnectMode,
+    ) -> CapabilityFuture<'a, Box<dyn Transport>> {
+        Box::pin(async move {
+            if mode == ConnectMode::Resume {
+                return Err(Error::Unsupported);
+            }
+            let (stream, mut fixture) = tokio::io::duplex(4096);
+            tokio::spawn(async move {
+                if session.capability == Capability::Terminal
+                    && fixture.write_all(FIXTURE.as_bytes()).await.is_err()
+                {
+                    return;
+                }
+                let mut input = [0; 4096];
+                while let Ok(size) = fixture.read(&mut input).await {
+                    if size == 0 || fixture.write_all(&input[..size]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            Ok(Box::new(stream) as Box<dyn Transport>)
+        })
+    }
+}
+
+pub(super) struct PreviewTerminals {
+    engine: Rc<TerminalRuntime>,
+    manager: Arc<SessionManager>,
+    runtime: Handle,
+    views: RefCell<BTreeMap<SessionId, TerminalView>>,
+}
+
+struct TerminalView {
+    frames: Rc<VecModel<TerminalFrame>>,
+    _stop: oneshot::Sender<()>,
+    ready: watch::Receiver<bool>,
+}
+
+impl PreviewTerminals {
+    pub(super) fn new(runtime: Handle) -> std::io::Result<(Self, Arc<SessionManager>)> {
+        let engine = Rc::new(TerminalRuntime::new()?);
+        let connector = engine.connector(Arc::new(PreviewConnector));
+        let manager = Arc::new(SessionManager::new(
+            runtime.clone(),
+            Arc::new(connector),
+            SessionPolicy::default(),
+        ));
+        Ok((
+            Self {
+                engine,
+                manager: manager.clone(),
+                runtime,
+                views: RefCell::new(BTreeMap::new()),
+            },
+            manager,
+        ))
+    }
+
+    pub(super) fn manager(&self) -> &Arc<SessionManager> {
+        &self.manager
+    }
+
+    pub(super) fn runtime(&self) -> &Handle {
+        &self.runtime
+    }
+
+    pub(super) fn engine(&self) -> Rc<TerminalRuntime> {
+        self.engine.clone()
+    }
+
+    pub(super) fn close(&self, owner: Owner, id: SessionId) {
+        let manager = self.manager.clone();
+        self.runtime.spawn(async move {
+            let _ = manager.close(owner, id).await;
+        });
+    }
+
+    pub(super) fn keep_views(&self, visible: impl Fn(SessionId) -> bool) {
+        self.views.borrow_mut().retain(|id, _| visible(*id));
+    }
+
+    pub(super) fn view_ready(&self, id: SessionId) -> Option<watch::Receiver<bool>> {
+        self.views.borrow().get(&id).map(|view| view.ready.clone())
+    }
+
+    pub(super) fn view(&self, owner: Owner, id: SessionId) -> ModelRc<TerminalFrame> {
+        let mut views = self.views.borrow_mut();
+        if let Some(view) = views.get(&id) {
+            return view.frames.clone().into();
+        }
+        let Ok(subscription) = self.manager.subscribe(owner, id) else {
+            return ModelRc::default();
+        };
+        let engine = Rc::downgrade(&self.engine);
+        let frames = Rc::new(VecModel::default());
+        let target = frames.clone();
+        let (stop, stopped) = oneshot::channel();
+        let (shown, ready) = watch::channel(false);
+        let observe = async move {
+            let mut states = subscription.state;
+            loop {
+                match states.current().state {
+                    SessionState::Active => break,
+                    SessionState::Closing | SessionState::Closed | SessionState::Failed(_) => {
+                        return;
+                    }
+                    _ => {
+                        if states.recv().await.is_none() {
+                            return;
+                        }
+                    }
+                }
+            }
+            let Some(mut source) = engine
+                .upgrade()
+                .and_then(|engine| engine.attach(owner, id).ok())
+            else {
+                return;
+            };
+            loop {
+                let viewport = source.borrow_and_update().clone();
+                if let Some(viewport) = viewport {
+                    if target.row_count() == 0 {
+                        target.push(frame(&viewport));
+                        shown.send_replace(true);
+                    } else {
+                        target.set_row_data(0, frame(&viewport));
+                    }
+                }
+                if source.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        if slint::spawn_local(async move {
+            tokio::select! { _ = stopped => {}, _ = observe => {} }
+        })
+        .is_err()
+        {
+            return ModelRc::default();
+        }
+        views.insert(
+            id,
+            TerminalView {
+                frames: frames.clone(),
+                _stop: stop,
+                ready,
+            },
+        );
+        frames.into()
+    }
+}
+
+fn terminal_color([r, g, b]: [u8; 3]) -> Color {
+    Color::from_rgb_u8(r, g, b)
+}
+
+fn frame(viewport: &Viewport) -> TerminalFrame {
+    let mut below_background = Vec::new();
+    let mut below_text = Vec::new();
+    let mut above_text = Vec::new();
+    for image in &viewport.images {
+        let list = match image.layer {
+            ImageLayer::BelowBackground => &mut below_background,
+            ImageLayer::BelowText => &mut below_text,
+            ImageLayer::AboveText => &mut above_text,
+        };
+        let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+            image.pixels.as_flattened(),
+            image.texture_size[0],
+            image.texture_size[1],
+        );
+        list.push(TerminalPicture {
+            column: image.cell[0],
+            row: image.cell[1],
+            offset_x: image.offset[0] as f32,
+            offset_y: image.offset[1] as f32,
+            pixel_width: image.draw_size[0] as f32,
+            pixel_height: image.draw_size[1] as f32,
+            source: Image::from_rgba8(buffer),
+        });
+    }
+    TerminalFrame {
+        columns: i32::from(viewport.state.cols),
+        rows: model(viewport.rows.iter().map(|row| TerminalRow {
+            backgrounds: model(row.backgrounds.iter().map(|run| TerminalBackground {
+                column: i32::from(run.column),
+                columns: i32::from(run.width),
+                color: terminal_color(run.color),
+            })),
+            glyphs: model(row.glyphs.iter().map(|glyph| TerminalGlyph {
+                column: i32::from(glyph.column),
+                columns: i32::from(glyph.width),
+                content: glyph.text.as_str().into(),
+                color: terminal_color(glyph.color),
+                bold: glyph.bold,
+            })),
+        })),
+        cursor_row: i32::from(viewport.state.cursor_y),
+        cursor_column: i32::from(viewport.state.cursor_x),
+        cursor_visible: viewport.state.cursor_visible(),
+        below_background: model(below_background),
+        below_text: model(below_text),
+        above_text: model(above_text),
+    }
+}
+
+pub(super) fn visible_text(frame: &TerminalFrame) -> String {
+    let mut text = String::new();
+    for (index, row) in frame.rows.iter().enumerate() {
+        if index > 0 {
+            text.push('\n');
+        }
+        let mut column = 0;
+        for glyph in row.glyphs.iter() {
+            text.extend(std::iter::repeat_n(
+                ' ',
+                (glyph.column - column).max(0) as usize,
+            ));
+            text.push_str(glyph.content.as_str());
+            column = glyph.column + glyph.columns;
+        }
+    }
+    text.truncate(text.trim_end_matches('\n').len());
+    text
+}
+
+#[cfg(all(feature = "shell-tests", not(target_os = "android")))]
+fn check_native_input() {
+    use super::shell::TerminalInputProbe;
+    use i_slint_backend_testing::ElementHandle;
+    use slint::{
+        SharedString,
+        platform::{Key, WindowEvent},
+    };
+
+    let probe = TerminalInputProbe::new().unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    probe.on_committed(move |value| log.borrow_mut().push(("text", value)));
+    let log = events.clone();
+    probe.on_pasted(move |value| log.borrow_mut().push(("paste", value)));
+    let log = events.clone();
+    probe.on_special_key(move |key| log.borrow_mut().push(("key", key)));
+    let log = events.clone();
+    probe.on_find(move |value| log.borrow_mut().push(("find", value)));
+    let commands = Rc::new(Cell::new(0));
+    let opened = commands.clone();
+    probe.on_commands_requested(move || opened.set(opened.get() + 1));
+    let scrolls = Rc::new(RefCell::new(Vec::new()));
+    let steps = scrolls.clone();
+    probe.on_scroll_page(move |delta, prompts| steps.borrow_mut().push((delta, prompts)));
+    probe.set_selection_text("界 👩\u{200d}💻".into());
+    probe.show().unwrap();
+    probe
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+
+    let click = |label| {
+        ElementHandle::find_by_accessible_label(&probe, label)
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+    };
+    let keys = |keys: &[SharedString]| {
+        for text in keys {
+            probe
+                .window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        }
+        for text in keys.iter().rev() {
+            probe
+                .window()
+                .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
+        }
+    };
+
+    click("Capture input");
+    assert!(probe.get_captured());
+    keys(&["中文".into()]);
+    keys(&[Key::UpArrow.into()]);
+    keys(&[Key::Escape.into()]);
+    keys(&[Key::Control.into(), "c".into()]);
+    let shortcut = if cfg!(target_os = "macos") {
+        Key::Meta
+    } else {
+        Key::Control
+    };
+    probe.invoke_set_clipboard("測試\n中文".into());
+    keys(&[shortcut.into(), "v".into()]);
+    keys(&[Key::Control.into(), Key::Shift.into(), "p".into()]);
+    assert_eq!(commands.get(), 1);
+    keys(&[Key::Shift.into(), Key::PageUp.into()]);
+    keys(&[Key::Control.into(), Key::Shift.into(), Key::PageDown.into()]);
+    assert_eq!(&*scrolls.borrow(), &[(-1, false), (1, true)]);
+    keys(&[Key::Control.into(), Key::Alt.into(), Key::Home.into()]);
+    assert!(!probe.get_captured());
+
+    click("Select text");
+    keys(&[shortcut.into(), "a".into()]);
+    keys(&[shortcut.into(), "c".into()]);
+    assert_eq!(probe.invoke_read_clipboard(), "界 👩\u{200d}💻");
+    click("Find in terminal");
+    keys(&["界".into()]);
+    keys(&[Key::Return.into()]);
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .filter(|(_, value)| !value.is_empty())
+            .cloned()
+            .collect::<Vec<_>>(),
+        [
+            ("text", "中文".into()),
+            ("key", "up".into()),
+            ("key", "escape".into()),
+            ("key", "interrupt".into()),
+            ("paste", "測試\n中文".into()),
+            ("find", "界".into()),
+        ],
+    );
+    probe.hide().unwrap();
+}
+
+#[cfg(not(target_os = "android"))]
+fn fixture_frame() -> Result<TerminalFrame, Box<dyn StdError>> {
+    let now = Instant::now();
+    let mut screen = Screen::new(36, 10, Limits::default())?;
+    screen.ingest(FIXTURE.as_bytes(), now)?;
+    screen.ingest(
+        b"\x1b7\x1b[3;3H\x1b_Ga=T,f=24,s=1,v=1,i=1,c=1,r=1;AP8A\x1b\\\x1b8",
+        now,
+    )?;
+    let viewport = screen
+        .viewport(now)?
+        .ok_or("terminal fixture has no viewport")?;
+    Ok(frame(&viewport))
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
+    let window = TerminalProofWindow::new()?;
+    window.set_frame(fixture_frame()?);
+    window.show()?;
+    let completed = Rc::new(Cell::new(false));
+    let observed = completed.clone();
+    let weak = window.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(150), move || {
+        if let Some(window) = weak.upgrade() {
+            let snapshot = window
+                .window()
+                .take_snapshot()
+                .expect("terminal window snapshot");
+            let rendered = snapshot
+                .as_slice()
+                .iter()
+                .filter(|pixel| [pixel.r, pixel.g, pixel.b] == [24, 64, 92])
+                .count();
+            assert!(
+                rendered > 300,
+                "ANSI color should reach the native framebuffer"
+            );
+            assert!(
+                snapshot
+                    .as_slice()
+                    .iter()
+                    .filter(|pixel| [pixel.r, pixel.g, pixel.b] == [0, 255, 0])
+                    .count()
+                    > 50,
+                "Kitty image pixels should reach the native framebuffer"
+            );
+            if std::env::var("SLINT_SCALE_FACTOR").as_deref() == Ok("2") {
+                assert_eq!(window.window().scale_factor(), 2.0);
+                assert!(snapshot.width() >= 640 && snapshot.height() >= 360);
+            }
+            #[cfg(feature = "shell-tests")]
+            check_native_input();
+            observed.set(true);
+            window.hide().expect("close terminal smoke window");
+        }
+    });
+    slint::run_event_loop()?;
+    if completed.get() {
+        Ok(())
+    } else {
+        Err("terminal window closed before verification".into())
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slint_rows_preserve_wide_cells_and_the_owned_cursor() {
+        let frame = fixture_frame().unwrap();
+        assert_eq!(visible_text(&frame).trim_end(), " e\u{301}界👩\u{200d}💻");
+        let glyphs = frame.rows.row_data(0).unwrap().glyphs;
+        let wide = glyphs.iter().find(|glyph| glyph.content == "界").unwrap();
+        let emoji = glyphs
+            .iter()
+            .find(|glyph| glyph.content == "👩\u{200d}💻")
+            .unwrap();
+        assert_eq!((wide.column, wide.columns), (2, 2));
+        assert_eq!((emoji.column, emoji.columns), (4, 2));
+        assert!(wide.bold);
+        assert_eq!(frame.cursor_column, 7);
+        assert_eq!(frame.above_text.row_count(), 1);
+    }
+
+    #[cfg(feature = "shell-tests")]
+    #[test]
+    fn captured_input_search_and_clipboard() {
+        i_slint_backend_testing::init_no_event_loop();
+        check_native_input();
+    }
+
+    #[cfg(feature = "shell-tests")]
+    #[test]
+    fn preedit_stays_local_and_ime_commit_is_sent_once() {
+        use i_slint_backend_testing::ElementHandle;
+        use i_slint_core::input::{InternalKeyEvent, KeyEvent, KeyEventType};
+        use slint::platform::WindowEvent;
+
+        i_slint_backend_testing::init_no_event_loop();
+        let probe = super::super::shell::TerminalInputProbe::new().unwrap();
+        let commits = Rc::new(RefCell::new(Vec::new()));
+        let received = commits.clone();
+        probe.on_committed(move |text| received.borrow_mut().push(text));
+        probe.show().unwrap();
+        probe
+            .window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        ElementHandle::find_by_accessible_label(&probe, "Capture input")
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+        let composition = |event_type, preedit: &str, committed: &str| {
+            let mut key_event = KeyEvent::default();
+            key_event.text = committed.into();
+            probe
+                .window()
+                .dispatch_event(WindowEvent::internal(InternalKeyEvent {
+                    event_type,
+                    key_event,
+                    preedit_text: preedit.into(),
+                    ..Default::default()
+                }));
+        };
+        composition(KeyEventType::UpdateComposition, "zhong", "");
+        composition(KeyEventType::UpdateComposition, "", "");
+        assert!(commits.borrow().is_empty());
+        composition(KeyEventType::UpdateComposition, "zhongwen", "");
+        composition(KeyEventType::CommitComposition, "", "中文");
+        assert!(
+            commits
+                .borrow()
+                .iter()
+                .map(slint::SharedString::as_str)
+                .eq(["中文"])
+        );
+    }
+}

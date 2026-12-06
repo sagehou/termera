@@ -9,11 +9,11 @@ Do not place screenshots or claims here without recording the exact source commi
 | Area | Required artifacts |
 |---|---|
 | CI and toolchains | Workflow run links, pinned toolchain manifests, build matrix, build logs |
-| Licensing and dependencies | Dependency inventory, SPDX identifiers, license texts/notices, Slint written clarification, decision record |
-| Slint | Proof source reference, platform build/run results, UI interaction/accessibility/IME test notes, resource measurements |
-| Ghostty VT | Pinned upstream release/checksum, adapter source, VT fixtures, platform build results, protocol gap matrix |
-| Performance | Reference uniTerm baseline, Termera proof measurements, raw samples, scripts, hardware/OS details |
-| Remote desktop | Native frame presentation proof, input/clipboard proof, protocol integration report, renderer decision |
+| Licensing and dependencies | [Dependency inventory](dependencies.md), SPDX identifiers, license texts/notices, GPLv3 decision record, distribution checks |
+| Slint | [Native proof and platform checks](slint/README.md) |
+| Ghostty VT | [Pinned adapter, protocol fixtures and platform evidence](ghostty/README.md) |
+| Performance | Reference benchmark harness, virtual rehearsal and Termera proof measurements. Matched hardware comparison follows in P22. |
+| Remote desktop | [Native Slint presentation, TigerVNC input, performance and provider decisions](remote-desktop/README.md) |
 | Web | Rust service + Svelte proof, Docker image/run details, API/event contract, auth/tenant test results |
 
 ## Engineering bootstrap
@@ -39,7 +39,7 @@ Every M0 workstream must link:
 1. The issue.
 2. The source commit or PR.
 3. The exact test command/procedure.
-4. The CI run or device/hardware evidence.
+4. Reproducible evidence from automated checks, virtual environments or hosted CI.
 5. The decision: GO, CONDITIONAL GO, or NO-GO.
 6. Remaining limitations and the owner of each follow-up.
 

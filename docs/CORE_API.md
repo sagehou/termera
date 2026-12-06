@@ -1,0 +1,51 @@
+# Shared Rust service contract
+
+## Workspace
+
+Domain and core use the Rust standard library. The native client calls `termera-native::Application` in-process. The `termera-server::v1::Service` adapter maps requests and responses over the same `termera-core::Application`. [P07 / #5](https://github.com/sagehou/termera/issues/5)
+
+| Crate | P07 boundary |
+|---|---|
+| `termera-domain` | Typed identifiers, connection profiles, capabilities, ownership, locale override, error codes and session events. |
+| `termera-core` | Save and list profiles, read and write the locale override, and start a session through injected store and provider traits. |
+| `termera-session` | Application-owned session manager, transport cancellation, bounded streams and event sequencing. |
+| `termera-files` | Rooted file-provider adapters. [File provider contract](FILES.md) |
+| `termera-databases` | Database provider and connection contracts, checked parameter binding, bounded row streams and the SQLite adapter. [Database providers](DATABASES.md) |
+| `termera-native`, `termera-server` | In-process service API and the v1 transport mapping. |
+| `termera-test-fixtures` | In-memory store and protocol provider, with tests for both client paths. |
+| `termera-terminal`, `termera-storage`, `termera-security`, `termera-protocols`, `termera-ai` | Crate boundaries for the owners of the terminal, persistence, secret store, protocol and AI implementations. |
+
+The dependency check inspects Cargo's declared and resolved graph. It rejects reverse dependencies, production use of fixture crates, and UI or terminal-engine dependencies in the protected core graph. The session crate uses Tokio. [Architecture](ARCHITECTURE.md#dependency-direction) · [Session runtime](SESSION_RUNTIME.md)
+
+## Ownership and operation lifetime
+
+- Every call receives a `RequestContext` with an owner, a monotonic deadline and a cancellation check. The caller constructs the owner from its local account or authenticated server identity. Web parameters carry resource IDs. Authentication and the HTTP/WebSocket transport belong to P13. [P13 / #23](https://github.com/sagehou/termera/issues/23)
+- Stores scope every access by both tenant and user. A foreign resource lookup returns `not_found`. A profile stores only a credential reference. The vault resolves that reference within the caller's scope.
+- The service checks the request before dispatch and after reading the selected profile. Adapters check again before starting I/O or committing changes and make in-flight I/O cancellable with their runtime. A successful write or session start returns its committed result. The session's shutdown and reconnect policy owns its lifetime after creation. [P08 / #6](https://github.com/sagehou/termera/issues/6)
+- An explicit locale override preserves the supplied language tag. The default preference carries no tag. P10A owns canonicalization, resolution and translation resources. [P10A / #24](https://github.com/sagehou/termera/issues/24)
+- Database queries use the same request scope. `termera-databases` binds a connection to its request owner, requires a `QueryControl` for in-flight cancellation, and delivers bounded `RowPage`s. Credentials are resolved only through the owner-scoped secret store. [Database providers](DATABASES.md)
+
+## Web API v1 mapping
+
+`termera-server::v1` defines request, response and event values for the `/api/v1` proof. The native caller shares the domain behavior and reads Rust types directly. [HTTP and WebSocket proof](evidence/m0/web/README.md)
+
+| Operation | v1 contract |
+|---|---|
+| List connections | Return `id`, `name`, `protocol` and the available `capabilities` for the caller. |
+| Open session | Accept `connection_id` and `capability`. Return `id`, `connection_id`, `capability` and `state`. |
+| Session state event | Return `kind` (`session.state_changed`), `session_id`, `sequence` and `state` to the event owner. |
+| Failure | Return a stable `code` string such as `not_found`, `unsupported`, `cancelled` or `deadline_exceeded`. |
+
+Identifiers use 32 lowercase hexadecimal digits and sequence numbers use decimal strings. Session state contains a stable `name` and an optional `error` with a code. Sequence numbers start at one and increase within a session. Web connection responses expose display metadata and omit credential references, login names and network addresses.
+
+Keep v1 field names, types and meanings stable. New optional fields can be added compatibly. A breaking change uses a new major path and event contract. The adapter keeps schema changes at the transport boundary.
+
+## Verify
+
+```sh
+cargo test --workspace --locked
+python3 -B -m unittest discover -s tools -p 'test_*.py'
+python3 -B tools/check_workspace.py
+```
+
+The integration tests pass native and v1 requests to the same application instance. They exercise ownership, credential-reference handling, capability selection, deadline and cancellation, preference reset, and lossless event identifiers and sequences. CI also runs on Windows x64 and macOS ARM64 and checks Android ARM64 compilation.

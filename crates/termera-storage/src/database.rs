@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::{
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use rusqlite::{Connection, ErrorCode, TransactionBehavior};
+use termera_domain::{Error, Owner, RequestContext};
+use tokio::{runtime::Handle, sync::Semaphore};
+
+const APPLICATION_ID: i32 = 0x5445_524d;
+const SCHEMA_VERSION: i64 = 2;
+const INITIAL_SCHEMA: &str = include_str!("schema_v1.sql");
+const SSH_SCHEMA: &str = include_str!("schema_v2.sql");
+const BUSY_LIMIT: Duration = Duration::from_millis(100);
+const MAX_PENDING: usize = 8;
+
+pub struct SqliteStore {
+    database: Arc<Mutex<Connection>>,
+    pending: Arc<Semaphore>,
+    runtime: Handle,
+}
+
+impl SqliteStore {
+    /// Open and migrate at application startup on a blocking thread.
+    pub fn open(path: impl AsRef<Path>, runtime: Handle) -> Result<Self, Error> {
+        let mut database = Connection::open(path).map_err(database_error)?;
+        database.busy_timeout(BUSY_LIMIT).map_err(database_error)?;
+        database
+            .pragma_update(None, "foreign_keys", true)
+            .map_err(database_error)?;
+        database
+            .pragma_update(None, "trusted_schema", false)
+            .map_err(database_error)?;
+        migrate(&mut database, INITIAL_SCHEMA, SSH_SCHEMA)?;
+        Ok(Self {
+            database: Arc::new(Mutex::new(database)),
+            pending: Arc::new(Semaphore::new(MAX_PENDING)),
+            runtime,
+        })
+    }
+
+    pub(crate) async fn read<T: Send + 'static>(
+        &self,
+        request: RequestContext<'_>,
+        work: impl FnOnce(&Connection, Owner) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.transaction(request, TransactionBehavior::Deferred, work)
+            .await
+    }
+
+    pub(crate) async fn write<T: Send + 'static>(
+        &self,
+        request: RequestContext<'_>,
+        work: impl FnOnce(&Connection, Owner) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.transaction(request, TransactionBehavior::Immediate, work)
+            .await
+    }
+
+    async fn transaction<T: Send + 'static>(
+        &self,
+        request: RequestContext<'_>,
+        behavior: TransactionBehavior,
+        work: impl FnOnce(&Connection, Owner) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        request.check()?;
+        let owner = request.owner();
+        let deadline = request.deadline();
+        let database = Arc::clone(&self.database);
+        let permit = Arc::clone(&self.pending)
+            .try_acquire_owned()
+            .map_err(|_| Error::ResourceExhausted)?;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let _cancel_on_drop = CancelOnDrop(Arc::clone(&cancelled));
+        self.runtime
+            .spawn_blocking(move || {
+                let _permit = permit;
+                let mut database = database.lock().map_err(|_| Error::Internal)?;
+                let remaining = remaining_time(deadline, &cancelled)?;
+                database
+                    .busy_timeout(remaining.min(BUSY_LIMIT))
+                    .map_err(database_error)?;
+                let tx = database
+                    .transaction_with_behavior(behavior)
+                    .map_err(database_error)?;
+                let value = work(&tx, owner)?;
+                let remaining = remaining_time(deadline, &cancelled)?;
+                tx.busy_timeout(remaining.min(BUSY_LIMIT))
+                    .map_err(database_error)?;
+                remaining_time(deadline, &cancelled)?;
+                tx.commit().map_err(database_error)?;
+                Ok(value)
+            })
+            .await
+            .map_err(|_| Error::Internal)?
+    }
+}
+
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+fn remaining_time(deadline: Instant, cancelled: &AtomicBool) -> Result<Duration, Error> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|duration| !duration.is_zero())
+        .ok_or(Error::DeadlineExceeded)
+}
+
+fn migrate(database: &mut Connection, initial_schema: &str, ssh_schema: &str) -> Result<(), Error> {
+    let tx = database
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(database_error)?;
+    let version: i64 = tx
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(database_error)?;
+    let app: i32 = tx
+        .pragma_query_value(None, "application_id", |row| row.get(0))
+        .map_err(database_error)?;
+    match (app, version) {
+        (APPLICATION_ID, SCHEMA_VERSION) => {}
+        (APPLICATION_ID, 1) => {}
+        (0, 0) => {
+            let occupied: bool = tx
+                .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |row| {
+                    row.get(0)
+                })
+                .map_err(database_error)?;
+            if occupied {
+                return Err(Error::Conflict);
+            }
+            tx.execute_batch(initial_schema).map_err(database_error)?;
+            tx.pragma_update(None, "application_id", APPLICATION_ID)
+                .map_err(database_error)?;
+        }
+        (APPLICATION_ID, _) => return Err(Error::Unsupported),
+        _ => return Err(Error::Conflict),
+    }
+    if version < SCHEMA_VERSION {
+        tx.execute_batch(ssh_schema).map_err(database_error)?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+            .map_err(database_error)?;
+    }
+    tx.commit().map_err(database_error)
+}
+
+pub(crate) fn database_error(error: rusqlite::Error) -> Error {
+    match error {
+        rusqlite::Error::QueryReturnedNoRows => Error::NotFound,
+        rusqlite::Error::SqliteFailure(err, _) => match err.code {
+            ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked | ErrorCode::CannotOpen => {
+                Error::Unavailable
+            }
+            ErrorCode::ReadOnly | ErrorCode::PermissionDenied => Error::PermissionDenied,
+            ErrorCode::ConstraintViolation => Error::Conflict,
+            ErrorCode::DiskFull | ErrorCode::TooBig => Error::ResourceExhausted,
+            _ => Error::Internal,
+        },
+        _ => Error::Internal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{future::poll_fn, task::Poll};
+    use termera_domain::{TenantId, UserId};
+    use tokio::sync::oneshot;
+
+    #[test]
+    fn failed_migration_rolls_back_ddl_and_version() {
+        let mut db = Connection::open_in_memory().unwrap();
+        assert_eq!(
+            migrate(
+                &mut db,
+                "CREATE TABLE incomplete (id INTEGER); INVALID_SQL;",
+                SSH_SCHEMA,
+            ),
+            Err(Error::Internal)
+        );
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA).unwrap();
+        migrate(&mut db, "INVALID_SQL;", "INVALID_SQL;").unwrap();
+        db.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        assert_eq!(
+            migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA),
+            Err(Error::Unsupported)
+        );
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION + 1
+        );
+    }
+
+    #[test]
+    fn refuses_to_claim_a_foreign_database() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE other_app (id INTEGER);")
+            .unwrap();
+        assert_eq!(
+            migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA),
+            Err(Error::Conflict)
+        );
+    }
+
+    #[test]
+    fn upgrades_legacy_database_atomically() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(INITIAL_SCHEMA).unwrap();
+        db.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        db.pragma_update(None, "user_version", 1).unwrap();
+        db.execute("INSERT INTO preferences VALUES ('t', 'u', 'en')", [])
+            .unwrap();
+        assert_eq!(
+            migrate(&mut db, INITIAL_SCHEMA, "INVALID_SQL;"),
+            Err(Error::Internal)
+        );
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA).unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.query_row("SELECT locale FROM preferences", [], |row| row
+                .get::<_, String>(0))
+                .unwrap(),
+            "en"
+        );
+    }
+
+    #[tokio::test]
+    async fn dropping_an_in_flight_write_rolls_back() {
+        let store = SqliteStore::open(":memory:", Handle::current()).unwrap();
+        let owner = Owner {
+            tenant_id: TenantId::new(1).unwrap(),
+            user_id: UserId::new(1).unwrap(),
+        };
+        let request =
+            RequestContext::new(owner, Instant::now() + Duration::from_secs(5), &|| false);
+        let (written, applied) = oneshot::channel();
+        let (release, paused) = std::sync::mpsc::channel();
+        let mut pending_write = Box::pin(store.write(request, move |db, _| {
+            db.execute("INSERT INTO preferences VALUES ('t', 'u', 'en')", [])
+                .map_err(database_error)?;
+            written.send(()).map_err(|_| Error::Internal)?;
+            paused
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|_| Error::Internal)?;
+            Ok(())
+        }));
+        poll_fn(|cx| {
+            assert!(std::future::Future::poll(pending_write.as_mut(), cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        applied.await.unwrap();
+        drop(pending_write);
+        release.send(()).unwrap();
+
+        let count: i64 = store
+            .read(request, |db, _| {
+                db.query_row("SELECT count(*) FROM preferences", [], |row| row.get(0))
+                    .map_err(database_error)
+            })
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+}

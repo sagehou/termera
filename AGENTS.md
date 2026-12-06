@@ -13,6 +13,7 @@
 - Every network operation needs cancellation, timeout policy, and clear error mapping.
 - Every long-lived task must be independent of a view's lifetime and have explicit shutdown semantics.
 - Do not add dependencies before reviewing maintenance, license, platform support, and security posture.
+- Use caret requirements for direct dependencies and let `Cargo.lock` pin the reviewed set. Prefer the latest stable release and never pin a pre-release or vendor a crate. See ADR-014.
 - Termera source files use SPDX identifier `GPL-3.0-only` unless an explicit documented exception applies.
 - Preserve all third-party licenses and notices; never assume every dependency is GPL-3.0-only.
 - Before distributing binaries, provide the Corresponding Source as required by GPLv3 and include the required legal notices in interactive UIs.
@@ -28,13 +29,20 @@
 
 ### Local checks
 
-Install Rust with [rustup](https://rustup.rs/) and use a native linker for your host. From the repository root, rustup selects the release, rustfmt, and Clippy specified in `rust-toolchain.toml`. Run the same checks as CI.
+Install Rust with [rustup](https://rustup.rs/) and use a native linker and C compiler for your host. Linux builds need the development files for the system D-Bus library (`libdbus-1-dev` on Debian and Ubuntu). From the repository root, rustup selects the release, rustfmt, and Clippy specified in `rust-toolchain.toml`. Run the same checks as CI.
 
 ```sh
 cargo fmt --all -- --check
 cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+```
+
+With Python 3, check the dependency graph and its policy tests.
+
+```sh
+python3 -B tools/check_workspace.py
+python3 -B -m unittest discover -s tools -p 'test_*.py'
 ```
 
 ## UI and performance

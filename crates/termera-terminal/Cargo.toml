@@ -1,0 +1,23 @@
+[package]
+name = "termera-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+ghostty = ["dep:cc"]
+runtime = ["ghostty", "dep:termera-domain", "dep:termera-session", "dep:tokio", "dep:tokio-util"]
+
+[dependencies]
+termera-domain = { workspace = true, optional = true }
+termera-session = { workspace = true, optional = true }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync", "time"], optional = true }
+tokio-util = { version = "0.7.20", default-features = false, optional = true }
+
+[build-dependencies]
+cc = { version = "1.13.0", optional = true }
+
+[[test]]
+name = "runtime"
+required-features = ["runtime"]

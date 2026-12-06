@@ -8,6 +8,10 @@ Status: `planned`, `validating`, `in-progress`, `verified`, or `deferred`.
 
 Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.md](PLATFORM_CAPABILITIES.md) for the capability-by-platform matrix and limitations. A platform feature is only marked verified after platform-specific acceptance tests pass.
 
+The [workspace and interaction specification](PRODUCT_UX.md) defines how clients present targets, permissions and recovery actions.
+
+[Slint native proof](evidence/m0/slint/README.md) tracks windowing, input and rendering evidence for the native client before production UI work.
+
 ## Platforms
 
 | Capability | Target | Status |
@@ -16,49 +20,58 @@ Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.m
 | macOS Apple Silicon / Intel | Desktop | planned |
 | Linux x64 / ARM64 | Desktop | planned |
 | Android | Mobile | planned |
-| Docker Web | Server + browser | planned |
+| Docker Web | Server + browser | in-progress. [Shared-core proof](evidence/m0/web/README.md) · [Web service](WEB_SERVICE.md) |
 | iOS / HarmonyOS | Future evaluation | deferred |
 
 ## Terminal and sessions
 
+P07 exercises saved profiles, capability discovery and session creation with in-memory providers. [Shared service contract](CORE_API.md)
+
 | Feature | Status | Notes |
 |---|---|---|
-| SSH | planned | Auth methods, host keys, jump hosts, agent forwarding, tunnels |
+| SSH | in-progress | Password, private key, local agent and keyboard-interactive authentication with strict host-key verification. [Provider checks](SSH.md) |
 | Telnet | planned | Legacy device support |
 | Mosh | validating | UDP transport and roaming behavior |
 | Raw TCP | planned | Raw byte stream |
 | Serial | validating | Platform device access and configuration |
 | Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
+| VT terminal state and input encoding | in-progress | The pinned Ghostty parser publishes a bounded viewport and Slint displays styled cells. [Terminal runtime](TERMINAL.md) |
+| Inline terminal images | in-progress | Kitty RGB/RGBA placement and Slint composition are implemented. Sixel and iTerm2 image rendering remain deferred. [Terminal runtime](TERMINAL.md) |
 | WSL | planned | Windows only |
-| Workspace tabs and arbitrary split panes | planned | Independent session lifecycle |
-| Broadcast input | planned | Explicit target selection and safety |
-| Search and selection | validating | Terminal engine integration |
-| Shell integration and smart completion | planned | Shell-specific adapters |
-| Session logging and recording | planned | Redaction and storage controls |
-| SSH jump hosts and tunnels | planned | Local, remote, dynamic forwarding |
+| Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md). The session runtime verifies lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
+| Broadcast input | in-progress | Visible terminal panes in an active tab can explicitly opt in. [Terminal runtime](TERMINAL.md) |
+| Search and selection | in-progress | The native pane copies selected viewport text and jumps to literal matches across retained output. P05 exercised literal search and selected-text formatting. [Terminal runtime](TERMINAL.md) |
+| Terminal hyperlinks | in-progress | The desktop pane previews OSC 8 HTTP and HTTPS destinations and opens them on request. [Terminal runtime](TERMINAL.md) |
+| Shell integration and smart completion | in-progress | OSC 7 metadata parsing and OSC 133 prompt navigation are implemented. P05 exercised the same OSC 7 and 133 metadata. Shell-specific adapters and completion follow. [Terminal runtime](TERMINAL.md) |
+| Session logging and recording | in-progress | Recording hooks expose scoped in-memory checkpoints and bounded output. P05 verifies in-memory replay and snapshots. Redaction and persistent storage follow. [Terminal runtime](TERMINAL.md) |
+| SSH jump hosts and tunnels | in-progress | Pinned jump routes, local and remote TCP forwarding, SOCKS5 CONNECT. [Provider checks](SSH.md) |
 
 ## File operations
 
-| Feature | Status |
-|---|---|
-| SFTP / SCP | planned |
-| FTP / FTPS | planned |
-| SMB | validating |
-| WebDAV | planned |
-| S3-compatible storage | planned |
-| Local filesystem | planned |
+| Feature | Status | Notes |
+|---|---|---|
+| SFTP | in-progress | The desktop Files page browses saved SSH endpoints, queues uploads and downloads and supports folder creation, single-entry rename and confirmed batch deletion. Uploads require the OpenSSH hard-link extension. [File providers](FILES.md) |
+| SCP | in-progress | Desktop Files queues single-file uploads and downloads from named local and remote paths over a verified SSH route. Remote uploads require atomic hard-link publication. [File providers](FILES.md#legacy-scp-transfers) |
+| FTP / FTPS | in-progress | The Rust provider reads bounded ranges and `MLSD` pages over explicit FTPS or explicitly selected plain FTP. Explicit FTPS verifies the certificate and hostname before credentials. Uploads and saves wait for a server-specific no-overwrite operation. [File providers](FILES.md#ftp-and-explicit-ftps) |
+| SMB | blocked | The `smb` crate requires exact pre-release `rsa`/`pkcs1` pins that cannot coexist with the released versions the SSH transport locks. Re-check when upstream depends on released cryptography. [Tracking issue](https://github.com/sagehou/termera/issues/63) · [File providers](FILES.md#dependency-and-verification) |
+| WebDAV | in-progress | Desktop Files mounts a saved collection and offers browsing, preview, queued downloads, folder creation, single-entry rename, confirmed delete, uploads published with `MOVE`/`Overwrite: F`, and conditional saves with `If-Match`. A WsgiDAV loopback job exercises cancellation, conflicts, bounds and staging cleanup. Uploads cannot resume and save-over needs a strong entity tag. [File providers](FILES.md#webdav-browsing-and-mutations) |
+| S3-compatible storage | in-progress | Desktop Files mounts a saved bucket prefix and offers browsing, preview, queued downloads, directory markers, create-only uploads, single-key deletion and conditional saves on deployments with verified PUT preconditions. Rename and empty-prefix deletion stay unavailable because a general-purpose bucket has no atomic no-overwrite move. Linux CI checks both conditional PUT headers on pinned MinIO. [File providers](FILES.md#s3-compatible-browsing-and-mutations) |
+| Local filesystem | in-progress | Desktop Files supports rooted browsing, cancellable copy, folder creation and confirmed batch deletion. Linux and macOS provide no-overwrite rename. Android Files supports read-only browsing of a tree chosen through the system picker. [File providers](FILES.md) |
 | WSL filesystem | planned |
-| ZMODEM | validating |
-| Dual-pane file manager, batch operations, preview and editor | planned |
+| ZMODEM | in-progress | Explicitly armed batch receive and send in the terminal runtime, up to 1024 files per arm with 1 GiB per file. Receive publishes each file with no-overwrite into the open local folder, answers a file the sink will not open with `ZSKIP` and continues; send streams an ordered file list to a remote `rz` with CRC negotiation, `ZRPOS` restarts and `ZSKIP` handling. Both directions are offered from the native command palette with progress, cancellation and a completed-file count, and sending arms every regular file selected in the open local folder. The Linux fixtures exercise `sz` and `rz` from lrzsz with two files. User-selected resume offsets are pending. [ZMODEM receive](TERMINAL.md#zmodem-receive) · [ZMODEM send](TERMINAL.md#zmodem-send) |
+| Dual-pane file manager | in-progress | The desktop shell browses a selected local root and one optional remote endpoint (SFTP, FTP/FTPS, WebDAV or S3). Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |
+| Transfer queue | in-progress | Desktop local copies and SFTP downloads can resume a retained partial in the current session. SFTP upload resume requires the server's `copy-data` extension. [File provider checks](FILES.md#resuming-an-interrupted-transfer) |
+| Batch operations | in-progress | Desktop Files supports per-pane multiselect, queued copy/upload/download of regular files, and confirmed deletion of files or empty folders. [Native file workspace](NATIVE_SHELL.md#files) |
+| Preview and editor | in-progress | Desktop and Android Files preview plain UTF-8 files up to 64 KiB. The desktop can publish draft copies at vacant names and save originals on supported local filesystems and SFTP servers. [Native file workspace](NATIVE_SHELL.md#files) |
 
 ## Remote desktop
 
 | Feature | Status | Notes |
 |---|---|---|
-| RDP | validating | Evaluate IronRDP client integration |
-| VNC | validating | Protocol, encoding, clipboard, input |
-| SPICE | validating | Client library and rendering strategy |
-| X11 forwarding | validating | X11 transport and platform display integration |
+| RDP | validating | IronRDP candidate for native frame and input integration |
+| VNC | validating | P06 verifies a local TigerVNC frame stream with pointer, keyboard, clipboard, resize and reconnect. [Proof results](evidence/m0/remote-desktop/README.md) |
+| SPICE | validating | Evaluate spice-gtk display and input channels and target packaging |
+| X11 forwarding | validating | Separate SSH channel and platform display integration |
 
 ## Databases
 
@@ -68,7 +81,7 @@ Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.m
 | PostgreSQL / CockroachDB | planned |
 | Oracle | validating |
 | SQL Server | validating |
-| SQLite | planned |
+| SQLite | in-progress | Provider contract, validated profiles, checked parameter binding, bounded streaming, cancellation/timeouts, transactions through SQL and read-only mode are implemented. Workbench UI, schema tree and row editing are pending. [Database providers](DATABASES.md) |
 | ClickHouse | validating |
 | rqlite | planned |
 | DM (Dameng) | validating |
@@ -77,7 +90,7 @@ Feature parity is not assumed across all platforms. See [PLATFORM_CAPABILITIES.m
 | MongoDB | planned |
 | Elasticsearch | planned |
 
-Database scope includes connection profiles, schema/tree navigation, query editor, result grid, pagination, safe row editing, transactions where supported, import/export, query history, and AI-assisted query generation.
+Database scope includes connection profiles, schema/tree navigation, query editor, result grid, pagination, safe row editing, transactions where supported, import/export, query history, and AI-assisted query generation. The first provider framework and SQLite adapter are in progress; the remaining engines are planned.
 
 ## Containers and infrastructure
 
@@ -115,13 +128,13 @@ Database scope includes connection profiles, schema/tree navigation, query edito
 | Feature | Status |
 |---|---|
 | Connection groups, search, batch management | planned |
-| Import/export and migration from common SSH clients | planned |
+| Import/export and migration from common SSH clients | in-progress | P09 implements versioned, encryptable metadata archives. External formats have a migration design. [Persistence contract](PERSISTENCE.md) |
 | Encrypted sync via Git, WebDAV, SFTP, S3, SMB | planned |
 | Themes, terminal themes, custom backgrounds | planned |
 | Custom keybindings | planned |
-| Internationalization: system/browser locale detection, explicit override, runtime switching, BCP 47/script-aware fallback, shared translation resources | planned | Initial complete UI locales: English and Simplified Chinese; additional locales added through the same workflow |
+| Internationalization: system/browser locale detection, explicit override, runtime switching, BCP 47/script-aware fallback, shared translation resources | in-progress | P10A covers shared English and Simplified Chinese catalogs, preference persistence and switching proofs. [Interface language](I18N.md) |
 | History, quick commands, notes, command send | planned |
 | Updater and signed releases | planned |
-| Multi-tenant Web deployment | planned |
+| Multi-tenant Web deployment | in-progress | Operator-provisioned SSH profiles, owner-scoped sessions and an encrypted server vault. [Web service](WEB_SERVICE.md) |
 
 A row is only `verified` when its acceptance tests run successfully on every platform claimed for that feature.

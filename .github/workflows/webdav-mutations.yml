@@ -1,0 +1,77 @@
+name: WebDAV mutations
+
+on:
+  pull_request:
+    paths: &webdav-paths
+      - 'crates/termera-protocols/Cargo.toml'
+      - 'crates/termera-protocols/src/webdav.rs'
+      - 'crates/termera-protocols/src/webdav/**'
+      - 'crates/termera-test-fixtures/Cargo.toml'
+      - 'crates/termera-test-fixtures/tests/webdav.rs'
+      - 'Cargo.lock'
+      - '.github/workflows/webdav-mutations.yml'
+  push:
+    branches: [main]
+    paths: *webdav-paths
+
+permissions:
+  contents: read
+
+jobs:
+  wsgidav:
+    name: WebDAV mutation interoperability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Load pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Install build and fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev python3-venv
+
+      - name: Cache Cargo dependencies and builds
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - name: Start a disposable loopback WebDAV fixture
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d /tmp/termera-webdav.XXXXXX)
+          printf 'TERMERA_WEBDAV_LOG=%s\n' "$fixture/server.log" >> "$GITHUB_ENV"
+          python3 -m venv "$fixture/venv"
+          "$fixture/venv/bin/pip" install --quiet 'wsgidav==4.4.1' 'cheroot==11.1.2'
+          mkdir -p "$fixture/root"
+          "$fixture/venv/bin/wsgidav" \
+            --host 127.0.0.1 --port 8080 --root "$fixture/root" --auth=anonymous \
+            >"$fixture/server.log" 2>&1 &
+
+          for _ in $(seq 1 100); do
+            if curl -fsS -X PROPFIND -H 'Depth: 0' http://127.0.0.1:8080/ >/dev/null 2>&1; then
+              printf 'TERMERA_WEBDAV_URL=http://127.0.0.1:8080/\n' >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 0.1
+          done
+          echo 'WsgiDAV did not start' >&2
+          cat "$fixture/server.log" >&2 || true
+          exit 1
+
+      - name: Verify WebDAV mutations
+        run: |
+          cargo test --locked -p termera-test-fixtures --test webdav \
+            mutates_a_real_webdav_collection -- --ignored --nocapture
+
+      - name: Show fixture diagnostics
+        if: failure()
+        run: tail -n 100 "${TERMERA_WEBDAV_LOG:-/dev/null}" || true

@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { Button, LineEdit, ListView, Palette } from "std-widgets.slint";
+export { RemoteDesktopWindow } from "remote-desktop.slint";
+
+export struct FixtureRow {
+    label: string,
+    detail: string,
+    group: int,
+    expanded: bool,
+}
+
+component ResizeHandle inherits Rectangle {
+    in property <color> rule;
+    callback resize(length);
+    width: 8px;
+    background: grip.has-hover || grip.pressed ? #568f80 : root.rule;
+
+    grip := TouchArea {
+        mouse-cursor: col-resize;
+        moved => {
+            if self.pressed { root.resize(self.mouse-x - self.pressed-x); }
+        }
+    }
+}
+
+component FixtureList inherits FocusScope {
+    in property <[FixtureRow]> rows;
+    in property <bool> tree;
+    in property <bool> dark;
+    in property <length> row-height: 34px;
+    in-out property <int> selected: 0;
+    callback chosen(FixtureRow);
+    out property <length> content-y <=> viewport.content-y;
+    accessible-role: list;
+    accessible-label: root.tree ? @tr("Connection tree") : @tr("Resource table");
+    accessible-item-count: root.rows.length;
+    accessible-delegate-focus: root.selected;
+
+    public function select-row(index: int) {
+        root.selected = max(0, min(root.rows.length - 1, index));
+        if root.selected * root.row-height < -viewport.content-y {
+            viewport.content-y = -root.selected * root.row-height;
+        } else if (root.selected + 1) * root.row-height > -viewport.content-y + viewport.visible-height {
+            viewport.content-y = viewport.visible-height - (root.selected + 1) * root.row-height;
+        }
+    }
+
+    key-pressed(event) => {
+        if event.text == Key.UpArrow { root.select-row(root.selected - 1); return accept; }
+        if event.text == Key.DownArrow { root.select-row(root.selected + 1); return accept; }
+        if event.text == Key.Home { root.select-row(0); return accept; }
+        if event.text == Key.End { root.select-row(root.rows.length - 1); return accept; }
+        if event.text == Key.Return && root.selected < root.rows.length {
+            root.chosen(root.rows[root.selected]);
+            return accept;
+        }
+        return reject;
+    }
+
+    viewport := ListView {
+        width: parent.width;
+        height: parent.height;
+
+        for row[index] in root.rows: Rectangle {
+            height: root.row-height;
+            background: index == root.selected ? (root.dark ? #234b47 : #cfe7df)
+                : Math.mod(index, 2) == 0 ? (root.dark ? #192529 : #f3f7f5) : (root.dark ? #202d31 : #eaf1ee);
+            accessible-role: list-item;
+            accessible-label: row.label;
+            border-width: root.has-focus && index == root.selected ? 1px : 0px;
+            border-color: root.dark ? #9ad8c4 : #246452;
+            accessible-item-selectable: true;
+            accessible-item-selected: index == root.selected;
+            accessible-item-index: index;
+            accessible-expandable: root.tree && row.group >= 0;
+            accessible-expanded: row.expanded;
+            accessible-action-default => { activate.clicked(); }
+
+            HorizontalLayout {
+                padding-left: root.tree && row.group < 0 ? 30px : 12px;
+                padding-right: 14px;
+                spacing: 10px;
+                if root.tree && row.group >= 0: Text {
+                    text: row.expanded ? "▾" : "▸";
+                    color: root.dark ? #aee5d5 : #245449;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: row.label;
+                    color: root.dark ? #e6f0ec : #192a29;
+                    font-weight: row.group >= 0 ? 650 : 450;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if !root.tree: Text {
+                    width: 100px;
+                    text: row.detail;
+                    color: root.dark ? #b4cec5 : #34564d;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+            }
+            activate := TouchArea {
+                clicked => {
+                    root.selected = index;
+                    root.focus();
+                    root.chosen(row);
+                }
+            }
+        }
+    }
+}
+
+export component ProofWindow inherits Window {
+    title: @tr("Termera Native Proof");
+    preferred-width: 1080px;
+    preferred-height: 700px;
+    min-width: 320px;
+    min-height: 240px;
+    default-font-size: 14px;
+    background: root.dark ? #121c20 : #f3f7f5;
+
+    in property <[FixtureRow]> tree-rows;
+    in property <[FixtureRow]> table-rows;
+    in property <image> compact-grid;
+    in property <image> dense-grid;
+    in property <bool> can-open-inspector;
+    in-out property <bool> inspector-failed;
+    in-out property <bool> show-table;
+    in-out property <bool> use-dense-grid;
+    in-out property <bool> split-workspace;
+    in-out property <string> input-text;
+    out property <string> selected-resource: @tr("Workspace");
+    out property <bool> compact-layout: root.width < 660px;
+    out property <length> sidebar-width: root.compact-layout ? (root.navigation-open ? root.width : 0px)
+        : min(root.split-width, root.width - 330px);
+    out property <bool> split-visible: root.split-workspace && root.can-split;
+    out property <length> terminal-pane-width: root.split-visible ? root.terminal-fraction * (panel.width - 8px) : panel.width;
+    out property <length> pane-divider-x: panel.absolute-position.x + root.terminal-pane-width + 4px;
+    out property <length> pane-divider-y: panel.absolute-position.y + 20px;
+    out property <length> table-offset: table-list.content-y;
+    out property <int> table-selection: table-list.selected;
+    private property <length> split-width: 244px;
+    private property <bool> can-split: !root.compact-layout && panel.width >= 540px;
+    private property <float> terminal-fraction: 0.55;
+    private property <bool> navigation-open: false;
+    private property <bool> dark: false;
+    private property <color> ink: root.dark ? #f0f7f3 : #142b26;
+    private property <color> rule: root.dark ? #344749 : #ccdcd5;
+
+    callback toggle-group(int);
+    callback open-inspector();
+    pure callback transfer-from-text(string) -> data-transfer;
+    pure callback can-copy-text(data-transfer) -> bool;
+    pure callback text-from-transfer(data-transfer) -> string;
+
+    public function focus-fixture-input() { fixture-input.focus(); }
+    public function jump-to-last-row() { table-list.select-row(root.table-rows.length - 1); }
+
+    function resize-sidebar(delta: length) {
+        root.split-width = max(168px, min(root.width - 330px, root.sidebar-width + delta));
+    }
+
+    function resize-terminal(delta: length) {
+        root.terminal-fraction = clamp((root.terminal-pane-width + delta) / (panel.width - 8px), 0.35, 0.65);
+    }
+
+    init => { Palette.color-scheme = ColorScheme.light; }
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    forward-focus: shortcuts;
+
+    shortcuts := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        key-pressed(event) => {
+            if event.text == Key.F6 {
+                root.show-table = !root.show-table;
+                root.navigation-open = false;
+                if root.show-table { table-list.focus(); } else { fixture-input.focus(); }
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            spacing: 0px;
+            Rectangle {
+                height: 54px;
+                background: root.dark ? #17282b : #e0eee8;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 10px;
+                    if root.compact-layout: Button {
+                        height: 44px;
+                        text: root.navigation-open ? @tr("Workspace") : @tr("Connections");
+                        clicked => { root.navigation-open = !root.navigation-open; }
+                    }
+                    if !root.compact-layout: Text {
+                        text: @tr("Termera");
+                        color: root.ink;
+                        font-size: 22px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button {
+                        height: 44px;
+                        text: root.dark ? @tr("Light mode") : @tr("Dark mode");
+                        clicked => { root.dark = !root.dark; }
+                    }
+                    options-button := Button {
+                        height: 44px;
+                        text: @tr("Layout");
+                        clicked => { layout-options.show(); }
+                    }
+                }
+            }
+
+            work-area := Rectangle {
+                clip: true;
+                vertical-stretch: 1;
+
+                Rectangle {
+                    x: 0px;
+                    width: root.sidebar-width;
+                    height: parent.height;
+                    visible: root.sidebar-width > 0px;
+                    background: root.dark ? #162225 : #eaf1ee;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+                        if !root.compact-layout: Text {
+                            text: @tr("Connections");
+                            color: root.ink;
+                            font-size: 16px;
+                            font-weight: 650;
+                        }
+                        tree-list := FixtureList {
+                            accessible-role: AccessibleRole.tree;
+                            tree: true;
+                            dark: root.dark;
+                            row-height: root.compact-layout ? 44px : 34px;
+                            rows: root.tree-rows;
+                            chosen(row) => {
+                                if row.group >= 0 { root.toggle-group(row.group); }
+                                else {
+                                    root.selected-resource = row.label;
+                                    root.navigation-open = false;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !root.compact-layout: ResizeHandle {
+                    x: root.sidebar-width;
+                    height: parent.height;
+                    rule: root.rule;
+                    resize(delta) => { root.resize-sidebar(delta); }
+                }
+
+                Rectangle {
+                    x: root.compact-layout ? 0px : root.sidebar-width + 8px;
+                    width: parent.width - self.x;
+                    height: parent.height;
+                    visible: !root.compact-layout || !root.navigation-open;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 9px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            accessible-role: tab-list;
+                            Button {
+                                text: @tr("Terminal");
+                                height: 44px;
+                                primary: !root.show-table;
+                                accessible-role: tab;
+                                accessible-item-selectable: true;
+                                accessible-item-selected: !root.show-table;
+                                clicked => { root.show-table = false; }
+                            }
+                            Button {
+                                text: @tr("Table");
+                                height: 44px;
+                                primary: root.show-table;
+                                accessible-role: tab;
+                                accessible-item-selectable: true;
+                                accessible-item-selected: root.show-table;
+                                clicked => { root.show-table = true; }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.can-split: Button {
+                                height: 44px;
+                                text: root.split-workspace ? @tr("Close split") : @tr("Split view");
+                                clicked => { root.split-workspace = !root.split-workspace; }
+                            }
+                            if root.show-table: Button {
+                                height: 44px;
+                                text: @tr("Last row");
+                                clicked => { root.jump-to-last-row(); }
+                            }
+                            if !root.show-table: Button {
+                                height: 44px;
+                                text: root.use-dense-grid ? "80 × 24" : "200 × 60";
+                                accessible-label: root.use-dense-grid ? @tr("Show 80 by 24 grid") : @tr("Show 200 by 60 grid");
+                                clicked => { root.use-dense-grid = !root.use-dense-grid; }
+                            }
+                        }
+
+                        panel := Rectangle {
+                            clip: true;
+                            vertical-stretch: 1;
+                            accessible-role: tab-panel;
+                            accessible-label: root.split-visible ? @tr("Split workspace") : (root.show-table ? @tr("Table") : @tr("Terminal"));
+
+                            Rectangle {
+                                x: 0px;
+                                width: root.terminal-pane-width;
+                                height: parent.height;
+                                visible: root.split-visible || !root.show-table;
+                                background: #1a2326;
+                                border-radius: 5px;
+                                Image {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: root.use-dense-grid ? root.dense-grid : root.compact-grid;
+                                    image-fit: contain;
+                                    image-rendering: pixelated;
+                                    accessible-label: root.use-dense-grid ? @tr("200 by 60 cell grid") : @tr("80 by 24 cell grid");
+                                }
+                                ContextMenuArea {
+                                    Menu {
+                                        MenuItem {
+                                            title: @tr("Switch grid size");
+                                            activated => { root.use-dense-grid = !root.use-dense-grid; }
+                                        }
+                                        MenuItem {
+                                            title: @tr("Focus input");
+                                            activated => { root.focus-fixture-input(); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.split-visible: ResizeHandle {
+                                x: root.terminal-pane-width;
+                                height: parent.height;
+                                rule: root.rule;
+                                resize(delta) => { root.resize-terminal(delta); }
+                            }
+
+                            Rectangle {
+                                x: root.split-visible ? root.terminal-pane-width + 8px : 0px;
+                                width: parent.width - self.x;
+                                height: parent.height;
+                                visible: root.split-visible || root.show-table;
+                                VerticalLayout {
+                                    spacing: 3px;
+                                    HorizontalLayout {
+                                        height: 32px;
+                                        padding-left: 12px;
+                                        padding-right: 14px;
+                                        Text { text: @tr("Resource"); color: root.ink; vertical-alignment: center; horizontal-stretch: 1; }
+                                        Text { text: @tr("ID"); color: root.ink; vertical-alignment: center; }
+                                    }
+                                    table-list := FixtureList {
+                                        accessible-role: AccessibleRole.table;
+                                        dark: root.dark;
+                                        row-height: root.compact-layout ? 44px : 34px;
+                                        rows: root.table-rows;
+                                        chosen(row) => { root.selected-resource = row.label; }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            visible: root.split-visible || !root.show-table;
+                            height: self.visible ? 44px : 0px;
+                            spacing: 8px;
+                            if !root.compact-layout: Rectangle {
+                                width: 144px;
+                                background: root.dark ? #203b38 : #daebe5;
+                                border-radius: 4px;
+                                Text {
+                                    text: root.selected-resource;
+                                    color: root.ink;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                DragArea {
+                                    allow-copy: true;
+                                    data: root.transfer-from-text(root.selected-resource);
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                background: destination.has-drag ? #568f80 : transparent;
+                                fixture-input := LineEdit {
+                                    x: 2px;
+                                    y: 2px;
+                                    width: parent.width - 4px;
+                                    height: parent.height - 4px;
+                                    text <=> root.input-text;
+                                    placeholder-text: @tr("Input or drop text");
+                                    accessible-label: @tr("Fixture input");
+                                }
+                                destination := DropArea {
+                                    can-drop(event) => { root.can-copy-text(event.data) ? DragAction.copy : DragAction.none }
+                                    dropped(event) => {
+                                        root.input-text = root.text-from-transfer(event.data);
+                                        root.focus-fixture-input();
+                                        return DragAction.copy;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    layout-options := PopupWindow {
+        x: max(0px, root.width - self.width - 12px);
+        y: 54px;
+        width: 270px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: root.dark ? #1d3033 : #f4f8f6;
+            border-width: 1px;
+            border-color: root.rule;
+            border-radius: 5px;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                if !root.compact-layout: Button {
+                    text: @tr("Widen connections pane");
+                    clicked => { root.resize-sidebar(24px); }
+                }
+                if !root.compact-layout: Button {
+                    text: @tr("Narrow connections pane");
+                    clicked => { root.resize-sidebar(-24px); }
+                }
+                if root.split-visible: Button {
+                    text: @tr("Widen terminal pane");
+                    clicked => { root.resize-terminal(24px); }
+                }
+                if root.split-visible: Button {
+                    text: @tr("Narrow terminal pane");
+                    clicked => { root.resize-terminal(-24px); }
+                }
+                Button {
+                    text: @tr("Reset layout");
+                    clicked => {
+                        root.split-width = 244px;
+                        root.terminal-fraction = 0.55;
+                        root.split-workspace = false;
+                        root.navigation-open = false;
+                        layout-options.close();
+                        options-button.focus();
+                    }
+                }
+                if root.can-open-inspector: Button {
+                    text: @tr("Open inspector window");
+                    clicked => { root.open-inspector(); }
+                }
+                if root.inspector-failed: Text { text: @tr("Unable to open inspector window."); color: root.ink; }
+                Button {
+                    text: @tr("Close layout options");
+                    clicked => { layout-options.close(); options-button.focus(); }
+                }
+            }
+        }
+    }
+}
+
+export component InspectorWindow inherits Window {
+    title: @tr("Resource Inspector");
+    preferred-width: 320px;
+    preferred-height: 150px;
+    in property <string> selected-resource;
+    VerticalLayout {
+        padding: 18px;
+        Text { text: root.selected-resource; vertical-alignment: center; }
+    }
+}

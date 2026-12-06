@@ -1,0 +1,1423 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, TextEdit } from "std-widgets.slint";
+import { Theme } from "tokens.slint";
+import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
+
+export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
+import { FileRow, FileSelectionAction, FileStrings, FilesEntryForm, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesRemoteForm, FilesRemoteStrings, FileWorkspace } from "files.slint";
+import { FilesPreview, FilesPreviewStrings } from "files-preview.slint";
+export { FileRow, FileSelectionAction, FileStrings, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesRemoteStrings } from "files.slint";
+export { FilesPreviewStrings } from "files-preview.slint";
+
+export struct ShellStrings {
+    commands: string,
+    search-commands: string,
+    no-commands: string,
+    connections: string,
+    workspace: string,
+    activity: string,
+    settings: string,
+    no-connections: string,
+    no-panes: string,
+    no-activity: string,
+    create-connection: string,
+    open-connection: string,
+    open-terminal: string,
+    open-files: string,
+    open-desktop: string,
+    split-right: string,
+    split-below: string,
+    close-pane: string,
+    close-tab: string,
+    reattach: string,
+    end-session: string,
+    cancel: string,
+    save: string,
+    name: string,
+    host: string,
+    port: string,
+    username: string,
+    server-url: string,
+    endpoint: string,
+    region: string,
+    bucket: string,
+    prefix: string,
+    access-key: string,
+    insecure-ftp: string,
+    language: string,
+    legal: string,
+    license-text: string,
+    about-copyright: string,
+    about-warranty: string,
+    preview-session: string,
+    working: string,
+    capture-terminal: string,
+    release-terminal: string,
+    terminal-input: string,
+    terminal-select: string,
+    terminal-find: string,
+    terminal-broadcast: string,
+    terminal-open-link: string,
+}
+
+export struct ConnectionDraft {
+    protocol: int,
+    name: string,
+    address: string,
+    port: string,
+    username: string,
+    region: string,
+    bucket: string,
+    prefix: string,
+    explicit-tls: bool,
+}
+
+export struct ConnectionRow {
+    title: string,
+    endpoint: string,
+    terminal: bool,
+    files: bool,
+    desktop: bool,
+}
+
+export struct PaneRow {
+    id: int,
+    title: string,
+    x-ratio: float,
+    y-ratio: float,
+    width-ratio: float,
+    height-ratio: float,
+    active: bool,
+    broadcast: bool,
+    terminal-frames: [TerminalFrame],
+}
+
+export struct ActivityRow {
+    title: string,
+    status: string,
+}
+
+component PageTitle inherits Text {
+    color: Theme.foreground;
+    font-size: Theme.heading-size;
+    font-weight: 650;
+    wrap: word-wrap;
+}
+
+component Label inherits Text {
+    color: Theme.foreground;
+    wrap: word-wrap;
+}
+
+export component ShellWindow inherits Window {
+    title: "Termera";
+    preferred-width: 1120px;
+    preferred-height: 740px;
+    min-width: 320px;
+    min-height: 420px;
+    background: Theme.canvas;
+
+    in property <ShellStrings> text;
+    in property <[ConnectionRow]> connections;
+    in property <[string]> tab-labels;
+    in property <[string]> pane-labels;
+    in property <[int]> pane-ids;
+    in property <[PaneRow]> panes;
+    in property <[ActivityRow]> sessions;
+    in property <[string]> language-labels;
+    in property <[string]> command-labels;
+    in property <string> status;
+    in property <string> confirmation;
+    in property <string> license;
+    in-out property <int> selected-language;
+    in-out property <int> active-tab: -1;
+    in-out property <int> active-pane: -1;
+    in-out property <int> active-pane-id: -1;
+    in-out property <int> captured-pane: -1;
+    in-out property <int> terminal-search-revision;
+    in property <int> terminal-pane-count;
+    in property <bool> terminal-links-enabled;
+    in property <bool> files-supported;
+    in property <bool> files-system-picker: false;
+    in property <FileStrings> file-strings;
+    in property <FilesEntryStrings> files-entry-text;
+    in property <FilesPreviewStrings> files-preview-strings;
+    in property <FilesSelectionStrings> files-selection-text;
+    in property <FilesRemoteStrings> files-remote-text;
+    in property <FilesScpStrings> files-scp-text;
+    in property <int> files-entry-action: 0;
+    in property <string> files-entry-label;
+    in-out property <string> files-entry-name;
+    in property <bool> files-left-can-rename;
+    in property <bool> files-left-can-modify: true;
+    in property <bool> files-right-can-modify: true;
+    in property <bool> files-right-can-rename;
+    in property <bool> files-left-can-preview;
+    in property <bool> files-right-can-preview;
+    in property <bool> files-preview-open;
+    in property <bool> files-preview-ready;
+    in property <bool> files-preview-can-save-original: false;
+    in property <string> files-preview-title;
+    in-out property <string> files-preview-content;
+    in-out property <string> files-preview-name;
+    in-out property <bool> files-preview-editing;
+    in property <string> files-title;
+    in property <string> files-unmounted;
+    in property <string> files-open-folder;
+    in property <string> files-change-folder;
+    in property <string> files-folder-path;
+    in property <string> files-copy-label;
+    in property <string> files-queue-label;
+    in property <string> files-clear-queue-label;
+    in property <string> files-retry-label;
+    in property <string> files-discard-partial-label;
+    in property <string> files-notice;
+    in property <bool> files-notice-error: false;
+    in property <bool> files-retry-available: false;
+    in property <bool> files-discard-partial-available: false;
+    in property <bool> files-mounted;
+    in property <bool> files-local-mounted;
+    in property <bool> files-remote-open;
+    in property <bool> files-scp-capable: false;
+    in property <bool> files-remote-connecting;
+    in property <string> files-remote-profile;
+    in property <string> files-remote-peer;
+    in-out property <string> files-remote-user;
+    in property <bool> files-busy;
+    in property <bool> files-copying;
+    in property <bool> files-cancel-requested;
+    in property <float> files-progress;
+    in property <[FileRow]> files-left-rows;
+    in property <[FileRow]> files-right-rows;
+    in property <string> files-left-path;
+    in property <string> files-right-path;
+    in property <bool> files-left-more;
+    in property <bool> files-right-more;
+    in property <bool> files-left-up;
+    in property <bool> files-right-up;
+    in property <int> files-left-selected: -1;
+    in property <int> files-right-selected: -1;
+    in property <[bool]> files-left-selection;
+    in property <[bool]> files-right-selection;
+    in property <int> files-left-selection-count;
+    in property <int> files-right-selection-count;
+    in property <string> files-left-selection-label;
+    in property <string> files-right-selection-label;
+    in property <bool> files-left-copy-available;
+    in property <bool> files-right-copy-available;
+    in-out property <bool> files-edit-root;
+    in-out property <string> files-root-input;
+    private property <int> files-focus-request: 0;
+    private property <int> files-unmounted-focus: 0;
+    private property <int> files-preview-focus: 0;
+    private property <int> files-active-side: 0;
+    private property <int> files-remote-clear-revision: 0;
+    private property <string> files-preview-original-content;
+    private property <bool> files-has-remote: !root.files-remote-peer.is-empty;
+    private property <bool> files-entry-open: root.files-entry-action >= 1 && root.files-entry-action <= 3;
+    private property <bool> files-notice-has-actions: root.files-retry-available || root.files-discard-partial-available;
+    private property <bool> files-notice-interactive: !root.files-busy && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+    private property <bool> files-show-folder-action: root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open;
+    private property <bool> files-show-choose-remote: !root.files-has-remote && !root.files-remote-open && !root.files-remote-text.choose.is-empty;
+    in-out property <int> terminal-link-revision;
+    in-out property <string> terminal-link;
+    in-out property <string> terminal-search-result;
+    in-out property <int> page: 0;
+    in-out property <bool> busy;
+    out property <bool> compact: self.width < 720px;
+    in-out property <bool> creating;
+    in-out property <bool> split-pending;
+    in-out property <bool> legal-open;
+    in-out property <bool> commands-open;
+    in-out property <int> command-index: 0;
+    in-out property <int> confirming: -1;
+    out property <bool> commands-focused: commands-button.has-focus;
+    out property <bool> search-focused: command-input.has-focus;
+    in-out property <string> name-input;
+    in-out property <string> address-input;
+    in-out property <string> port-input;
+    in-out property <string> username-input;
+    in-out property <string> region-input;
+    in-out property <string> bucket-input;
+    in-out property <string> prefix-input;
+    in-out property <int> form-protocol: 0;
+    in-out property <bool> form-tls: true;
+    callback connection-requested(int, int);
+    callback split-requested(int);
+    callback split-cancelled();
+    callback workspace-resized();
+    callback tab-selected(int);
+    callback pane-selected(int);
+    callback close-pane();
+    callback close-tab();
+    callback reattach(int);
+    callback end-session(int);
+    callback end-requested(int);
+    callback create-connection(ConnectionDraft);
+    callback language-selected(int);
+    callback filter-commands(string);
+    callback activate-command(int);
+    callback terminal-committed(int, string);
+    callback terminal-pasted(int, string);
+    callback terminal-special-key(int, string);
+    callback terminal-focus(int, bool);
+    callback terminal-pointer(int, float, float, int, bool, bool, bool, bool);
+    callback terminal-scroll(int, int, bool);
+    callback terminal-resize(int, int, int);
+    callback terminal-text(TerminalFrame) -> string;
+    callback terminal-search(int, string);
+    callback terminal-broadcast(int, bool);
+    callback terminal-link-requested(int, int, int);
+    callback terminal-link-open-failed();
+    callback files-mount(string);
+    callback files-pick-folder();
+    callback files-remote-connect(string, string, string);
+    callback files-scp-transfer(bool, string, string, string, string, string);
+    callback files-remote-cancel();
+    callback files-remote-disconnect();
+    callback files-select(int, int);
+    callback files-change-selection(int, int, FileSelectionAction);
+    callback files-navigate(int, int);
+    callback files-refresh(int);
+    callback files-up(int);
+    callback files-more(int);
+    callback files-copy(int);
+    callback files-entry-request(int, int);
+    callback files-entry-confirm(string);
+    callback files-entry-cancel();
+    callback files-preview-request(int);
+    callback files-preview-save(string, string);
+    callback files-preview-save-original(string);
+    callback files-preview-close();
+    callback files-cancel();
+    callback files-clear-queue();
+    callback files-retry();
+    callback files-discard-partial();
+
+    changed compact => { root.workspace-resized(); }
+    changed page => {
+        root.captured-pane = -1;
+        root.terminal-search-revision += 1;
+        root.terminal-search-result = "";
+        root.terminal-link-revision += 1;
+        root.terminal-link = "";
+        root.workspace-resized();
+        if root.page == 4 && !root.commands-open {
+            if root.files-preview-open {
+                root.files-preview-focus += 1;
+            } else if root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open {
+                root.files-focus-request += 1;
+            }
+        }
+    }
+    changed files-mounted => {
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+            root.files-focus-request += 1;
+        }
+    }
+    changed files-local-mounted => {
+        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+            root.files-focus-request += 1;
+        }
+    }
+    changed files-edit-root => {
+        if root.page == 4 && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+            if root.files-mounted {
+                root.files-focus-request += 1;
+            } else {
+                root.files-unmounted-focus += 1;
+            }
+        }
+    }
+    changed files-remote-open => {
+        if root.page == 4 && !root.files-remote-open && !root.files-edit-root && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+            if root.files-mounted {
+                root.files-focus-request += 1;
+            } else {
+                root.files-unmounted-focus += 1;
+            }
+        }
+    }
+    changed files-remote-peer => {
+        if root.page == 4 && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+            if root.files-mounted {
+                root.files-focus-request += 1;
+            } else {
+                root.files-unmounted-focus += 1;
+            }
+        }
+    }
+    changed files-entry-action => {
+        if root.page == 4 && !root.files-entry-open && !root.files-edit-root && !root.files-remote-open && !root.files-preview-open && !root.commands-open {
+            if root.files-mounted {
+                root.files-focus-request += 1;
+            } else {
+                root.files-unmounted-focus += 1;
+            }
+        }
+    }
+    changed files-preview-open => {
+        if !root.files-preview-open {
+            root.files-preview-original-content = "";
+            if root.page == 4 && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.commands-open {
+                if root.files-mounted {
+                    root.files-focus-request += 1;
+                } else {
+                    root.files-unmounted-focus += 1;
+                }
+            }
+        } else if root.page == 4 && !root.commands-open {
+            root.files-preview-focus += 1;
+        }
+    }
+    changed active-pane-id => {
+        root.captured-pane = -1;
+        root.terminal-search-revision += 1;
+        root.terminal-search-result = "";
+        root.terminal-link-revision += 1;
+        root.terminal-link = "";
+    }
+
+    public function show-commands() {
+        root.commands-open = true;
+        command-input.text = "";
+        root.command-index = 0;
+        root.filter-commands("");
+        command-input.focus();
+    }
+
+    public function close-commands() {
+        root.commands-open = false;
+        commands-button.focus();
+    }
+
+    function open-local-folder-form() {
+        if root.files-system-picker {
+            root.files-pick-folder();
+            return;
+        }
+        if root.files-local-mounted && root.files-root-input.is-empty {
+            root.files-root-input = root.files-left-path;
+        }
+        root.files-edit-root = true;
+    }
+
+    function focus-files-after-notice-action() {
+        if root.files-mounted && !root.files-edit-root && !root.files-remote-open {
+            root.files-focus-request += 1;
+        }
+    }
+
+    function trigger-files-retry() {
+        if !root.files-notice-interactive {
+            return;
+        }
+        root.focus-files-after-notice-action();
+        root.files-retry();
+    }
+
+    function trigger-files-discard-partial() {
+        if !root.files-notice-interactive {
+            return;
+        }
+        root.focus-files-after-notice-action();
+        root.files-discard-partial();
+    }
+
+    keyboard := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.shift && (event.modifiers.control || event.modifiers.meta)
+                && (event.text == "p" || event.text == "P") {
+                root.show-commands();
+                return accept;
+            }
+            if root.commands-open && event.text == Key.Escape {
+                root.close-commands();
+                return accept;
+            }
+            if root.commands-open && event.text == Key.UpArrow {
+                root.command-index = max(0, root.command-index - 1);
+                return accept;
+            }
+            if root.commands-open && event.text == Key.DownArrow {
+                root.command-index = max(0, min(root.command-index + 1, root.command-labels.length - 1));
+                return accept;
+            }
+            if !root.commands-open && root.page == 4 && event.text == Key.Escape {
+                if root.files-preview-open {
+                    if !root.files-preview-editing && (!root.files-busy || !root.files-preview-ready) {
+                        root.files-preview-close();
+                    }
+                    return accept;
+                }
+                if root.files-entry-open {
+                    if !root.files-busy {
+                        root.files-entry-cancel();
+                    }
+                    return accept;
+                }
+                if root.files-edit-root && !root.files-busy {
+                    root.files-edit-root = false;
+                    return accept;
+                }
+                if root.files-remote-open || root.files-remote-connecting {
+                    root.files-remote-clear-revision += 1;
+                    root.files-remote-cancel();
+                    return accept;
+                }
+                if root.files-copying {
+                    if !root.files-cancel-requested {
+                        root.files-cancel();
+                    }
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            spacing: Theme.small-gap;
+
+            Rectangle {
+                background: Theme.panel;
+                height: Theme.touch-height + Theme.gap;
+                HorizontalLayout {
+                    padding-left: Theme.gap;
+                    padding-right: Theme.gap;
+                    alignment: space-between;
+                    Label { text: "Termera"; font-size: 21px; font-weight: 700; }
+                    commands-button := Button {
+                        text: root.text.commands;
+                        min-height: Theme.touch-height;
+                        clicked => { root.show-commands(); }
+                    }
+                }
+            }
+
+            ScrollView {
+                height: Theme.touch-height;
+                HorizontalLayout {
+                    padding-left: Theme.gap;
+                    padding-right: Theme.gap;
+                    spacing: Theme.small-gap;
+                    for label[index] in [root.text.connections, root.text.workspace, root.text.activity, root.text.settings]: Button {
+                        text: label;
+                        primary: root.page == index;
+                        min-height: Theme.touch-height;
+                        enabled: !root.commands-open;
+                        clicked => { root.page = index; }
+                    }
+                    if root.files-supported: Button {
+                        text: root.files-title;
+                        primary: root.page == 4;
+                        min-height: Theme.touch-height;
+                        enabled: !root.commands-open;
+                        clicked => { root.page = 4; }
+                    }
+                }
+            }
+
+            body := Rectangle {
+                vertical-stretch: 1;
+                HorizontalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    padding: Theme.gap;
+
+                    if root.page == 0: VerticalLayout {
+                        spacing: Theme.small-gap;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            PageTitle { text: root.text.connections; }
+                            if root.split-pending: Button {
+                                text: root.text.cancel;
+                                enabled: !root.commands-open;
+                                clicked => { root.split-cancelled(); }
+                            }
+                            if root.connections.length > 0 && !root.split-pending: Button {
+                                text: root.text.create-connection;
+                                enabled: !root.busy && !root.commands-open;
+                                clicked => { root.creating = true; }
+                            }
+                        }
+                        if root.connections.length == 0 && !root.creating: VerticalLayout {
+                            alignment: start;
+                            spacing: Theme.small-gap;
+                            Label { text: root.text.no-connections; }
+                            Button {
+                                text: root.text.create-connection;
+                                enabled: !root.busy && !root.commands-open;
+                                clicked => { root.creating = true; }
+                            }
+                        }
+                        if root.creating: VerticalLayout {
+                            spacing: Theme.small-gap;
+                            LineEdit {
+                                text <=> root.name-input;
+                                placeholder-text: root.text.name;
+                                accessible-label: root.text.name;
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.small-gap;
+                                for protocol[index] in ["SSH", "FTP", "WebDAV", "S3"]: Button {
+                                    text: protocol;
+                                    primary: root.form-protocol == index;
+                                    enabled: !root.busy && !root.commands-open;
+                                    clicked => {
+                                        root.form-protocol = index;
+                                        root.port-input = "";
+                                        root.username-input = "";
+                                        root.region-input = "";
+                                        root.bucket-input = "";
+                                        root.prefix-input = "";
+                                        root.form-tls = true;
+                                    }
+                                }
+                            }
+                            LineEdit {
+                                text <=> root.address-input;
+                                placeholder-text: root.form-protocol == 2
+                                    ? root.text.server-url
+                                    : (root.form-protocol == 3 ? root.text.endpoint : root.text.host);
+                                accessible-label: root.form-protocol == 2
+                                    ? root.text.server-url
+                                    : (root.form-protocol == 3 ? root.text.endpoint : root.text.host);
+                            }
+                            if root.form-protocol == 1: HorizontalLayout {
+                                spacing: Theme.small-gap;
+                                LineEdit {
+                                    min-width: 0px;
+                                    horizontal-stretch: 1;
+                                    text <=> root.port-input;
+                                    placeholder-text: root.text.port;
+                                    accessible-label: root.text.port;
+                                }
+                                LineEdit {
+                                    min-width: 0px;
+                                    horizontal-stretch: 2;
+                                    text <=> root.username-input;
+                                    placeholder-text: root.text.username;
+                                    accessible-label: root.text.username;
+                                }
+                                for mode[index] in ["FTPS", "FTP"]: Button {
+                                    text: mode;
+                                    primary: (index == 0) == root.form-tls;
+                                    clicked => { root.form-tls = index == 0; }
+                                }
+                            }
+                            if root.form-protocol == 1 && !root.form-tls: Label {
+                                text: root.text.insecure-ftp;
+                                color: Theme.danger;
+                                wrap: word-wrap;
+                            }
+                            if root.form-protocol == 2: LineEdit {
+                                text <=> root.username-input;
+                                placeholder-text: root.text.username;
+                                accessible-label: root.text.username;
+                            }
+                            if root.form-protocol == 3: VerticalLayout {
+                                spacing: Theme.small-gap;
+                                LineEdit {
+                                    text <=> root.region-input;
+                                    placeholder-text: root.text.region;
+                                    accessible-label: root.text.region;
+                                }
+                                LineEdit {
+                                    text <=> root.bucket-input;
+                                    placeholder-text: root.text.bucket;
+                                    accessible-label: root.text.bucket;
+                                }
+                                LineEdit {
+                                    text <=> root.prefix-input;
+                                    placeholder-text: root.text.prefix;
+                                    accessible-label: root.text.prefix;
+                                }
+                                LineEdit {
+                                    text <=> root.username-input;
+                                    placeholder-text: root.text.access-key;
+                                    accessible-label: root.text.access-key;
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: Theme.small-gap;
+                                Button {
+                                    text: root.text.cancel;
+                                    clicked => { root.creating = false; }
+                                }
+                                Button {
+                                    text: root.text.save;
+                                    primary: true;
+                                    enabled: !root.busy && !root.commands-open;
+                                    clicked => {
+                                        root.create-connection({
+                                            protocol: root.form-protocol,
+                                            name: root.name-input,
+                                            address: root.address-input,
+                                            port: root.port-input,
+                                            username: root.username-input,
+                                            region: root.region-input,
+                                            bucket: root.bucket-input,
+                                            prefix: root.prefix-input,
+                                            explicit-tls: root.form-tls,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        ListView {
+                            for row[index] in root.connections: Rectangle {
+                                background: Theme.panel;
+                                border-radius: Theme.radius;
+                                height: 116px;
+                                VerticalLayout {
+                                    padding: Theme.small-gap;
+                                    spacing: Theme.small-gap;
+                                    Label { text: row.title; font-weight: 650; }
+                                    Label { text: row.endpoint; color: Theme.subtle; }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: Theme.small-gap;
+                                        if row.terminal: Button {
+                                            text: root.text.open-terminal;
+                                            enabled: !root.busy && !root.commands-open;
+                                            clicked => { root.connection-requested(index, 0); }
+                                        }
+                                        if row.files: Button {
+                                            text: root.text.open-files;
+                                            enabled: !root.busy && !root.commands-open;
+                                            clicked => { root.connection-requested(index, 1); }
+                                        }
+                                        if row.desktop: Button {
+                                            text: root.text.open-desktop;
+                                            enabled: !root.busy && !root.commands-open;
+                                            clicked => { root.connection-requested(index, 2); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.page == 1: VerticalLayout {
+                        spacing: Theme.small-gap;
+                        PageTitle { text: root.text.workspace; }
+                        if root.tab-labels.length == 0: VerticalLayout {
+                            alignment: start;
+                            spacing: Theme.small-gap;
+                            Label { text: root.text.no-panes; }
+                            Button {
+                                text: root.text.open-connection;
+                                enabled: !root.commands-open;
+                                clicked => { root.page = 0; }
+                            }
+                        }
+                        if root.tab-labels.length > 0: ScrollView {
+                            height: Theme.touch-height;
+                            HorizontalLayout {
+                                spacing: Theme.small-gap;
+                                for title[index] in root.tab-labels: Button {
+                                    text: title;
+                                    primary: index == root.active-tab;
+                                    enabled: !root.commands-open;
+                                    clicked => { root.tab-selected(index); }
+                                }
+                            }
+                        }
+                        if root.compact && root.pane-labels.length > 1: ComboBox {
+                            model: root.pane-labels;
+                            current-index <=> root.active-pane;
+                            selected => { root.pane-selected(root.pane-ids[self.current-index]); }
+                        }
+                        if root.tab-labels.length > 0: ScrollView {
+                            height: Theme.touch-height;
+                            HorizontalLayout {
+                                spacing: Theme.small-gap;
+                                for label[index] in [root.text.split-right, root.text.split-below, root.text.close-pane, root.text.close-tab]: Button {
+                                    text: label;
+                                    enabled: !root.busy && !root.commands-open;
+                                    clicked => {
+                                        if index == 0 || index == 1 { root.split-requested(index); }
+                                        if index == 2 { root.close-pane(); }
+                                        if index == 3 { root.close-tab(); }
+                                    }
+                                }
+                            }
+                        }
+                        pane-area := Rectangle {
+                            vertical-stretch: 1;
+                            for item in root.panes: Rectangle {
+                                x: item.x-ratio * parent.width;
+                                y: item.y-ratio * parent.height;
+                                width: max(1px, item.width-ratio * parent.width - 3px);
+                                height: max(1px, item.height-ratio * parent.height - 3px);
+                                background: Theme.panel;
+                                border-color: item.active ? Theme.accent : Theme.line;
+                                border-width: item.active ? 2px : 1px;
+                                border-radius: Theme.radius;
+                                VerticalLayout {
+                                    padding: Theme.small-gap;
+                                    alignment: start;
+                                    Button {
+                                        text: item.title;
+                                        enabled: !root.commands-open;
+                                        clicked => { root.pane-selected(item.id); }
+                                    }
+                                    Label { text: root.text.preview-session; color: Theme.subtle; }
+                                    if root.terminal-pane-count > 1 && item.terminal-frames.length > 0: CheckBox {
+                                        text: root.text.terminal-broadcast;
+                                        checked: item.broadcast;
+                                        enabled: !root.commands-open;
+                                        toggled => { root.terminal-broadcast(item.id, self.checked); }
+                                    }
+                                    for terminal-frame in item.terminal-frames: ScrollView {
+                                        vertical-stretch: 1;
+                                        property <int> fit-columns: min(400, max(1, floor(self.visible-width / 9px)));
+                                        property <int> fit-rows: min(200, max(1, floor(self.visible-height / 18px)));
+                                        changed fit-columns => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
+                                        changed fit-rows => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
+                                        content-width: max(self.visible-width, terminal-frame.columns * 9px);
+                                        content-height: max(self.visible-height, terminal-frame.rows.length * 18px);
+                                        TerminalViewport {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            frame: terminal-frame;
+                                            TouchArea {
+                                                width: parent.width;
+                                                height: parent.height;
+                                                enabled: item.active && !root.commands-open;
+                                                pointer-event(event) => {
+                                                    if root.captured-pane == item.id && (event.kind == PointerEventKind.down || event.kind == PointerEventKind.up) {
+                                                        let button = event.button == PointerEventButton.left ? 1
+                                                            : event.button == PointerEventButton.right ? 2
+                                                            : event.button == PointerEventButton.middle ? 3 : 0;
+                                                        if button != 0 {
+                                                            root.terminal-pointer(item.id, self.mouse-x / 1px, self.mouse-y / 1px, button, event.kind == PointerEventKind.down,
+                                                                event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                                                        }
+                                                    } else if root.terminal-links-enabled && root.captured-pane != item.id
+                                                        && event.kind == PointerEventKind.up && event.button == PointerEventButton.left
+                                                        && (event.modifiers.control || event.modifiers.meta) {
+                                                        root.terminal-link-requested(item.id, floor(self.mouse-x / 9px), floor(self.mouse-y / 18px));
+                                                    }
+                                                }
+                                                scroll-event(event) => {
+                                                    if event.delta-y != 0px {
+                                                        root.terminal-scroll(item.id, event.delta-y > 0px ? -3 : 3, false);
+                                                        return accept;
+                                                    }
+                                                    return reject;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if item.active && !root.terminal-link.is-empty: HorizontalLayout {
+                                        spacing: Theme.small-gap;
+                                        Label { text: root.terminal-link; overflow: elide; horizontal-stretch: 1; }
+                                        Button {
+                                            text: root.text.terminal-open-link;
+                                            enabled: !root.commands-open;
+                                            clicked => {
+                                                if !Platform.open-url(root.terminal-link) { root.terminal-link-open-failed(); }
+                                                root.terminal-link = "";
+                                            }
+                                        }
+                                        Button {
+                                            text: root.text.cancel;
+                                            enabled: !root.commands-open;
+                                            clicked => { root.terminal-link = ""; }
+                                        }
+                                    }
+                                    if item.terminal-frames.length > 0: TerminalPaneInput {
+                                        enabled: !root.commands-open;
+                                        can-capture: item.active;
+                                        capture-label: root.text.capture-terminal;
+                                        release-label: root.text.release-terminal;
+                                        input-label: root.text.terminal-input;
+                                        select-label: root.text.terminal-select;
+                                        find-label: root.text.terminal-find;
+                                        select-text => { return root.terminal-text(item.terminal-frames[0]); }
+                                        find-result: item.active ? root.terminal-search-result : "";
+                                        committed(text) => { root.terminal-committed(item.id, text); }
+                                        pasted(text) => { root.terminal-pasted(item.id, text); }
+                                        special-key(key) => { root.terminal-special-key(item.id, key); }
+                                        find(query) => { root.terminal-search(item.id, query); }
+                                        scroll-page(delta, prompts) => {
+                                            root.terminal-scroll(item.id, prompts ? delta : delta * max(1, item.terminal-frames[0].rows.length - 1), prompts);
+                                        }
+                                        commands-requested => { root.show-commands(); }
+                                        focus-changed(active) => {
+                                            if active {
+                                                root.captured-pane = item.id;
+                                                root.terminal-link-revision += 1;
+                                                root.terminal-link = "";
+                                            }
+                                            else if root.captured-pane == item.id { root.captured-pane = -1; }
+                                            root.terminal-focus(item.id, active);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.page == 2: VerticalLayout {
+                        spacing: Theme.small-gap;
+                        PageTitle { text: root.text.activity; }
+                        if root.sessions.length == 0: VerticalLayout {
+                            alignment: start;
+                            spacing: Theme.small-gap;
+                            Label { text: root.text.no-activity; }
+                            Button {
+                                text: root.text.open-connection;
+                                clicked => { root.page = 0; }
+                            }
+                        }
+                        if root.confirming >= 0: VerticalLayout {
+                            spacing: Theme.small-gap;
+                            Label { text: root.confirmation; }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: Theme.small-gap;
+                                Button { text: root.text.cancel; clicked => { root.confirming = -1; } }
+                                Button { text: root.text.end-session; clicked => { root.end-session(root.confirming); } }
+                            }
+                        }
+                        ListView {
+                            for item[index] in root.sessions: Rectangle {
+                                background: Theme.panel;
+                                border-radius: Theme.radius;
+                                height: 116px;
+                                VerticalLayout {
+                                    spacing: Theme.small-gap;
+                                    padding: Theme.small-gap;
+                                    Label { text: item.title; font-weight: 650; }
+                                    Label { text: item.status; color: Theme.subtle; }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: Theme.small-gap;
+                                        Button { text: root.text.reattach; enabled: !root.commands-open; clicked => { root.reattach(index); } }
+                                        Button { text: root.text.end-session; enabled: !root.commands-open; clicked => { root.end-requested(index); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.page == 3: VerticalLayout {
+                        alignment: start;
+                        spacing: Theme.small-gap;
+                        PageTitle { text: root.text.settings; }
+                        Label { text: root.text.language; }
+                        ComboBox {
+                            accessible-label: root.text.language;
+                            model: root.language-labels;
+                            current-index <=> root.selected-language;
+                            enabled: !root.busy && !root.commands-open;
+                            selected => { root.language-selected(self.current-index); }
+                        }
+                        Button {
+                            text: root.text.legal;
+                            enabled: !root.commands-open;
+                            clicked => { root.legal-open = !root.legal-open; }
+                        }
+                        if root.legal-open: VerticalLayout {
+                            spacing: Theme.small-gap;
+                            Label { text: root.text.about-copyright; }
+                            Label { text: root.text.license-text; }
+                            TextEdit {
+                                read-only: true;
+                                accessible-label: root.text.license-text;
+                                text: root.license;
+                                preferred-height: 240px;
+                            }
+                        }
+                    }
+
+                    if root.page == 4 && root.files-supported: VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: Theme.small-gap;
+                        if !root.compact: HorizontalLayout {
+                            alignment: space-between;
+                            spacing: Theme.small-gap;
+                            PageTitle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                vertical-alignment: center;
+                                text: root.files-title;
+                            }
+                            if root.files-has-remote: Rectangle {
+                                min-height: 36px;
+                                background: Theme.panel;
+                                border-color: Theme.line;
+                                border-width: 1px;
+                                border-radius: Theme.radius;
+                                HorizontalLayout {
+                                    padding-left: Theme.small-gap + 2px;
+                                    padding-right: Theme.small-gap + 2px;
+                                    Label {
+                                        max-width: 240px;
+                                        vertical-alignment: center;
+                                        text: root.files-remote-peer;
+                                        color: Theme.accent;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                        wrap: no-wrap;
+                                    }
+                                }
+                            }
+                            if root.files-show-folder-action: Button {
+                                text: root.files-local-mounted ? root.files-change-folder : root.files-open-folder;
+                                min-height: 36px;
+                                enabled: !root.files-busy && !root.commands-open;
+                                clicked => { root.open-local-folder-form(); }
+                            }
+                            if root.files-show-choose-remote: Button {
+                                text: root.files-remote-text.choose;
+                                min-height: 36px;
+                                enabled: !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                clicked => { root.page = 0; }
+                            }
+                            if root.files-has-remote: Button {
+                                text: root.files-remote-text.disconnect;
+                                min-height: 36px;
+                                enabled: !root.files-busy && !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                clicked => { root.files-remote-disconnect(); }
+                            }
+                        }
+                        if root.compact: VerticalLayout {
+                            spacing: Theme.small-gap;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: Theme.small-gap;
+                                PageTitle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    vertical-alignment: center;
+                                    text: root.files-title;
+                                }
+                                if root.files-has-remote: Label {
+                                    max-width: 176px;
+                                    vertical-alignment: center;
+                                    text: root.files-remote-peer;
+                                    color: Theme.accent;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    wrap: no-wrap;
+                                }
+                            }
+                            if root.files-show-folder-action || root.files-show-choose-remote || root.files-has-remote: ScrollView {
+                                height: Theme.touch-height;
+                                HorizontalLayout {
+                                    spacing: Theme.small-gap;
+                                    alignment: start;
+                                    if root.files-show-folder-action: Button {
+                                        text: root.files-local-mounted ? root.files-change-folder : root.files-open-folder;
+                                        min-height: Theme.touch-height;
+                                        enabled: !root.files-busy && !root.commands-open;
+                                        clicked => { root.open-local-folder-form(); }
+                                    }
+                                    if root.files-show-choose-remote: Button {
+                                        text: root.files-remote-text.choose;
+                                        min-height: Theme.touch-height;
+                                        enabled: !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                        clicked => { root.page = 0; }
+                                    }
+                                    if root.files-has-remote: Button {
+                                        text: root.files-remote-text.disconnect;
+                                        min-height: Theme.touch-height;
+                                        enabled: !root.files-busy && !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
+                                        clicked => { root.files-remote-disconnect(); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.files-edit-root: Rectangle {
+                            background: Theme.panel;
+                            border-color: Theme.accent;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+
+                            FocusScope {
+                                enabled: !root.commands-open;
+                                key-pressed(event) => {
+                                    if event.text == Key.Escape && !root.files-busy && !root.commands-open {
+                                        root.files-edit-root = false;
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+
+                                VerticalLayout {
+                                    padding: Theme.small-gap + 4px;
+                                    spacing: Theme.small-gap;
+
+                                    LineEdit {
+                                        min-width: 0px;
+                                        horizontal-stretch: 1;
+                                        text <=> root.files-root-input;
+                                        placeholder-text: root.files-folder-path;
+                                        accessible-label: root.files-folder-path;
+                                        enabled: !root.files-busy && !root.commands-open;
+                                        init => {
+                                            if !root.commands-open {
+                                                self.focus();
+                                            }
+                                        }
+                                        accepted => {
+                                            if !self.text.is-empty && !root.files-busy && !root.commands-open {
+                                                root.files-mount(self.text);
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        spacing: Theme.small-gap;
+
+                                        Label {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            text: (!root.files-local-mounted && root.files-busy) ? root.file-strings.working : "";
+                                            color: Theme.subtle;
+                                            vertical-alignment: center;
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: end;
+                                            spacing: Theme.small-gap;
+
+                                            Button {
+                                                text: root.text.cancel;
+                                                min-height: root.compact ? Theme.touch-height : 36px;
+                                                enabled: !root.files-busy && !root.commands-open;
+                                                clicked => { root.files-edit-root = false; }
+                                            }
+
+                                            Button {
+                                                text: root.files-open-folder;
+                                                primary: true;
+                                                min-height: root.compact ? Theme.touch-height : 36px;
+                                                enabled: !root.files-root-input.is-empty && !root.files-busy && !root.commands-open;
+                                                clicked => { root.files-mount(root.files-root-input); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.files-remote-open: FilesRemoteForm {
+                            strings: root.files-remote-text;
+                            scp-strings: root.files-scp-text;
+                            scp-enabled: root.files-scp-capable && root.files-local-mounted && !root.files-system-picker;
+                            profile: root.files-remote-profile;
+                            cancel-label: root.text.cancel;
+                            connecting: root.files-remote-connecting;
+                            compact: root.compact;
+                            interactive: !root.commands-open && (!root.files-busy || root.files-remote-connecting);
+                            clear-revision: root.files-remote-clear-revision;
+                            username <=> root.files-remote-user;
+                            connect(user, password, fingerprint) => {
+                                root.files-remote-connect(user, password, fingerprint);
+                            }
+                            scp-transfer(upload, user, password, fingerprint, local, remote) => {
+                                root.files-scp-transfer(upload, user, password, fingerprint, local, remote);
+                            }
+                            cancel => {
+                                root.files-remote-cancel();
+                            }
+                        }
+                        if root.files-entry-open: FilesEntryForm {
+                            strings: root.files-entry-text;
+                            action: root.files-entry-action;
+                            label: root.files-entry-label;
+                            cancel-label: root.text.cancel;
+                            working-label: root.file-strings.working;
+                            busy: root.files-busy;
+                            compact: root.compact;
+                            interactive: !root.commands-open;
+                            name <=> root.files-entry-name;
+                            confirm(value) => {
+                                root.files-entry-confirm(value);
+                            }
+                            cancel => {
+                                root.files-entry-cancel();
+                            }
+                        }
+                        if !root.files-notice.is-empty || root.files-notice-has-actions: Rectangle {
+                            background: Theme.panel;
+                            border-color: (root.files-notice-error || (root.files-notice.is-empty && root.files-notice-has-actions))
+                                ? Theme.danger : Theme.line;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+
+                            VerticalLayout {
+                                padding: Theme.small-gap;
+                                spacing: Theme.small-gap;
+
+                                if !root.compact: HorizontalLayout {
+                                    spacing: Theme.small-gap;
+
+                                    if !root.files-notice.is-empty: Label {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        vertical-alignment: center;
+                                        text: root.files-notice;
+                                        color: root.files-notice-error ? Theme.danger : Theme.foreground;
+                                    }
+
+                                    if root.files-retry-available: VerticalLayout {
+                                        alignment: center;
+
+                                        Button {
+                                            text: root.files-retry-label;
+                                            primary: root.files-discard-partial-available;
+                                            min-height: 36px;
+                                            enabled: root.files-notice-interactive;
+                                            clicked => { root.trigger-files-retry(); }
+                                        }
+                                    }
+
+                                    if root.files-discard-partial-available: VerticalLayout {
+                                        alignment: center;
+
+                                        Button {
+                                            text: root.files-discard-partial-label;
+                                            min-height: 36px;
+                                            enabled: root.files-notice-interactive;
+                                            clicked => { root.trigger-files-discard-partial(); }
+                                        }
+                                    }
+
+                                    if root.files-notice.is-empty: Rectangle {
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+
+                                if root.compact && !root.files-notice.is-empty: Label {
+                                    min-width: 0px;
+                                    text: root.files-notice;
+                                    color: root.files-notice-error ? Theme.danger : Theme.foreground;
+                                }
+
+                                if root.compact && root.files-notice-has-actions: HorizontalLayout {
+                                    spacing: Theme.small-gap;
+
+                                    if root.files-retry-available: Button {
+                                        horizontal-stretch: root.files-discard-partial-available ? 1 : 0;
+                                        min-width: 0px;
+                                        text: root.files-retry-label;
+                                        primary: root.files-discard-partial-available;
+                                        min-height: Theme.touch-height;
+                                        enabled: root.files-notice-interactive;
+                                        clicked => { root.trigger-files-retry(); }
+                                    }
+
+                                    if root.files-discard-partial-available: Button {
+                                        horizontal-stretch: root.files-retry-available ? 1 : 0;
+                                        min-width: 0px;
+                                        text: root.files-discard-partial-label;
+                                        min-height: Theme.touch-height;
+                                        enabled: root.files-notice-interactive;
+                                        clicked => { root.trigger-files-discard-partial(); }
+                                    }
+
+                                    if !root.files-retry-available || !root.files-discard-partial-available: Rectangle {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                    }
+                                }
+                            }
+                        }
+                        if !root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open: Rectangle {
+                            background: Theme.panel;
+                            border-color: Theme.line;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+
+                            VerticalLayout {
+                                padding: Theme.gap;
+                                spacing: Theme.small-gap;
+                                alignment: start;
+
+                                Label {
+                                    text: root.files-busy ? root.file-strings.working : root.files-unmounted;
+                                    color: Theme.subtle;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: start;
+
+                                    Button {
+                                        text: root.files-open-folder;
+                                        primary: true;
+                                        min-height: root.compact ? Theme.touch-height : 36px;
+                                        enabled: !root.files-busy && !root.commands-open;
+                                        init => {
+                                            if root.files-unmounted-focus > 0 && !root.commands-open {
+                                                self.focus();
+                                            }
+                                        }
+                                        changed enabled => {
+                                            if self.enabled && root.files-unmounted-focus > 0 && !root.commands-open {
+                                                self.focus();
+                                            }
+                                        }
+                                        clicked => { root.open-local-folder-form(); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.files-mounted || root.files-preview-open: Rectangle {
+                            vertical-stretch: 1;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            min-height: root.files-preview-open ? 180px : 240px;
+
+                            if root.files-mounted: FileWorkspace {
+                                width: parent.width;
+                                height: parent.height;
+                                visible: !root.files-preview-open;
+                                active-side <=> root.files-active-side;
+                                compact: root.compact;
+                                single-pane: root.files-system-picker;
+                                read-only: root.files-system-picker;
+                                left-can-modify: root.files-left-can-modify;
+                                right-can-modify: root.files-right-can-modify;
+                                file-strings: root.file-strings;
+                                entry-strings: root.files-entry-text;
+                                preview-strings: root.files-preview-strings;
+                                selection-strings: root.files-selection-text;
+                                remote-strings: root.files-remote-text;
+                                left-mounted: root.files-local-mounted;
+                                remote-connected: root.files-has-remote;
+                                left-rows: root.files-left-rows;
+                                right-rows: root.files-right-rows;
+                                left-path: root.files-left-path;
+                                right-path: root.files-right-path;
+                                left-has-more: root.files-left-more;
+                                right-has-more: root.files-right-more;
+                                left-can-up: root.files-left-up;
+                                right-can-up: root.files-right-up;
+                                left-can-rename: root.files-left-can-rename;
+                                right-can-rename: root.files-right-can-rename;
+                                left-can-preview: root.files-left-can-preview;
+                                right-can-preview: root.files-right-can-preview;
+                                left-selected: root.files-left-selected;
+                                right-selected: root.files-right-selected;
+                                left-selection: root.files-left-selection;
+                                right-selection: root.files-right-selection;
+                                left-selection-count: root.files-left-selection-count;
+                                right-selection-count: root.files-right-selection-count;
+                                left-selection-label: root.files-left-selection-label;
+                                right-selection-label: root.files-right-selection-label;
+                                left-copy-available: root.files-left-copy-available;
+                                right-copy-available: root.files-right-copy-available;
+                                busy: root.files-busy && !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open;
+                                interactive: !root.commands-open && !root.files-remote-open && !root.files-edit-root && !root.files-entry-open && !root.files-preview-open;
+                                copying: root.files-copying;
+                                cancel-requested: root.files-cancel-requested;
+                                copy-progress: root.files-copying ? root.files-copy-label : "";
+                                copy-ratio: root.files-copying ? root.files-progress : -1.0;
+                                queue-label: root.files-queue-label;
+                                clear-queue-label: root.files-clear-queue-label;
+                                focus-request: root.files-focus-request;
+                                select-row(side, row) => { root.files-select(side, row); }
+                                change-selection(side, row, action) => { root.files-change-selection(side, row, action); }
+                                navigate(side, row) => { root.files-navigate(side, row); }
+                                go-up(side) => { root.files-up(side); }
+                                refresh(side) => { root.files-refresh(side); }
+                                load-more(side) => { root.files-more(side); }
+                                copy-to-other(side) => { root.files-copy(side); }
+                                entry-request(side, action) => { root.files-entry-request(side, action); }
+                                preview-request(side) => { root.files-preview-request(side); }
+                                cancel-copy => { root.files-cancel(); }
+                                clear-queue => { root.files-clear-queue(); }
+                            }
+
+                            if root.files-preview-open: FilesPreview {
+                                width: parent.width;
+                                height: parent.height;
+                                strings: root.files-preview-strings;
+                                title: root.files-preview-title;
+                                working-label: root.file-strings.working;
+                                ready: root.files-preview-ready;
+                                read-only: root.files-system-picker;
+                                can-save-original: root.files-preview-can-save-original;
+                                busy: root.files-busy;
+                                copying: root.files-copying;
+                                compact: root.compact;
+                                interactive: !root.commands-open && !root.files-remote-open && !root.files-edit-root && !root.files-entry-open;
+                                focus-revision: root.files-preview-focus;
+                                original-content <=> root.files-preview-original-content;
+                                content <=> root.files-preview-content;
+                                name <=> root.files-preview-name;
+                                editing <=> root.files-preview-editing;
+                                save-copy(name, content) => { root.files-preview-save(name, content); }
+                                save-original(content) => { root.files-preview-save-original(content); }
+                                close-preview => { root.files-preview-close(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.page == 3 && root.legal-open: Label {
+                text: root.text.about-warranty;
+                color: Theme.subtle;
+            }
+
+            if root.status != "" || root.busy: Rectangle {
+                background: Theme.panel;
+                VerticalLayout {
+                    padding: Theme.small-gap;
+                    Label {
+                        text: root.busy ? root.text.working : root.status;
+                        color: root.busy ? Theme.subtle : Theme.danger;
+                    }
+                }
+            }
+        }
+
+        command-overlay := Rectangle {
+            visible: root.commands-open;
+            x: (parent.width - self.width) / 2;
+            y: Theme.touch-height + Theme.gap;
+            width: min(parent.width - Theme.gap * 2, 544px);
+            height: min(parent.height - self.y - Theme.gap, 400px);
+            background: Theme.surface;
+            border-color: Theme.accent;
+            border-width: 1px;
+            border-radius: Theme.radius;
+
+            VerticalLayout {
+                padding: Theme.gap;
+                spacing: Theme.small-gap;
+                command-input := LineEdit {
+                    placeholder-text: root.text.search-commands;
+                    accessible-label: root.text.search-commands;
+                    edited(value) => {
+                        root.command-index = 0;
+                        root.filter-commands(value);
+                    }
+                    accepted => {
+                        if root.command-labels.length > 0 { root.activate-command(root.command-index); }
+                    }
+                }
+                if root.command-labels.length == 0: Label { text: root.text.no-commands; }
+                ListView {
+                    for label[index] in root.command-labels: Button {
+                        text: label;
+                        primary: index == root.command-index;
+                        clicked => { root.activate-command(index); }
+                    }
+                }
+                Button { text: root.text.cancel; clicked => { root.close-commands(); } }
+            }
+        }
+    }
+}

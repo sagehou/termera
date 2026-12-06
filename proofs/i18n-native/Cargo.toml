@@ -1,0 +1,21 @@
+[package]
+name = "termera-i18n-native-proof"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[features]
+window = ["slint/backend-winit", "slint/renderer-software"]
+
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+termera-domain = { path = "../../crates/termera-domain" }
+termera-i18n = { path = "../../crates/termera-i18n" }
+termera-native = { path = "../../crates/termera-native" }
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"

@@ -1,0 +1,45 @@
+[package]
+name = "termera-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "termera-web-proof"
+path = "src/bin/web-proof.rs"
+required-features = ["web-proof"]
+
+[[bin]]
+name = "termera-web"
+path = "src/bin/web.rs"
+required-features = ["web-service"]
+
+[features]
+web-proof = ["web-transport"]
+web-service = ["web-transport", "dep:termera-protocols", "dep:termera-security", "dep:termera-storage"]
+web-transport = [
+  "dep:axum", "dep:getrandom", "dep:serde", "dep:serde_json", "dep:sha2", "dep:subtle",
+  "dep:termera-session", "dep:tokio", "dep:tokio-util", "dep:tower-http",
+]
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "ws"], optional = true }
+getrandom = { version = "0.4.3", optional = true }
+serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "1.0.154", optional = true }
+sha2 = { version = "0.11.3", optional = true }
+subtle = { version = "2.6.1", optional = true }
+termera-core.workspace = true
+termera-protocols = { path = "../termera-protocols", optional = true }
+termera-security = { path = "../termera-security", optional = true }
+termera-session = { workspace = true, optional = true }
+termera-storage = { path = "../termera-storage", optional = true }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"], optional = true }
+tokio-util = { version = "0.7.20", features = ["rt"], optional = true }
+tower-http = { version = "0.7.1", features = ["fs"], optional = true }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["macros", "rt", "test-util"] }
+tower = { version = "0.5.3", features = ["util"] }
