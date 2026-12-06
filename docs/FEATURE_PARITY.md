@@ -77,8 +77,8 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Database | Status |
 |---|---|
-| MySQL / MariaDB / TiDB | planned |
-| PostgreSQL / CockroachDB | planned |
+| MySQL / MariaDB / TiDB | in-progress | MySQL-wire adapters implement validated profiles, positional binding, bounded streaming, cancellation through a second KILL QUERY session, transactions through SQL, read-only session mode and TLS. Schema tree, row editing and the workbench UI are pending. [Database providers](DATABASES.md) |
+| PostgreSQL / CockroachDB | in-progress | PostgreSQL-wire adapters implement validated profiles, positional binding, prepared streaming, cancellation, transactions, `RETURNING`, read-only session mode and TLS. Schema tree, complex types, row editing and the workbench UI are pending. [Database providers](DATABASES.md) |
 | Oracle | validating |
 | SQL Server | validating |
 | SQLite | in-progress | Provider contract, validated profiles, checked parameter binding, bounded streaming, cancellation/timeouts, transactions through SQL and read-only mode are implemented. Workbench UI, schema tree and row editing are pending. [Database providers](DATABASES.md) |
@@ -90,7 +90,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | MongoDB | planned |
 | Elasticsearch | planned |
 
-Database scope includes connection profiles, schema/tree navigation, query editor, result grid, pagination, safe row editing, transactions where supported, import/export, query history, and AI-assisted query generation. The first provider framework and SQLite adapter are in progress; the remaining engines are planned.
+Database scope includes connection profiles, schema/tree navigation, query editor, result grid, pagination, safe row editing, transactions where supported, import/export, query history, and AI-assisted query generation. The provider framework, SQLite adapter and the PostgreSQL/CockroachDB and MySQL/MariaDB/TiDB network adapters are in progress; schema navigation, the result grid, safe row editing and the remaining engines are planned.
 
 ## Containers and infrastructure
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Database provider contracts and the first SQLite adapter.
+//! Database provider contracts and the SQL adapters.
 //!
 //! The framework is independent of the UI. A workbench resolves a
 //! [`DatabaseProfile`] to a [`DatabaseProvider`], opens a
@@ -11,14 +11,20 @@
 #![forbid(unsafe_code)]
 
 mod config;
+mod mysql;
+mod postgresql;
 mod provider;
 mod query;
+mod sql;
 mod sqlite;
+mod stream;
 
 pub use config::{
     DatabaseEndpoint, DatabaseEngine, DatabaseProfile, DatabaseTls, MAX_HOST_BYTES,
     MAX_LABEL_BYTES, MAX_PATH_BYTES, resolve_credential,
 };
+pub use mysql::MysqlProvider;
+pub use postgresql::PostgresProvider;
 pub use provider::{DatabaseCapabilities, DatabaseConnection, DatabaseProvider, DatabaseProviders};
 pub use query::{
     CANCEL_POLL_INTERVAL, CancelHandle, Column, MAX_BATCH_BYTES, MAX_BATCH_ROWS, MAX_CELL_BYTES,

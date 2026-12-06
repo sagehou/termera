@@ -10,7 +10,7 @@ Domain and core use the Rust standard library. The native client calls `termera-
 | `termera-core` | Save and list profiles, read and write the locale override, and start a session through injected store and provider traits. |
 | `termera-session` | Application-owned session manager, transport cancellation, bounded streams and event sequencing. |
 | `termera-files` | Rooted file-provider adapters. [File provider contract](FILES.md) |
-| `termera-databases` | Database provider and connection contracts, checked parameter binding, bounded row streams and the SQLite adapter. [Database providers](DATABASES.md) |
+| `termera-databases` | Database provider and connection contracts, checked parameter binding, bounded row streams and the SQLite, PostgreSQL/CockroachDB and MySQL/MariaDB/TiDB adapters. [Database providers](DATABASES.md) |
 | `termera-native`, `termera-server` | In-process service API and the v1 transport mapping. |
 | `termera-test-fixtures` | In-memory store and protocol provider, with tests for both client paths. |
 | `termera-terminal`, `termera-storage`, `termera-security`, `termera-protocols`, `termera-ai` | Crate boundaries for the owners of the terminal, persistence, secret store, protocol and AI implementations. |

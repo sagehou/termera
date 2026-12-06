@@ -397,6 +397,7 @@ struct QueryActivityInner {
     deadline: Instant,
     cancel: CancelHandle,
     abandoned: AtomicBool,
+    completed: AtomicBool,
 }
 
 impl QueryActivity {
@@ -407,6 +408,7 @@ impl QueryActivity {
                 deadline,
                 cancel,
                 abandoned: AtomicBool::new(false),
+                completed: AtomicBool::new(false),
             }),
         }
     }
@@ -433,6 +435,16 @@ impl QueryActivity {
         self.inner.abandoned.load(Ordering::Acquire)
     }
 
+    /// Mark the producer finished. A stream dropped after this point must not
+    /// send a cancellation request that could reach a later query.
+    pub fn complete(&self) {
+        self.inner.completed.store(true, Ordering::Release);
+    }
+
+    pub fn is_completed(&self) -> bool {
+        self.inner.completed.load(Ordering::Acquire)
+    }
+
     /// Mark the query abandoned and run the driver's cancellation action. Safe to
     /// call multiple times and from any thread.
     pub fn abandon(&self) {
@@ -447,6 +459,7 @@ impl fmt::Debug for QueryActivity {
             .debug_struct("QueryActivity")
             .field("cancelled", &self.inner.control.is_cancelled())
             .field("abandoned", &self.is_abandoned())
+            .field("completed", &self.is_completed())
             .finish()
     }
 }
@@ -501,7 +514,9 @@ impl RowStream {
         }
         loop {
             if let Err(error) = self.activity.check() {
-                self.activity.abandon();
+                if !self.activity.is_completed() {
+                    self.activity.abandon();
+                }
                 self.finished = true;
                 return Err(error);
             }
@@ -531,7 +546,9 @@ impl RowStream {
                     };
                 }
                 () = deadline => {
-                    self.activity.abandon();
+                    if !self.activity.is_completed() {
+                        self.activity.abandon();
+                    }
                     self.finished = true;
                     return Err(Error::DeadlineExceeded);
                 }
@@ -543,7 +560,7 @@ impl RowStream {
 
 impl Drop for RowStream {
     fn drop(&mut self) {
-        if !self.finished {
+        if !self.finished && !self.activity.is_completed() {
             self.activity.abandon();
         }
     }
@@ -827,6 +844,24 @@ mod tests {
         let (_sender, receiver) = mpsc::channel(1);
         let mut stream = RowStream::new(receiver, expired);
         assert_eq!(stream.next_page().await, Err(Error::DeadlineExceeded));
+    }
+
+    #[tokio::test]
+    async fn completing_an_activity_prevents_a_late_abandon() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = cancelled.clone();
+        let activity = QueryActivity::new(
+            QueryControl::new(),
+            Instant::now() + Duration::from_secs(5),
+            Arc::new(move || {
+                flag.store(true, Ordering::Relaxed);
+            }),
+        );
+        activity.complete();
+        let (_sender, receiver) = mpsc::channel(1);
+        let stream = RowStream::new(receiver, activity);
+        drop(stream);
+        assert!(!cancelled.load(Ordering::Relaxed));
     }
 
     #[tokio::test]

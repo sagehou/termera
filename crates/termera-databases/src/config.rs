@@ -178,6 +178,7 @@ pub struct DatabaseProfile {
     database: String,
     username: Option<String>,
     credential: Option<SecretRef>,
+    tls_root: Option<PathBuf>,
     read_only: bool,
     create_if_missing: bool,
 }
@@ -225,9 +226,34 @@ impl DatabaseProfile {
             database,
             username,
             credential,
+            tls_root: None,
             read_only: false,
             create_if_missing: false,
         })
+    }
+
+    /// Trust an additional PEM or DER certificate authority for this network
+    /// profile. The path is metadata; the adapter reads it only while opening a
+    /// TLS connection. TLS must be required, and SQLite profiles cannot carry a
+    /// TLS root.
+    pub fn with_tls_root(mut self, path: impl Into<PathBuf>) -> Result<Self, Error> {
+        if self.engine == DatabaseEngine::Sqlite
+            || self.endpoint.tls() != Some(DatabaseTls::Required)
+        {
+            return Err(Error::InvalidInput);
+        }
+        let path = path.into();
+        let bytes = path.as_os_str().as_encoded_bytes();
+        if bytes.is_empty()
+            || bytes.len() > MAX_PATH_BYTES
+            || bytes.contains(&0)
+            || !path.is_absolute()
+            || path.to_string_lossy().chars().any(char::is_control)
+        {
+            return Err(Error::InvalidInput);
+        }
+        self.tls_root = Some(path);
+        Ok(self)
     }
 
     /// Set the connection's access policy. A read-only profile never creates a
@@ -269,6 +295,10 @@ impl DatabaseProfile {
 
     pub const fn credential(&self) -> Option<SecretRef> {
         self.credential
+    }
+
+    pub fn tls_root(&self) -> Option<&Path> {
+        self.tls_root.as_deref()
     }
 
     pub const fn read_only(&self) -> bool {
@@ -495,6 +525,68 @@ mod tests {
         )
         .unwrap();
         assert_eq!(network.with_access(false, true), Err(Error::InvalidInput));
+    }
+
+    #[test]
+    fn tls_roots_require_a_network_profile_with_required_tls() {
+        let required = DatabaseProfile::new(
+            id(),
+            "Primary",
+            DatabaseEngine::PostgreSql,
+            DatabaseEndpoint::network(
+                "db.example",
+                NonZeroU16::new(5432).unwrap(),
+                DatabaseTls::Required,
+            )
+            .unwrap(),
+            "app",
+            Some("reader".into()),
+            None,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join("termera-ca.pem");
+        let with_root = required.clone().with_tls_root(root.clone()).unwrap();
+        assert_eq!(with_root.tls_root(), Some(root.as_path()));
+        assert_eq!(
+            required.clone().with_tls_root("relative-ca.pem"),
+            Err(Error::InvalidInput)
+        );
+        let disabled = DatabaseProfile::new(
+            id(),
+            "Clear",
+            DatabaseEngine::PostgreSql,
+            DatabaseEndpoint::network(
+                "db.example",
+                NonZeroU16::new(5432).unwrap(),
+                DatabaseTls::Disabled,
+            )
+            .unwrap(),
+            "app",
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            disabled.with_tls_root(root.clone()),
+            Err(Error::InvalidInput)
+        );
+        assert_eq!(
+            memory_profile().with_tls_root(root),
+            Err(Error::InvalidInput)
+        );
+    }
+
+    fn memory_profile() -> DatabaseProfile {
+        DatabaseProfile::new(
+            id(),
+            "Memory",
+            DatabaseEngine::Sqlite,
+            DatabaseEndpoint::sqlite_memory(),
+            "",
+            None,
+            None,
+        )
+        .unwrap()
     }
 
     #[test]
