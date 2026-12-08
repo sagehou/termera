@@ -368,6 +368,7 @@ async fn git_transport_commits_and_reads_revisions() {
         directory.path(),
         &["clone", "--quiet", "remote.git", "work"],
     );
+    git(&work, &["branch", "-M", "main"]);
     std::fs::write(work.join("README.md"), b"fixture").unwrap();
     git(&work, &["add", "README.md"]);
     git(
