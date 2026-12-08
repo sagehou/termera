@@ -516,10 +516,10 @@ fn drive(
         if outcome.updated {
             dirty = true;
         }
-        if let Some(text) = clipboard.take_remote() {
-            if options.clipboard {
-                let _ = events.send(Event::Clipboard(text));
-            }
+        if options.clipboard
+            && let Some(text) = clipboard.take_remote()
+        {
+            let _ = events.send(Event::Clipboard(text));
         }
         if dirty && tick.elapsed() >= FRAME_INTERVAL {
             if !frames.offer(surface.frame(Instant::now())) {

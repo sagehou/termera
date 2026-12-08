@@ -398,11 +398,11 @@ async fn drive(
             }
             _ = tick.tick(), if dirty || (refresh && last_refresh.elapsed() >= REFRESH_INTERVAL) => {
                 if dirty {
-                    if let Some(surface) = &surface {
-                        if !frames.offer(surface.frame(Instant::now())) {
-                            let _ = time::timeout(WRITE_TIMEOUT, client.close()).await;
-                            return Ok(End::Stop);
-                        }
+                    if let Some(surface) = &surface
+                        && !frames.offer(surface.frame(Instant::now()))
+                    {
+                        let _ = time::timeout(WRITE_TIMEOUT, client.close()).await;
+                        return Ok(End::Stop);
                     }
                     dirty = false;
                 }

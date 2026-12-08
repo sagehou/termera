@@ -49,6 +49,7 @@ async fn serve(mut stream: TcpStream, authentication: bool, seen: Arc<Seen>) {
         stream.write_all(&[1, 1]).await.unwrap();
         let selected = stream.read_u8().await.unwrap();
         assert_eq!(selected, 1);
+        stream.write_all(&0u32.to_be_bytes()).await.unwrap();
     }
     let _shared = stream.read_u8().await.unwrap();
 
