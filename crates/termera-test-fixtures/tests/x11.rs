@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[allow(dead_code)]
 #[path = "ssh/server.rs"]
 mod server;
 
