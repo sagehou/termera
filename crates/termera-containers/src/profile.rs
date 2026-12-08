@@ -538,7 +538,7 @@ mod tests {
                 id(),
                 "Wrong endpoint",
                 ContainerEngine::Docker,
-                ContainerEndpoint::kubeconfig("/home/user/.kube/config").unwrap()
+                ContainerEndpoint::kubeconfig(absolute("other-kube-config")).unwrap()
             )
             .err(),
             Some(Error::InvalidInput)
@@ -685,7 +685,7 @@ mod tests {
                 id(),
                 "Containerd",
                 ContainerEngine::Containerd,
-                ContainerEndpoint::unix("/run/containerd/containerd.sock").unwrap()
+                ContainerEndpoint::unix(absolute("containerd.sock")).unwrap()
             )
             .map(|profile| profile.engine()),
             Ok(ContainerEngine::Containerd)
@@ -695,7 +695,7 @@ mod tests {
                 id(),
                 "WSLC",
                 ContainerEngine::Wslc,
-                ContainerEndpoint::unix("/run/containerd/containerd.sock").unwrap()
+                ContainerEndpoint::unix(absolute("containerd.sock")).unwrap()
             )
             .err(),
             Some(Error::Unsupported)
