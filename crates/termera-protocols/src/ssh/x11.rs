@@ -41,19 +41,10 @@ const MAX_DISPLAY: u32 = 63;
 const MAX_SCREEN: u32 = 255;
 
 /// The remote screen requested in `x11-req`. X11 clients normally use screen 0.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct X11Options {
     pub screen: u32,
     pub single_connection: bool,
-}
-
-impl Default for X11Options {
-    fn default() -> Self {
-        Self {
-            screen: 0,
-            single_connection: false,
-        }
-    }
 }
 
 impl X11Options {

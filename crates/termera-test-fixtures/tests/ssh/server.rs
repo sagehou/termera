@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use russh::{
-    Channel, ChannelId, ChannelMsg, Pty,
+    Channel, ChannelId, Pty,
     keys::{Algorithm, HashAlg, PrivateKey, PublicKey},
     server::{self, Auth, VerifiedPublicKey},
 };
@@ -142,6 +142,7 @@ impl Server {
                             redirect: None, forwards: JoinSet::new(), echo_channel: None,
                             sftp: sftp.clone(), sftp_channel: None,
                             x11_payload: x11_payload.clone(), x11_completed: x11_state.clone(),
+                            x11_channel: None,
                         };
                         sessions.spawn(async move {
                             let (mut relay, server_io) = io::duplex(64 * 1024);
@@ -192,6 +193,7 @@ struct Handler {
     sftp_channel: Option<Channel<server::Msg>>,
     x11_payload: Option<Vec<u8>>,
     x11_completed: Arc<AtomicBool>,
+    x11_channel: Option<ChannelId>,
 }
 
 impl Drop for Handler {
@@ -373,6 +375,11 @@ impl server::Handler for Handler {
         if self.echo_channel == Some(channel) {
             session.data(channel, data.to_vec())?;
         }
+        if self.x11_channel == Some(channel)
+            && self.x11_payload.as_deref() == Some(data)
+        {
+            self.x11_completed.store(true, Ordering::Release);
+        }
         Ok(())
     }
 
@@ -397,20 +404,9 @@ impl server::Handler for Handler {
             return session.channel_failure(id);
         }
         session.channel_success(id)?;
-        let mut channel = session.channel_open_x11("127.0.0.1", 0).await?;
-        channel.data_bytes(payload.clone()).await?;
-        let mut received = Vec::with_capacity(payload.len());
-        while received.len() < payload.len() {
-            match channel.wait().await {
-                Some(ChannelMsg::Data { data }) => received.extend_from_slice(&data),
-                Some(ChannelMsg::Eof | ChannelMsg::Close) | None => break,
-                _ => {}
-            }
-        }
-        self.x11_completed
-            .store(received == payload, Ordering::Release);
-        let _ = channel.eof().await;
-        let _ = channel.close().await;
+        let channel = session.channel_open_x11("127.0.0.1", 0)?;
+        self.x11_channel = Some(channel);
+        session.data(channel, payload)?;
         Ok(())
     }
 
