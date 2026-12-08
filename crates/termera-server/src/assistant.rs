@@ -791,12 +791,7 @@ impl Assistant {
         self.cleanup_finished(&mut runs, owner, now);
     }
 
-    fn cleanup_finished(
-        &self,
-        runs: &mut RunMap,
-        owner: Owner,
-        now: Instant,
-    ) {
+    fn cleanup_finished(&self, runs: &mut RunMap, owner: Owner, now: Instant) {
         let mut expired = Vec::new();
         for (key, run) in runs.iter() {
             if key.0 == owner && run.expired(now) {
