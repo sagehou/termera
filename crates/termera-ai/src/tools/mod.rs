@@ -662,6 +662,19 @@ mod tests {
         assert_eq!(assess("PRAGMA user_version(7)"), RiskClass::Mutating);
         assert_eq!(assess("PRAGMA journal_mode(WAL)"), RiskClass::Mutating);
         assert_eq!(assess("PRAGMA user_version"), RiskClass::ReadOnly);
+        assert_eq!(
+            assess("SELECT * INTO new_table FROM users"),
+            RiskClass::Mutating
+        );
+        assert_eq!(
+            assess("SELECT * INTO OUTFILE '/tmp/users.csv' FROM users"),
+            RiskClass::Mutating
+        );
+        assert_eq!(assess("SELECT 'into' FROM users"), RiskClass::ReadOnly);
+        assert_eq!(
+            assess("/*!50000 DROP TABLE users */"),
+            RiskClass::Destructive
+        );
         assert_eq!(assess("DROP TABLE users"), RiskClass::Destructive);
     }
 

@@ -251,7 +251,26 @@ pub fn classify_sql(sql: &str) -> Result<RiskAssessment, Error> {
 }
 
 fn classify_sql_statement(statement: &str) -> (RiskClass, Vec<&'static str>) {
-    let text = strip_sql_comments(statement);
+    let mut risk = RiskClass::ReadOnly;
+    let mut reasons: Vec<&'static str> = Vec::new();
+    for content in executable_comments(statement) {
+        push_reason(&mut reasons, "executable_comment");
+        for part in content.split(';') {
+            if part.trim().is_empty() {
+                continue;
+            }
+            let (part_risk, part_reasons) = classify_sql_text(strip_sql_comments(part));
+            risk = risk.max(part_risk);
+            merge_reasons(&mut reasons, &part_reasons);
+        }
+    }
+    let (outer_risk, outer_reasons) = classify_sql_text(strip_sql_comments(statement));
+    risk = risk.max(outer_risk);
+    merge_reasons(&mut reasons, &outer_reasons);
+    (risk, reasons)
+}
+
+fn classify_sql_text(text: &str) -> (RiskClass, Vec<&'static str>) {
     if text.is_empty() {
         return (RiskClass::ReadOnly, Vec::new());
     }
@@ -293,7 +312,16 @@ fn classify_sql_statement(statement: &str) -> (RiskClass, Vec<&'static str>) {
         return (RiskClass::ReadOnly, Vec::new());
     };
     match keyword.as_str() {
-        "select" | "show" | "describe" | "desc" | "values" => {
+        "select" => {
+            if contains_sql_keyword(text, "into") {
+                // MySQL/PostgreSQL/SQL Server SELECT INTO creates a table or
+                // writes OUTFILE/DUMPFILE/variables; it is not a pure read.
+                (RiskClass::Mutating, vec!["select_into"])
+            } else {
+                (RiskClass::ReadOnly, vec!["read_only_command"])
+            }
+        }
+        "show" | "describe" | "desc" | "values" => {
             (RiskClass::ReadOnly, vec!["read_only_command"])
         }
         // A CTE can wrap a write; keep it a mutation unless the adapter proves
@@ -420,64 +448,100 @@ fn classify_segment(segment: &str, depth: usize) -> Result<(RiskClass, Vec<&'sta
             }
             "env" => {
                 index += 1;
-                while index < tokens.len() {
+                'env_options: while index < tokens.len() {
                     let token = &tokens[index];
                     if token == "--" {
                         index += 1;
                         break;
                     }
-                    if token == "-S" || token == "--split-string" {
-                        let Some(value) = tokens.get(index + 1) else {
-                            risk = risk.max(RiskClass::Destructive);
-                            push_reason(&mut reasons, "unparsed_split_string");
+                    if token.starts_with("--") {
+                        let long = &token[2..];
+                        let (name, inline) = long
+                            .split_once('=')
+                            .map_or((long, None), |(name, value)| (name, Some(value)));
+                        // GNU getopt accepts any unambiguous prefix of a long
+                        // option, so --s, --split and --split-str all select
+                        // --split-string.
+                        if !name.is_empty() && "split-string".starts_with(name) {
+                            if let Some(value) = inline {
+                                let command = split_string_command(&tokens, value, index + 1);
+                                apply_split_string(&command, depth, &mut risk, &mut reasons)?;
+                            } else {
+                                let Some(value) = tokens.get(index + 1) else {
+                                    risk = risk.max(RiskClass::Destructive);
+                                    push_reason(&mut reasons, "unparsed_split_string");
+                                    index = tokens.len();
+                                    break;
+                                };
+                                let command = split_string_command(&tokens, value, index + 2);
+                                apply_split_string(&command, depth, &mut risk, &mut reasons)?;
+                            }
                             index = tokens.len();
                             break;
-                        };
-                        let command = split_string_command(&tokens, value, index + 2);
-                        apply_split_string(&command, depth, &mut risk, &mut reasons)?;
-                        index = tokens.len();
-                        break;
-                    }
-                    if let Some(value) = token.strip_prefix("--split-string=") {
-                        let command = split_string_command(&tokens, value, index + 1);
-                        apply_split_string(&command, depth, &mut risk, &mut reasons)?;
-                        index = tokens.len();
-                        break;
-                    }
-                    if let Some(value) = token.strip_prefix("-S").filter(|value| !value.is_empty())
-                    {
-                        let command = split_string_command(&tokens, value, index + 1);
-                        apply_split_string(&command, depth, &mut risk, &mut reasons)?;
-                        index = tokens.len();
-                        break;
-                    }
-                    // A combined short-option cluster can carry the attached
-                    // split string after `S`, for example `-iS'rm -rf /'`.
-                    if token.starts_with('-')
-                        && !token.starts_with("--")
-                        && token != "-"
-                        && let Some(position) = token[1..].find('S')
-                    {
-                        let value = &token[position + 2..];
-                        if value.is_empty() {
-                            let Some(value) = tokens.get(index + 1) else {
-                                risk = risk.max(RiskClass::Destructive);
-                                push_reason(&mut reasons, "unparsed_split_string");
-                                index = tokens.len();
-                                break;
-                            };
-                            let command = split_string_command(&tokens, value, index + 2);
-                            apply_split_string(&command, depth, &mut risk, &mut reasons)?;
-                        } else {
-                            let command = split_string_command(&tokens, value, index + 1);
-                            apply_split_string(&command, depth, &mut risk, &mut reasons)?;
                         }
-                        index = tokens.len();
-                        break;
-                    }
-                    if token.starts_with('-') && token != "-" {
                         let next = skip_options_with_values(&tokens, index, &ENV_VALUE_FLAGS);
                         index = if next > index { next } else { index + 1 };
+                        continue;
+                    }
+                    if token != "-" && token.starts_with('-') {
+                        let body = &token[1..];
+                        let mut extra = 0_usize;
+                        let mut split = false;
+                        for (offset, flag) in body.char_indices() {
+                            match flag {
+                                // -u and -C take the rest of the cluster, or the
+                                // next argument. In -uSOMETHING the S is the
+                                // option's value, not a split-string.
+                                'u' | 'C' => {
+                                    if body[offset + 1..].is_empty() {
+                                        if index + 1 >= tokens.len() {
+                                            risk = risk.max(RiskClass::Mutating);
+                                            push_reason(&mut reasons, "unparsed_option");
+                                            index = tokens.len();
+                                            break 'env_options;
+                                        }
+                                        extra = 1;
+                                    }
+                                    break;
+                                }
+                                'S' => {
+                                    let value = &body[offset + 1..];
+                                    if value.is_empty() {
+                                        let Some(value) = tokens.get(index + 1) else {
+                                            risk = risk.max(RiskClass::Destructive);
+                                            push_reason(&mut reasons, "unparsed_split_string");
+                                            index = tokens.len();
+                                            break 'env_options;
+                                        };
+                                        let command =
+                                            split_string_command(&tokens, value, index + 2);
+                                        apply_split_string(
+                                            &command,
+                                            depth,
+                                            &mut risk,
+                                            &mut reasons,
+                                        )?;
+                                    } else {
+                                        let command =
+                                            split_string_command(&tokens, value, index + 1);
+                                        apply_split_string(
+                                            &command,
+                                            depth,
+                                            &mut risk,
+                                            &mut reasons,
+                                        )?;
+                                    }
+                                    split = true;
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                        if split {
+                            index = tokens.len();
+                            break;
+                        }
+                        index += 1 + extra;
                         continue;
                     }
                     break;
@@ -1059,6 +1123,102 @@ fn strip_sql_comments(statement: &str) -> &str {
     }
 }
 
+/// Whether one SQL word appears outside quoted strings and identifiers.
+fn contains_sql_keyword(text: &str, keyword: &str) -> bool {
+    let mut word = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for character in text.chars() {
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == active {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(character, '\'' | '"' | '`') {
+            if word.eq_ignore_ascii_case(keyword) {
+                return true;
+            }
+            word.clear();
+            quote = Some(character);
+        } else if character.is_ascii_alphanumeric() || character == '_' {
+            word.push(character);
+        } else {
+            if word.eq_ignore_ascii_case(keyword) {
+                return true;
+            }
+            word.clear();
+        }
+    }
+    word.eq_ignore_ascii_case(keyword)
+}
+
+/// MySQL and MariaDB execute `/*! ... */` and `/*M! ... */` comments.
+fn executable_comments(statement: &str) -> Vec<String> {
+    let bytes = statement.as_bytes();
+    let mut comments = Vec::new();
+    let mut index = 0_usize;
+    let mut quote: Option<u8> = None;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(active) = quote {
+            if byte == b'\\' {
+                index = index.saturating_add(2);
+                continue;
+            }
+            if byte == active {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' | b'`' => {
+                quote = Some(byte);
+                index += 1;
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                let content_start = index + 2;
+                if let Some(close) = statement[content_start..].find("*/") {
+                    let content_end = content_start + close;
+                    if let Some(content) =
+                        executable_content(&statement[content_start..content_end])
+                    {
+                        comments.push(content);
+                    }
+                    index = content_end + 2;
+                } else {
+                    if let Some(content) = executable_content(&statement[content_start..]) {
+                        comments.push(content);
+                    }
+                    break;
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    comments
+}
+
+fn executable_content(interior: &str) -> Option<String> {
+    let content = interior
+        .strip_prefix('!')
+        .or_else(|| interior.strip_prefix("M!"))?;
+    let content = content.trim_start();
+    let content = content
+        .trim_start_matches(|character: char| character.is_ascii_digit())
+        .trim_start();
+    if content.is_empty() {
+        None
+    } else {
+        Some(content.to_owned())
+    }
+}
+
 fn strip_word_prefix<'a>(text: &'a str, word: &str) -> Option<&'a str> {
     let text = text.trim_start();
     if text.len() < word.len()
@@ -1153,6 +1313,12 @@ mod tests {
     #[test]
     fn split_strings_are_classified_as_commands() {
         assert_eq!(risk("env -S 'rm -rf /'"), RiskClass::Destructive);
+        assert_eq!(risk("env --s='rm -rf /'"), RiskClass::Destructive);
+        assert_eq!(risk("env --split='rm -rf /'"), RiskClass::Destructive);
+        assert_eq!(risk("env --split-str='rm -rf /'"), RiskClass::Destructive);
+        assert_eq!(risk("env --split-str 'rm -rf /'"), RiskClass::Destructive);
+        assert_eq!(risk("env -uSOMETHING rm -rf /"), RiskClass::Destructive);
+        assert_eq!(risk("env -uSOMETHING"), RiskClass::ReadOnly);
         assert_eq!(
             risk("env --split-string 'rm -rf /'"),
             RiskClass::Destructive
@@ -1250,6 +1416,59 @@ mod tests {
         assert_eq!(sql_risk("PRAGMA user_version"), RiskClass::ReadOnly);
         assert_eq!(sql_risk("PRAGMA integrity_check(1)"), RiskClass::ReadOnly);
         assert_eq!(sql_risk("PRAGMA optimize"), RiskClass::Mutating);
+    }
+
+    #[test]
+    fn select_into_forms_are_writes() {
+        assert_eq!(
+            sql_risk("SELECT * INTO new_table FROM users"),
+            RiskClass::Mutating
+        );
+        assert_eq!(
+            sql_risk("SELECT * INTO OUTFILE '/tmp/users.csv' FROM users"),
+            RiskClass::Mutating
+        );
+        assert_eq!(
+            sql_risk("SELECT * INTO @saved FROM users"),
+            RiskClass::Mutating
+        );
+        assert_eq!(sql_risk("SELECT 'into' FROM users"), RiskClass::ReadOnly);
+        assert_eq!(
+            sql_risk("SELECT * FROM users WHERE note = 'into'"),
+            RiskClass::ReadOnly
+        );
+        assert_eq!(sql_risk("SELECT into_table FROM users"), RiskClass::ReadOnly);
+    }
+
+    #[test]
+    fn executable_comments_are_classified() {
+        assert_eq!(
+            sql_risk("/*!50000 DROP TABLE users */"),
+            RiskClass::Destructive
+        );
+        assert_eq!(
+            sql_risk("/*!50000 INSERT INTO users VALUES (1) */"),
+            RiskClass::Mutating
+        );
+        assert_eq!(sql_risk("/*!40101 SET @OLD = 1 */"), RiskClass::Mutating);
+        assert_eq!(
+            sql_risk("SELECT 1 /*!50000 DROP TABLE users */"),
+            RiskClass::Destructive
+        );
+        assert_eq!(
+            sql_risk("/*M!100100 DROP TABLE users */"),
+            RiskClass::Destructive
+        );
+        assert_eq!(
+            sql_risk("/*!50000 DROP TABLE users"),
+            RiskClass::Destructive
+        );
+        assert_eq!(
+            sql_risk("SELECT '/*!50000 DROP TABLE users */'"),
+            RiskClass::ReadOnly
+        );
+        assert_eq!(sql_risk("/* DROP TABLE users */"), RiskClass::ReadOnly);
+        assert_eq!(sql_risk("/*!50000 SELECT 1 */"), RiskClass::ReadOnly);
     }
 
     #[test]
