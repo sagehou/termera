@@ -9,11 +9,12 @@ The crate depends on `termera-domain` for request scope and stable errors and on
 | Type | Responsibility |
 |---|---|
 | `ContainerProvider` | Reports an engine and the operations it implements, then opens a `ContainerConnection` for one `ContainerProfile`. |
-| `ContainerConnection` | Owns one runtime or cluster session. Every call is scoped to the owner from the successful `connect`. `close` makes later calls return `unavailable`. |
+| `ContainerConnection` | Owns one runtime or cluster session and reports the `ConnectionId` of its profile. Every call is scoped to the owner from the successful `connect`. `close` makes later calls return `unavailable`. |
 | `ContainerProviders` | Explicit engine-to-provider registry. A duplicate engine is a conflict; an unregistered engine is unsupported. |
 | `ContainerProfile` | Validated routing metadata: identifier, display name, engine, endpoint, access policy, optional TLS trust and client identity. |
 | `Operation` / `OperationSet` | The unit of work and the capability view. A caller must not offer an operation that is absent. |
 | `ResourceRef` | A validated reference to a container, image, network, namespace, pod, deployment, or service. |
+| `ContainerDetail` | The inspected configuration and state of one container: identity, image, state, timestamps, exit code, restart count, bounded command vector, and labels. |
 | `Action` / `ActionPlan` / `Consent` | A mutation, the operating preview captured before it runs, and the operator's approval of that exact plan. |
 | `AuditLog` | A bounded, owner-scoped, in-memory history of applied and failed actions. |
 | `LogStream` / `ExecSession` | Bounded, cancellable log and interactive streams. |
@@ -37,32 +38,35 @@ A profile stores routing metadata and, for mutual TLS, an opaque reference to a 
 - `with_tls_root` adds a certificate authority for a TLS-protected TCP endpoint. It is refused on a clear-text endpoint or on a cluster profile.
 - `with_client_certificate(certificate, key)` stores the public certificate path and an opaque `SecretRef` for the private key. `resolve_credential` reads the key through the owner-scoped `termera-security::SecretStore`; the adapter receives it only for the connection attempt.
 - `KubeconfigPolicy` controls cluster-file trust. The strict default requires the file to be inaccessible to group and others and refuses a cluster that disables certificate verification. `KubeconfigPolicy::permissive()` relaxes both, and each relaxation has its own flag.
-- `AccessPolicy::ReadOnly` refuses every mutating operation before a request is sent, and the connection advertises only read operations so a viewer never offers an action it cannot perform. It is an accident-prevention boundary, not a sandbox: the daemon or cluster account's own permissions remain the security boundary.
+- `AccessPolicy::ReadOnly` refuses every mutating operation and every interactive exec session before a request is sent, and the connection advertises only read operations so a viewer never offers an action it cannot perform. It is an accident-prevention boundary, not a sandbox: the daemon or cluster account's own permissions remain the security boundary.
 - Debug output for profiles shows the credential reference, never secret bytes. Kubeconfig tokens and keys are held in `SecretBytes` and are never logged.
 
 ## Read, mutate, destructive
 
-The operation set separates reads from mutations, and mutations that destroy data are marked as destructive:
+The operation set separates reads, plan-driven mutations, and interactive sessions:
 
-| Class | Operations |
-|---|---|
-| Read | `containers.list`, `containers.inspect`, `logs.stream`, `exec.session`, `metrics.read`, `images.list`, `networks.list`, `namespaces.list`, `pods.list`, `deployments.list`, `services.list` |
-| Mutation | `containers.start`, `containers.stop`, `containers.restart`, `containers.remove`, `images.remove`, `pods.delete`, `deployments.restart`, `deployments.scale`, `deployments.delete`, `services.delete`, `namespaces.delete` |
-| Destructive mutation | `containers.remove`, `images.remove`, `pods.delete`, `deployments.delete`, `services.delete`, `namespaces.delete` |
+| Class | Operations | Requirement |
+|---|---|---|
+| Read | `containers.list`, `containers.inspect`, `logs.stream`, `metrics.read`, `images.list`, `networks.list`, `namespaces.list`, `pods.list`, `deployments.list`, `services.list` | Any profile, including read-only. |
+| Interactive | `exec.session` | A read-write profile. It takes no plan because the operator drives the session, but the process it starts can change the container. |
+| Mutation | `containers.start`, `containers.stop`, `containers.restart`, `containers.remove`, `images.remove`, `pods.delete`, `deployments.restart`, `deployments.scale`, `deployments.delete`, `services.delete`, `namespaces.delete` | A plan and a matching consent. |
+| Destructive mutation | `containers.remove`, `images.remove`, `pods.delete`, `deployments.delete`, `services.delete`, `namespaces.delete` | A plan and a matching consent, flagged as destructive. |
+
+`Operation::is_read_only`, `Operation::mutates`, and `Operation::requires_write_access` express the split. A read-only profile narrows its advertised capabilities to the read set, so exec is absent and the call is refused with `permission_denied` before any request.
 
 A mutation can only run through two calls:
 
 1. `plan` reads the current object and returns an `ActionPlan` with a preview such as `container web-1 is running` or `deployment default/web uid 5f1c… generation 4 replicas 2`. A read-only profile refuses the plan with `permission_denied`, before any request.
-2. `apply` requires a `Consent` for that exact plan. The consent token covers the engine, operation, target, and preview, so approving one plan cannot authorize another. `apply` also re-reads the object and returns `source_changed` when the preview no longer describes it.
+2. `apply` requires a `Consent` for that exact plan on that exact connection. The consent token covers the connection identifier, engine, operation, target, and preview, so approving one plan cannot authorize another action, a changed preview, or the same action on a second connection. `apply` also re-reads the object and returns `source_changed` when the preview no longer describes it.
 
-Every attempted execution — including a plan refused as stale before dispatch — is recorded in the connection's bounded `AuditLog` with a stable code (`applied`, `source_changed`, `not_found`, …). Audit entries contain no payloads and no credentials, and the log is never persisted or logged.
+Every `apply` attempt is recorded in the connection's bounded `AuditLog`, including the ones refused before dispatch: a foreign plan or mismatched consent (`invalid_input`), a stale preview (`source_changed`), a missing object (`not_found`), and a dispatched failure. Audit entries contain no payloads and no credentials, and the log is never persisted or logged.
 
 ## Capability matrix
 
 | Engine | State | Notes |
 |---|---|---|
-| Docker | in-progress | Engine API over a Unix socket or TLS-protected TCP. Container, image, and network listings, statistics, bounded logs, interactive exec, start/stop/restart/remove with confirmation. Version negotiation requires API 1.24 or newer and addresses at most 1.41. |
-| Podman | in-progress | The same Engine API contract through `podman system service`, registered as its own engine with its own identity and version policy. |
+| Docker | in-progress | Engine API over a Unix socket or TLS-protected TCP. Container, image, and network listings, container inspection, statistics, bounded logs, interactive exec, start/stop/restart/remove with confirmation. Version negotiation requires API 1.24 or newer and addresses at most 1.41. |
+| Podman | in-progress | The same Engine API contract through `podman system service`, registered as its own engine identity. It shares Docker's API version window (1.24–1.41) because both answer the documented Engine API; only the engine reported to the workbench differs. |
 | Kubernetes | in-progress | kubeconfig contexts, namespaces, pods, deployments, services, bounded logs, exec over `v5.channel.k8s.io`, pod metrics when the metrics API is installed, and confirmed restart/scale/delete actions. |
 | containerd / nerdctl | validating | containerd's API is gRPC with its own namespace and content-store model; an adapter needs generated protobuf clients, a per-OS socket model, and fixtures against a real containerd. No provider is registered. |
 | WSLC | validating | WSLC is a Windows-local container service reached through a Windows named pipe. The profile model has no secure way to express that transport yet, so a WSLC profile is refused with `unsupported` rather than approximated by a Unix socket. |
@@ -71,7 +75,7 @@ Advertised operations mean the adapter implements a usable behavior:
 
 | Operation | Docker | Podman | Kubernetes |
 |---|:---:|:---:|:---:|
-| Container listing, inspection | yes | yes | no |
+| Container listing and inspection | yes | yes | no (pods are the unit) |
 | Image and network listing | yes | yes | no |
 | Container logs | yes | yes | no |
 | Container exec | yes | yes | no |
@@ -81,7 +85,9 @@ Advertised operations mean the adapter implements a usable behavior:
 | Container lifecycle | yes | yes | no |
 | Workload mutations | images.remove | images.remove | restart, scale, delete |
 
-Pod logs and pod exec exist on the Kubernetes connection under the same `logs.stream` and `exec.session` operations; a pod target with a container selector is the cluster equivalent of a container target. A runtime connection refuses a container selector because the container is already the target.
+Pod logs and pod exec exist on the Kubernetes connection under the same `logs.stream` and `exec.session` operations; a pod target with a container selector is the cluster equivalent of a container target. A runtime connection refuses a container selector because the container is already the target. Kubernetes does not implement `containers.inspect`, so it does not advertise that operation.
+
+Exec is a write-capable interactive session: a read-only profile does not advertise `exec.session` and refuses it with `permission_denied`. The operator decides whether to offer exec on a read-write connection; the adapter does not sandbox the command, because the container's own privileges are the boundary.
 
 ## Docker and Podman behavior
 
@@ -94,12 +100,14 @@ Pod logs and pod exec exist on the Kubernetes connection under the same `logs.st
 ### Listings and statistics
 
 - `GET /containers/json?all=1` becomes name-sorted `ContainerSummary` values with id, name, image, state, status, creation time, at most 64 labels, and at most 64 port mappings.
+- `GET /containers/{id}/json` becomes one `ContainerDetail`: identity, name, image, state, created/started/finished timestamps, exit code, restart count, at most 64 command arguments, and at most 64 labels. Docker's zero timestamp (`0001-01-01T00:00:00Z`) is reported as absent rather than as a date.
 - `GET /images/json` and `GET /networks` become sorted `ImageSummary` and `NetworkSummary` values. Every listing refuses more than 2,000 items with `resource_exhausted` instead of returning an unbounded page.
 - `GET /containers/{id}/stats?stream=0` becomes one `ResourceMetrics` sample. CPU millicores use the daemon's usage and system deltas with the online CPU count; a zero system delta yields no CPU value rather than a fabricated one. Memory is `memory_stats.usage`, network totals are summed over the reported interfaces, and the process count is `pids_stats.current`.
 
 ### Logs
 
 - `GET /containers/{id}/logs` always requests timestamps and asks for at most `tail` lines. `follow` is the caller's choice and is bounded by the same stream.
+- `LogOptions::since` is an absolute Unix timestamp. Docker accepts RFC 3339 or a relative duration, so the adapter sends RFC 3339 (`since=2024-01-02T03:04:05Z`).
 - A non-TTY stream carries 8-byte multiplexed frames (stream type, padding, big-endian length); a TTY stream is raw. The response `Content-Type` selects the decoder, and a partial frame at the end of the stream is a protocol error rather than a lost line.
 - Lines are split across arbitrary read boundaries, an unterminated final line is delivered at the end, and CRLF is normalized. A line longer than 64 KiB reports `resource_exhausted`; lines are never truncated.
 
@@ -148,6 +156,7 @@ Pod logs and pod exec exist on the Kubernetes connection under the same `logs.st
 ### Logs
 
 - `GET /api/v1/namespaces/{ns}/pods/{name}/log` requests timestamps, `tailLines`, and `follow`. The container is the caller's selection or the pod's only container; a multi-container pod without a selection is `invalid_input`.
+- `LogOptions::since` is an absolute Unix timestamp; Kubernetes takes `sinceSeconds`, so the adapter converts it to the elapsed seconds at the request (a future timestamp becomes the smallest positive window of one second).
 - The body is a plain text stream, decoded with the same line, batch, and cancellation rules as the runtime adapters.
 
 ### Exec
@@ -231,8 +240,12 @@ The same suite runs for Podman from `TERMERA_TEST_PODMAN_{ENDPOINT,CONTAINER}`. 
 | Acceptance area | Tests |
 |---|---|
 | Provider contract and registry | `the_registry_routes_by_engine_and_rejects_duplicates`, `capability_and_access_checks_precede_dispatch`, `operations_apply_to_the_matching_object_kinds` |
-| Profiles and credentials | `runtime_profiles_require_a_socket_or_tcp_endpoint`, `tcp_profiles_default_to_tls_and_take_optional_trust`, `client_certificates_keep_the_key_as_a_reference`, `cluster_profiles_select_a_context_and_default_namespace`, `plain_only_engines_are_explicit_about_their_endpoint_model` |
-| Read-only and mutating split | `a_read_only_profile_refuses_mutations_before_any_request` (Docker), `read_only_profiles_and_foreign_owners_are_refused` (Kubernetes), `read_only_profiles_and_missing_targets_fail_cleanly` (hosted) |
+| Profiles and credentials | `runtime_profiles_require_a_socket_or_tcp_endpoint`, `tcp_profiles_default_to_tls_and_take_optional_trust`, `client_certificates_keep_the_key_as_a_reference`, `cluster_profiles_select_a_context_and_default_namespace`, `planned_engines_are_explicit_about_their_endpoint_model` |
+| Read-only and mutating split | `a_read_only_profile_refuses_mutations_before_any_request` (Docker), `read_only_profiles_and_foreign_owners_are_refused` (Kubernetes), `read_only_profiles_and_missing_targets_fail_cleanly` (hosted), `read_only_profiles_and_missing_namespaces_fail_cleanly` (hosted) |
+| Interactive exec policy | `a_read_only_profile_refuses_exec_before_any_request` (Docker), `a_read_only_profile_refuses_exec_and_inspection` (Kubernetes), `capability_and_access_checks_precede_dispatch` in the provider suite |
+| Container inspection | `container_inspection_is_advertised_and_parsed`, `a_read_only_profile_refuses_exec_and_inspection` |
+| Consent bound to one connection | `a_plan_is_bound_to_its_connection` (Docker and Kubernetes), `a_plan_token_covers_connection_engine_action_target_and_preview` |
+| Log windows | `docker_since_is_sent_as_rfc3339`, `kubernetes_since_is_relative_seconds` |
 | Destructive confirmation and audit | `plans_require_the_matching_consent_and_a_current_preview`, `a_stale_plan_is_refused_after_the_object_changes`, `destructive_actions_are_marked_and_recorded`, `the_audit_ring_is_bounded_and_keeps_the_newest_records`, `restarts_scale_and_deletes_require_a_matching_consent` |
 | Bounded log streams | `lines_are_assembled_across_chunks_and_streams`, `oversized_lines_are_refused_instead_of_truncated`, `batches_are_bounded_by_line_count`, `batches_are_bounded_by_bytes`, `log_lines_are_delivered_in_bounded_batches` |
 | Cancellation and deadlines | `cancellation_is_shared_and_stops_the_stream`, `cancelling_or_dropping_a_log_stream_releases_the_transport`, `cancellation_interrupts_a_silent_server`, `a_deadline_stops_the_wait`, `log_lines_are_timestamped_and_cancellable` |

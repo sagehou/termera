@@ -9,7 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use termera_domain::Error;
+use termera_domain::{ConnectionId, Error};
 
 use crate::{
     operation::Operation,
@@ -260,11 +260,12 @@ impl Action {
 /// The operating preview of an action, captured before it runs.
 ///
 /// A plan is read-only: producing one inspects the current object. Applying a
-/// plan requires a matching [`Consent`] and refuses a stale plan with
-/// `source_changed`.
+/// plan requires a matching [`Consent`] on the same connection and refuses a
+/// stale plan with `source_changed`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActionPlan {
     engine: ContainerEngine,
+    connection: ConnectionId,
     action: Action,
     preview: String,
     destructive: bool,
@@ -273,18 +274,26 @@ pub struct ActionPlan {
 
 impl ActionPlan {
     /// Assemble a plan after the adapter read the current object state.
-    pub(crate) fn new(engine: ContainerEngine, action: Action, preview: String) -> Self {
+    pub(crate) fn new(
+        engine: ContainerEngine,
+        connection: ConnectionId,
+        action: Action,
+        preview: String,
+    ) -> Self {
         let destructive = action.destructive();
         let target = action.target();
         let operation = action.operation();
+        let connection_text = connection.to_string();
         let token = fingerprint(&[
             engine.name(),
+            connection_text.as_str(),
             operation.name(),
             target.as_str(),
             preview.as_str(),
         ]);
         Self {
             engine,
+            connection,
             action,
             preview,
             destructive,
@@ -294,6 +303,12 @@ impl ActionPlan {
 
     pub const fn engine(&self) -> ContainerEngine {
         self.engine
+    }
+
+    /// The profile the plan was captured on. A consent approves this connection
+    /// only.
+    pub const fn connection(&self) -> ConnectionId {
+        self.connection
     }
 
     pub const fn operation(&self) -> Operation {
@@ -325,9 +340,9 @@ impl ActionPlan {
 
 /// The operator's approval of one specific plan.
 ///
-/// The token covers the engine, operation, target, and preview, so approving
-/// one plan cannot authorize a different action or a plan whose preview has
-/// changed.
+/// The token covers the connection, engine, operation, target, and preview, so
+/// approving one plan cannot authorize a different action, a plan whose preview
+/// has changed, or the same action on another connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Consent {
     token: u64,
@@ -510,8 +525,12 @@ fn fingerprint(parts: &[&str]) -> u64 {
 mod tests {
     use super::*;
 
+    fn connection() -> ConnectionId {
+        ConnectionId::new(5).unwrap()
+    }
+
     fn plan(action: Action, preview: &str) -> ActionPlan {
-        ActionPlan::new(ContainerEngine::Docker, action, preview.to_owned())
+        ActionPlan::new(ContainerEngine::Docker, connection(), action, preview.to_owned())
     }
 
     #[test]
@@ -548,19 +567,29 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_token_covers_engine_action_target_and_preview() {
+    fn a_plan_token_covers_connection_engine_action_target_and_preview() {
         let action = Action::remove_container("web-1", false).unwrap();
         let first = plan(action.clone(), "container web-1 is running");
         let same = plan(action.clone(), "container web-1 is running");
         let changed = plan(action, "container web-1 is stopped");
         let other_engine = ActionPlan::new(
             ContainerEngine::Podman,
+            connection(),
+            Action::remove_container("web-1", false).unwrap(),
+            "container web-1 is running".into(),
+        );
+        let other_connection = ActionPlan::new(
+            ContainerEngine::Docker,
+            ConnectionId::new(6).unwrap(),
             Action::remove_container("web-1", false).unwrap(),
             "container web-1 is running".into(),
         );
         assert_eq!(first.token(), same.token());
         assert_ne!(first.token(), changed.token());
         assert_ne!(first.token(), other_engine.token());
+        assert_ne!(first.token(), other_connection.token());
+        assert_eq!(first.connection(), connection());
+        assert_ne!(first.connection(), other_connection.connection());
         assert!(first.destructive());
         assert_eq!(first.operation(), Operation::RemoveContainer);
         assert_eq!(first.target(), "container web-1");

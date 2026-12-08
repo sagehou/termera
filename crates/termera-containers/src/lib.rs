@@ -51,8 +51,9 @@ pub use profile::{
 };
 pub use provider::{ContainerConnection, ContainerProvider, ContainerProviders};
 pub use resource::{
-    ContainerState, ContainerSummary, DeploymentSummary, ImageSummary, MAX_LABELS, MAX_LIST_ITEMS,
-    MAX_POD_CONTAINERS, MAX_PORTS, MAX_TEXT_BYTES, NamespaceSummary, NetworkSummary, PodPhase,
-    PodSummary, PortMapping, ResourceMetrics, ResourceRef, ServiceSummary,
+    ContainerDetail, ContainerState, ContainerSummary, DeploymentSummary, ImageSummary,
+    MAX_COMMAND_ARGS, MAX_LABELS, MAX_LIST_ITEMS, MAX_POD_CONTAINERS, MAX_PORTS, MAX_TEXT_BYTES,
+    NamespaceSummary, NetworkSummary, PodPhase, PodSummary, PortMapping, ResourceMetrics,
+    ResourceRef, ServiceSummary,
 };
 pub use stream::{CANCEL_POLL_INTERVAL, StreamControl};

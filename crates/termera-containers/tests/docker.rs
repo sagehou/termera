@@ -271,6 +271,16 @@ async fn read_only_profiles_and_missing_targets_fail_cleanly() {
             readonly.plan(context(), &stop).await.err(),
             Some(Error::PermissionDenied)
         );
+        let id = fixture_id(readonly.as_ref(), &runtime).await;
+        let control = StreamControl::new();
+        let request = ExecRequest::new(vec!["id".into()]).unwrap();
+        assert_eq!(
+            readonly
+                .exec(context(), &ResourceRef::container(id).unwrap(), request, &control)
+                .await
+                .err(),
+            Some(Error::PermissionDenied)
+        );
         let missing = ResourceRef::container("termera-missing-container").unwrap();
         assert!(matches!(
             readonly

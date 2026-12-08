@@ -159,7 +159,7 @@ fn owner(user: u128) -> Owner {
     }
 }
 
-fn profile(port: u16, access: AccessPolicy) -> ContainerProfile {
+fn profile_with(port: u16, access: AccessPolicy, id: u128) -> ContainerProfile {
     let endpoint = ContainerEndpoint::tcp(
         "127.0.0.1",
         std::num::NonZeroU16::new(port).unwrap(),
@@ -167,7 +167,7 @@ fn profile(port: u16, access: AccessPolicy) -> ContainerProfile {
     )
     .unwrap();
     ContainerProfile::new(
-        ConnectionId::new(5).unwrap(),
+        ConnectionId::new(id).unwrap(),
         "Fixture",
         ContainerEngine::Docker,
         endpoint,
@@ -176,12 +176,24 @@ fn profile(port: u16, access: AccessPolicy) -> ContainerProfile {
     .with_access(access)
 }
 
+fn profile(port: u16, access: AccessPolicy) -> ContainerProfile {
+    profile_with(port, access, 5)
+}
+
 fn context(owner: Owner) -> RequestContext<'static> {
     RequestContext::new(owner, Instant::now() + Duration::from_secs(30), &NEVER)
 }
 
 async fn connect(fixture: &Fixture, access: AccessPolicy) -> Box<dyn ContainerConnection> {
-    let profile = profile(fixture.port(), access);
+    connect_with(fixture, access, 5).await
+}
+
+async fn connect_with(
+    fixture: &Fixture,
+    access: AccessPolicy,
+    id: u128,
+) -> Box<dyn ContainerConnection> {
+    let profile = profile_with(fixture.port(), access, id);
     let provider = DockerProvider::new();
     let request = context(owner(1));
     provider.connect(request, &profile, None).await.unwrap()
@@ -273,6 +285,29 @@ async fn a_read_only_profile_refuses_mutations_before_any_request() {
     assert_eq!(fixture.paths(), vec!["/version".to_owned()]);
     assert!(connection.audit().is_empty());
     assert!(!connection.capabilities().contains(Operation::StopContainer));
+    assert!(!connection.capabilities().contains(Operation::Exec));
+}
+
+#[tokio::test]
+async fn a_read_only_profile_refuses_exec_before_any_request() {
+    let fixture = Fixture::start(vec![("/version", vec![json_response(VERSION)])]).await;
+    let connection = connect(&fixture, AccessPolicy::ReadOnly).await;
+    let control = StreamControl::new();
+    let request = ExecRequest::new(vec!["id".into()]).unwrap();
+    assert_eq!(
+        connection
+            .exec(
+                context(owner(1)),
+                &ResourceRef::container("web").unwrap(),
+                request,
+                &control,
+            )
+            .await
+            .err(),
+        Some(Error::PermissionDenied)
+    );
+    assert!(!connection.capabilities().contains(Operation::Exec));
+    assert_eq!(fixture.paths(), vec!["/version".to_owned()]);
 }
 
 #[tokio::test]
@@ -315,8 +350,9 @@ async fn plans_require_the_matching_consent_and_a_current_preview() {
     assert_eq!(outcome.operation, Operation::StopContainer);
     assert_eq!(outcome.target, "container web");
     let audit = connection.audit().entries();
-    assert_eq!(audit.len(), 1);
-    assert_eq!(audit[0].code, "applied");
+    assert_eq!(audit.len(), 2);
+    assert_eq!(audit[0].code, "invalid_input");
+    assert_eq!(audit[1].code, "applied");
     assert!(
         fixture
             .paths()
@@ -328,6 +364,112 @@ async fn plans_require_the_matching_consent_and_a_current_preview() {
     let action = Action::start_container("web").unwrap();
     let plan = connection.plan(context(owner(1)), &action).await.unwrap();
     assert_eq!(plan.preview(), "container web is exited");
+}
+
+#[tokio::test]
+async fn a_plan_is_bound_to_its_connection() {
+    let running = json_response(r#"{"Name":"/web","State":{"Status":"running"}}"#);
+    let fixture = Fixture::start(vec![
+        ("/version", vec![json_response(VERSION)]),
+        (
+            "/v1.41/containers/web/json",
+            vec![running.clone(), running],
+        ),
+        (
+            "/v1.41/containers/web/stop",
+            vec![empty_response("204 No Content")],
+        ),
+    ])
+    .await;
+    let first = connect_with(&fixture, AccessPolicy::ReadWrite, 5).await;
+    let second = connect_with(&fixture, AccessPolicy::ReadWrite, 6).await;
+    assert_eq!(first.connection(), ConnectionId::new(5).unwrap());
+    assert_ne!(first.connection(), second.connection());
+
+    let plan = first
+        .plan(context(owner(1)), &Action::stop_container("web", 5).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        second
+            .apply(context(owner(1)), &plan, Consent::approve(&plan))
+            .await
+            .err(),
+        Some(Error::InvalidInput)
+    );
+    let audit = second.audit().entries();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].code, "invalid_input");
+
+    first
+        .apply(context(owner(1)), &plan, Consent::approve(&plan))
+        .await
+        .unwrap();
+    let audit = first.audit().entries();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].code, "applied");
+}
+
+#[tokio::test]
+async fn container_inspection_is_advertised_and_parsed() {
+    let fixture = Fixture::start(vec![
+        ("/version", vec![json_response(VERSION)]),
+        (
+            "/v1.41/containers/web/json",
+            vec![json_response(
+                r#"{"Id":"0123456789abcdef0123456789abcdef","Name":"/web",
+                    "Created":"2024-01-02T03:04:05.123456789Z",
+                    "RestartCount":2,
+                    "State":{"Status":"running","StartedAt":"2024-01-02T03:04:06Z",
+                             "FinishedAt":"0001-01-01T00:00:00Z","ExitCode":0},
+                    "Config":{"Image":"nginx:1.27","Cmd":["nginx","-g","daemon off;"],
+                              "Labels":{"com.example.role":"frontend"}}}"#,
+            )],
+        ),
+    ])
+    .await;
+    let connection = connect(&fixture, AccessPolicy::ReadWrite).await;
+    assert!(
+        connection
+            .capabilities()
+            .contains(Operation::InspectContainer)
+    );
+    let detail = connection
+        .inspect(
+            context(owner(1)),
+            &ResourceRef::container("web").unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(detail.id, "0123456789abcdef0123456789abcdef");
+    assert_eq!(detail.name, "web");
+    assert_eq!(detail.image, "nginx:1.27");
+    assert_eq!(detail.state, ContainerState::Running);
+    assert_eq!(detail.restart_count, 2);
+    assert_eq!(detail.exit_code, Some(0));
+    assert_eq!(detail.created_at, 1_704_164_645);
+    assert_eq!(detail.started_at, Some(1_704_164_646));
+    assert_eq!(detail.finished_at, None);
+    assert_eq!(detail.command.len(), 3);
+    assert_eq!(detail.labels.get("com.example.role").unwrap(), "frontend");
+    assert_eq!(
+        connection
+            .inspect(
+                context(owner(1)),
+                &ResourceRef::pod("default", "web").unwrap()
+            )
+            .await
+            .err(),
+        Some(Error::Unsupported)
+    );
+}
+
+#[test]
+fn docker_since_is_sent_as_rfc3339() {
+    assert_eq!(since_parameter(1_704_164_645), "2024-01-02T03:04:05Z");
+    let options = LogOptions::new().with_since(1_704_164_645);
+    let path = log_path("web", &options);
+    assert!(path.contains("since=2024-01-02T03:04:05Z"), "{path}");
 }
 
 #[tokio::test]

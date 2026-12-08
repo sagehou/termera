@@ -5,7 +5,7 @@
 
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
-use termera_domain::{CapabilityFuture, Error, RequestContext};
+use termera_domain::{CapabilityFuture, ConnectionId, Error, RequestContext};
 use termera_security::SecretBytes;
 
 use crate::{
@@ -15,8 +15,8 @@ use crate::{
     operation::OperationSet,
     profile::{ContainerEngine, ContainerProfile},
     resource::{
-        ContainerSummary, DeploymentSummary, ImageSummary, NamespaceSummary, NetworkSummary,
-        PodSummary, ResourceMetrics, ResourceRef, ServiceSummary,
+        ContainerDetail, ContainerSummary, DeploymentSummary, ImageSummary, NamespaceSummary,
+        NetworkSummary, PodSummary, ResourceMetrics, ResourceRef, ServiceSummary,
     },
     stream::StreamControl,
 };
@@ -51,6 +51,11 @@ pub trait ContainerProvider: Send + Sync {
 pub trait ContainerConnection: Send + Sync {
     fn engine(&self) -> ContainerEngine;
 
+    /// The profile this connection was opened from. An action plan is bound to
+    /// it, so a consent captured on one connection cannot be applied on another
+    /// that happens to see the same state.
+    fn connection(&self) -> ConnectionId;
+
     fn capabilities(&self) -> OperationSet;
 
     /// The runtime or cluster version reported at connect, for diagnostics. It
@@ -66,6 +71,14 @@ pub trait ContainerConnection: Send + Sync {
         &'a self,
         request: RequestContext<'a>,
     ) -> CapabilityFuture<'a, Vec<ContainerSummary>>;
+
+    /// Inspect one container. A connection that does not implement it does not
+    /// advertise `containers.inspect`.
+    fn inspect<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        target: &'a ResourceRef,
+    ) -> CapabilityFuture<'a, ContainerDetail>;
 
     fn images<'a>(&'a self, request: RequestContext<'a>)
     -> CapabilityFuture<'a, Vec<ImageSummary>>;
@@ -193,13 +206,15 @@ impl fmt::Debug for ContainerProviders {
 }
 
 /// Refuse an operation the connection does not implement or the profile does
-/// not permit, before a request is sent.
+/// not permit, before a request is sent. A read-only profile refuses mutations
+/// and interactive sessions; the access check runs first so the caller sees
+/// `permission_denied` rather than a capability gap.
 pub(crate) fn check_operation(
     capabilities: OperationSet,
     read_only: bool,
     operation: crate::Operation,
 ) -> Result<(), Error> {
-    if read_only && operation.mutates() {
+    if read_only && operation.requires_write_access() {
         return Err(Error::PermissionDenied);
     }
     if !capabilities.contains(operation) {
@@ -303,6 +318,10 @@ mod tests {
         );
         assert_eq!(
             check_operation(capabilities, true, Operation::StopContainer),
+            Err(Error::PermissionDenied)
+        );
+        assert_eq!(
+            check_operation(capabilities.insert(Operation::Exec), true, Operation::Exec),
             Err(Error::PermissionDenied)
         );
         assert!(check_operation(capabilities, true, Operation::Logs).is_ok());

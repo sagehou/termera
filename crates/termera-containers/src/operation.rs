@@ -128,19 +128,34 @@ impl Operation {
         }
     }
 
-    /// Whether the operation can change infrastructure. A read-only profile
-    /// refuses every mutating operation before a request is sent.
+    /// Whether the operation runs an action plan that changes infrastructure.
+    /// Every mutating operation needs the operator's consent before dispatch.
     pub const fn mutates(self) -> bool {
-        !self.is_read_only()
+        matches!(
+            self,
+            Self::StartContainer
+                | Self::StopContainer
+                | Self::RestartContainer
+                | Self::RemoveContainer
+                | Self::RemoveImage
+                | Self::DeletePod
+                | Self::RestartDeployment
+                | Self::ScaleDeployment
+                | Self::DeleteDeployment
+                | Self::DeleteService
+                | Self::DeleteNamespace
+        )
     }
 
+    /// Whether the operation only reads the connection. Exec is excluded: it
+    /// starts a process inside the target, so it can change the container even
+    /// though it takes no action plan.
     pub const fn is_read_only(self) -> bool {
         matches!(
             self,
             Self::ListContainers
                 | Self::InspectContainer
                 | Self::Logs
-                | Self::Exec
                 | Self::Metrics
                 | Self::ListImages
                 | Self::ListNetworks
@@ -149,6 +164,13 @@ impl Operation {
                 | Self::ListDeployments
                 | Self::ListServices
         )
+    }
+
+    /// Whether the operation needs a read-write profile. An interactive session
+    /// can run any command the container allows, so a read-only profile refuses
+    /// it even though no plan describes it.
+    pub const fn requires_write_access(self) -> bool {
+        self.mutates() || matches!(self, Self::Exec)
     }
 
     /// Whether the operation destroys an object or its data. Destructive
@@ -190,12 +212,12 @@ pub struct OperationSet(u32);
 impl OperationSet {
     pub const EMPTY: Self = Self(0);
 
-    /// The read-only operations.
+    /// The read-only operations. Exec is not part of this set: it needs a
+    /// read-write profile.
     pub const READ_ONLY: Self = Self(bits_of(&[
         Operation::ListContainers,
         Operation::InspectContainer,
         Operation::Logs,
-        Operation::Exec,
         Operation::Metrics,
         Operation::ListImages,
         Operation::ListNetworks,
@@ -204,6 +226,9 @@ impl OperationSet {
         Operation::ListDeployments,
         Operation::ListServices,
     ]));
+
+    /// The interactive operations that need a read-write profile but no plan.
+    pub const INTERACTIVE: Self = Self(bits_of(&[Operation::Exec]));
 
     /// The container lifecycle operations of a runtime API.
     pub const CONTAINER_LIFECYCLE: Self = Self(bits_of(&[
@@ -298,6 +323,7 @@ mod tests {
         assert_eq!(bits.count_ones(), Operation::ALL.len() as u32);
         assert_eq!(
             OperationSet::READ_ONLY
+                .union(OperationSet::INTERACTIVE)
                 .union(OperationSet::CONTAINER_LIFECYCLE)
                 .union(OperationSet::WORKLOAD_MUTATIONS)
                 .bits()
@@ -307,13 +333,21 @@ mod tests {
     }
 
     #[test]
-    fn reads_and_mutations_are_disjoint() {
+    fn reads_mutations_and_interactive_sessions_are_separate() {
         for operation in Operation::ALL {
-            assert_ne!(operation.mutates(), operation.is_read_only(), "{operation}");
+            assert!(!(operation.mutates() && operation.is_read_only()), "{operation}");
             assert!(OperationSet::READ_ONLY.contains(operation) == operation.is_read_only());
+            if operation.mutates() || operation.is_read_only() {
+                assert_eq!(operation.requires_write_access(), operation.mutates());
+            }
         }
         assert!(Operation::Logs.is_read_only());
-        assert!(Operation::Exec.is_read_only());
+        assert!(!Operation::Logs.requires_write_access());
+        assert!(!Operation::Exec.mutates());
+        assert!(!Operation::Exec.is_read_only());
+        assert!(Operation::Exec.requires_write_access());
+        assert!(!OperationSet::READ_ONLY.contains(Operation::Exec));
+        assert!(OperationSet::INTERACTIVE.contains(Operation::Exec));
         assert!(Operation::StopContainer.mutates());
         assert!(!Operation::StopContainer.destructive());
         for operation in Operation::ALL {

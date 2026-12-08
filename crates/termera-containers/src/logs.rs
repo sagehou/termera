@@ -74,7 +74,9 @@ pub struct LogOptions {
     /// Replay at most this many trailing lines. `None` asks for the runtime
     /// default.
     pub tail: Option<u32>,
-    /// Only lines newer than this Unix timestamp.
+    /// Only lines newer than this absolute Unix timestamp. Each adapter converts
+    /// it to the provider's accepted form: Docker takes an RFC 3339 value and
+    /// Kubernetes takes seconds relative to the request.
     pub since: Option<i64>,
     /// Include the stderr stream.
     pub stderr: bool,
@@ -113,6 +115,7 @@ impl LogOptions {
         Ok(self)
     }
 
+    /// An absolute Unix timestamp, converted per provider at the request.
     pub const fn with_since(mut self, since: i64) -> Self {
         self.since = Some(since);
         self

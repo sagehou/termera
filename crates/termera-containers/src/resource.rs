@@ -22,6 +22,8 @@ pub const MAX_LABELS: usize = 64;
 pub const MAX_PORTS: usize = 64;
 /// Maximum containers described for one pod.
 pub const MAX_POD_CONTAINERS: usize = 64;
+/// Maximum command arguments kept from a container inspection.
+pub const MAX_COMMAND_ARGS: usize = 64;
 
 /// The lifecycle state of a container.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -123,12 +125,12 @@ pub struct ContainerSummary {
 }
 
 impl ContainerSummary {
-    /// A short identifier for display and a stable action target.
+    /// A short identifier for display and a stable action target. The prefix is
+    /// cut on a character boundary, so a non-ASCII identifier never panics.
     pub fn short_id(&self) -> &str {
-        match self.id.len() {
-            0 => &self.id,
-            1..=12 => &self.id,
-            _ => &self.id[..12],
+        match self.id.char_indices().nth(12) {
+            Some((index, _)) => &self.id[..index],
+            None => self.id.as_str(),
         }
     }
 
@@ -136,6 +138,24 @@ impl ContainerSummary {
     pub fn reference(&self) -> &str {
         self.id.as_str()
     }
+}
+
+/// A container detail from an inspection. It carries configuration and state,
+/// never environment values or log content.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContainerDetail {
+    pub id: String,
+    pub name: String,
+    pub image: String,
+    pub state: ContainerState,
+    pub status: String,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub exit_code: Option<i64>,
+    pub restart_count: u32,
+    pub command: Vec<String>,
+    pub labels: BTreeMap<String, String>,
 }
 
 /// One image from a runtime listing.
@@ -455,6 +475,28 @@ mod tests {
             Err(Error::ResourceExhausted)
         );
         assert!(check_list_len(0).is_ok());
+    }
+
+    #[test]
+    fn short_ids_never_split_a_character_or_panic_on_non_ascii() {
+        let mut summary = ContainerSummary {
+            id: "é".repeat(14),
+            name: "web".into(),
+            image: "nginx".into(),
+            state: ContainerState::Running,
+            status: "Up".into(),
+            created_at: 0,
+            labels: BTreeMap::new(),
+            ports: Vec::new(),
+        };
+        assert_eq!(summary.short_id(), "é".repeat(12));
+        assert!(summary.short_id().len() <= 12 * "é".len());
+        summary.id = "0123456789\u{e9}tail".into();
+        assert_eq!(summary.short_id(), "0123456789\u{e9}t");
+        summary.id = "0123456789ab\u{e9}".into();
+        assert_eq!(summary.short_id(), "0123456789ab");
+        summary.id = String::new();
+        assert_eq!(summary.short_id(), "");
     }
 
     #[test]

@@ -312,6 +312,21 @@ async fn read_only_profiles_and_missing_namespaces_fail_cleanly() {
         readonly.plan(context(), &action).await.err(),
         Some(Error::PermissionDenied)
     );
+    let pod = fixture_pod(readonly.as_ref(), &cluster).await;
+    let control = StreamControl::new();
+    let request = ExecRequest::new(vec!["id".into()]).unwrap();
+    assert_eq!(
+        readonly
+            .exec(
+                context(),
+                &ResourceRef::pod(cluster.namespace.clone(), pod).unwrap(),
+                request,
+                &control,
+            )
+            .await
+            .err(),
+        Some(Error::PermissionDenied)
+    );
     // Kubernetes serves an empty listing for a namespace that holds no objects;
     // a missing object is what reports `not_found`.
     let missing = readonly

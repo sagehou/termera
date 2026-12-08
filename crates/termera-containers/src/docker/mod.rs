@@ -20,7 +20,7 @@ use std::{
 };
 
 use serde_json::Value;
-use termera_domain::{CapabilityFuture, Error, Owner, RequestContext};
+use termera_domain::{CapabilityFuture, ConnectionId, Error, Owner, RequestContext};
 use termera_security::SecretBytes;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -38,8 +38,9 @@ use crate::{
     profile::{ContainerEndpoint, ContainerEngine, ContainerProfile, ContainerTls},
     provider::{ContainerConnection, ContainerProvider, check_operation},
     resource::{
-        ContainerState, ContainerSummary, ImageSummary, MAX_LABELS, MAX_PORTS, NetworkSummary,
-        PortMapping, ResourceMetrics, ResourceRef, bounded, check_list_len,
+        ContainerDetail, ContainerState, ContainerSummary, ImageSummary, MAX_COMMAND_ARGS,
+        MAX_LABELS, MAX_PORTS, NetworkSummary, PortMapping, ResourceMetrics, ResourceRef, bounded,
+        check_list_len,
     },
     stream::{CANCEL_POLL_INTERVAL, StreamActivity, StreamControl},
     validate::{encode_segment, valid_image_reference, valid_runtime_object},
@@ -47,8 +48,10 @@ use crate::{
 
 use frames::{FrameDecoder, FrameStream};
 
-/// The Docker Engine API version this adapter requests. A newer daemon is
-/// addressed through this version; an older one must advertise at least 1.24.
+/// The Engine API version this adapter requests. Docker and Podman share this
+/// window because both answer the documented Engine API; a newer daemon is
+/// addressed through the highest supported version and an older one must
+/// advertise at least [`MINIMUM_API`].
 const SUPPORTED_API: u32 = 41;
 const MINIMUM_API: u32 = 24;
 /// Tags listed for one image.
@@ -131,6 +134,7 @@ impl ContainerProvider for DockerProvider {
             Ok(Box::new(EngineConnection::new(
                 self.engine,
                 api,
+                profile.id(),
                 request.owner(),
                 profile.read_only(),
             )) as Box<dyn ContainerConnection>)
@@ -287,7 +291,9 @@ impl DockerApi {
     }
 }
 
-/// Negotiate the request prefix from the daemon's advertised API version.
+/// Negotiate the request prefix from the daemon's advertised API version. The
+/// Docker and Podman providers share this window; only the reported engine
+/// identity differs.
 fn negotiate(api: &str) -> Result<String, Error> {
     let (major, minor) = api.split_once('.').ok_or(Error::Unsupported)?;
     let (major, minor): (u32, u32) = (
@@ -304,6 +310,7 @@ fn negotiate(api: &str) -> Result<String, Error> {
 pub(crate) struct EngineConnection {
     engine: ContainerEngine,
     api: DockerApi,
+    connection: ConnectionId,
     owner: Owner,
     read_only: bool,
     capabilities: OperationSet,
@@ -315,6 +322,7 @@ impl EngineConnection {
     pub(crate) fn new(
         engine: ContainerEngine,
         api: DockerApi,
+        connection: ConnectionId,
         owner: Owner,
         read_only: bool,
     ) -> Self {
@@ -327,6 +335,7 @@ impl EngineConnection {
         Self {
             engine,
             api,
+            connection,
             owner,
             read_only,
             capabilities,
@@ -361,6 +370,21 @@ impl EngineConnection {
             .get_json("/containers/json?all=1", Watch::Request(request))
             .await?;
         parse_containers(&value)
+    }
+
+    async fn inspect_container(
+        &self,
+        request: RequestContext<'_>,
+        target: &ResourceRef,
+    ) -> Result<ContainerDetail, Error> {
+        self.ensure(request)?;
+        self.require(Operation::InspectContainer)?;
+        let ResourceRef::Container { id } = target else {
+            return Err(Error::Unsupported);
+        };
+        let path = format!("/containers/{}/json", encode_segment(id));
+        let value = self.api.get_json(&path, Watch::Request(request)).await?;
+        parse_detail(&value)
     }
 
     async fn list_images(&self, request: RequestContext<'_>) -> Result<Vec<ImageSummary>, Error> {
@@ -569,7 +593,12 @@ impl EngineConnection {
         self.ensure(request)?;
         self.require(action.operation())?;
         let preview = self.preview_action(action, Watch::Request(request)).await?;
-        Ok(ActionPlan::new(self.engine, action.clone(), preview))
+        Ok(ActionPlan::new(
+            self.engine,
+            self.connection,
+            action.clone(),
+            preview,
+        ))
     }
 
     async fn apply_action(
@@ -578,19 +607,30 @@ impl EngineConnection {
         plan: &ActionPlan,
         consent: Consent,
     ) -> Result<ActionOutcome, Error> {
+        let started = now();
+        let result = self.checked_apply(request, plan, consent).await;
+        self.audit.record_outcome(plan, started, result);
+        result?;
+        Ok(ActionOutcome::applied(plan))
+    }
+
+    /// Refuse a foreign plan or a mismatched consent, then run the plan. The
+    /// caller records the outcome, so a refused attempt is audited too.
+    async fn checked_apply(
+        &self,
+        request: RequestContext<'_>,
+        plan: &ActionPlan,
+        consent: Consent,
+    ) -> Result<(), Error> {
         self.ensure(request)?;
-        if plan.engine() != self.engine {
+        if plan.engine() != self.engine || plan.connection() != self.connection {
             return Err(Error::InvalidInput);
         }
         self.require(plan.operation())?;
         if !consent.authorizes(plan) {
             return Err(Error::InvalidInput);
         }
-        let started = now();
-        let result = self.execute_action(plan, Watch::Request(request)).await;
-        self.audit.record_outcome(plan, started, result);
-        result?;
-        Ok(ActionOutcome::applied(plan))
+        self.execute_action(plan, Watch::Request(request)).await
     }
 
     /// Re-read the object, refuse a stale plan, and dispatch the mutation.
@@ -646,6 +686,10 @@ impl EngineConnection {
 impl ContainerConnection for EngineConnection {
     fn engine(&self) -> ContainerEngine {
         self.engine
+    }
+
+    fn connection(&self) -> ConnectionId {
+        self.connection
     }
 
     fn capabilities(&self) -> OperationSet {
@@ -789,9 +833,27 @@ fn log_path(id: &str, options: &LogOptions) -> String {
         path.push_str(&format!("&tail={tail}"));
     }
     if let Some(since) = options.since {
-        path.push_str(&format!("&since={since}"));
+        path.push_str(&format!("&since={}", since_parameter(since)));
     }
     path
+}
+
+/// Docker accepts an RFC 3339 timestamp or a relative duration. The option is an
+/// absolute Unix timestamp, so it is sent as RFC 3339.
+fn since_parameter(since: i64) -> String {
+    chrono::DateTime::from_timestamp(since, 0)
+        .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_owned())
+}
+
+/// Parse an RFC 3339 timestamp, treating Docker's zero time as absent.
+fn timestamp_value(text: &str) -> Option<i64> {
+    if text.starts_with("0001-01-01") {
+        return None;
+    }
+    chrono::DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|value| value.timestamp())
 }
 
 async fn pump_logs(
@@ -990,6 +1052,73 @@ async fn exec_exit(
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
+}
+
+fn parse_detail(value: &Value) -> Result<ContainerDetail, Error> {
+    let id = text(value, "Id").unwrap_or_default();
+    if !valid_runtime_object(id) {
+        return Err(Error::Unavailable);
+    }
+    let state = value.get("State");
+    let config = value.get("Config");
+    let status = state
+        .and_then(|state| state.get("Status"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let command = config
+        .and_then(|config| config.get("Cmd"))
+        .and_then(Value::as_array)
+        .map(|arguments| {
+            arguments
+                .iter()
+                .filter_map(Value::as_str)
+                .take(MAX_COMMAND_ARGS)
+                .map(bounded)
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(ContainerDetail {
+        id: id.to_owned(),
+        name: bounded(
+            text(value, "Name")
+                .unwrap_or(id)
+                .trim_start_matches('/'),
+        ),
+        image: bounded(
+            config
+                .and_then(|config| config.get("Image"))
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        ),
+        state: ContainerState::parse(status),
+        status: bounded(status),
+        created_at: value
+            .get("Created")
+            .and_then(Value::as_str)
+            .and_then(timestamp_value)
+            .unwrap_or(0),
+        started_at: state
+            .and_then(|state| state.get("StartedAt"))
+            .and_then(Value::as_str)
+            .and_then(timestamp_value),
+        finished_at: state
+            .and_then(|state| state.get("FinishedAt"))
+            .and_then(Value::as_str)
+            .and_then(timestamp_value),
+        exit_code: state
+            .and_then(|state| state.get("ExitCode"))
+            .and_then(Value::as_i64),
+        restart_count: value
+            .get("RestartCount")
+            .and_then(Value::as_u64)
+            .map(|count| count.min(u64::from(u32::MAX)) as u32)
+            .unwrap_or(0),
+        command,
+        labels: config
+            .and_then(|config| config.get("Labels"))
+            .map(parse_labels)
+            .unwrap_or_default(),
+    })
 }
 
 fn parse_containers(value: &Value) -> Result<Vec<ContainerSummary>, Error> {

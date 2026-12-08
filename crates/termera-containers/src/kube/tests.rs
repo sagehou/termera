@@ -227,9 +227,9 @@ users:
     path
 }
 
-fn profile(path: PathBuf, access: AccessPolicy) -> ContainerProfile {
+fn profile_with(path: PathBuf, access: AccessPolicy, id: u128) -> ContainerProfile {
     ContainerProfile::new(
-        ConnectionId::new(5).unwrap(),
+        ConnectionId::new(id).unwrap(),
         "Cluster",
         ContainerEngine::Kubernetes,
         crate::profile::ContainerEndpoint::kubeconfig(path).unwrap(),
@@ -240,13 +240,26 @@ fn profile(path: PathBuf, access: AccessPolicy) -> ContainerProfile {
     .with_access(access)
 }
 
+fn profile(path: PathBuf, access: AccessPolicy) -> ContainerProfile {
+    profile_with(path, access, 5)
+}
+
 async fn connect(
     fixture: &Fixture,
     directory: &Path,
     access: AccessPolicy,
 ) -> Box<dyn ContainerConnection> {
+    connect_with(fixture, directory, access, 5).await
+}
+
+async fn connect_with(
+    fixture: &Fixture,
+    directory: &Path,
+    access: AccessPolicy,
+    id: u128,
+) -> Box<dyn ContainerConnection> {
     let path = write_kubeconfig(directory, fixture.port);
-    let profile = profile(path, access);
+    let profile = profile_with(path, access, id);
     KubeProvider::new()
         .connect(context(owner(1)), &profile, None)
         .await
@@ -506,9 +519,10 @@ async fn restarts_scale_and_deletes_require_a_matching_consent() {
         .await
         .unwrap();
     let audit = connection.audit().entries();
-    assert_eq!(audit.len(), 2);
-    assert_eq!(audit[1].operation, Operation::ScaleDeployment);
-    assert_eq!(audit[1].code, "applied");
+    assert_eq!(audit.len(), 3);
+    assert_eq!(audit[0].code, "invalid_input");
+    assert_eq!(audit[2].operation, Operation::ScaleDeployment);
+    assert_eq!(audit[2].code, "applied");
 
     let delete_pod = connection
         .plan(
@@ -558,7 +572,7 @@ async fn restarts_scale_and_deletes_require_a_matching_consent() {
         )
         .await
         .unwrap();
-    assert_eq!(connection.audit().entries().len(), 5);
+    assert_eq!(connection.audit().entries().len(), 6);
 }
 
 #[tokio::test]
@@ -716,6 +730,97 @@ async fn exec_runs_over_the_websocket_channel_protocol() {
         ]
     );
     assert_eq!(session.wait().await.unwrap(), 7);
+}
+
+#[tokio::test]
+async fn a_plan_is_bound_to_its_connection() {
+    let fixture = Fixture::start(
+        vec![
+            ("/version", vec![json(VERSION)]),
+            (
+                "/apis/apps/v1/namespaces/default/deployments/web",
+                vec![json(DEPLOYMENT)],
+            ),
+        ],
+        None,
+    )
+    .await;
+    let directory = tempfile::tempdir().unwrap();
+    let first = connect_with(&fixture, directory.path(), AccessPolicy::ReadWrite, 5).await;
+    let second = connect_with(&fixture, directory.path(), AccessPolicy::ReadWrite, 6).await;
+    assert_eq!(first.connection(), ConnectionId::new(5).unwrap());
+    assert_ne!(first.connection(), second.connection());
+
+    let plan = first
+        .plan(
+            context(owner(1)),
+            &Action::restart_deployment("default", "web").unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        second
+            .apply(context(owner(1)), &plan, Consent::approve(&plan))
+            .await
+            .err(),
+        Some(Error::InvalidInput)
+    );
+    let audit = second.audit().entries();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].code, "invalid_input");
+
+    // The deployment route also answers the PATCH.
+    first
+        .apply(context(owner(1)), &plan, Consent::approve(&plan))
+        .await
+        .unwrap();
+    assert_eq!(first.audit().entries()[0].code, "applied");
+}
+
+#[tokio::test]
+async fn a_read_only_profile_refuses_exec_and_inspection() {
+    let fixture = Fixture::start(vec![("/version", vec![json(VERSION)])], None).await;
+    let directory = tempfile::tempdir().unwrap();
+    let connection = connect(&fixture, directory.path(), AccessPolicy::ReadOnly).await;
+    assert!(!connection.capabilities().contains(Operation::Exec));
+    assert!(!connection.capabilities().contains(Operation::DeletePod));
+    assert_eq!(
+        connection
+            .inspect(
+                context(owner(1)),
+                &ResourceRef::pod("default", "web-1").unwrap()
+            )
+            .await
+            .err(),
+        Some(Error::Unsupported)
+    );
+    let control = StreamControl::new();
+    let request = ExecRequest::new(vec!["id".into()]).unwrap();
+    assert_eq!(
+        connection
+            .exec(
+                context(owner(1)),
+                &ResourceRef::pod("default", "web-1").unwrap(),
+                request,
+                &control,
+            )
+            .await
+            .err(),
+        Some(Error::PermissionDenied)
+    );
+    assert_eq!(fixture.paths(), vec!["/version".to_owned()]);
+}
+
+#[test]
+fn kubernetes_since_is_relative_seconds() {
+    assert_eq!(since_seconds(1_000, 1_060), 60);
+    assert_eq!(since_seconds(2_000, 1_000), 1);
+    assert_eq!(since_seconds(0, 1_000), 1_000);
+    let options = LogOptions::new().with_since(1_000).with_tail(10).unwrap();
+    let path = pod_log_path("default", "web-1", "app", &options);
+    assert!(path.contains("sinceSeconds="), "{path}");
+    assert!(!path.contains("sinceSeconds=1000"), "{path}");
+    assert!(path.contains("tailLines=10"), "{path}");
 }
 
 #[test]

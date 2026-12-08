@@ -17,7 +17,7 @@ use std::sync::{
 };
 
 use serde_json::Value;
-use termera_domain::{CapabilityFuture, Error, Owner, RequestContext};
+use termera_domain::{CapabilityFuture, ConnectionId, Error, Owner, RequestContext};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
@@ -31,8 +31,8 @@ use crate::{
     profile::{ContainerEndpoint, ContainerEngine, ContainerProfile},
     provider::{ContainerConnection, ContainerProvider, check_operation},
     resource::{
-        DeploymentSummary, MAX_POD_CONTAINERS, NamespaceSummary, PodPhase, PodSummary,
-        ResourceMetrics, ResourceRef, ServiceSummary, bounded, check_list_len,
+        ContainerDetail, DeploymentSummary, MAX_POD_CONTAINERS, NamespaceSummary, PodPhase,
+        PodSummary, ResourceMetrics, ResourceRef, ServiceSummary, bounded, check_list_len,
     },
     stream::{CANCEL_POLL_INTERVAL, StreamActivity, StreamControl},
     validate::{encode_segment, valid_dns_label},
@@ -126,6 +126,7 @@ impl ContainerProvider for KubeProvider {
             };
             Ok(Box::new(KubeConnection {
                 api,
+                connection: profile.id(),
                 owner: request.owner(),
                 read_only: profile.read_only(),
                 capabilities,
@@ -278,6 +279,7 @@ fn status_body_error(status: u16, body: &[u8]) -> Error {
 /// A live cluster connection.
 pub(crate) struct KubeConnection {
     api: KubeApi,
+    connection: ConnectionId,
     owner: Owner,
     read_only: bool,
     capabilities: OperationSet,
@@ -410,19 +412,7 @@ impl KubeConnection {
                 options.container.as_deref(),
             )
             .await?;
-        let mut path = format!(
-            "/api/v1/namespaces/{}/pods/{}/log?container={}&timestamps=1&follow={}",
-            encode_segment(&namespace),
-            encode_segment(name),
-            encode_segment(&container),
-            u8::from(options.follow)
-        );
-        if let Some(tail) = options.tail {
-            path.push_str(&format!("&tailLines={tail}"));
-        }
-        if let Some(since) = options.since {
-            path.push_str(&format!("&sinceSeconds={since}"));
-        }
+        let path = pod_log_path(&namespace, name, &container, &options);
         let mut response = self
             .api
             .send("GET", &path, None, None, Watch::Stream(&activity))
@@ -640,6 +630,7 @@ impl KubeConnection {
         let preview = self.preview_action(action, Watch::Request(request)).await?;
         Ok(ActionPlan::new(
             ContainerEngine::Kubernetes,
+            self.connection,
             action.clone(),
             preview,
         ))
@@ -651,19 +642,30 @@ impl KubeConnection {
         plan: &ActionPlan,
         consent: Consent,
     ) -> Result<ActionOutcome, Error> {
+        let started = now();
+        let result = self.checked_apply(request, plan, consent).await;
+        self.audit.record_outcome(plan, started, result);
+        result?;
+        Ok(ActionOutcome::applied(plan))
+    }
+
+    /// Refuse a foreign plan or a mismatched consent, then run the plan. The
+    /// caller records the outcome, so a refused attempt is audited too.
+    async fn checked_apply(
+        &self,
+        request: RequestContext<'_>,
+        plan: &ActionPlan,
+        consent: Consent,
+    ) -> Result<(), Error> {
         self.ensure(request)?;
-        if plan.engine() != ContainerEngine::Kubernetes {
+        if plan.engine() != ContainerEngine::Kubernetes || plan.connection() != self.connection {
             return Err(Error::InvalidInput);
         }
         self.require(plan.operation())?;
         if !consent.authorizes(plan) {
             return Err(Error::InvalidInput);
         }
-        let started = now();
-        let result = self.execute_action(plan, Watch::Request(request)).await;
-        self.audit.record_outcome(plan, started, result);
-        result?;
-        Ok(ActionOutcome::applied(plan))
+        self.execute_action(plan, Watch::Request(request)).await
     }
 
     /// Re-read the object, refuse a stale plan, and dispatch the mutation.
@@ -774,6 +776,10 @@ impl ContainerConnection for KubeConnection {
         ContainerEngine::Kubernetes
     }
 
+    fn connection(&self) -> ConnectionId {
+        self.connection
+    }
+
     fn capabilities(&self) -> OperationSet {
         self.capabilities
     }
@@ -790,6 +796,17 @@ impl ContainerConnection for KubeConnection {
         &'a self,
         request: RequestContext<'a>,
     ) -> CapabilityFuture<'a, Vec<crate::resource::ContainerSummary>> {
+        Box::pin(async move {
+            self.ensure(request)?;
+            Err(Error::Unsupported)
+        })
+    }
+
+    fn inspect<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        _target: &'a ResourceRef,
+    ) -> CapabilityFuture<'a, ContainerDetail> {
         Box::pin(async move {
             self.ensure(request)?;
             Err(Error::Unsupported)
@@ -1035,6 +1052,32 @@ fn rfc3339_now() -> String {
     chrono::DateTime::from_timestamp(now(), 0)
         .map(|value| value.to_rfc3339())
         .unwrap_or_else(|| now().to_string())
+}
+
+/// Build the log request of one pod. `sinceSeconds` is relative to the request,
+/// so the option's absolute Unix timestamp is converted at this boundary.
+fn pod_log_path(namespace: &str, pod: &str, container: &str, options: &LogOptions) -> String {
+    let mut path = format!(
+        "/api/v1/namespaces/{}/pods/{}/log?container={}&timestamps=1&follow={}",
+        encode_segment(namespace),
+        encode_segment(pod),
+        encode_segment(container),
+        u8::from(options.follow)
+    );
+    if let Some(tail) = options.tail {
+        path.push_str(&format!("&tailLines={tail}"));
+    }
+    if let Some(since) = options.since {
+        path.push_str(&format!("&sinceSeconds={}", since_seconds(since, now())));
+    }
+    path
+}
+
+/// Convert an absolute Unix timestamp into the relative seconds the Kubernetes
+/// log API expects. A future timestamp becomes the smallest positive window.
+fn since_seconds(since: i64, now: i64) -> u32 {
+    let elapsed = now.saturating_sub(since).max(1);
+    u32::try_from(elapsed).unwrap_or(u32::MAX)
 }
 
 async fn pump_logs(
