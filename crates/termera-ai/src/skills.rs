@@ -170,7 +170,7 @@ impl SkillRegistry {
         if !owned.contains_key(skill.id()) && owned.len() >= MAX_SKILLS_PER_OWNER {
             return Err(Error::ResourceExhausted);
         }
-        owned.insert(skill.id().clone(), skill);
+        let _ = owned.insert(skill.id().clone(), skill);
         Ok(())
     }
 
@@ -311,7 +311,7 @@ impl PromptLibrary {
         if !owned.contains_key(prompt.id()) && owned.len() >= MAX_PROMPTS_PER_OWNER {
             return Err(Error::ResourceExhausted);
         }
-        owned.insert(prompt.id().clone(), prompt);
+        let _ = owned.insert(prompt.id().clone(), prompt);
         Ok(())
     }
 
@@ -439,14 +439,14 @@ mod tests {
             vec!["component".to_owned(), "count".to_owned()]
         );
         let mut values = BTreeMap::new();
-        values.insert("component".to_owned(), "billing".to_owned());
-        values.insert("count".to_owned(), "3".to_owned());
+        let _ = values.insert("component".to_owned(), "billing".to_owned());
+        let _ = values.insert("count".to_owned(), "3".to_owned());
         assert_eq!(
             prompt.render(&values).unwrap(),
             "Review the change to billing and list 3 risks."
         );
         let mut missing = BTreeMap::new();
-        missing.insert("component".to_owned(), "billing".to_owned());
+        let _ = missing.insert("component".to_owned(), "billing".to_owned());
         assert_eq!(prompt.render(&missing), Err(Error::InvalidInput));
     }
 
@@ -458,7 +458,7 @@ mod tests {
         );
         let prompt = PromptTemplate::new("review", "Review", "Review {component}.").unwrap();
         let mut values = BTreeMap::new();
-        values.insert("component".to_owned(), "api_key=hunter2".to_owned());
+        let _ = values.insert("component".to_owned(), "api_key=hunter2".to_owned());
         assert_eq!(prompt.render(&values), Err(Error::PermissionDenied));
     }
 

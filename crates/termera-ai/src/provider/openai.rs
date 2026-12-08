@@ -33,14 +33,14 @@ pub(crate) fn request_body(
             }
             Role::Assistant => {
                 let mut entry = serde_json::Map::new();
-                entry.insert("role".to_owned(), json!("assistant"));
+                let _ = entry.insert("role".to_owned(), json!("assistant"));
                 if message.text().is_empty() {
-                    entry.insert("content".to_owned(), Value::Null);
+                    let _ = entry.insert("content".to_owned(), Value::Null);
                 } else {
-                    entry.insert("content".to_owned(), json!(message.text()));
+                    let _ = entry.insert("content".to_owned(), json!(message.text()));
                 }
                 if !message.tool_calls().is_empty() {
-                    entry.insert(
+                    let _ = entry.insert(
                         "tool_calls".to_owned(),
                         Value::Array(message.tool_calls().iter().map(tool_call_value).collect()),
                     );
