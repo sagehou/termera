@@ -654,16 +654,24 @@ fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
         .route("/sessions/{id}", delete(close_session))
         .route("/sessions/{id}/stream", get(upgrade))
         .route("/assistant/conversations", post(assistant_conversation))
-        .route("/assistant/runs", post(assistant_start_run))
+        .route(
+            "/assistant/runs",
+            post(assistant_start_run).layer(DefaultBodyLimit::max(65_536)),
+        )
         .route("/assistant/runs/{id}", get(assistant_run))
         .route("/assistant/runs/{id}/cancel", post(assistant_cancel_run))
-        .route("/assistant/approvals/{id}", post(assistant_decide))
+        .route(
+            "/assistant/approvals/{id}",
+            post(assistant_decide).layer(DefaultBodyLimit::max(65_536)),
+        )
         .route(
             "/assistant/skills",
-            get(assistant_skills).post(assistant_install_skill),
+            get(assistant_skills)
+                .post(assistant_install_skill)
+                .layer(DefaultBodyLimit::max(65_536)),
         )
         .fallback(|| async { ApiError::from(Error::NotFound) })
-        .layer(DefaultBodyLimit::max(65_536))
+        .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn(
             |request: axum::extract::Request, next: Next| async move {
                 timeout(HTTP_TIMEOUT, next.run(request))

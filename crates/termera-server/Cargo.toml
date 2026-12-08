@@ -42,6 +42,7 @@ tokio-util = { version = "0.7.20", features = ["rt"], optional = true }
 tower-http = { version = "0.7.1", features = ["fs"], optional = true }
 
 [dev-dependencies]
+serde_json = "1.0.154"
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
