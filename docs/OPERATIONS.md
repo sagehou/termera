@@ -235,7 +235,12 @@ Acceptance evidence:
 | firewalld deny is refused before a plan | `firewall::tests::firewalld_deny_is_unsupported_before_a_plan_exists` |
 | Workspace dependency boundaries include the crate | `python3 -B tools/check_workspace.py` |
 
-The hosted run link is recorded in the pull request and the feature matrix once the workflow passes.
+Hosted evidence for this increment:
+
+| Workflow | Run | Result |
+|---|---|---|
+| Host operations | [48036557605](https://github.com/sagehou/termera/actions/runs/48036557605) | Linux contracts, Clippy, and the real-host sample passed. Windows and macOS compatibility jobs passed. |
+| Rust CI | [48036557765](https://github.com/sagehou/termera/actions/runs/48036557765) | Workspace formatting, check, Clippy, and tests passed on Linux, macOS, and Windows. |
 
 ## Next increments
 

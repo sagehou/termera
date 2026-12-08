@@ -110,7 +110,7 @@ Database scope includes connection profiles, schema/tree navigation, query edito
 
 Container scope includes provider profiles, resource trees, logs, exec, image and lifecycle actions, metrics, and confirmation with an audit history. The provider framework, Docker/Podman and Kubernetes adapters, and their bounded streams are in progress; the native/Web views, image pull/create, watch-based updates, and the containerd and WSLC adapters are planned. Hosted results for the runtime and cluster fixtures passed in run 48021911631 and are recorded in the container providers document.
 
-P18 starts with the UI-independent host operations crate. The Linux monitor and authorized diagnostics are implemented with hosted unit, fixture, and loopback coverage on Linux, macOS, and Windows; firewalld and UFW plans are covered by a recording command runner. Privileged firewall mutation, packet capture, SSH tunnels, temporary services, and the native/Web views remain later increments. [Host operations](OPERATIONS.md)
+P18 starts with the UI-independent host operations crate. The Linux monitor and authorized diagnostics are implemented with hosted unit, fixture, and loopback coverage on Linux, macOS, and Windows; firewalld and UFW plans are covered by a recording command runner. Hosted run [48036557605](https://github.com/sagehou/termera/actions/runs/48036557605) passed the Linux contracts and the Windows/macOS compatibility jobs, and [48036557765](https://github.com/sagehou/termera/actions/runs/48036557765) passed the workspace suite on Linux, macOS, and Windows. Privileged firewall mutation, packet capture, SSH tunnels, temporary services, and the native/Web views remain later increments. [Host operations](OPERATIONS.md)
 
 ## AI and extensibility
 
