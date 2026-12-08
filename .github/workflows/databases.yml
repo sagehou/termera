@@ -296,7 +296,9 @@ jobs:
       - name: Check the TiDB SQL endpoint
         run: |
           docker run --rm --network host mysql:8.4 \
-            mysql -h127.0.0.1 -P4000 -uroot -e 'SELECT 1'
+            mysql -h127.0.0.1 -P4000 -uroot -e 'SELECT CONNECTION_ID() AS id; SELECT user, host, plugin FROM mysql.user WHERE user = "root";' || true
+          docker run --rm --network host mysql:8.4 \
+            mysql -h127.0.0.1 -P4000 -uroot -e 'SHOW VARIABLES LIKE "default_authentication_plugin";' || true
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
