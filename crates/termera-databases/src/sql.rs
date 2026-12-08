@@ -8,7 +8,7 @@
 //! It is intentionally conservative: if the scanner cannot prove that the text is
 //! harmless, execution is refused.
 
-use crate::Error;
+use termera_domain::Error;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SqlDialect {
