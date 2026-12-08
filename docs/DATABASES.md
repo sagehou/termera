@@ -261,7 +261,13 @@ Do not log SQL, command text, parameter values, row values, or credentials. The 
 
 ## Verification
 
-The database workflow runs formatting, workspace-boundary checks, Clippy and the SQLite suite on every change. It also starts each network engine in a separate hosted job and runs the matching suite with `--ignored`: the SQL `network` suite for PostgreSQL, CockroachDB, MySQL, MariaDB and TiDB, and the `engines` suite for Redis, MongoDB, Elasticsearch and rqlite. This increment provides the jobs and fixtures; the hosted results are still pending and must be recorded on the draft PR before merge.
+The database workflow runs formatting, workspace-boundary checks, Clippy and the SQLite suite on every change. It also starts each network engine in a separate hosted job and runs the matching suite with `--ignored`: the SQL `network` suite for PostgreSQL, CockroachDB, MySQL, MariaDB and TiDB, and the `engines` suite for Redis, MongoDB, Elasticsearch and rqlite. The hosted results for the final workbench head are recorded on the draft PR.
+
+Hosted evidence for this increment:
+
+- Database providers run [47981209046](https://github.com/sagehou/termera/actions/runs/47981209046): SQLite, PostgreSQL, CockroachDB, MySQL, MariaDB, TiDB, Redis, MongoDB, Elasticsearch and rqlite jobs passed.
+- Rust CI run [47981209090](https://github.com/sagehou/termera/actions/runs/47981209090): Linux, macOS and Windows workspace jobs passed.
+- Draft PR [#68](https://github.com/sagehou/termera/pull/68).
 
 ```sh
 cargo fmt --all -- --check
