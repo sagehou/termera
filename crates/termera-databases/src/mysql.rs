@@ -882,6 +882,9 @@ fn query_error<'a>(activity: &'a QueryActivity) -> impl FnOnce(MySqlError) -> Er
 }
 
 fn mysql_error(error: MySqlError) -> Error {
+    if std::env::var_os("TERMERA_DEBUG_MYSQL_ERROR").is_some() {
+        eprintln!("mysql error debug: {error:?}");
+    }
     match error {
         MySqlError::IoError(_) | MySqlError::CodecError(_) | MySqlError::TlsError(_) => {
             Error::Unavailable
