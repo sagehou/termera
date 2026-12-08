@@ -398,10 +398,17 @@ async fn log_lines_are_timestamped_and_cancellable() {
         .await
         .unwrap();
     let lines = stream.collect().await.unwrap();
-    assert_eq!(lines.len(), 2);
-    assert_eq!(lines[0].text, "first");
+    assert_eq!(
+        lines
+            .iter()
+            .map(|line| (line.stream, line.text.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            (crate::logs::LogStreamKind::Stdout, "first"),
+            (crate::logs::LogStreamKind::Stdout, "second"),
+        ]
+    );
     assert_eq!(lines[0].timestamp, Some(1704164645));
-    assert_eq!(lines[1].text, "second");
     let paths = fixture.paths();
     assert!(paths[2].contains("container=app"));
     assert!(paths[2].contains("timestamps=1"));
