@@ -655,11 +655,9 @@ fn parse_ipv6(text: &str) -> Option<Ipv6Addr> {
         return None;
     }
     let mut bytes = [0u8; 16];
-    for (chunk, target) in text
-        .as_bytes()
-        .chunks_exact(8)
-        .zip(bytes.chunks_exact_mut(4))
-    {
+    let (chunks, _) = text.as_bytes().as_chunks::<8>();
+    let (targets, _) = bytes.as_chunks_mut::<4>();
+    for (chunk, target) in chunks.iter().zip(targets.iter_mut()) {
         let chunk = std::str::from_utf8(chunk).ok()?;
         let value = u32::from_str_radix(chunk, 16).ok()?.swap_bytes();
         target.copy_from_slice(&value.to_be_bytes());
