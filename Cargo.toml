@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/termera-ai",
+    "crates/termera-containers",
     "crates/termera-core",
     "crates/termera-databases",
     "crates/termera-domain",
