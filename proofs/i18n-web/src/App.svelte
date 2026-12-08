@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 
 <script lang="ts">
+  import { catalogs, languages } from './catalog.generated.ts';
+  import type { Language } from './catalog.generated.ts';
   import { resolveLanguage } from './matching';
   import { translator } from './messages';
 
@@ -21,7 +23,8 @@
 
   function readPreference(): string | null {
     try {
-      return localStorage.getItem(preferenceKey);
+      const stored = localStorage.getItem(preferenceKey);
+      return stored !== null && languages.includes(stored as Language) ? stored : null;
     } catch {
       return null;
     }
@@ -51,8 +54,9 @@
   <label for="interface-language">{text.message('language-label')}</label>
   <select id="interface-language" value={choice ?? ''} onchange={changeLanguage}>
     <option value="">{text.message('language-system-default')}</option>
-    <option value="en" lang="en">{text.message('language-english')}</option>
-    <option value="zh-Hans" lang="zh-Hans">{text.message('language-simplified-chinese')}</option>
+    {#each catalogs as catalog (catalog.tag)}
+      <option value={catalog.tag} lang={catalog.tag}>{catalog.label}</option>
+    {/each}
   </select>
   <p role="status">{saveError ? text.message('locale-save-error') : ''}</p>
   <p>{text.message('connection-count', { count: sampleCount, number: text.number.format(sampleCount) })}</p>

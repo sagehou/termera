@@ -16,7 +16,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use termera_i18n::{FluentArgs, Translations};
+use termera_i18n::{
+    FluentArgs, Translations, language_label, resolve_language, supported_languages,
+};
 use termera_storage::SqliteStore;
 
 #[cfg(not(feature = "terminal"))]
@@ -230,18 +232,16 @@ impl Shell {
             terminal_broadcast: message("shell-terminal-broadcast"),
             terminal_open_link: message("shell-terminal-open-link"),
         });
-        let mut choices = vec![
-            message("language-system-default"),
-            message("language-english"),
-            message("language-simplified-chinese"),
-        ];
+        let mut choices = vec![message("language-system-default")];
+        choices.extend(supported_languages().map(|tag| language_label(tag).unwrap_or(tag).into()));
         let language_index = match self.preference.tag() {
             None => 0,
-            Some("en") => 1,
-            Some("zh-Hans") => 2,
-            Some(tag) => {
-                choices.push(tag.into());
-                3
+            Some(_) => {
+                let resolved = resolve_language(&self.preference, std::iter::empty::<&str>());
+                supported_languages()
+                    .position(|candidate| candidate == resolved)
+                    .and_then(|index| i32::try_from(index).ok())
+                    .map_or(0, |index| index + 1)
             }
         };
         window.set_language_labels(model(choices));
@@ -635,9 +635,11 @@ fn save_language(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint:
     }
     let choice = match index {
         0 => LocalePreference::default(),
-        1 => LocalePreference::explicit("en").expect("valid language"),
-        2 => LocalePreference::explicit("zh-Hans").expect("valid language"),
-        _ => return None,
+        _ => {
+            let offset = usize::try_from(index - 1).ok()?;
+            let tag = supported_languages().nth(offset)?;
+            LocalePreference::explicit(tag).ok()?
+        }
     };
     let (app, owner) = {
         let state = state.borrow();

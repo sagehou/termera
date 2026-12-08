@@ -10,6 +10,7 @@ Use this matrix to decide which actions the client should offer. Enable a capabi
 | Capability | Windows | macOS | Linux | Android | Web |
 |---|---|---|---|---|---|
 | Workspace and language settings | Full target | Full target | Full target | Partial target, one pane at phone widths | Full target, server-owned sessions |
+| Encrypted configuration sync | Full target, Git/WebDAV/SFTP/S3 | Full target, Git/WebDAV/SFTP/S3 | Full target, Git/WebDAV/SFTP/S3 | Partial target, remote transports over the network | Partial target, server-managed transport and passphrase |
 | SSH | Full target | Full target | Full target | Full target | Full target via server |
 | Telnet / Raw TCP | Full target | Full target | Full target | Partial target, subject to app network and lifecycle policy | Full target via server |
 | Mosh | Partial target, UDP provider validation | Partial target, UDP provider validation | Partial target, UDP provider validation | Partial target, foreground and roaming validation | Partial target, UDP runs on server |
@@ -38,6 +39,8 @@ Use this matrix to decide which actions the client should offer. Enable a capabi
 | Updates | Full target, signed installer | Full target, signed and notarized package | Partial target, distribution packaging | Partial target, store or system-managed package installation | Partial target, server image upgrade |
 
 P18 introduces the first host-operations increment. Host monitoring and firewalld/UFW command adapters are implemented and tested on Linux; macOS, Windows, and Android return `unsupported` until their native adapters land, and the Web client has no local host access. Packet capture remains a later increment with the documented privilege boundaries. [Host operations](OPERATIONS.md)
+
+P21 adds encrypted configuration sync. The Git, WebDAV, SFTP and S3 transports are portable Rust code and are exercised on hosted Linux; desktop builds compile them on Windows and macOS. SMB remains unavailable until issue #63 unblocks its dependency. Background image bytes stay on the local device; only the opaque asset identifier is synchronized. [Sync contract](SYNC.md)
 
 ## Automated evidence
 

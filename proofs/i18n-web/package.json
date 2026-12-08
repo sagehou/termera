@@ -6,7 +6,9 @@
   "license": "GPL-3.0-only",
   "scripts": {
     "build": "vite build",
-    "test": "node --test tests/matching.test.js tests/workspace-client.test.js && playwright test"
+    "test": "node --test tests/matching.test.js tests/workspace-client.test.js && playwright test",
+    "prebuild": "node scripts/generate-catalog.mjs",
+    "pretest": "node scripts/generate-catalog.mjs"
   },
   "dependencies": {
     "@fluent/bundle": "0.19.1",

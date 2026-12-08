@@ -62,7 +62,7 @@ Target availability and restrictions are tracked per capability and platform. Th
 - Each action has an accessible name. Announce connection state and transfer completion to assistive technology. Keep progress announcements bounded. Pair color with text or an icon. Dialogs name the target and return focus on dismissal. Touch and keyboard users can reach the same contextual actions.
 - Use the heading as the sole introduction to each page or module. Label buttons with their action. Put explanatory text in a closed `ⓘ` popover accessible by focus, touch and keyboard. Show required errors, affected targets and consent choices at the point of action. Put any disclaimer and update time once in the page footer.
 - Each empty state has one sentence and one primary action. An empty Connections view shows “No saved connections.” and **Create connection**. An empty workspace shows “No open panes.” and **Open connection**.
-- Apply the shared English and Simplified Chinese catalog from the first screen. **System default** follows the OS or browser. A language change preserves the active pane, work in progress and focus. Keep commands, paths, remote output and user names verbatim. [Locale behavior](PRODUCT.md#internationalization-and-language-behavior)
+- Apply the shared catalog manifest from the first screen. **System default** follows the OS or browser; incomplete catalogs fall back per message to the configured fallback locale. A language change preserves the active pane, work in progress and focus. Keep commands, paths, remote output and user names verbatim. [Locale behavior](I18N.md)
 
 ## States for asynchronous work
 

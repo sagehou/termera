@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn changing_the_selection_updates_the_same_slint_window() {
         i_slint_backend_testing::init_no_event_loop();
-        let window = open(|| vec!["de-DE".into(), "zh-SG".into()], false).unwrap();
+        let window = open(|| vec!["nl-NL".into(), "zh-SG".into()], false).unwrap();
         assert_eq!(window.get_language_label(), "界面语言");
         assert!(window.get_recent().contains("2026年12月2日"));
         window.invoke_language_selected(1);

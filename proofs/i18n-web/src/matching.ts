@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-export const languages = ['en', 'zh-Hans'] as const;
-export type Language = (typeof languages)[number];
+import { fallbackLanguage, languages } from './catalog.generated.ts';
+import type { Language } from './catalog.generated.ts';
+
+export { languages };
+export type { Language };
 
 function available(tag: string): Language | undefined {
   return languages.find(language => language === tag);
@@ -29,11 +32,11 @@ function matching(tag: string): Language | undefined {
 }
 
 export function resolveLanguage(override: string | null, environment: readonly string[]): Language {
-  if (override !== null) return matching(override) ?? 'en';
+  if (override !== null) return matching(override) ?? fallbackLanguage;
 
   for (const tag of environment) {
     const supported = matching(tag);
     if (supported) return supported;
   }
-  return 'en';
+  return fallbackLanguage;
 }

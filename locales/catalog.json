@@ -1,0 +1,65 @@
+{
+  "fallback": "en",
+  "catalogs": [
+    {
+      "tag": "en",
+      "file": "en.ftl",
+      "label": "English",
+      "complete": true
+    },
+    {
+      "tag": "zh-Hans",
+      "file": "zh-Hans.ftl",
+      "label": "简体中文",
+      "complete": true
+    },
+    {
+      "tag": "zh-Hant",
+      "file": "zh-Hant.ftl",
+      "label": "繁體中文",
+      "complete": true
+    },
+    {
+      "tag": "ja",
+      "file": "ja.ftl",
+      "label": "日本語",
+      "complete": true
+    },
+    {
+      "tag": "de",
+      "file": "de.ftl",
+      "label": "Deutsch",
+      "complete": false
+    },
+    {
+      "tag": "fr",
+      "file": "fr.ftl",
+      "label": "Français",
+      "complete": false
+    },
+    {
+      "tag": "es",
+      "file": "es.ftl",
+      "label": "Español",
+      "complete": false
+    },
+    {
+      "tag": "pt-BR",
+      "file": "pt-BR.ftl",
+      "label": "Português (Brasil)",
+      "complete": false
+    },
+    {
+      "tag": "ru",
+      "file": "ru.ftl",
+      "label": "Русский",
+      "complete": false
+    },
+    {
+      "tag": "ko",
+      "file": "ko.ftl",
+      "label": "한국어",
+      "complete": false
+    }
+  ]
+}
