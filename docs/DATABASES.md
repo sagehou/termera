@@ -42,7 +42,7 @@ A profile stores only routing metadata and an opaque credential reference. It ne
 | CockroachDB | in-progress | Uses the PostgreSQL adapter and pgwire path. Compatibility is defined by the scalar type and SQL boundaries below; `NUMERIC` results and arrays are not decoded yet. |
 | MySQL | in-progress | Provider, connection, positional parameter binding, text/prepared execution, streaming, cancellation through a second `KILL QUERY` session, transactions through SQL, read-only session mode, TLS with public roots or a profile CA. Schema navigation, typed transactions, safe row editing, query history, result grid and CSV/JSON transfer services are implemented; the native UI is pending. |
 | MariaDB | in-progress | Same adapter as MySQL. The provider does not advertise `ROW_RETURNING` because the guarantee does not hold across MySQL, MariaDB releases and TiDB. |
-| TiDB | in-progress | MySQL wire protocol; the hosted suite covers connect, queries, parameters, streaming, transactions, read-only mode and cancellation against a standalone TiDB server. |
+| TiDB | in-progress | MySQL wire protocol; the hosted suite covers connect, queries, parameters, streaming, transactions, read-only mode, schema navigation, safe row editing and cancellation against a standalone TiDB server. TiDB currently treats session read-only as a no-op; the adapter's statement allowlist is the write boundary. |
 | rqlite | in-progress | Provider over the rqlite HTTP API. One SQL statement per request, positional parameters, bounded pages, local cancellation and a read-only query endpoint. No interactive transactions, named parameters or `ROW_RETURNING`. |
 | Redis | in-progress | Provider over RESP. One command line per query, typed scalar/array results, bounded reply parsing, a read-only command allowlist and local cancellation by closing the socket. No SQL parameters or transactions. |
 | MongoDB | in-progress | Provider over OP_MSG with BSON and SCRAM-SHA-256. One JSON command per query, cursor streaming through `getMore`, write-affecting counts, a read-only command policy and local cancellation by closing the socket. No SQL parameters or transactions. |
@@ -142,7 +142,7 @@ A server-side cancellation maps SQLSTATE `57014` to `cancelled` (or `deadline_ex
 
 ### Transactions and read-only profiles
 
-`BEGIN`, `COMMIT`, and `ROLLBACK` execute on the primary session. A read-only profile runs `SET SESSION TRANSACTION READ ONLY`, with `SET SESSION tx_read_only = 1` as the compatibility fallback for older servers. The statement allowlist rejects session changes, transaction control, and writes before dispatch. The server-side session mode remains the data boundary; the read-only profile is not a sandbox for stored routines or server-side file operations.
+`BEGIN`, `COMMIT`, and `ROLLBACK` execute on the primary session. A read-only profile runs `SET SESSION TRANSACTION READ ONLY`, with `SET SESSION tx_read_only = 1` as the compatibility fallback for older servers. The statement allowlist rejects session changes, transaction control, and writes before dispatch. The server-side session mode remains the data boundary for MySQL and MariaDB; the read-only profile is not a sandbox for stored routines or server-side file operations. TiDB does not currently enforce session read-only (error `1235` identifies the no-op); for TiDB the adapter's statement allowlist is the only local write boundary and the database account's privileges are the remaining boundary.
 
 ### Cancellation and timeouts
 
@@ -352,7 +352,7 @@ The network adapters add reviewed crates; all are compatible with GPL-3.0-only d
 | CockroachDB | PostgreSQL wire path; scalar types above. `NUMERIC`, arrays, ranges, and Cockroach-specific types are not decoded yet. |
 | MySQL | 5.7/8.0 wire protocol; `mysql_native_password` and `caching_sha2_password`; TLS required by default. |
 | MariaDB | MySQL wire protocol; `ed25519` and client certificates are not enabled. `SET SESSION TRANSACTION READ ONLY` falls back to `tx_read_only`. |
-| TiDB | MySQL wire protocol; standalone unistore fixture in CI; TiDB-specific error codes are mapped where they reach the driver. |
+| TiDB | MySQL wire protocol; standalone unistore fixture in CI; TiDB-specific error codes are mapped where they reach the driver. Session read-only is a TiDB no-op, so the local statement allowlist is the write boundary. |
 | TLS | Public roots plus one optional profile CA. No custom cipher policy, SNI override, or client certificate yet. |
 | Types | SQL network results are scalar; complex SQL types return `unsupported` rather than being silently stringified. Native adapters render documents and objects as JSON text. |
 | Parameters | SQL network adapters are positional only; Redis, MongoDB and Elasticsearch do not accept SQL parameter sets. |

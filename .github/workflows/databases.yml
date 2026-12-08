@@ -277,7 +277,6 @@ jobs:
       TERMERA_TEST_TIDB_PORT: 4000
       TERMERA_TEST_TIDB_DATABASE: test
       TERMERA_TEST_TIDB_USER: root
-      TERMERA_DEBUG_MYSQL_ERROR: "1"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

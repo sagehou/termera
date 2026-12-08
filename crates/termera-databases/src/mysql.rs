@@ -251,17 +251,25 @@ fn build_opts(
 fn configure_read_only(connection: &mut Conn) -> Result<(), Error> {
     match connection.query_drop("SET SESSION TRANSACTION READ ONLY") {
         Ok(()) => Ok(()),
-        Err(error) if is_unknown_syntax(&error) => connection
-            .query_drop("SET SESSION tx_read_only = 1")
-            .map_err(mysql_error),
+        Err(error) if is_read_only_unavailable(&error) => {
+            match connection.query_drop("SET SESSION tx_read_only = 1") {
+                Ok(()) => Ok(()),
+                Err(error) if is_read_only_unavailable(&error) => {
+                    // TiDB currently treats session read-only as a no-op. The
+                    // adapter's statement allowlist remains the write boundary.
+                    Ok(())
+                }
+                Err(error) => Err(mysql_error(error)),
+            }
+        }
         Err(error) => Err(mysql_error(error)),
     }
 }
 
-fn is_unknown_syntax(error: &MySqlError) -> bool {
+fn is_read_only_unavailable(error: &MySqlError) -> bool {
     matches!(
         error,
-        MySqlError::MySqlError(server) if matches!(server.code, 1064 | 1065)
+        MySqlError::MySqlError(server) if matches!(server.code, 1064 | 1065 | 1235)
     )
 }
 
@@ -882,9 +890,6 @@ fn query_error<'a>(activity: &'a QueryActivity) -> impl FnOnce(MySqlError) -> Er
 }
 
 fn mysql_error(error: MySqlError) -> Error {
-    if std::env::var_os("TERMERA_DEBUG_MYSQL_ERROR").is_some() {
-        eprintln!("mysql error debug: {error:?}");
-    }
     match error {
         MySqlError::IoError(_) | MySqlError::CodecError(_) | MySqlError::TlsError(_) => {
             Error::Unavailable
