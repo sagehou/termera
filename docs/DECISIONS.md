@@ -150,3 +150,14 @@ VNC is the first proven frame source. Evaluate IronRDP's decoded output against 
 - A known upstream advisory without a fixed release is recorded with its identifier and review date instead of being hidden. `RUSTSEC-2026-0542` (`humantime` is unmaintained, all versions affected) is tracked that way for the S3 adapter's `object_store` dependency.
 - Two current exceptions show the rule in practice. The SSH transport stays on `russh` 0.65.4 because 0.66.0 requires pre-release `ssh-cipher` and `ssh-encoding` builds; 0.65.4 is the latest release whose full graph is released crates. SMB stays unimplemented for the same reason (`sspi` pins pre-release `rsa`/`pkcs1`).
 - `cc` and `tower-http` follow the rule directly: both move to their current stable release in the same change that introduces this policy.
+
+## ADR-015: Injected AI transport and framed MCP
+
+**Status:** Accepted; implemented in `termera-ai`.
+
+Model providers are adapted behind `ModelTransport`. The crate ships one production transport over TLS and accepts a scripted transport in tests, so provider protocol behaviour is verified without a network dependency. Streaming is parsed from Server-Sent Events incrementally and every provider event maps to the shared `ChatEvent` model; a provider is never allowed to collect an unbounded response.
+
+MCP uses newline-delimited JSON-RPC 2.0 over an `McpTransport`. Framing, bounds, authentication and cancellation live in the crate so a stdio or authenticated HTTP adapter only supplies the byte channel. The server reuses the same tool dispatch path as the in-process agent, which keeps permissions, confirmation and audit identical on both entry points.
+
+A tool is described by a JSON Schema subset rather than free-form text, and a destructive classification always requires consent unless the profile explicitly disables destructive operations. This keeps the model, the policy and the executor from disagreeing about what a tool will do.
+

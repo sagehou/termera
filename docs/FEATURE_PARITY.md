@@ -114,16 +114,18 @@ P18 starts with the UI-independent host operations crate. The Linux monitor and 
 
 ## AI and extensibility
 
+P20 starts with the UI-independent AI layer. Both provider protocols stream into one event model, tool calls are schema-validated and audited, mutations follow a configurable approval mode with single-use consent, the agent scope is limited to granted sessions and workspace roots, Skills and the prompt library are owner-scoped, and MCP client and server are covered by framed transport tests including authentication, permissions and cancellation. Native and Web conversation, approval and settings views remain later increments, as do the executors that connect the catalog tools to the SSH, database, file, container and host adapters. [AI integration](AI.md)
+
 | Feature | Status |
 |---|---|
-| OpenAI-compatible provider | planned |
-| Anthropic-compatible provider | planned |
-| Multi-turn agent loop | planned |
-| Configurable command risk and confirmation policy | planned |
-| MCP server | planned |
-| MCP client | planned |
-| Skills and prompt library | planned |
-| File attachments | planned |
+| OpenAI-compatible provider | in-progress |
+| Anthropic-compatible provider | in-progress |
+| Multi-turn agent loop | in-progress |
+| Configurable command risk and confirmation policy | in-progress |
+| MCP server | in-progress |
+| MCP client | in-progress |
+| Skills and prompt library | in-progress |
+| File attachments | in-progress, text context only; images pending |
 | Natural-language database queries | planned |
 | Multi-panel AI orchestration | planned |
 

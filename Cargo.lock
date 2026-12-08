@@ -7140,6 +7140,14 @@ dependencies = [
 [[package]]
 name = "termera-ai"
 version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "termera-domain",
+ "tokio",
+ "webpki-roots",
+]
 
 [[package]]
 name = "termera-containers"

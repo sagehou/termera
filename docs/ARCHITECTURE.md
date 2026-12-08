@@ -35,7 +35,7 @@ Desktop / Android (Slint)             Docker Web (Svelte)
 - `termera-storage`: SQLite persistence, migrations, import/export.
 - `termera-security`: secret references, key management, encryption, secure defaults.
 - `termera-protocols`: protocol adapters grouped by capability.
-- `termera-ai`: model providers, tool policy, agent loop, Skills and MCP.
+- `termera-ai`: OpenAI-compatible and Anthropic-compatible providers with bounded streaming, a schema-validated tool registry with command and SQL risk classification, configurable approval modes with single-use consent, the bounded agent loop, owner-scoped Skills and prompts, and an MCP client and server over framed JSON-RPC.
 - `termera-native`: Slint application and platform integration.
 - `termera-server`: Web/API service, authentication, tenant boundaries, WebSocket streaming.
 - `termera-test-fixtures`: in-memory implementations and cross-client service tests.
@@ -51,6 +51,7 @@ The workspace may begin with fewer crates, but these dependency boundaries must 
 - Database adapters implement the `termera-databases` provider and connection contracts without depending on a UI framework.
 - Container adapters implement the `termera-containers` provider and connection contracts. A mutation is only reachable through an `ActionPlan` and a matching `Consent`, and every attempt is recorded in a bounded audit log.
 - Host operations implement the `termera-ops` services. Monitoring is demand-gated and rate-limited, diagnostics accept only owner-authorized target IDs, and firewall mutations are previewed as exact commands and run at most once after confirmation.
+- AI work uses `termera-ai::Provider` over an injected `ModelTransport`; a tool call reaches an executor only after the schema, grant, risk and approval checks, and every attempt is audited. The MCP server reuses the same dispatch path, verifies the credential presented by the transport, and cancels an in-flight request on `notifications/cancelled`.
 - Native and Web clients call application services.
 - UI state never owns protocol sockets or long-running tasks.
 - Persistence and secret storage are behind interfaces.
