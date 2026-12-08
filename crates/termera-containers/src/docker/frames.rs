@@ -137,7 +137,10 @@ mod tests {
     #[test]
     fn malformed_and_oversized_frames_are_refused() {
         let mut decoder = FrameDecoder::new();
-        assert_eq!(decoder.push(&[1, 1, 0, 0, 0, 0, 0, 1]), Err(Error::Unavailable));
+        assert_eq!(
+            decoder.push(&[1, 1, 0, 0, 0, 0, 0, 1]),
+            Err(Error::Unavailable)
+        );
         let mut decoder = FrameDecoder::new();
         let mut header = vec![1, 0, 0, 0];
         header.extend_from_slice(&((MAX_FRAME_BYTES + 1) as u32).to_be_bytes());

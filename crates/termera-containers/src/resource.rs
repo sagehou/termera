@@ -267,7 +267,10 @@ impl ResourceRef {
         Ok(Self::Pod { namespace, name })
     }
 
-    pub fn deployment(namespace: impl Into<String>, name: impl Into<String>) -> Result<Self, Error> {
+    pub fn deployment(
+        namespace: impl Into<String>,
+        name: impl Into<String>,
+    ) -> Result<Self, Error> {
         let (namespace, name) = (namespace.into(), name.into());
         if !valid_dns_label(&namespace) || !valid_dns_subdomain(&name) {
             return Err(Error::InvalidInput);
@@ -301,9 +304,9 @@ impl ResourceRef {
             Self::Container { id } => id,
             Self::Image { reference } => reference,
             Self::Network { name } | Self::Namespace { name } => name,
-            Self::Pod { name, .. }
-            | Self::Deployment { name, .. }
-            | Self::Service { name, .. } => name,
+            Self::Pod { name, .. } | Self::Deployment { name, .. } | Self::Service { name, .. } => {
+                name
+            }
         }
     }
 
@@ -399,10 +402,22 @@ mod tests {
     #[test]
     fn references_reject_path_shaping_input() {
         assert!(ResourceRef::container("web-1").is_ok());
-        assert_eq!(ResourceRef::container("../etc").err(), Some(Error::InvalidInput));
-        assert_eq!(ResourceRef::pod("default", "web-1").unwrap().describe(), "pod default/web-1");
-        assert_eq!(ResourceRef::pod("Default", "web-1").err(), Some(Error::InvalidInput));
-        assert_eq!(ResourceRef::namespace("kube-system").unwrap().name(), "kube-system");
+        assert_eq!(
+            ResourceRef::container("../etc").err(),
+            Some(Error::InvalidInput)
+        );
+        assert_eq!(
+            ResourceRef::pod("default", "web-1").unwrap().describe(),
+            "pod default/web-1"
+        );
+        assert_eq!(
+            ResourceRef::pod("Default", "web-1").err(),
+            Some(Error::InvalidInput)
+        );
+        assert_eq!(
+            ResourceRef::namespace("kube-system").unwrap().name(),
+            "kube-system"
+        );
         assert_eq!(
             ResourceRef::service("default", "web").unwrap().namespace(),
             Some("default")
@@ -412,11 +427,16 @@ mod tests {
             vec!["web".to_owned()]
         );
         assert_eq!(
-            ResourceRef::pod("default", "web-1").unwrap().path_segments(),
+            ResourceRef::pod("default", "web-1")
+                .unwrap()
+                .path_segments(),
             vec!["default".to_owned(), "web-1".to_owned()]
         );
         assert!(ResourceRef::image("registry:5000/app:1").is_ok());
-        assert_eq!(ResourceRef::image("../app").err(), Some(Error::InvalidInput));
+        assert_eq!(
+            ResourceRef::image("../app").err(),
+            Some(Error::InvalidInput)
+        );
     }
 
     #[test]
@@ -427,8 +447,16 @@ mod tests {
         assert!(pod.supports(Operation::Exec));
         assert!(!pod.supports(Operation::StartContainer));
         assert!(!container.supports(Operation::DeletePod));
-        assert!(ResourceRef::deployment("default", "web").unwrap().supports(Operation::ScaleDeployment));
-        assert!(ResourceRef::namespace("default").unwrap().supports(Operation::DeleteNamespace));
+        assert!(
+            ResourceRef::deployment("default", "web")
+                .unwrap()
+                .supports(Operation::ScaleDeployment)
+        );
+        assert!(
+            ResourceRef::namespace("default")
+                .unwrap()
+                .supports(Operation::DeleteNamespace)
+        );
         assert_eq!(container.kind(), ResourceKind::Container);
         assert_eq!(pod.kind().name(), "pod");
     }
@@ -444,7 +472,10 @@ mod tests {
         assert_eq!(ContainerState::parse("weird"), ContainerState::Unknown);
         assert_eq!(PodPhase::parse("Failed"), PodPhase::Failed);
         assert_eq!(PodPhase::Unknown.name(), "Unknown");
-        assert_eq!(check_list_len(MAX_LIST_ITEMS + 1), Err(Error::ResourceExhausted));
+        assert_eq!(
+            check_list_len(MAX_LIST_ITEMS + 1),
+            Err(Error::ResourceExhausted)
+        );
         assert!(check_list_len(0).is_ok());
     }
 

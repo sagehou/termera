@@ -67,7 +67,8 @@ pub trait ContainerConnection: Send + Sync {
         request: RequestContext<'a>,
     ) -> CapabilityFuture<'a, Vec<ContainerSummary>>;
 
-    fn images<'a>(&'a self, request: RequestContext<'a>) -> CapabilityFuture<'a, Vec<ImageSummary>>;
+    fn images<'a>(&'a self, request: RequestContext<'a>)
+    -> CapabilityFuture<'a, Vec<ImageSummary>>;
 
     fn networks<'a>(
         &'a self,
@@ -286,7 +287,10 @@ mod tests {
         );
         assert!(!providers.is_empty());
         assert!(format!("{providers:?}").contains("Docker"));
-        assert_eq!(profile(ContainerEngine::Docker).engine(), ContainerEngine::Docker);
+        assert_eq!(
+            profile(ContainerEngine::Docker).engine(),
+            ContainerEngine::Docker
+        );
     }
 
     #[test]

@@ -34,7 +34,7 @@ use crate::{
         EXEC_INPUT_QUEUE, EXEC_OUTPUT_QUEUE, ExecChunk, ExecRequest, ExecSession, ExecStreamKind,
     },
     http::{self, Client, MAX_BODY_BYTES, Request, Watch, status_error},
-    logs::{LOG_QUEUE_DEPTH, LogBatcher, LogBatch, LogOptions, LogStream, send_batch},
+    logs::{LOG_QUEUE_DEPTH, LogBatch, LogBatcher, LogOptions, LogStream, send_batch},
     operation::{Operation, OperationSet},
     profile::{ContainerEndpoint, ContainerEngine, ContainerProfile, ContainerTls},
     provider::{ContainerConnection, ContainerProvider, check_operation},
@@ -175,7 +175,12 @@ fn engine_client(
                     _ => return Err(Error::InvalidInput),
                 };
                 let config = crate::tls::client_config(roots, identity)?;
-                Ok(Client::tls_tcp(host.clone(), port.get(), config, host.clone()))
+                Ok(Client::tls_tcp(
+                    host.clone(),
+                    port.get(),
+                    config,
+                    host.clone(),
+                ))
             }
         },
         ContainerEndpoint::Kubeconfig { .. } => Err(Error::InvalidInput),
@@ -236,12 +241,7 @@ impl DockerApi {
         serde_json::from_slice(&body).map_err(|_| Error::Unavailable)
     }
 
-    async fn post_json(
-        &self,
-        path: &str,
-        body: &[u8],
-        watch: Watch<'_>,
-    ) -> Result<Value, Error> {
+    async fn post_json(&self, path: &str, body: &[u8], watch: Watch<'_>) -> Result<Value, Error> {
         let target = self.path(path);
         let headers = [("Content-Type", "application/json")];
         let request = Request {
@@ -350,7 +350,10 @@ impl EngineConnection {
         check_operation(self.capabilities, self.read_only, operation)
     }
 
-    async fn list_containers(&self, request: RequestContext<'_>) -> Result<Vec<ContainerSummary>, Error> {
+    async fn list_containers(
+        &self,
+        request: RequestContext<'_>,
+    ) -> Result<Vec<ContainerSummary>, Error> {
         self.ensure(request)?;
         self.require(Operation::ListContainers)?;
         let value = self
@@ -370,7 +373,10 @@ impl EngineConnection {
         parse_images(&value)
     }
 
-    async fn list_networks(&self, request: RequestContext<'_>) -> Result<Vec<NetworkSummary>, Error> {
+    async fn list_networks(
+        &self,
+        request: RequestContext<'_>,
+    ) -> Result<Vec<NetworkSummary>, Error> {
         self.ensure(request)?;
         self.require(Operation::ListNetworks)?;
         let value = self
@@ -410,11 +416,7 @@ impl EngineConnection {
         let ResourceRef::Container { id } = target else {
             return Err(Error::Unsupported);
         };
-        let activity = StreamActivity::new(
-            control.clone(),
-            request.deadline(),
-            Arc::new(|| {}),
-        );
+        let activity = StreamActivity::new(control.clone(), request.deadline(), Arc::new(|| {}));
         let path = log_path(id, &options);
         let mut response = self.api.stream(&path, Watch::Stream(&activity)).await?;
         let framed = response
@@ -522,11 +524,7 @@ impl EngineConnection {
     }
 
     /// Describe the current state a mutation would change, without changing it.
-    async fn preview_action(
-        &self,
-        action: &Action,
-        watch: Watch<'_>,
-    ) -> Result<String, Error> {
+    async fn preview_action(&self, action: &Action, watch: Watch<'_>) -> Result<String, Error> {
         match action {
             Action::StartContainer { id }
             | Action::StopContainer { id, .. }
@@ -570,9 +568,7 @@ impl EngineConnection {
     ) -> Result<ActionPlan, Error> {
         self.ensure(request)?;
         self.require(action.operation())?;
-        let preview = self
-            .preview_action(action, Watch::Request(request))
-            .await?;
+        let preview = self.preview_action(action, Watch::Request(request)).await?;
         Ok(ActionPlan::new(self.engine, action.clone(), preview))
     }
 
@@ -610,10 +606,7 @@ impl EngineConnection {
                 self.api.send_empty("POST", &path, watch).await
             }
             Action::StopContainer { id, timeout_secs } => {
-                let path = format!(
-                    "/containers/{}/stop?t={timeout_secs}",
-                    encode_segment(id)
-                );
+                let path = format!("/containers/{}/stop?t={timeout_secs}", encode_segment(id));
                 self.api.send_empty("POST", &path, watch).await
             }
             Action::RestartContainer { id, timeout_secs } => {
@@ -671,7 +664,10 @@ impl ContainerConnection for EngineConnection {
         Box::pin(async move { self.list_containers(request).await })
     }
 
-    fn images<'a>(&'a self, request: RequestContext<'a>) -> CapabilityFuture<'a, Vec<ImageSummary>> {
+    fn images<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+    ) -> CapabilityFuture<'a, Vec<ImageSummary>> {
         Box::pin(async move { self.list_images(request).await })
     }
 
@@ -804,7 +800,10 @@ async fn pump_logs(
     let mut batcher = LogBatcher::new(true);
     let mut decoder = FrameDecoder::new();
     loop {
-        let Some(chunk) = response.read_up_to(16 * 1024, Watch::Stream(activity)).await? else {
+        let Some(chunk) = response
+            .read_up_to(16 * 1024, Watch::Stream(activity))
+            .await?
+        else {
             break;
         };
         if framed {
@@ -980,10 +979,7 @@ async fn exec_exit(
     for _ in 0..50 {
         let value = api.get_json(&path, Watch::Stream(activity)).await?;
         if value.get("Running").and_then(Value::as_bool) != Some(true) {
-            let code = value
-                .get("ExitCode")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let code = value.get("ExitCode").and_then(Value::as_i64).unwrap_or(0);
             return Ok(i32::try_from(code).unwrap_or(0));
         }
         tokio::time::sleep(CANCEL_POLL_INTERVAL).await;
@@ -1014,10 +1010,7 @@ fn parse_containers(value: &Value) -> Result<Vec<ContainerSummary>, Error> {
         let state = ContainerState::parse(text(item, "State").unwrap_or_default());
         let status = bounded(text(item, "Status").unwrap_or_default());
         let created_at = item.get("Created").and_then(Value::as_i64).unwrap_or(0);
-        let labels = item
-            .get("Labels")
-            .map(parse_labels)
-            .unwrap_or_default();
+        let labels = item.get("Labels").map(parse_labels).unwrap_or_default();
         let ports = item.get("Ports").map(parse_ports).unwrap_or_default();
         summaries.push(ContainerSummary {
             id: id.to_owned(),
@@ -1148,7 +1141,10 @@ fn cpu_millicores(value: &Value) -> Option<u64> {
     let pre = value.get("precpu_stats")?;
     let usage = cpu.get("cpu_usage")?.get("total_usage")?.as_u64()?;
     let previous = pre.get("cpu_usage")?.get("total_usage")?.as_u64()?;
-    let system = cpu.get("system_cpu_usage").and_then(Value::as_u64).unwrap_or(0);
+    let system = cpu
+        .get("system_cpu_usage")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     let system_previous = pre
         .get("system_cpu_usage")
         .and_then(Value::as_u64)
@@ -1173,8 +1169,7 @@ fn cpu_millicores(value: &Value) -> Option<u64> {
     if system_delta == 0 {
         return None;
     }
-    let millicores =
-        (usage_delta as f64 / system_delta as f64) * cpus as f64 * 1000.0;
+    let millicores = (usage_delta as f64 / system_delta as f64) * cpus as f64 * 1000.0;
     if millicores.is_finite() {
         Some(millicores.round().max(0.0) as u64)
     } else {

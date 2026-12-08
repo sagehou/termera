@@ -105,7 +105,11 @@ impl ContainerEndpoint {
         Ok(Self::UnixSocket { path })
     }
 
-    pub fn tcp(host: impl Into<String>, port: NonZeroU16, tls: ContainerTls) -> Result<Self, Error> {
+    pub fn tcp(
+        host: impl Into<String>,
+        port: NonZeroU16,
+        tls: ContainerTls,
+    ) -> Result<Self, Error> {
         let host = host.into();
         if !validate::valid_host(&host) {
             return Err(Error::InvalidInput);
@@ -500,7 +504,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(docker.engine(), ContainerEngine::Docker);
-        assert_eq!(docker.endpoint().socket_path(), Some(Path::new("/var/run/docker.sock")));
+        assert_eq!(
+            docker.endpoint().socket_path(),
+            Some(Path::new("/var/run/docker.sock"))
+        );
         assert_eq!(docker.access(), AccessPolicy::ReadWrite);
         assert_eq!(docker.kubeconfig_policy(), KubeconfigPolicy::strict());
 
@@ -537,8 +544,14 @@ mod tests {
     fn tcp_profiles_default_to_tls_and_take_optional_trust() {
         let tcp = ContainerEndpoint::tcp("docker.example", port(), ContainerTls::Required).unwrap();
         assert_eq!(tcp.tls(), Some(ContainerTls::Required));
-        assert_eq!(ContainerEndpoint::tcp("user@host", port(), ContainerTls::Required), Err(Error::InvalidInput));
-        assert_eq!(ContainerEndpoint::tcp("host:2376", port(), ContainerTls::Required), Err(Error::InvalidInput));
+        assert_eq!(
+            ContainerEndpoint::tcp("user@host", port(), ContainerTls::Required),
+            Err(Error::InvalidInput)
+        );
+        assert_eq!(
+            ContainerEndpoint::tcp("host:2376", port(), ContainerTls::Required),
+            Err(Error::InvalidInput)
+        );
 
         let profile = ContainerProfile::new(id(), "Remote", ContainerEngine::Docker, tcp)
             .unwrap()
@@ -550,9 +563,7 @@ mod tests {
             Some(Error::InvalidInput)
         );
 
-        let clear = || {
-            ContainerEndpoint::tcp("127.0.0.1", port(), ContainerTls::Disabled).unwrap()
-        };
+        let clear = || ContainerEndpoint::tcp("127.0.0.1", port(), ContainerTls::Disabled).unwrap();
         assert_eq!(
             ContainerProfile::new(id(), "Clear", ContainerEngine::Docker, clear())
                 .unwrap()
@@ -584,14 +595,22 @@ mod tests {
         let resolved = resolve_credential(&FixtureStore, owner(), &profile).unwrap();
         assert_eq!(resolved.unwrap().as_bytes(), b"fixture-key");
         assert_eq!(
-            resolve_credential(&FixtureStore, Owner {
-                tenant_id: TenantId::new(1).unwrap(),
-                user_id: UserId::new(3).unwrap(),
-            }, &profile)
-                .err(),
+            resolve_credential(
+                &FixtureStore,
+                Owner {
+                    tenant_id: TenantId::new(1).unwrap(),
+                    user_id: UserId::new(3).unwrap(),
+                },
+                &profile
+            )
+            .err(),
             Some(Error::NotFound)
         );
-        assert!(resolve_credential(&FixtureStore, owner(), &profile_placeholder()).unwrap().is_none());
+        assert!(
+            resolve_credential(&FixtureStore, owner(), &profile_placeholder())
+                .unwrap()
+                .is_none()
+        );
     }
 
     fn profile_placeholder() -> ContainerProfile {
@@ -627,13 +646,8 @@ mod tests {
             Err(Error::Unsupported)
         );
 
-        let profile = ContainerProfile::new(
-            id(),
-            "Cluster",
-            ContainerEngine::Kubernetes,
-            endpoint,
-        )
-        .unwrap();
+        let profile =
+            ContainerProfile::new(id(), "Cluster", ContainerEngine::Kubernetes, endpoint).unwrap();
         assert!(profile.endpoint().is_kubeconfig());
         assert_eq!(
             profile.clone().with_tls_root("/etc/ca.pem").err(),

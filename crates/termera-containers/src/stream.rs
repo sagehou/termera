@@ -199,10 +199,7 @@ mod tests {
             probe.handle(),
         );
         assert_eq!(activity.check(), Err(Error::DeadlineExceeded));
-        assert_eq!(
-            activity.error(Error::Unavailable),
-            Error::DeadlineExceeded
-        );
+        assert_eq!(activity.error(Error::Unavailable), Error::DeadlineExceeded);
 
         let (probe, calls) = Probe::new();
         let activity = StreamActivity::new(

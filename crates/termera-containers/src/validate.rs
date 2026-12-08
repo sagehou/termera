@@ -54,9 +54,7 @@ pub(crate) fn valid_dns_label(text: &str) -> bool {
 
 /// An RFC 1123 subdomain: a Kubernetes object name.
 pub(crate) fn valid_dns_subdomain(text: &str) -> bool {
-    !text.is_empty()
-        && text.len() <= 253
-        && text.split('.').all(valid_dns_label)
+    !text.is_empty() && text.len() <= 253 && text.split('.').all(valid_dns_label)
 }
 
 /// A Docker container identifier or name. The daemon accepts a unique prefix,

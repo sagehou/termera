@@ -26,7 +26,7 @@ use crate::{
         EXEC_INPUT_QUEUE, EXEC_OUTPUT_QUEUE, ExecChunk, ExecRequest, ExecSession, ExecStreamKind,
     },
     http::{self, Client, MAX_BODY_BYTES, Request, Stream, Watch, status_error},
-    logs::{LOG_QUEUE_DEPTH, LogBatcher, LogBatch, LogOptions, LogStream, send_batch},
+    logs::{LOG_QUEUE_DEPTH, LogBatch, LogBatcher, LogOptions, LogStream, send_batch},
     operation::{Operation, OperationSet},
     profile::{ContainerEndpoint, ContainerEngine, ContainerProfile},
     provider::{ContainerConnection, ContainerProvider, check_operation},
@@ -103,7 +103,8 @@ impl ContainerProvider for KubeProvider {
                 return Err(Error::InvalidInput);
             };
             let policy: KubeconfigPolicy = profile.kubeconfig_policy();
-            let resolved = kubeconfig::load(path, policy, context.as_deref(), namespace.as_deref())?;
+            let resolved =
+                kubeconfig::load(path, policy, context.as_deref(), namespace.as_deref())?;
             let client = cluster_client(&resolved)?;
             let mut api = KubeApi {
                 client,
@@ -183,9 +184,7 @@ impl KubeApi {
     }
 
     async fn get_json(&self, path: &str, watch: Watch<'_>) -> Result<Value, Error> {
-        let mut response = self
-            .send("GET", path, None, None, watch)
-            .await?;
+        let mut response = self.send("GET", path, None, None, watch).await?;
         let status = response.status();
         if !(200..=299).contains(&status) {
             return Err(response_error(status, &mut response, watch).await);
@@ -205,7 +204,8 @@ impl KubeApi {
         let target = format!("{}{}", self.base_path, path);
         let authorization = match &self.token {
             Some(token) => {
-                let text = std::str::from_utf8(token.as_bytes()).map_err(|_| Error::InvalidInput)?;
+                let text =
+                    std::str::from_utf8(token.as_bytes()).map_err(|_| Error::InvalidInput)?;
                 Some(format!("Bearer {text}"))
             }
             None => None,
@@ -243,11 +243,7 @@ impl KubeApi {
     }
 }
 
-async fn response_error(
-    status: u16,
-    response: &mut http::Response,
-    watch: Watch<'_>,
-) -> Error {
+async fn response_error(status: u16, response: &mut http::Response, watch: Watch<'_>) -> Error {
     let body = response
         .read_body(64 * 1024, watch)
         .await
@@ -318,7 +314,10 @@ impl KubeConnection {
     ) -> Result<Vec<NamespaceSummary>, Error> {
         self.ensure(request)?;
         self.require(Operation::ListNamespaces)?;
-        let value = self.api.get_json("/api/v1/namespaces", Watch::Request(request)).await?;
+        let value = self
+            .api
+            .get_json("/api/v1/namespaces", Watch::Request(request))
+            .await?;
         parse_namespaces(&value)
     }
 
@@ -359,10 +358,7 @@ impl KubeConnection {
         self.ensure(request)?;
         self.require(Operation::ListServices)?;
         let namespace = self.namespace(namespace)?;
-        let path = format!(
-            "/api/v1/namespaces/{}/services",
-            encode_segment(namespace)
-        );
+        let path = format!("/api/v1/namespaces/{}/services", encode_segment(namespace));
         let value = self.api.get_json(&path, Watch::Request(request)).await?;
         parse_services(&value)
     }
@@ -517,7 +513,8 @@ impl KubeConnection {
         }
         let authorization = match &self.api.token {
             Some(token) => {
-                let text = std::str::from_utf8(token.as_bytes()).map_err(|_| Error::InvalidInput)?;
+                let text =
+                    std::str::from_utf8(token.as_bytes()).map_err(|_| Error::InvalidInput)?;
                 Some(format!("Bearer {text}"))
             }
             None => None,
@@ -551,11 +548,7 @@ impl KubeConnection {
     }
 
     /// Describe the current state a workload mutation would change.
-    async fn preview_action(
-        &self,
-        action: &Action,
-        watch: Watch<'_>,
-    ) -> Result<String, Error> {
+    async fn preview_action(&self, action: &Action, watch: Watch<'_>) -> Result<String, Error> {
         match action {
             Action::DeletePod {
                 namespace, name, ..
@@ -624,7 +617,9 @@ impl KubeConnection {
                     .and_then(|status| status.get("phase"))
                     .and_then(Value::as_str)
                     .unwrap_or("Unknown");
-                Ok(bounded(&format!("namespace {name} uid {uid} phase {phase}")))
+                Ok(bounded(&format!(
+                    "namespace {name} uid {uid} phase {phase}"
+                )))
             }
             _ => Err(Error::Unsupported),
         }
@@ -637,9 +632,7 @@ impl KubeConnection {
     ) -> Result<ActionPlan, Error> {
         self.ensure(request)?;
         self.require(action.operation())?;
-        let preview = self
-            .preview_action(action, Watch::Request(request))
-            .await?;
+        let preview = self.preview_action(action, Watch::Request(request)).await?;
         Ok(ActionPlan::new(self.engine, action.clone(), preview))
     }
 
@@ -988,10 +981,12 @@ async fn handle_exec_frame(
     };
     match ws::ExecChannel::parse(*channel)? {
         ws::ExecChannel::Stdout => {
-            crate::exec::send_chunk(output, ExecStreamKind::Stdout, payload.to_vec(), activity).await
+            crate::exec::send_chunk(output, ExecStreamKind::Stdout, payload.to_vec(), activity)
+                .await
         }
         ws::ExecChannel::Stderr => {
-            crate::exec::send_chunk(output, ExecStreamKind::Stderr, payload.to_vec(), activity).await
+            crate::exec::send_chunk(output, ExecStreamKind::Stderr, payload.to_vec(), activity)
+                .await
         }
         ws::ExecChannel::Error => {
             *exit_code = parse_exit_status(payload).or(*exit_code);
@@ -1037,7 +1032,10 @@ async fn pump_logs(
 ) -> Result<(), Error> {
     let mut batcher = LogBatcher::new(true);
     loop {
-        let Some(chunk) = response.read_up_to(16 * 1024, Watch::Stream(activity)).await? else {
+        let Some(chunk) = response
+            .read_up_to(16 * 1024, Watch::Stream(activity))
+            .await?
+        else {
             break;
         };
         for batch in batcher.push(crate::logs::LogStreamKind::Stdout, &chunk)? {
@@ -1143,7 +1141,10 @@ fn parse_deployments(value: &Value) -> Result<Vec<DeploymentSummary>, Error> {
             namespace: namespace.to_owned(),
             name: name.to_owned(),
             replicas: count(item.get("spec").and_then(|spec| spec.get("replicas"))),
-            ready: count(item.get("status").and_then(|status| status.get("readyReplicas"))),
+            ready: count(
+                item.get("status")
+                    .and_then(|status| status.get("readyReplicas")),
+            ),
             available: count(
                 item.get("status")
                     .and_then(|status| status.get("availableReplicas")),

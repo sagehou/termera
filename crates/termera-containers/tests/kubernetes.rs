@@ -63,7 +63,9 @@ fn profile(cluster: &Cluster, access: AccessPolicy) -> ContainerProfile {
     let mut endpoint =
         ContainerEndpoint::kubeconfig(cluster.kubeconfig.clone()).expect("valid kubeconfig path");
     if let Some(context) = &cluster.context {
-        endpoint = endpoint.with_context(context.clone()).expect("valid context");
+        endpoint = endpoint
+            .with_context(context.clone())
+            .expect("valid context");
     }
     ContainerProfile::new(
         ConnectionId::new(13).unwrap(),
@@ -108,7 +110,11 @@ async fn cluster_lists_namespaces_and_workloads() {
     let connection = connect(&cluster, AccessPolicy::ReadWrite).await;
     assert_eq!(connection.engine(), ContainerEngine::Kubernetes);
     assert!(connection.capabilities().contains(Operation::ListPods));
-    assert!(!connection.capabilities().contains(Operation::ListContainers));
+    assert!(
+        !connection
+            .capabilities()
+            .contains(Operation::ListContainers)
+    );
 
     let namespaces = connection.namespaces(context()).await.expect("namespaces");
     assert!(
@@ -116,14 +122,20 @@ async fn cluster_lists_namespaces_and_workloads() {
             .iter()
             .any(|namespace| namespace.name == cluster.namespace),
         "namespaces: {:?}",
-        namespaces.iter().map(|namespace| namespace.name.as_str()).collect::<Vec<_>>()
+        namespaces
+            .iter()
+            .map(|namespace| namespace.name.as_str())
+            .collect::<Vec<_>>()
     );
 
     let pods = connection
         .pods(context(), &cluster.namespace)
         .await
         .expect("pods");
-    assert!(pods.iter().any(|pod| pod.name.starts_with(&cluster.deployment)));
+    assert!(
+        pods.iter()
+            .any(|pod| pod.name.starts_with(&cluster.deployment))
+    );
 
     let deployments = connection
         .deployments(context(), &cluster.namespace)
@@ -156,14 +168,22 @@ async fn logs_exec_and_metrics_cover_the_fixture_pod() {
 
     let control = StreamControl::new();
     let mut stream = connection
-        .logs(context(), &target, LogOptions::new().with_tail(200).unwrap(), &control)
+        .logs(
+            context(),
+            &target,
+            LogOptions::new().with_tail(200).unwrap(),
+            &control,
+        )
         .await
         .expect("log stream");
     let lines = stream.collect().await.expect("log lines");
     assert!(
         lines.iter().any(|line| line.text.contains("termera-ready")),
         "logs: {:?}",
-        lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>()
+        lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>()
     );
 
     let control = StreamControl::new();
@@ -221,12 +241,8 @@ async fn deployment_mutations_are_confirmed_and_audited() {
     let scale = connection
         .plan(
             context(),
-            &Action::scale_deployment(
-                &deployment.namespace,
-                &deployment.name,
-                deployment.replicas,
-            )
-            .unwrap(),
+            &Action::scale_deployment(&deployment.namespace, &deployment.name, deployment.replicas)
+                .unwrap(),
         )
         .await
         .expect("scale plan");

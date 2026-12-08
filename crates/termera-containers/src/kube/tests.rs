@@ -57,8 +57,9 @@ fn kube_error(code: u16, reason: &str) -> Vec<u8> {
 }
 
 fn chunked_text(body: &str) -> Vec<u8> {
-    let mut response = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n"
-        .to_vec();
+    let mut response =
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n"
+            .to_vec();
     for part in body.as_bytes().chunks(32) {
         response.extend_from_slice(format!("{:x}\r\n", part.len()).as_bytes());
         response.extend_from_slice(part);
@@ -141,14 +142,10 @@ impl Fixture {
                                         .then(|| value.trim().to_owned())
                                 })
                                 .unwrap_or_default();
-                            let accept = base64::engine::general_purpose::STANDARD.encode(
-                                Sha1::digest(
-                                    format!(
-                                        "{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-                                    )
-                                    .as_bytes(),
-                                ),
-                            );
+                            let accept =
+                                base64::engine::general_purpose::STANDARD.encode(Sha1::digest(
+                                    format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
+                                ));
                             let response = format!(
                                 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: v5.channel.k8s.io\r\n\r\n"
                             );
@@ -290,10 +287,7 @@ async fn cluster_resources_are_listed_in_a_stable_order() {
         vec![
             ("/version", vec![json(VERSION)]),
             ("/api/v1/namespaces/default/pods", vec![json(PODS)]),
-            (
-                "/api/v1/namespaces/default/services",
-                vec![json(SERVICES)],
-            ),
+            ("/api/v1/namespaces/default/services", vec![json(SERVICES)]),
             (
                 "/apis/apps/v1/namespaces/default/deployments",
                 vec![json(DEPLOYMENTS)],
@@ -356,7 +350,10 @@ async fn pod_metrics_use_the_metrics_api_and_are_not_approximated() {
     let directory = tempfile::tempdir().unwrap();
     let connection = connect(&fixture, directory.path(), AccessPolicy::ReadWrite).await;
     let metrics = connection
-        .metrics(context(owner(1)), &ResourceRef::pod("default", "web-1").unwrap())
+        .metrics(
+            context(owner(1)),
+            &ResourceRef::pod("default", "web-1").unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(metrics.cpu_millicores, Some(150));
@@ -483,9 +480,11 @@ async fn restarts_scale_and_deletes_require_a_matching_consent() {
         .await
         .unwrap();
     assert_eq!(outcome.operation, Operation::RestartDeployment);
-    assert!(fixture
-        .paths()
-        .contains(&"/apis/apps/v1/namespaces/default/deployments/web".to_owned()));
+    assert!(
+        fixture
+            .paths()
+            .contains(&"/apis/apps/v1/namespaces/default/deployments/web".to_owned())
+    );
 
     let scale = connection
         .plan(
@@ -512,7 +511,11 @@ async fn restarts_scale_and_deletes_require_a_matching_consent() {
         .unwrap();
     assert!(delete_pod.destructive());
     connection
-        .apply(context(owner(1)), &delete_pod, Consent::approve(&delete_pod))
+        .apply(
+            context(owner(1)),
+            &delete_pod,
+            Consent::approve(&delete_pod),
+        )
         .await
         .unwrap();
 
@@ -615,9 +618,18 @@ async fn api_errors_map_to_the_stable_taxonomy() {
     let fixture = Fixture::start(
         vec![
             ("/version", vec![json(VERSION)]),
-            ("/api/v1/namespaces/forbidden/", vec![kube_error(403, "Forbidden")]),
-            ("/api/v1/namespaces/missing/", vec![kube_error(404, "NotFound")]),
-            ("/api/v1/namespaces/conflict/", vec![kube_error(409, "Conflict")]),
+            (
+                "/api/v1/namespaces/forbidden/",
+                vec![kube_error(403, "Forbidden")],
+            ),
+            (
+                "/api/v1/namespaces/missing/",
+                vec![kube_error(404, "NotFound")],
+            ),
+            (
+                "/api/v1/namespaces/conflict/",
+                vec![kube_error(409, "Conflict")],
+            ),
         ],
         None,
     )

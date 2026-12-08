@@ -207,7 +207,10 @@ impl Client {
         {
             return Err(Error::InvalidInput);
         }
-        if request.body.is_some_and(|body| body.len() > MAX_REQUEST_BODY_BYTES) {
+        if request
+            .body
+            .is_some_and(|body| body.len() > MAX_REQUEST_BODY_BYTES)
+        {
             return Err(Error::ResourceExhausted);
         }
         let mut head = Vec::with_capacity(256 + request.body.map_or(0, |body| body.len()));
@@ -486,11 +489,7 @@ struct BodyReader {
 }
 
 impl BodyReader {
-    async fn read_up_to(
-        &mut self,
-        max: usize,
-        watch: Watch<'_>,
-    ) -> Result<Option<Vec<u8>>, Error> {
+    async fn read_up_to(&mut self, max: usize, watch: Watch<'_>) -> Result<Option<Vec<u8>>, Error> {
         loop {
             let mode = std::mem::replace(&mut self.mode, BodyMode::Empty);
             match mode {
@@ -506,9 +505,7 @@ impl BodyReader {
                         }
                         continue;
                     }
-                    let take = remaining
-                        .min(max as u64)
-                        .min(self.buffer.len() as u64) as usize;
+                    let take = remaining.min(max as u64).min(self.buffer.len() as u64) as usize;
                     let bytes: Vec<u8> = self.buffer.drain(..take).collect();
                     self.mode = BodyMode::Length(remaining - take as u64);
                     return Ok(Some(bytes));
@@ -546,9 +543,7 @@ impl BodyReader {
                         }
                         continue;
                     }
-                    let take = remaining
-                        .min(max as u64)
-                        .min(self.buffer.len() as u64) as usize;
+                    let take = remaining.min(max as u64).min(self.buffer.len() as u64) as usize;
                     let bytes: Vec<u8> = self.buffer.drain(..take).collect();
                     let left = remaining - take as u64;
                     self.mode = BodyMode::Chunked(if left == 0 {
@@ -583,11 +578,7 @@ impl BodyReader {
 
     async fn take_line(&mut self, watch: Watch<'_>) -> Result<Option<Vec<u8>>, Error> {
         loop {
-            if let Some(index) = self
-                .buffer
-                .windows(2)
-                .position(|window| window == b"\r\n")
-            {
+            if let Some(index) = self.buffer.windows(2).position(|window| window == b"\r\n") {
                 let mut line: Vec<u8> = self.buffer.drain(..index + 2).collect();
                 line.truncate(index);
                 return Ok(Some(line));
@@ -677,9 +668,18 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), 200);
         assert_eq!(response.header("content-type"), Some("application/json"));
-        let body = response.read_body(1024, Watch::Stream(&activity)).await.unwrap();
+        let body = response
+            .read_body(1024, Watch::Stream(&activity))
+            .await
+            .unwrap();
         assert_eq!(body, b"{\"a\":true}\n".to_vec());
-        assert!(response.read_up_to(16, Watch::Stream(&activity)).await.unwrap().is_none());
+        assert!(
+            response
+                .read_up_to(16, Watch::Stream(&activity))
+                .await
+                .unwrap()
+                .is_none()
+        );
         server.await.unwrap();
     }
 
@@ -692,9 +692,16 @@ mod tests {
         .await;
         let client = Client::plain_tcp("127.0.0.1", port);
         let activity = activity();
-        let mut response = client.send(Request::get("/logs"), Watch::Stream(&activity)).await.unwrap();
+        let mut response = client
+            .send(Request::get("/logs"), Watch::Stream(&activity))
+            .await
+            .unwrap();
         let mut seen = Vec::new();
-        while let Some(chunk) = response.read_up_to(3, Watch::Stream(&activity)).await.unwrap() {
+        while let Some(chunk) = response
+            .read_up_to(3, Watch::Stream(&activity))
+            .await
+            .unwrap()
+        {
             assert!(chunk.len() <= 3);
             seen.extend_from_slice(&chunk);
         }
@@ -704,10 +711,8 @@ mod tests {
 
     #[tokio::test]
     async fn posting_a_body_and_following_the_length_happens_once() {
-        let (port, server) = serve(
-            b"HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok".to_vec(),
-        )
-        .await;
+        let (port, server) =
+            serve(b"HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok".to_vec()).await;
         let client = Client::plain_tcp("127.0.0.1", port);
         let activity = activity();
         let body = br#"{"id":"exec"}"#;
@@ -720,16 +725,20 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), 201);
-        assert_eq!(response.read_body(16, Watch::Stream(&activity)).await.unwrap(), b"ok");
+        assert_eq!(
+            response
+                .read_body(16, Watch::Stream(&activity))
+                .await
+                .unwrap(),
+            b"ok"
+        );
         server.await.unwrap();
     }
 
     #[tokio::test]
     async fn an_upgrade_keeps_the_bytes_after_the_head() {
-        let (port, server) = serve(
-            b"HTTP/1.1 101 UPGRADED\r\nUpgrade: tcp\r\n\r\nstream-bytes".to_vec(),
-        )
-        .await;
+        let (port, server) =
+            serve(b"HTTP/1.1 101 UPGRADED\r\nUpgrade: tcp\r\n\r\nstream-bytes".to_vec()).await;
         let client = Client::plain_tcp("127.0.0.1", port);
         let activity = activity();
         let response = client
@@ -764,7 +773,10 @@ mod tests {
         .await;
         let client = Client::plain_tcp("127.0.0.1", port);
         let activity = activity();
-        let mut response = client.send(Request::get("/"), Watch::Stream(&activity)).await.unwrap();
+        let mut response = client
+            .send(Request::get("/"), Watch::Stream(&activity))
+            .await
+            .unwrap();
         assert_eq!(
             response.read_body(1024, Watch::Stream(&activity)).await,
             Err(Error::ResourceExhausted)
@@ -779,7 +791,10 @@ mod tests {
         })
         .await;
         let client = Client::plain_tcp("127.0.0.1", port);
-        let error = client.send(Request::get("/"), Watch::Stream(&activity)).await.err();
+        let error = client
+            .send(Request::get("/"), Watch::Stream(&activity))
+            .await
+            .err();
         assert_eq!(error, Some(Error::ResourceExhausted));
         let _ = server.await;
         let _ = server_huge.await;
@@ -802,7 +817,11 @@ mod tests {
             Instant::now() + Duration::from_secs(30),
             Arc::new(|| {}),
         );
-        let task = tokio::spawn(async move { client.send(Request::get("/"), Watch::Stream(&activity)).await });
+        let task = tokio::spawn(async move {
+            client
+                .send(Request::get("/"), Watch::Stream(&activity))
+                .await
+        });
         tokio::time::sleep(Duration::from_millis(50)).await;
         control.cancel();
         let result = task.await.unwrap();
@@ -818,7 +837,10 @@ mod tests {
         let client = Client::plain_tcp("127.0.0.1", port);
         let activity = activity();
         assert_eq!(
-            client.send(Request::get("/"), Watch::Stream(&activity)).await.err(),
+            client
+                .send(Request::get("/"), Watch::Stream(&activity))
+                .await
+                .err(),
             Some(Error::Unavailable)
         );
     }

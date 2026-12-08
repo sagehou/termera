@@ -15,9 +15,7 @@ use crate::{
     operation::Operation,
     profile::ContainerEngine,
     resource::ResourceRef,
-    validate::{
-        valid_dns_label, valid_dns_subdomain, valid_image_reference, valid_runtime_object,
-    },
+    validate::{valid_dns_label, valid_dns_subdomain, valid_image_reference, valid_runtime_object},
 };
 
 /// Default number of actions an audit log keeps.
@@ -231,12 +229,16 @@ impl Action {
             Self::RemoveImage { reference, .. } => ResourceRef::Image {
                 reference: reference.clone(),
             },
-            Self::DeletePod { namespace, name, .. } => ResourceRef::Pod {
+            Self::DeletePod {
+                namespace, name, ..
+            } => ResourceRef::Pod {
                 namespace: namespace.clone(),
                 name: name.clone(),
             },
             Self::RestartDeployment { namespace, name }
-            | Self::ScaleDeployment { namespace, name, .. }
+            | Self::ScaleDeployment {
+                namespace, name, ..
+            }
             | Self::DeleteDeployment { namespace, name } => ResourceRef::Deployment {
                 namespace: namespace.clone(),
                 name: name.clone(),
@@ -275,7 +277,12 @@ impl ActionPlan {
         let destructive = action.destructive();
         let target = action.target();
         let operation = action.operation();
-        let token = fingerprint(&[engine.name(), operation.name(), target.as_str(), preview.as_str()]);
+        let token = fingerprint(&[
+            engine.name(),
+            operation.name(),
+            target.as_str(),
+            preview.as_str(),
+        ]);
         Self {
             engine,
             action,
@@ -525,7 +532,10 @@ mod tests {
             Action::scale_deployment("default", "web", MAX_REPLICAS + 1).err(),
             Some(Error::InvalidInput)
         );
-        assert_eq!(Action::delete_namespace("Team").err(), Some(Error::InvalidInput));
+        assert_eq!(
+            Action::delete_namespace("Team").err(),
+            Some(Error::InvalidInput)
+        );
 
         let remove = Action::remove_container("web-1", true).unwrap();
         assert_eq!(remove.operation(), Operation::RemoveContainer);
@@ -575,7 +585,10 @@ mod tests {
         assert_eq!(entries[1].code, "applied");
         assert_eq!(log.capacity(), 2);
         assert_eq!(AuditLog::new(0).err(), Some(Error::InvalidInput));
-        assert_eq!(AuditLog::new(MAX_AUDIT_CAPACITY + 1).err(), Some(Error::InvalidInput));
+        assert_eq!(
+            AuditLog::new(MAX_AUDIT_CAPACITY + 1).err(),
+            Some(Error::InvalidInput)
+        );
         assert!(format!("{log:?}").contains("capacity: 2"));
     }
 

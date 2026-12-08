@@ -36,7 +36,7 @@ pub use action::{
 pub use docker::DockerProvider;
 pub use exec::{
     EXEC_INPUT_QUEUE, EXEC_OUTPUT_QUEUE, ExecChunk, ExecRequest, ExecSession, ExecStreamKind,
-    MAX_EXEC_ARGS, MAX_EXEC_ARG_BYTES, MAX_EXEC_CHUNK_BYTES, MAX_EXEC_TOTAL_BYTES,
+    MAX_EXEC_ARG_BYTES, MAX_EXEC_ARGS, MAX_EXEC_CHUNK_BYTES, MAX_EXEC_TOTAL_BYTES,
 };
 pub use kube::KubeProvider;
 pub use logs::{

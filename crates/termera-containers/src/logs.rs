@@ -389,9 +389,7 @@ mod tests {
             )
             .unwrap();
         assert!(batches.is_empty());
-        let batches = batcher
-            .push(LogStreamKind::Stdout, b"tial\n")
-            .unwrap();
+        let batches = batcher.push(LogStreamKind::Stdout, b"tial\n").unwrap();
         assert!(batches.is_empty());
         let batches = batcher.push(LogStreamKind::Stderr, b"oops\n").unwrap();
         assert!(batches.is_empty());
@@ -439,7 +437,9 @@ mod tests {
         for index in 0..600 {
             chunk.push_str(&format!("line {index}\n"));
         }
-        let batches = batcher.push(LogStreamKind::Stdout, chunk.as_bytes()).unwrap();
+        let batches = batcher
+            .push(LogStreamKind::Stdout, chunk.as_bytes())
+            .unwrap();
         assert_eq!(batches.len(), 2);
         assert!(
             batches
@@ -457,7 +457,9 @@ mod tests {
         let mut batcher = LogBatcher::new(false);
         let line = format!("{}\n", "x".repeat(10 * 1024));
         let chunk = line.repeat(120);
-        let batches = batcher.push(LogStreamKind::Stdout, chunk.as_bytes()).unwrap();
+        let batches = batcher
+            .push(LogStreamKind::Stdout, chunk.as_bytes())
+            .unwrap();
         assert!(!batches.is_empty());
         for batch in &batches {
             let bytes: usize = batch.lines.iter().map(|line| line.text.len()).sum();

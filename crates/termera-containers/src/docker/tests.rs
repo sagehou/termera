@@ -121,9 +121,10 @@ impl Fixture {
                             if responses.len() > 1 {
                                 responses.pop_front().unwrap()
                             } else {
-                                responses.front().cloned().unwrap_or_else(|| {
-                                    empty_response("404 Not Found")
-                                })
+                                responses
+                                    .front()
+                                    .cloned()
+                                    .unwrap_or_else(|| empty_response("404 Not Found"))
                             }
                         })
                         .unwrap_or_else(|| empty_response("404 Not Found"));
@@ -155,9 +156,12 @@ fn owner(user: u128) -> Owner {
 }
 
 fn profile(port: u16, access: AccessPolicy) -> ContainerProfile {
-    let endpoint =
-        ContainerEndpoint::tcp("127.0.0.1", std::num::NonZeroU16::new(port).unwrap(), ContainerTls::Disabled)
-            .unwrap();
+    let endpoint = ContainerEndpoint::tcp(
+        "127.0.0.1",
+        std::num::NonZeroU16::new(port).unwrap(),
+        ContainerTls::Disabled,
+    )
+    .unwrap();
     ContainerProfile::new(
         ConnectionId::new(5).unwrap(),
         "Fixture",
@@ -169,11 +173,7 @@ fn profile(port: u16, access: AccessPolicy) -> ContainerProfile {
 }
 
 fn context(owner: Owner) -> RequestContext<'static> {
-    RequestContext::new(
-        owner,
-        Instant::now() + Duration::from_secs(30),
-        &NEVER,
-    )
+    RequestContext::new(owner, Instant::now() + Duration::from_secs(30), &NEVER)
 }
 
 async fn connect(fixture: &Fixture, access: AccessPolicy) -> Box<dyn ContainerConnection> {
@@ -200,7 +200,10 @@ fn container_list() -> String {
 async fn the_provider_lists_containers_with_a_negotiated_version() {
     let fixture = Fixture::start(vec![
         ("/version", vec![json_response(VERSION)]),
-        ("/v1.41/containers/json", vec![json_response(&container_list())]),
+        (
+            "/v1.41/containers/json",
+            vec![json_response(&container_list())],
+        ),
     ])
     .await;
     let connection = connect(&fixture, AccessPolicy::ReadWrite).await;
@@ -212,7 +215,10 @@ async fn the_provider_lists_containers_with_a_negotiated_version() {
     assert_eq!(containers[1].name, "web");
     assert_eq!(containers[1].state, ContainerState::Running);
     assert_eq!(containers[1].short_id(), "0123456789ab");
-    assert_eq!(containers[1].labels.get("com.example.role").unwrap(), "frontend");
+    assert_eq!(
+        containers[1].labels.get("com.example.role").unwrap(),
+        "frontend"
+    );
     assert_eq!(containers[1].ports[0].private_port, 80);
     assert_eq!(containers[1].ports[0].public_port, Some(8080));
     let paths = fixture.paths();
@@ -224,7 +230,10 @@ async fn the_provider_lists_containers_with_a_negotiated_version() {
 async fn another_owner_is_not_found_and_close_is_final() {
     let fixture = Fixture::start(vec![
         ("/version", vec![json_response(VERSION)]),
-        ("/v1.41/containers/json", vec![json_response(&container_list())]),
+        (
+            "/v1.41/containers/json",
+            vec![json_response(&container_list())],
+        ),
     ])
     .await;
     let connection = connect(&fixture, AccessPolicy::ReadWrite).await;
@@ -245,7 +254,9 @@ async fn a_read_only_profile_refuses_mutations_before_any_request() {
         ("/version", vec![json_response(VERSION)]),
         (
             "/v1.41/containers/web/json",
-            vec![json_response(r#"{"Name":"/web","State":{"Status":"running"}}"#)],
+            vec![json_response(
+                r#"{"Name":"/web","State":{"Status":"running"}}"#,
+            )],
         ),
     ])
     .await;
@@ -257,9 +268,7 @@ async fn a_read_only_profile_refuses_mutations_before_any_request() {
     );
     assert_eq!(fixture.paths(), vec!["/version".to_owned()]);
     assert!(connection.audit().is_empty());
-    assert!(!connection
-        .capabilities()
-        .contains(Operation::StopContainer));
+    assert!(!connection.capabilities().contains(Operation::StopContainer));
 }
 
 #[tokio::test]
@@ -272,7 +281,10 @@ async fn plans_require_the_matching_consent_and_a_current_preview() {
             "/v1.41/containers/web/json",
             vec![running.clone(), running, exited],
         ),
-        ("/v1.41/containers/web/stop", vec![empty_response("204 No Content")]),
+        (
+            "/v1.41/containers/web/stop",
+            vec![empty_response("204 No Content")],
+        ),
     ])
     .await;
     let connection = connect(&fixture, AccessPolicy::ReadWrite).await;
@@ -301,9 +313,11 @@ async fn plans_require_the_matching_consent_and_a_current_preview() {
     let audit = connection.audit().entries();
     assert_eq!(audit.len(), 1);
     assert_eq!(audit[0].code, "applied");
-    assert!(fixture
-        .paths()
-        .contains(&"/v1.41/containers/web/stop?t=10".to_owned()));
+    assert!(
+        fixture
+            .paths()
+            .contains(&"/v1.41/containers/web/stop?t=10".to_owned())
+    );
 
     // The next plan sees the changed state, so the earlier preview no longer
     // authorizes the action.
@@ -323,7 +337,10 @@ async fn a_stale_plan_is_refused_after_the_object_changes() {
     .await;
     let connection = connect(&fixture, AccessPolicy::ReadWrite).await;
     let stale = connection
-        .plan(context(owner(1)), &Action::restart_container("web", 5).unwrap())
+        .plan(
+            context(owner(1)),
+            &Action::restart_container("web", 5).unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -344,7 +361,9 @@ async fn destructive_actions_are_marked_and_recorded() {
         ("/version", vec![json_response(VERSION)]),
         (
             "/v1.41/containers/web/json",
-            vec![json_response(r#"{"Name":"/web","State":{"Status":"exited"}}"#)],
+            vec![json_response(
+                r#"{"Name":"/web","State":{"Status":"exited"}}"#,
+            )],
         ),
         (
             "/v1.41/containers/web?force",
@@ -392,7 +411,10 @@ async fn container_statistics_become_one_bounded_sample() {
     assert_eq!(metrics.pids, Some(12));
     assert_eq!(
         connection
-            .metrics(context(owner(1)), &ResourceRef::pod("default", "web").unwrap())
+            .metrics(
+                context(owner(1)),
+                &ResourceRef::pod("default", "web").unwrap()
+            )
             .await
             .err(),
         Some(Error::Unsupported)
@@ -484,12 +506,16 @@ async fn cancelling_or_dropping_a_log_stream_releases_the_transport() {
 
 #[tokio::test]
 async fn exec_streams_frames_and_reports_the_exit_code() {
-    let mut hijack = b"HTTP/1.1 101 UPGRADED\r\nUpgrade: tcp\r\nConnection: Upgrade\r\n\r\n".to_vec();
+    let mut hijack =
+        b"HTTP/1.1 101 UPGRADED\r\nUpgrade: tcp\r\nConnection: Upgrade\r\n\r\n".to_vec();
     hijack.extend_from_slice(&framed(1, b"uid=0\n"));
     hijack.extend_from_slice(&framed(2, b"denied\n"));
     let fixture = Fixture::start(vec![
         ("/version", vec![json_response(VERSION)]),
-        ("/v1.41/containers/web/exec", vec![json_response(r#"{"Id":"exec0001"}"#)]),
+        (
+            "/v1.41/containers/web/exec",
+            vec![json_response(r#"{"Id":"exec0001"}"#)],
+        ),
         ("/v1.41/exec/exec0001/start", vec![hijack]),
         (
             "/v1.41/exec/exec0001/json",
@@ -558,12 +584,12 @@ async fn unsupported_operations_and_bad_targets_are_refused() {
             .err(),
         Some(Error::Unsupported)
     );
-    assert!(!connection
-        .capabilities()
-        .contains(Operation::ListPods));
-    assert!(connection
-        .capabilities()
-        .contains(Operation::RemoveContainer));
+    assert!(!connection.capabilities().contains(Operation::ListPods));
+    assert!(
+        connection
+            .capabilities()
+            .contains(Operation::RemoveContainer)
+    );
 }
 
 #[test]
@@ -600,8 +626,14 @@ fn listing_parsers_enforce_their_bounds_and_grammar() {
     let networks = parse_networks(&networks).unwrap();
     assert_eq!(networks[0].driver, "bridge");
 
-    assert_eq!(parse_containers(&serde_json::json!({})), Err(Error::Unavailable));
-    assert_eq!(parse_images(&serde_json::json!({})), Err(Error::Unavailable));
+    assert_eq!(
+        parse_containers(&serde_json::json!({})),
+        Err(Error::Unavailable)
+    );
+    assert_eq!(
+        parse_images(&serde_json::json!({})),
+        Err(Error::Unavailable)
+    );
 }
 
 #[test]

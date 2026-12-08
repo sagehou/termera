@@ -47,7 +47,9 @@ fn endpoint(prefix: &str) -> Option<ContainerEndpoint> {
     if let Some(path) = value.strip_prefix("unix://") {
         return Some(ContainerEndpoint::unix(path).expect("valid socket path"));
     }
-    let authority = value.strip_prefix("tcp://").expect("unix:// or tcp:// endpoint");
+    let authority = value
+        .strip_prefix("tcp://")
+        .expect("unix:// or tcp:// endpoint");
     let (host, port) = authority.rsplit_once(':').expect("host:port");
     let port: NonZeroU16 = port.parse().expect("valid port");
     Some(ContainerEndpoint::tcp(host, port, ContainerTls::Disabled).expect("valid host"))
@@ -127,13 +129,20 @@ async fn engines_list_containers_images_and_networks() {
     for runtime in runtimes() {
         let connection = connect(&runtime, AccessPolicy::ReadWrite).await;
         assert_eq!(connection.engine(), runtime.engine);
-        assert!(connection.capabilities().contains(Operation::ListContainers));
+        assert!(
+            connection
+                .capabilities()
+                .contains(Operation::ListContainers)
+        );
         assert!(!connection.capabilities().contains(Operation::ListPods));
 
         let id = fixture_id(connection.as_ref(), &runtime).await;
         assert!(!id.is_empty());
         let images = connection.images(context()).await.expect("image listing");
-        assert!(!images.is_empty(), "the runtime has at least the fixture image");
+        assert!(
+            !images.is_empty(),
+            "the runtime has at least the fixture image"
+        );
         let networks = connection
             .networks(context())
             .await
@@ -141,10 +150,7 @@ async fn engines_list_containers_images_and_networks() {
         assert!(!networks.is_empty());
 
         assert_eq!(
-            connection
-                .pods(context(), "default")
-                .await
-                .err(),
+            connection.pods(context(), "default").await.err(),
             Some(Error::Unsupported)
         );
     }
@@ -160,14 +166,22 @@ async fn logs_exec_and_metrics_cover_the_fixture_container() {
 
         let control = StreamControl::new();
         let mut stream = connection
-            .logs(context(), &target, LogOptions::new().with_tail(100).unwrap(), &control)
+            .logs(
+                context(),
+                &target,
+                LogOptions::new().with_tail(100).unwrap(),
+                &control,
+            )
             .await
             .expect("log stream");
         let lines = stream.collect().await.expect("log lines");
         assert!(
             lines.iter().any(|line| line.text.contains("termera-ready")),
             "fixture logs: {:?}",
-            lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>()
+            lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>()
         );
 
         let control = StreamControl::new();
@@ -205,7 +219,11 @@ async fn lifecycle_actions_are_confirmed_and_audited() {
             .plan(context(), &Action::stop_container(id.clone(), 10).unwrap())
             .await
             .expect("stop plan");
-        assert!(stop.preview().contains("running"), "preview: {}", stop.preview());
+        assert!(
+            stop.preview().contains("running"),
+            "preview: {}",
+            stop.preview()
+        );
         connection
             .apply(context(), &stop, Consent::approve(&stop))
             .await
@@ -215,7 +233,11 @@ async fn lifecycle_actions_are_confirmed_and_audited() {
             .plan(context(), &Action::start_container(id.clone()).unwrap())
             .await
             .expect("start plan");
-        assert!(start.preview().contains("exited"), "preview: {}", start.preview());
+        assert!(
+            start.preview().contains("exited"),
+            "preview: {}",
+            start.preview()
+        );
         connection
             .apply(context(), &start, Consent::approve(&start))
             .await
@@ -243,27 +265,29 @@ async fn lifecycle_actions_are_confirmed_and_audited() {
 async fn read_only_profiles_and_missing_targets_fail_cleanly() {
     for runtime in runtimes() {
         let readonly = connect(&runtime, AccessPolicy::ReadOnly).await;
-        let stop = Action::stop_container(
-            fixture_id(readonly.as_ref(), &runtime).await,
-            10,
-        )
-        .unwrap();
+        let stop =
+            Action::stop_container(fixture_id(readonly.as_ref(), &runtime).await, 10).unwrap();
         assert_eq!(
             readonly.plan(context(), &stop).await.err(),
             Some(Error::PermissionDenied)
         );
         let missing = ResourceRef::container("termera-missing-container").unwrap();
         assert!(matches!(
-            readonly.logs(context(), &missing, LogOptions::new(), &StreamControl::new()).await.err(),
+            readonly
+                .logs(
+                    context(),
+                    &missing,
+                    LogOptions::new(),
+                    &StreamControl::new()
+                )
+                .await
+                .err(),
             Some(Error::NotFound)
         ));
 
         let writable = connect(&runtime, AccessPolicy::ReadWrite).await;
         assert_eq!(
-            writable
-                .metrics(context(), &missing)
-                .await
-                .err(),
+            writable.metrics(context(), &missing).await.err(),
             Some(Error::NotFound)
         );
         writable.close(context()).await.expect("close");

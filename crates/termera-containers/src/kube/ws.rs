@@ -76,10 +76,7 @@ pub(crate) async fn open(
         ("Connection", "Upgrade".to_owned()),
         ("Sec-WebSocket-Key", key.clone()),
         ("Sec-WebSocket-Version", "13".to_owned()),
-        (
-            "Sec-WebSocket-Protocol",
-            "v5.channel.k8s.io".to_owned(),
-        ),
+        ("Sec-WebSocket-Protocol", "v5.channel.k8s.io".to_owned()),
     ];
     let mut owned = headers;
     if let Some(authorization) = authorization {
@@ -392,7 +389,10 @@ mod tests {
             .write_all(&server_frame(OP_CLOSE, true, &[0x03, 0xe8]))
             .await
             .unwrap();
-        assert!(matches!(reader.next_event().await.unwrap(), WsEvent::Closed));
+        assert!(matches!(
+            reader.next_event().await.unwrap(),
+            WsEvent::Closed
+        ));
         writer.write_close().await.unwrap();
         let mut frame = [0_u8; 16];
         let read = server.read(&mut frame).await.unwrap();

@@ -406,18 +406,30 @@ preferences: {}
             cluster.get("server").unwrap().as_str(),
             Some("https://127.0.0.1:6443")
         );
-        assert_eq!(clusters[0].get("name").unwrap().as_str(), Some("kind-termera"));
+        assert_eq!(
+            clusters[0].get("name").unwrap().as_str(),
+            Some("kind-termera")
+        );
         let context = value.get("contexts").unwrap().as_sequence().unwrap()[0]
             .get("context")
             .unwrap();
         assert_eq!(context.get("namespace").unwrap().as_str(), Some("default"));
         let users = value.get("users").unwrap().as_sequence().unwrap();
         assert_eq!(
-            users[0].get("user").unwrap().get("client-certificate-data").unwrap().as_str(),
+            users[0]
+                .get("user")
+                .unwrap()
+                .get("client-certificate-data")
+                .unwrap()
+                .as_str(),
             Some("YWJj")
         );
         assert_eq!(
-            value.get("preferences").unwrap().as_mapping().map_or(0, |map| map.len()),
+            value
+                .get("preferences")
+                .unwrap()
+                .as_mapping()
+                .map_or(0, |map| map.len()),
             0
         );
     }

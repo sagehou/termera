@@ -136,7 +136,11 @@ pub(crate) fn load(
 }
 
 #[cfg(unix)]
-fn check_permissions(path: &Path, metadata: &std::fs::Metadata, policy: KubeconfigPolicy) -> Result<(), Error> {
+fn check_permissions(
+    path: &Path,
+    metadata: &std::fs::Metadata,
+    policy: KubeconfigPolicy,
+) -> Result<(), Error> {
     use std::os::unix::fs::PermissionsExt;
     let _ = path;
     if !policy.require_private_file() {
@@ -286,13 +290,19 @@ fn resolve(
 
         let certificate_data = match (&user.certificate_data, &user.certificate_path) {
             (Some(data), None) => Some(decode_data(data, MAX_MATERIAL_BYTES)?),
-            (None, Some(relative)) => Some(read_bounded(&resolve_path(base, relative)?, MAX_MATERIAL_BYTES)?),
+            (None, Some(relative)) => Some(read_bounded(
+                &resolve_path(base, relative)?,
+                MAX_MATERIAL_BYTES,
+            )?),
             (None, None) => None,
             (Some(_), Some(_)) => return Err(Error::InvalidInput),
         };
         let key_data = match (&user.key_data, &user.key_path) {
             (Some(data), None) => Some(decode_data(data, MAX_MATERIAL_BYTES)?),
-            (None, Some(relative)) => Some(read_bounded(&resolve_path(base, relative)?, MAX_MATERIAL_BYTES)?),
+            (None, Some(relative)) => Some(read_bounded(
+                &resolve_path(base, relative)?,
+                MAX_MATERIAL_BYTES,
+            )?),
             (None, None) => None,
             (Some(_), Some(_)) => return Err(Error::InvalidInput),
         };
@@ -365,9 +375,7 @@ fn parse_users(value: Option<&Yaml>) -> Result<Vec<User>, Error> {
         if details.get("exec").is_some() || details.get("auth-provider").is_some() {
             return Err(Error::Unsupported);
         }
-        if details.get("username").is_some()
-            || details.get(BASIC_AUTH_SECRET_FIELD).is_some()
-        {
+        if details.get("username").is_some() || details.get(BASIC_AUTH_SECRET_FIELD).is_some() {
             return Err(Error::Unsupported);
         }
         users.push(User {

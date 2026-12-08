@@ -190,10 +190,7 @@ Wf86aX6PepsntZv2GYlA5UpabfT2EZICICpJ5h/iI+i341gBmLiAFQOyTDT+/wQc
         assert_eq!(pem.len(), 1);
         let der = {
             let mut reader = LEAF.as_bytes();
-            let certificate = rustls_pemfile::certs(&mut reader)
-                .next()
-                .unwrap()
-                .unwrap();
+            let certificate = rustls_pemfile::certs(&mut reader).next().unwrap().unwrap();
             certificate.as_ref().to_vec()
         };
         assert_eq!(certificates(&der).unwrap().len(), 1);
