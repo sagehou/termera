@@ -455,7 +455,7 @@ pub fn standard_definitions() -> Result<Vec<ToolDefinition>, Error> {
             "ssh.exec",
             "Run a shell command on an SSH session.",
             session_command,
-            RiskClass::Mutating,
+            RiskClass::Destructive,
             TargetKind::Session,
         )?
         .with_argument_risk(ArgumentRisk::Command),
@@ -659,7 +659,24 @@ mod tests {
             assess("EXPLAIN ANALYZE DELETE FROM users"),
             RiskClass::Mutating
         );
+        assert_eq!(assess("PRAGMA user_version(7)"), RiskClass::Mutating);
+        assert_eq!(assess("PRAGMA journal_mode(WAL)"), RiskClass::Mutating);
+        assert_eq!(assess("PRAGMA user_version"), RiskClass::ReadOnly);
         assert_eq!(assess("DROP TABLE users"), RiskClass::Destructive);
+    }
+
+    #[test]
+    fn ssh_exec_is_destructive_even_for_a_read_only_command() {
+        let definition = standard_definitions()
+            .unwrap()
+            .into_iter()
+            .find(|tool| tool.name() == "ssh.exec")
+            .unwrap();
+        let session = termera_domain::SessionId::new(1).unwrap().to_string();
+        let assessment = definition
+            .assess(&json!({"session_id": session, "command": "ls"}))
+            .unwrap();
+        assert_eq!(assessment.risk(), RiskClass::Destructive);
     }
 
     #[test]

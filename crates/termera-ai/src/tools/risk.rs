@@ -122,7 +122,7 @@ const SUDO_VALUE_FLAGS: [&str; 13] = [
     "-u", "-g", "-p", "-C", "-h", "-r", "-t", "-T", "-U", "--user", "--group", "--prompt",
     "--chdir",
 ];
-const ENV_VALUE_FLAGS: [&str; 6] = ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"];
+const ENV_VALUE_FLAGS: [&str; 4] = ["-u", "--unset", "-C", "--chdir"];
 const NICE_VALUE_FLAGS: [&str; 2] = ["-n", "--adjustment"];
 const STDBUF_VALUE_FLAGS: [&str; 6] = ["-i", "-o", "-e", "--input", "--output", "--error"];
 const IONICE_VALUE_FLAGS: [&str; 4] = ["-c", "-n", "--class", "--classdata"];
@@ -131,20 +131,30 @@ const TIMEOUT_VALUE_FLAGS: [&str; 4] = ["-s", "--signal", "-k", "--kill-after"];
 const FLOCK_VALUE_FLAGS: [&str; 4] = ["-w", "--wait", "-E", "--conflict-exit-code"];
 const WATCH_VALUE_FLAGS: [&str; 2] = ["-n", "--interval"];
 
-/// PRAGMA names that only read state when no `=` assignment follows.
-const READ_ONLY_PRAGMAS: [&str; 21] = [
+/// PRAGMA names that only read state, with or without a parenthesized query
+/// argument.
+const READ_ONLY_PRAGMAS: [&str; 16] = [
     "table_info",
     "table_xinfo",
     "index_list",
     "index_info",
     "index_xinfo",
     "foreign_key_list",
+    "foreign_key_check",
+    "integrity_check",
+    "quick_check",
     "database_list",
     "collation_list",
     "compile_options",
-    "pragma_list",
     "function_list",
+    "pragma_list",
     "module_list",
+    "data_version",
+];
+
+/// PRAGMA names that read state only in the bare form. An assignment or a
+/// parenthesized value writes state.
+const BARE_READ_PRAGMAS: [&str; 9] = [
     "foreign_keys",
     "journal_mode",
     "synchronous",
@@ -155,6 +165,14 @@ const READ_ONLY_PRAGMAS: [&str; 21] = [
     "encoding",
     "busy_timeout",
 ];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PragmaForm {
+    Bare,
+    Assignment,
+    Argument,
+    Other,
+}
 
 /// Classify one shell command. Unknown words and wrappers escalate.
 pub fn classify_command(command: &str) -> Result<RiskAssessment, Error> {
@@ -255,11 +273,17 @@ fn classify_sql_statement(statement: &str) -> (RiskClass, Vec<&'static str>) {
         );
     }
     if let Some(rest) = strip_word_prefix(text, "pragma") {
-        let (name, writes) = parse_pragma(rest);
-        let reads = !writes
-            && name
-                .as_deref()
-                .is_some_and(|name| READ_ONLY_PRAGMAS.contains(&name));
+        let (name, form) = parse_pragma(rest);
+        let name = name.as_deref();
+        let reads = match form {
+            PragmaForm::Bare => name.is_some_and(|name| {
+                READ_ONLY_PRAGMAS.contains(&name) || BARE_READ_PRAGMAS.contains(&name)
+            }),
+            // Only a query pragma may carry a parenthesized read argument; a
+            // value pragma such as `user_version(7)` writes state.
+            PragmaForm::Argument => name.is_some_and(|name| READ_ONLY_PRAGMAS.contains(&name)),
+            PragmaForm::Assignment | PragmaForm::Other => false,
+        };
         if reads {
             return (RiskClass::ReadOnly, vec!["read_only_command"]);
         }
@@ -328,20 +352,32 @@ fn parse_explain(mut rest: &str) -> (bool, &str) {
 }
 
 /// The pragma name and whether it assigns a value.
-fn parse_pragma(rest: &str) -> (Option<String>, bool) {
+fn parse_pragma(rest: &str) -> (Option<String>, PragmaForm) {
     let trimmed = rest.trim_start();
     let name: String = trimmed
         .chars()
         .take_while(|character| character.is_ascii_alphanumeric() || *character == '_')
         .collect();
-    let after = &trimmed[name.len()..];
-    let writes = after.trim_start().starts_with('=');
+    let after = trimmed[name.len()..].trim_start();
+    let form = if after.is_empty() {
+        PragmaForm::Bare
+    } else if after.starts_with('=') {
+        PragmaForm::Assignment
+    } else if let Some(arguments) = after.strip_prefix('(') {
+        if arguments.contains(')') {
+            PragmaForm::Argument
+        } else {
+            PragmaForm::Other
+        }
+    } else {
+        PragmaForm::Other
+    };
     let name = if name.is_empty() {
         None
     } else {
         Some(name.to_ascii_lowercase())
     };
-    (name, writes)
+    (name, form)
 }
 
 fn classify_segment(segment: &str) -> Result<(RiskClass, Vec<&'static str>), Error> {
@@ -384,7 +420,68 @@ fn classify_segment(segment: &str) -> Result<(RiskClass, Vec<&'static str>), Err
             }
             "env" => {
                 index += 1;
-                index = skip_options_with_values(&tokens, index, &ENV_VALUE_FLAGS);
+                while index < tokens.len() {
+                    let token = &tokens[index];
+                    if token == "--" {
+                        index += 1;
+                        break;
+                    }
+                    if token == "-S" || token == "--split-string" {
+                        let Some(value) = tokens.get(index + 1) else {
+                            risk = risk.max(RiskClass::Destructive);
+                            push_reason(&mut reasons, "unparsed_split_string");
+                            index = tokens.len();
+                            break;
+                        };
+                        let command = split_string_command(&tokens, value, index + 2);
+                        apply_split_string(&command, depth, &mut risk, &mut reasons)?;
+                        index = tokens.len();
+                        break;
+                    }
+                    if let Some(value) = token.strip_prefix("--split-string=") {
+                        let command = split_string_command(&tokens, value, index + 1);
+                        apply_split_string(&command, depth, &mut risk, &mut reasons)?;
+                        index = tokens.len();
+                        break;
+                    }
+                    if let Some(value) = token.strip_prefix("-S").filter(|value| !value.is_empty())
+                    {
+                        let command = split_string_command(&tokens, value, index + 1);
+                        apply_split_string(&command, depth, &mut risk, &mut reasons)?;
+                        index = tokens.len();
+                        break;
+                    }
+                    // A combined short-option cluster can carry the attached
+                    // split string after `S`, for example `-iS'rm -rf /'`.
+                    if token.starts_with('-')
+                        && !token.starts_with("--")
+                        && token != "-"
+                        && let Some(position) = token[1..].find('S')
+                    {
+                        let value = &token[position + 2..];
+                        if value.is_empty() {
+                            let Some(value) = tokens.get(index + 1) else {
+                                risk = risk.max(RiskClass::Destructive);
+                                push_reason(&mut reasons, "unparsed_split_string");
+                                index = tokens.len();
+                                break;
+                            };
+                            let command = split_string_command(&tokens, value, index + 2);
+                            apply_split_string(&command, depth, &mut risk, &mut reasons)?;
+                        } else {
+                            let command = split_string_command(&tokens, value, index + 1);
+                            apply_split_string(&command, depth, &mut risk, &mut reasons)?;
+                        }
+                        index = tokens.len();
+                        break;
+                    }
+                    if token.starts_with('-') && token != "-" {
+                        let next = skip_options_with_values(&tokens, index, &ENV_VALUE_FLAGS);
+                        index = if next > index { next } else { index + 1 };
+                        continue;
+                    }
+                    break;
+                }
                 let mut assignments = 0_usize;
                 while index < tokens.len() && is_assignment(&tokens[index]) {
                     assignments += 1;
@@ -752,6 +849,32 @@ fn skip_options(tokens: &[String], mut index: usize) -> usize {
     index
 }
 
+fn split_string_command(tokens: &[String], value: &str, rest: usize) -> String {
+    let mut command = value.to_owned();
+    for token in &tokens[rest..] {
+        command.push(' ');
+        command.push_str(token);
+    }
+    command
+}
+
+fn apply_split_string(
+    value: &str,
+    depth: usize,
+    risk: &mut RiskClass,
+    reasons: &mut Vec<&'static str>,
+) -> Result<(), Error> {
+    push_reason(reasons, "split_string");
+    if value.trim().is_empty() {
+        *risk = risk.max(RiskClass::Mutating);
+        return Ok(());
+    }
+    let inner = classify_command_at(value, depth.saturating_add(1))?;
+    *risk = risk.max(inner.risk());
+    merge_reasons(reasons, inner.reasons());
+    Ok(())
+}
+
 fn skip_options_with_values(tokens: &[String], mut index: usize, flags: &[&str]) -> usize {
     while index < tokens.len() && tokens[index].starts_with('-') && tokens[index] != "-" {
         let token = &tokens[index];
@@ -1028,6 +1151,34 @@ mod tests {
     }
 
     #[test]
+    fn split_strings_are_classified_as_commands() {
+        assert_eq!(risk("env -S 'rm -rf /'"), RiskClass::Destructive);
+        assert_eq!(risk("env --split-string 'rm -rf /'"), RiskClass::Destructive);
+        assert_eq!(
+            risk("env --split-string='rm -rf /'"),
+            RiskClass::Destructive
+        );
+        assert_eq!(risk("env -S\"rm -rf /\""), RiskClass::Destructive);
+        assert_eq!(
+            risk("env -S 'echo $(rm -rf /)'"),
+            RiskClass::Destructive
+        );
+        assert_eq!(
+            risk("env -S 'sh -c \"rm -rf /\"'"),
+            RiskClass::Destructive
+        );
+        assert_eq!(risk("env -S 'echo hi'"), RiskClass::ReadOnly);
+        assert_eq!(
+            risk("env -S 'echo hi' rm -rf /"),
+            RiskClass::ReadOnly,
+            "remaining argv is appended to the split command"
+        );
+        assert_eq!(risk("env -S 'rm' -rf /"), RiskClass::Destructive);
+        assert_eq!(risk("env -S 'ls' -la"), RiskClass::ReadOnly);
+        assert_eq!(risk("env -iS 'rm -rf /'"), RiskClass::Destructive);
+    }
+
+    #[test]
     fn command_substitution_cannot_hide_a_destructive_command() {
         assert_eq!(risk("echo $(rm -rf /)"), RiskClass::Destructive);
         assert_eq!(risk("echo \"$(rm -rf /)\""), RiskClass::Destructive);
@@ -1094,8 +1245,14 @@ mod tests {
         assert_eq!(sql_risk("PRAGMA table_info(users)"), RiskClass::ReadOnly);
         assert_eq!(sql_risk("PRAGMA foreign_keys"), RiskClass::ReadOnly);
         assert_eq!(sql_risk("PRAGMA journal_mode=DELETE"), RiskClass::Mutating);
+        assert_eq!(sql_risk("PRAGMA journal_mode(DELETE)"), RiskClass::Mutating);
+        assert_eq!(sql_risk("PRAGMA journal_mode"), RiskClass::ReadOnly);
         assert_eq!(sql_risk("PRAGMA writable_schema=ON"), RiskClass::Mutating);
         assert_eq!(sql_risk("PRAGMA user_version = 7"), RiskClass::Mutating);
+        assert_eq!(sql_risk("PRAGMA user_version(7)"), RiskClass::Mutating);
+        assert_eq!(sql_risk("PRAGMA user_version"), RiskClass::ReadOnly);
+        assert_eq!(sql_risk("PRAGMA integrity_check(1)"), RiskClass::ReadOnly);
+        assert_eq!(sql_risk("PRAGMA optimize"), RiskClass::Mutating);
     }
 
     #[test]

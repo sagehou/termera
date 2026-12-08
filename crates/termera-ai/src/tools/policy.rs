@@ -648,6 +648,21 @@ mod tests {
         );
         assert_eq!(
             ApprovalPolicy::trusted()
+                .with_trusted_tool("ssh.exec")
+                .unwrap()
+                .with_destructive(true)
+                .decide(RiskClass::Destructive, "ssh.exec"),
+            PolicyDecision::RequireConsent
+        );
+        assert_eq!(
+            ApprovalPolicy::trusted()
+                .with_trusted_tool("ssh.exec")
+                .unwrap()
+                .decide(RiskClass::Destructive, "ssh.exec"),
+            PolicyDecision::Deny("destructive_disabled")
+        );
+        assert_eq!(
+            ApprovalPolicy::trusted()
                 .with_max_risk(RiskClass::ReadOnly)
                 .decide(RiskClass::Mutating, "terminal.send"),
             PolicyDecision::Deny("risk_above_limit")
