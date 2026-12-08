@@ -128,6 +128,22 @@ impl<'a> Request<'a> {
             body: None,
         }
     }
+
+    #[cfg(test)]
+    pub(crate) const fn post(path: &'a str, body: &'a [u8]) -> Self {
+        Self {
+            method: "POST",
+            path,
+            headers: &[],
+            body: Some(body),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn with_headers(mut self, headers: &'a [(&'a str, &'a str)]) -> Self {
+        self.headers = headers;
+        self
+    }
 }
 
 /// A client bound to one endpoint.
