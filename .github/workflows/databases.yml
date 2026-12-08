@@ -143,8 +143,8 @@ jobs:
           persist-credentials: false
       - name: Start CockroachDB
         run: |
-          docker run -d --name cockroach -p 26257:26257 cockroachdb/cockroach:v24.3.0 \
-            start-single-node --insecure --listen-addr=0.0.0.0:26257 --http-addr=0.0.0.0:8080
+          docker run -d --name cockroach --network host cockroachdb/cockroach:v24.3.0 \
+            start-single-node --insecure --listen-addr=127.0.0.1:26257 --http-addr=127.0.0.1:8080
           for attempt in $(seq 1 60); do
             if (echo > /dev/tcp/127.0.0.1/26257) >/dev/null 2>&1; then
               exit 0
@@ -463,7 +463,7 @@ jobs:
       - name: Wait for rqlite
         run: |
           for attempt in $(seq 1 60); do
-            if (echo > /dev/tcp/127.0.0.1/4001) >/dev/null 2>&1; then
+            if curl -fsS http://127.0.0.1:4001/status >/dev/null; then
               exit 0
             fi
             sleep 1

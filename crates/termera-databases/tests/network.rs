@@ -133,21 +133,21 @@ impl TestServer {
     }
 
     fn insert_values(&self, columns: usize, rows: usize) -> String {
-        let row = if self.postgres() {
-            let placeholders = (1..=columns)
-                .map(|index| format!("${index}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("({placeholders})")
-        } else {
-            let placeholders = std::iter::repeat_n("?", columns)
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("({placeholders})")
-        };
-        std::iter::repeat_n(row, rows)
-            .collect::<Vec<_>>()
-            .join(", ")
+        let mut index = 1_usize;
+        let mut tuples = Vec::with_capacity(rows);
+        for _ in 0..rows {
+            let mut placeholders = Vec::with_capacity(columns);
+            for _ in 0..columns {
+                if self.postgres() {
+                    placeholders.push(format!("${index}"));
+                    index += 1;
+                } else {
+                    placeholders.push("?".to_owned());
+                }
+            }
+            tuples.push(format!("({})", placeholders.join(", ")));
+        }
+        tuples.join(", ")
     }
 }
 

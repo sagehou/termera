@@ -169,7 +169,7 @@ impl RowUpdate {
 
     pub fn with_version(mut self, column: impl Into<String>, value: Value) -> Result<Self, Error> {
         let column = column.into();
-        validate_version(&column, &value, &self.keys, &self.changes)?;
+        validate_version(&column, &value, &self.keys)?;
         self.version = Some((column, value));
         Ok(self)
     }
@@ -227,7 +227,7 @@ impl RowDelete {
 
     pub fn with_version(mut self, column: impl Into<String>, value: Value) -> Result<Self, Error> {
         let column = column.into();
-        validate_version(&column, &value, &self.keys, &[])?;
+        validate_version(&column, &value, &self.keys)?;
         self.version = Some((column, value));
         Ok(self)
     }
@@ -494,13 +494,9 @@ fn validate_version(
     column: &str,
     value: &Value,
     keys: &[(String, Value)],
-    changes: &[(String, Value)],
 ) -> Result<(), Error> {
     validate_identifier(column)?;
-    if value.is_null()
-        || keys.iter().any(|(key, _)| key == column)
-        || changes.iter().any(|(change, _)| change == column)
-    {
+    if value.is_null() || keys.iter().any(|(key, _)| key == column) {
         return Err(Error::InvalidInput);
     }
     Row::new(vec![value.clone()])?;

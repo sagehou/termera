@@ -618,20 +618,18 @@ async fn run_elasticsearch_suite(server: &TestServer, provider: Arc<dyn Database
     let rows = collect_rows(counted.into_rows().expect("count rows")).await;
     assert_eq!(rows[0].get(0), Some(&Value::Integer(1)));
 
-    let documents = (0..600)
-        .map(|value| {
-            format!(
-                "{{\"index\":{{\"_index\":\"{index}\",\"_id\":\"row{value}\"}}}}\n{{\"name\":\"row{value}\",\"value\":{value}}}"
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    execute_ok(
-        connection.as_ref(),
-        &format!("POST /_bulk\n{documents}\n"),
-        Parameters::None,
-    )
-    .await;
+    for value in 0..600 {
+        let inserted = execute_ok(
+            connection.as_ref(),
+            &format!(
+                "PUT /{index}/_doc/row{value}\n\
+                 {{\"name\":\"row{value}\",\"value\":{value}}}"
+            ),
+            Parameters::None,
+        )
+        .await;
+        drain(inserted).await;
+    }
     execute_ok(
         connection.as_ref(),
         &format!("POST /{index}/_refresh"),

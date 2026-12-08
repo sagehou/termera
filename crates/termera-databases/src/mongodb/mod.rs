@@ -932,15 +932,38 @@ fn check_reply(document: &Document) -> Result<(), Error> {
             _ => false,
         })
         .unwrap_or(false);
-    if ok {
-        return Ok(());
+    if !ok {
+        let code = document
+            .iter()
+            .find(|(key, _)| key == "code")
+            .and_then(|(_, value)| value.as_i64())
+            .unwrap_or(0);
+        return Err(mongo_error(code));
     }
-    let code = document
+    if let Some((_, Bson::Array(errors))) = document
         .iter()
-        .find(|(key, _)| key == "code")
-        .and_then(|(_, value)| value.as_i64())
-        .unwrap_or(0);
-    Err(mongo_error(code))
+        .find(|(key, _)| key == "writeErrors")
+        && let Some(Bson::Document(error)) = errors.first()
+    {
+        let code = error
+            .iter()
+            .find(|(key, _)| key == "code")
+            .and_then(|(_, value)| value.as_i64())
+            .unwrap_or(0);
+        return Err(mongo_error(code));
+    }
+    if let Some((_, Bson::Document(error))) = document
+        .iter()
+        .find(|(key, _)| key == "writeConcernError")
+    {
+        let code = error
+            .iter()
+            .find(|(key, _)| key == "code")
+            .and_then(|(_, value)| value.as_i64())
+            .unwrap_or(0);
+        return Err(mongo_error(code));
+    }
+    Ok(())
 }
 
 fn reply_done(document: &Document) -> bool {
@@ -1020,6 +1043,21 @@ mod tests {
             ensure_command_policy(&aggregate, true),
             Err(Error::PermissionDenied)
         );
+    }
+
+    #[test]
+    fn write_errors_are_mapped_to_conflict() {
+        let document = vec![
+            ("ok".into(), Bson::Int32(1)),
+            (
+                "writeErrors".into(),
+                Bson::Array(vec![Bson::Document(vec![(
+                    "code".into(),
+                    Bson::Int32(11000),
+                )])]),
+            ),
+        ];
+        assert_eq!(check_reply(&document), Err(Error::Conflict));
     }
 
     #[test]

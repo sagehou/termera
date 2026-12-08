@@ -726,27 +726,66 @@ fn mysql_value(value: &MySqlValue, column: &MySqlColumn) -> Result<Value, Error>
 }
 
 fn text_or_bytes(bytes: &[u8], column: &MySqlColumn) -> Result<Value, Error> {
+    use ColumnType::*;
     let ty = column.column_type();
-    let forced_text = matches!(
-        ty,
-        ColumnType::MYSQL_TYPE_DECIMAL
-            | ColumnType::MYSQL_TYPE_NEWDECIMAL
-            | ColumnType::MYSQL_TYPE_JSON
-            | ColumnType::MYSQL_TYPE_ENUM
-            | ColumnType::MYSQL_TYPE_SET
-    );
+    let unsigned = column.flags().contains(ColumnFlags::UNSIGNED_FLAG);
+    let text = || std::str::from_utf8(bytes).map_err(|_| Error::Unsupported);
+    match ty {
+        MYSQL_TYPE_TINY | MYSQL_TYPE_SHORT | MYSQL_TYPE_LONG | MYSQL_TYPE_LONGLONG
+        | MYSQL_TYPE_INT24 => {
+            let text = text()?;
+            if unsigned {
+                let value = text.parse::<u64>().map_err(|_| Error::Unsupported)?;
+                return match i64::try_from(value) {
+                    Ok(value) => Ok(Value::Integer(value)),
+                    Err(_) => Ok(Value::Text(value.to_string())),
+                };
+            }
+            return text
+                .parse::<i64>()
+                .map(Value::Integer)
+                .map_err(|_| Error::Unsupported);
+        }
+        MYSQL_TYPE_FLOAT | MYSQL_TYPE_DOUBLE => {
+            return text()?
+                .parse::<f64>()
+                .map(Value::Real)
+                .map_err(|_| Error::Unsupported);
+        }
+        MYSQL_TYPE_YEAR => {
+            return text()?
+                .parse::<i64>()
+                .map(Value::Integer)
+                .map_err(|_| Error::Unsupported);
+        }
+        MYSQL_TYPE_DECIMAL
+        | MYSQL_TYPE_NEWDECIMAL
+        | MYSQL_TYPE_JSON
+        | MYSQL_TYPE_ENUM
+        | MYSQL_TYPE_SET
+        | MYSQL_TYPE_DATE
+        | MYSQL_TYPE_NEWDATE
+        | MYSQL_TYPE_TIME
+        | MYSQL_TYPE_TIME2
+        | MYSQL_TYPE_DATETIME
+        | MYSQL_TYPE_DATETIME2
+        | MYSQL_TYPE_TIMESTAMP
+        | MYSQL_TYPE_TIMESTAMP2 => return Ok(Value::Text(text()?.to_owned())),
+        MYSQL_TYPE_NULL => return Ok(Value::Null),
+        _ => {}
+    }
     let character = matches!(
         ty,
-        ColumnType::MYSQL_TYPE_VARCHAR
-            | ColumnType::MYSQL_TYPE_VAR_STRING
-            | ColumnType::MYSQL_TYPE_STRING
-            | ColumnType::MYSQL_TYPE_BLOB
-            | ColumnType::MYSQL_TYPE_TINY_BLOB
-            | ColumnType::MYSQL_TYPE_MEDIUM_BLOB
-            | ColumnType::MYSQL_TYPE_LONG_BLOB
+        MYSQL_TYPE_VARCHAR
+            | MYSQL_TYPE_VAR_STRING
+            | MYSQL_TYPE_STRING
+            | MYSQL_TYPE_BLOB
+            | MYSQL_TYPE_TINY_BLOB
+            | MYSQL_TYPE_MEDIUM_BLOB
+            | MYSQL_TYPE_LONG_BLOB
     ) && !column.flags().contains(ColumnFlags::BINARY_FLAG)
         && column.character_set() != 63;
-    if !forced_text && !character {
+    if !character {
         return Ok(Value::Bytes(bytes.to_vec()));
     }
     match std::str::from_utf8(bytes) {
