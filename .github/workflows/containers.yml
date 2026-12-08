@@ -1,0 +1,248 @@
+name: Container providers
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/containers.yml'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'crates/termera-containers/**'
+      - 'crates/termera-domain/**'
+      - 'crates/termera-security/**'
+      - 'docs/CONTAINERS.md'
+      - 'tools/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/containers.yml'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'crates/termera-containers/**'
+      - 'crates/termera-domain/**'
+      - 'crates/termera-security/**'
+      - 'docs/CONTAINERS.md'
+      - 'tools/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  contracts:
+    name: Provider contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
+
+      - name: Load pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Cache Cargo dependencies and builds
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check workspace boundaries
+        run: |
+          python3 -B tools/check_workspace.py
+          python3 -B -m unittest discover -s tools -p 'test_*.py'
+
+      - name: Lint the provider suite
+        run: cargo clippy --locked -p termera-containers --all-targets -- -D warnings
+
+      - name: Bounded stream and confirmation evidence
+        run: cargo test --locked -p termera-containers -- --test-threads=1 bounded
+
+      - name: Cancellation and deadline evidence
+        run: cargo test --locked -p termera-containers -- --test-threads=1 cancel
+
+      - name: Full provider suite
+        run: cargo test --locked -p termera-containers -- --test-threads=1
+
+  docker:
+    name: Docker runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
+
+      - name: Load pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Cache Cargo dependencies and builds
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - name: Report the daemon under test
+        run: docker version
+
+      - name: Start the fixture container
+        run: |
+          docker run --detach --name termera-fixture busybox \
+            sh -c 'echo termera-ready; sleep 1800'
+
+      - name: Run the Docker adapter suite
+        env:
+          TERMERA_TEST_DOCKER_ENDPOINT: unix:///var/run/docker.sock
+          TERMERA_TEST_DOCKER_ENGINE: docker
+          TERMERA_TEST_DOCKER_CONTAINER: termera-fixture
+        run: |
+          cargo test --locked -p termera-containers --test docker \
+            -- --ignored --test-threads=1
+
+      - name: Collect the fixture logs
+        if: always()
+        run: docker logs termera-fixture || true
+
+      - name: Remove the fixture container
+        if: always()
+        run: docker rm -f termera-fixture || true
+
+  podman:
+    name: Podman runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies and Podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config podman
+
+      - name: Load pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Cache Cargo dependencies and builds
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - name: Start the Podman service and fixture
+        run: |
+          podman version
+          podman system service --time=0 unix:///tmp/termera-podman.sock &
+          for attempt in $(seq 1 30); do
+            [ -S /tmp/termera-podman.sock ] && break
+            sleep 1
+          done
+          podman --remote --url unix:///tmp/termera-podman.sock \
+            run --detach --name termera-fixture busybox \
+            sh -c 'echo termera-ready; sleep 1800'
+
+      - name: Run the Podman adapter suite
+        env:
+          TERMERA_TEST_PODMAN_ENDPOINT: unix:///tmp/termera-podman.sock
+          TERMERA_TEST_PODMAN_ENGINE: podman
+          TERMERA_TEST_PODMAN_CONTAINER: termera-fixture
+        run: |
+          cargo test --locked -p termera-containers --test docker \
+            -- --ignored --test-threads=1
+
+      - name: Remove the fixture container
+        if: always()
+        run: |
+          podman --remote --url unix:///tmp/termera-podman.sock \
+            rm --force termera-fixture || true
+
+  kubernetes:
+    name: Kubernetes cluster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
+
+      - name: Load pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Cache Cargo dependencies and builds
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - name: Install kind and kubectl from their pinned releases
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/kind" https://kind.sigs.k8s.io/dl/v0.24.0/kind-linux-amd64
+          echo "b89aada5a39d620da3fcd16435b7f28d858927dd53f92cbac77686b0588b600d  $RUNNER_TEMP/kind" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kind"
+          curl -fsSLo "$RUNNER_TEMP/kubectl" https://dl.k8s.io/release/v1.31.0/bin/linux/amd64/kubectl
+          echo "7c27adc64a84d1c0cc3dcf7bf4b6e916cc00f3f576a2dbac51b318d926032437  $RUNNER_TEMP/kubectl" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kubectl"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Create the cluster and the fixture deployment
+        run: |
+          kind create cluster --name termera --image kindest/node:v1.31.0 --wait 180s
+          kubectl create deployment termera-fixture \
+            --image=busybox --replicas=2 -- \
+            sh -c 'echo termera-ready; sleep 1800'
+          kubectl rollout status deployment/termera-fixture --timeout=180s
+          kind get kubeconfig --name termera > "$RUNNER_TEMP/kubeconfig"
+          chmod 600 "$RUNNER_TEMP/kubeconfig"
+
+      - name: Run the Kubernetes adapter suite
+        env:
+          TERMERA_TEST_KUBECONFIG: ${{ runner.temp }}/kubeconfig
+          TERMERA_TEST_KUBERNETES_NAMESPACE: default
+          TERMERA_TEST_KUBERNETES_DEPLOYMENT: termera-fixture
+        run: |
+          cargo test --locked -p termera-containers --test kubernetes \
+            -- --ignored --test-threads=1
+
+      - name: Collect the cluster state
+        if: always()
+        run: |
+          kubectl get pods -A || true
+          kubectl get events -n default --sort-by=.lastTimestamp | tail -40 || true
+
+      - name: Delete the cluster
+        if: always()
+        run: kind delete cluster --name termera || true
