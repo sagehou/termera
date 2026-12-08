@@ -29,7 +29,6 @@ pub mod vnc;
 
 use std::{
     fmt,
-    sync::Arc,
     thread::{self, JoinHandle},
     time::Duration,
 };

@@ -118,7 +118,7 @@ impl ClipboardState {
 
     pub(crate) fn set_local(&self, text: &str) {
         let mut current = self.text.lock().unwrap_or_else(|error| error.into_inner());
-        if current == text {
+        if current.as_str() == text {
             return;
         }
         current.clear();

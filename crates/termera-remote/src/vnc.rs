@@ -132,7 +132,7 @@ pub(crate) async fn run(
         }
         if failure == Failure::Disconnected || failure.reconnectable() {
             let _ = events.send(Event::Failure(failure));
-            wait_for_reconnect(&mut inputs, &stop)?;
+            wait_for_reconnect(&mut inputs, &stop).await?;
             attempts = 0;
             continue;
         }
@@ -315,6 +315,7 @@ async fn drive(
                     VncEvent::SetPixelFormat(_)
                     | VncEvent::SetCursor(_, _)
                     | VncEvent::Bell => refresh = true,
+                    _ => refresh = true,
                 }
                 if let Some(size) = geometry {
                     if let Some(surface) = surface.as_mut() {

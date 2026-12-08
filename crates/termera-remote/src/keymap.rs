@@ -86,7 +86,9 @@ fn ascii_scancode(byte: u8) -> Option<Scancode> {
         b'0' => 0x0b,
         b'-' => 0x0c,
         b'=' => 0x0d,
-        b'q'..=b'p' => 0x10 + (lower - b'q'),
+        b'q' | b'w' | b'e' | b'r' | b't' | b'y' | b'u' | b'i' | b'o' | b'p' => {
+            0x10 + (lower - b'q')
+        }
         b'[' => 0x1a,
         b']' => 0x1b,
         b'a'..=b'l' => 0x1e + (lower - b'a'),
@@ -94,7 +96,9 @@ fn ascii_scancode(byte: u8) -> Option<Scancode> {
         b'\'' => 0x28,
         b'`' => 0x29,
         b'\\' => 0x2b,
-        b'z'..=b'm' => 0x2c + (lower - b'z'),
+        b'z' | b'x' | b'c' | b'v' | b'b' | b'n' | b'm' => {
+            0x2c + (lower - b'z')
+        }
         b',' => 0x33,
         b'.' => 0x34,
         b'/' => 0x35,

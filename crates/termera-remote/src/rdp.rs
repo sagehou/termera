@@ -280,7 +280,7 @@ fn connect_and_drive(
     rdp_config.compression = rdp::Compression::Rdp5;
     rdp_config.graphics = rdp::Graphics::Bitmap;
     rdp_config.legacy_security = false;
-    rdp_config.auto_reconnect = cookie;
+    rdp_config.auto_reconnect = resume;
     rdp_config.connector = Some(rdp::Connector::new(
         "direct",
         direct_connector(stop.clone()),
@@ -570,7 +570,7 @@ fn apply_input(
             }
         }
         Input::Text { text, down } if down => {
-            if client.unicode_input() {
+            if client.info().unicode_input() {
                 let events: Vec<InputEvent> = text
                     .encode_utf16()
                     .flat_map(|code| {
