@@ -2,10 +2,7 @@
 
 //! End-to-end workbench services over the bundled SQLite provider.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use termera_databases::{
     CsvExportOptions, CsvImportOptions, DatabaseConnection, DatabaseEndpoint, DatabaseEngine,
