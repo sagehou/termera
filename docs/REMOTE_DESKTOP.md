@@ -161,16 +161,19 @@ Acceptance evidence:
 | Native frames and viewport input mapping | `termera_native::remote_desktop::tests::viewport_letterboxes_and_maps_to_desktop_pixels`, `termera_native::remote_desktop::tests::a_frame_becomes_a_slint_image_with_the_same_geometry` |
 | Capability records do not overclaim mobile or SPICE | `platform::tests::desktop_capabilities_are_implemented_and_mobile_claims_are_not_made` |
 
-Hosted evidence:
+Hosted evidence at `e0d38c6`:
 
 | Workflow | Run | Result |
 |---|---|---|
-| Remote desktop | pending | Pending the first hosted run of this branch. |
-| Rust CI | pending | Pending the first hosted run of this branch. |
+| Remote desktop | [48080331694](https://github.com/sagehou/termera/actions/runs/48080331694) | Linux contracts, Clippy, provider tests, the SSH X11 bridge, the native adapter and the real TigerVNC fixture passed. Windows and macOS compatibility jobs passed. |
+| Rust CI | [48080331766](https://github.com/sagehou/termera/actions/runs/48080331766) | Workspace formatting, check, Clippy and tests passed on Linux, macOS and Windows. |
+| Native shell | [48077541607](https://github.com/sagehou/termera/actions/runs/48077541607) | Native shell and Android ARM64 builds passed with the new crate in the workspace. |
+
+The repository evidence summary is [P19 evidence](evidence/p19/README.md).
 
 ## Remaining work
 
-1. RDP and VNC interoperability against a hosted xrdp server and additional encodings/codecs.
+1. RDP interoperability against a hosted xrdp server, plus additional VNC encodings and server variants.
 2. SPICE provider and QEMU fixture after the packaging/licensing review.
 3. Native credential prompt, saved-profile editor, desktop pane, touch/IME mapping, and Web frame streaming.
 4. Real-device platform checks on Windows, macOS, Android, and physical GPU renderers, owned by P23.

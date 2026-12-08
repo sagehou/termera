@@ -141,7 +141,7 @@ pub fn capabilities(platform: Platform) -> [ProtocolCapabilities; 4] {
             clipboard: true,
             resize: true,
             multi_monitor: true,
-            evidence: "xrdp interoperability fixture where available and hosted protocol tests",
+            evidence: "Hosted connection, configuration, keymap and failure-path tests; a real xrdp session remains a P23 item",
             limitation: "Bitmap updates only; H.264/GFX and UDP multitransport remain disabled",
         },
         ProtocolCapabilities {
