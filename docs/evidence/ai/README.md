@@ -28,9 +28,9 @@ python3 -B -m unittest discover -s tools -p 'test_*.py'
 
 ## Hosted checks
 
-The draft pull request for #16 attaches the results of:
+| Workflow | Run | Jobs and result |
+|---|---|---|
+| `.github/workflows/ai.yml` | [48092888600](https://github.com/sagehou/termera/actions/runs/48092888600) | `Contracts and agent` (formatting, dependency boundaries, Clippy, the AI suite) passed on Ubuntu 24.04; `Compatibility` passed on Windows 2025 and macOS 15 Intel. |
+| `.github/workflows/ci.yml` | [48092888745](https://github.com/sagehou/termera/actions/runs/48092888745) | The full workspace suite (formatting, check, boundaries, Clippy and tests) passed on Linux, Windows 2025 and macOS 15 Intel. |
 
-- `.github/workflows/ai.yml` — `Contracts and agent` on Ubuntu and `Compatibility` on Windows and macOS.
-- `.github/workflows/ci.yml` — the workspace suite on Linux, macOS and Windows, including the dependency-boundary check.
-
-Hosted run identifiers are added to the pull request and the feature parity matrix after the final commit passes. Merging, closing the issue and releasing remain with the repository owner.
+The code commit is `b16a293`. This environment does not install dependencies, compile, or run tests locally; hosted CI is the acceptance evidence. Merging, closing the issue and releasing remain with the repository owner.
