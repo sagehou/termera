@@ -359,10 +359,10 @@ fn run_query(
     let mut rows = Some(rows);
     let result = execute_with_client(state, command, activity, &mut meta, &mut rows);
     if let Err(error) = result {
-        if needs_reconnect(error) {
-            if let Ok(mut client) = state.client.lock() {
-                client.take();
-            }
+        if needs_reconnect(error)
+            && let Ok(mut client) = state.client.lock()
+        {
+            client.take();
         }
         if let Some(meta) = meta.take() {
             let _ = meta.send(Err(error));
@@ -702,12 +702,11 @@ fn ensure_command_policy(command: &Document, read_only: bool) -> Result<(), Erro
         if name == "aggregate" {
             reject_writing_pipeline(command)?;
         }
-        if name == "explain" {
-            if let Some((_, Bson::Document(nested))) =
+        if name == "explain"
+            && let Some((_, Bson::Document(nested))) =
                 command.iter().find(|(key, _)| key == "explain")
-            {
-                ensure_command_policy(nested, true)?;
-            }
+        {
+            ensure_command_policy(nested, true)?;
         }
         return Ok(());
     }

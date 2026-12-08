@@ -329,10 +329,10 @@ mod tests {
     #[test]
     fn history_is_bounded_owner_scoped_and_redacted() {
         let history = QueryHistory::new(2, MAX_HISTORY_BYTES);
-        let owner = owner(1);
+        let account = owner(1);
         history
             .record(
-                owner,
+                account,
                 connection(),
                 "SELECT 1",
                 Duration::from_millis(4),
@@ -344,19 +344,19 @@ mod tests {
             .unwrap();
         history
             .record(
-                owner,
+                account,
                 connection(),
                 "SELECT 2",
                 Duration::from_millis(5),
                 QueryOutcome::Affected { rows: 0 },
             )
             .unwrap();
-        let recent = history.recent(owner, connection(), 10).unwrap();
+        let recent = history.recent(account, connection(), 10).unwrap();
         assert_eq!(recent.len(), 2);
         assert_eq!(recent[0].sql(), "SELECT 2");
         assert_eq!(recent[1].sql(), "SELECT 1");
-        assert_eq!(history.len(owner).unwrap(), 2);
-        assert!(!history.is_empty(owner).unwrap());
+        assert_eq!(history.len(account).unwrap(), 2);
+        assert!(!history.is_empty(account).unwrap());
         assert!(!format!("{history:?}").contains("SELECT"));
         assert!(!format!("{:?}", recent[0]).contains("SELECT"));
         assert!(
@@ -369,14 +369,14 @@ mod tests {
 
         history
             .record(
-                owner,
+                account,
                 connection(),
                 "SELECT 3",
                 Duration::ZERO,
                 QueryOutcome::from(Error::Conflict),
             )
             .unwrap();
-        let recent = history.recent(owner, connection(), 10).unwrap();
+        let recent = history.recent(account, connection(), 10).unwrap();
         assert_eq!(recent.len(), 2);
         assert_eq!(recent[0].sql(), "SELECT 3");
         assert_eq!(

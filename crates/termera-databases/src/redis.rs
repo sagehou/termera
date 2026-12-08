@@ -539,7 +539,7 @@ fn tabulate(command: &[String], reply: Reply, activity: &QueryActivity) -> Resul
             if items.iter().all(is_scalar) {
                 if name == "HGETALL" && items.len() % 2 == 0 {
                     let mut rows = Vec::with_capacity(items.len() / 2);
-                    for pair in items.chunks_exact(2) {
+                    for pair in items.as_chunks::<2>().0 {
                         rows.push(Row::new(vec![
                             scalar_value(&pair[0])?,
                             scalar_value(&pair[1])?,
@@ -557,7 +557,7 @@ fn tabulate(command: &[String], reply: Reply, activity: &QueryActivity) -> Resul
                     && items.len() % 2 == 0
                 {
                     let mut rows = Vec::with_capacity(items.len() / 2);
-                    for pair in items.chunks_exact(2) {
+                    for pair in items.as_chunks::<2>().0 {
                         rows.push(Row::new(vec![
                             scalar_value(&pair[0])?,
                             scalar_value(&pair[1])?,

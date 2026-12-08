@@ -308,13 +308,13 @@ fn path_segment(text: &str) -> String {
 }
 
 fn ensure_read_only(method: &Method, path: &str) -> Result<(), Error> {
-    if method == &Method::GET || method == &Method::HEAD {
+    if method == Method::GET || method == Method::HEAD {
         return Ok(());
     }
     if has_write_segment(path) {
         return Err(Error::PermissionDenied);
     }
-    if method == &Method::POST {
+    if method == Method::POST {
         let allowed = [
             "_search",
             "_count",

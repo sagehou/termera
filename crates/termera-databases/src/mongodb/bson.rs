@@ -631,7 +631,8 @@ mod tests {
         assert_eq!(parse_command("[]"), Err(Error::InvalidInput));
         assert_eq!(parse_command("not json"), Err(Error::InvalidInput));
         assert_eq!(parse_command(r#"{"a":{"$unknown":1}}"#).unwrap()[0].0, "a");
-        let mut malformed = encode_document(&[("a".into(), Bson::Int32(1))]).unwrap();
+        let document = vec![("a".into(), Bson::Int32(1))];
+        let mut malformed = encode_document(&document).unwrap();
         malformed[0] = 3;
         assert!(decode_document(&malformed).is_err());
     }

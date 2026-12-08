@@ -396,10 +396,10 @@ impl<'a> SchemaNavigator<'a> {
         for row in column_rows {
             let name = text(&row, 1)?;
             let mut detail = Vec::new();
-            if let Some(declared) = optional_text(&row, 2)? {
-                if !declared.is_empty() {
-                    detail.push(declared);
-                }
+            if let Some(declared) = optional_text(&row, 2)?
+                && !declared.is_empty()
+            {
+                detail.push(declared);
             }
             if integer(&row, 3)? != 0 {
                 detail.push("not null".to_owned());
@@ -572,10 +572,10 @@ impl<'a> SchemaNavigator<'a> {
         let mut truncated = false;
         for row in column_rows {
             let mut detail = Vec::new();
-            if let Some(data_type) = optional_text(&row, 1)? {
-                if !data_type.is_empty() {
-                    detail.push(data_type);
-                }
+            if let Some(data_type) = optional_text(&row, 1)?
+                && !data_type.is_empty()
+            {
+                detail.push(data_type);
             }
             if optional_text(&row, 2)?.as_deref() == Some("NO") {
                 detail.push("not null".to_owned());
@@ -734,10 +734,10 @@ impl<'a> SchemaNavigator<'a> {
         let mut truncated = false;
         for row in column_rows {
             let mut detail = Vec::new();
-            if let Some(column_type) = optional_text(&row, 1)? {
-                if !column_type.is_empty() {
-                    detail.push(column_type);
-                }
+            if let Some(column_type) = optional_text(&row, 1)?
+                && !column_type.is_empty()
+            {
+                detail.push(column_type);
             }
             if optional_text(&row, 2)?.as_deref() == Some("NO") {
                 detail.push("not null".to_owned());

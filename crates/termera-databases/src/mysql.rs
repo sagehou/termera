@@ -661,7 +661,7 @@ fn stream_result<T: Protocol>(
     }
     send_started(meta, Started::Rows(metadata))?;
     let mut pages = PageBuilder::new();
-    while let Some(row) = result.next() {
+    for row in result.by_ref() {
         activity.check()?;
         let row = row.map_err(query_error(activity))?;
         let row = row_from_mysql(&row)?;
