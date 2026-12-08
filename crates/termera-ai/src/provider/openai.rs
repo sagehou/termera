@@ -405,7 +405,7 @@ mod tests {
             ("unknown", Error::Unavailable),
         ] {
             let value = json!({"error": {"code": kind, "message": "ignored"}});
-            assert_eq!(error_from(&value), expected);
+            assert_eq!(error_from(&value["error"]), expected);
         }
     }
 }

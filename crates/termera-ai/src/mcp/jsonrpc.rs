@@ -318,6 +318,12 @@ pub fn parse_value(value: Value) -> Result<JsonRpcFrame, JsonRpcError> {
                     "response has result and error",
                 ));
             }
+            if result.is_none() && error.is_none() {
+                return Err(JsonRpcError::new(
+                    INVALID_REQUEST,
+                    "response has no result or error",
+                ));
+            }
             let error = match error {
                 Some(error) => Some(parse_error(error)?),
                 None => None,
