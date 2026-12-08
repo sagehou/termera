@@ -176,10 +176,6 @@ fn profile_with(port: u16, access: AccessPolicy, id: u128) -> ContainerProfile {
     .with_access(access)
 }
 
-fn profile(port: u16, access: AccessPolicy) -> ContainerProfile {
-    profile_with(port, access, 5)
-}
-
 fn context(owner: Owner) -> RequestContext<'static> {
     RequestContext::new(owner, Instant::now() + Duration::from_secs(30), &NEVER)
 }

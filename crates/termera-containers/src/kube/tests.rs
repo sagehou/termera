@@ -240,10 +240,6 @@ fn profile_with(path: PathBuf, access: AccessPolicy, id: u128) -> ContainerProfi
     .with_access(access)
 }
 
-fn profile(path: PathBuf, access: AccessPolicy) -> ContainerProfile {
-    profile_with(path, access, 5)
-}
-
 async fn connect(
     fixture: &Fixture,
     directory: &Path,
