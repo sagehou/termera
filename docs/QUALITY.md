@@ -2,7 +2,9 @@
 
 ## Performance goals
 
-Validate these hypotheses with comparable reference and Termera measurements before setting platform-specific release targets. P03 provides the reproducible harness and a rehearsal. P22 owns reference hardware sampling and the benchmark report. [P22 / #19](https://github.com/sagehou/termera/issues/19)
+Validate these hypotheses with comparable reference and Termera measurements before setting platform-specific release targets. P03 provides the reproducible harness and a rehearsal. P22 owns reference hardware sampling and the benchmark report. [P22 / #19](https://github.com/sagehou/termera/issues/19) · [P22 evidence](evidence/p22/README.md)
+
+The P22 increment adds deterministic component regressions for session counts, high-volume output, scrollback, result grids, monitoring, AI context, approvals, tenant isolation, path traversal and secret handling. It does not replace the matched reference-device measurements; those remain open and are listed with the required devices in the [P22 evidence](evidence/p22/README.md#reference-device-sampling-still-open).
 
 Initial hypotheses to evaluate:
 - Native idle memory should be materially lower than the reference application.
@@ -41,12 +43,30 @@ Record:
 - Queue depth, dropped/coalesced events, and cache sizes.
 
 Platform measurement notes:
-- Windows: process tree, Private Bytes, Working Set, commit, and GPU process allocations.
-- macOS: application/helper process footprint and GPU allocations.
-- Linux: RSS/PSS, renderer/helper processes, and GPU allocations.
-- Android: app PSS, startup, thermal behavior, and background/foreground lifecycle.
+- Windows: process tree, Private Bytes, Working Set, commit, and GPU process allocations. Use [`sample_windows.ps1`](../scripts/benchmarks/sample_windows.ps1); GPU process counters are best effort and must not be added to process memory.
+- macOS: application/helper process footprint and GPU allocations. Use [`sample_macos.py`](../scripts/benchmarks/sample_macos.py) for the `ps` tree and optional `vmmap -summary` footprint; attribute GPU memory with Instruments.
+- Linux: RSS/PSS, renderer/helper processes, and GPU allocations. Use the cgroup v2 [`sample_linux.py`](../scripts/benchmarks/sample_linux.py) scope.
+- Android: app PSS, startup, thermal behavior, and background/foreground lifecycle. Use [`sample_android.py`](../scripts/benchmarks/sample_android.py) and `am start -W`.
 
 Never compare one app's main process against another app's full process tree. Do not hide helper processes, GPU allocations, or caches to make results look better.
+
+## Automated regression suite
+
+The deterministic bounds run in ordinary CI; noisy soak and physical-device sampling run manually or on the [regression schedule](../.github/workflows/regression.yml).
+
+| Bound | Executable check |
+|---|---|
+| 1, 10 and 30 sessions; bounded output queue; clean shutdown | `cargo test -p termera-session --test regression` |
+| Reconnect storm bounded by the retry policy | same suite |
+| 8 MiB terminal stream, 500-line scrollback and 40 resizes | `cargo test -p termera-terminal --features runtime --test regression` |
+| 100k-row result grid, 65,536-row cap, 16-page cache | `cargo test -p termera-databases --test regression` |
+| Context size, approval scope, single-use consent and redacted audit | `cargo test -p termera-ai --test regression` |
+| Path traversal and foreign-owner local access | `cargo test -p termera-files --test security` |
+| Monitoring demand and cache release | `cargo test -p termera-ops` |
+| Sampler parsing and process-tree contracts | `python3 -B -m unittest discover -s scripts/benchmarks -p 'test_*.py'` |
+| 30-second ten-session soak | `TERMERA_SOAK_SECONDS=30 cargo test -p termera-session --test regression -- --ignored --test-threads=1` |
+
+Do not turn unstable wall-clock measurements into blocking thresholds. Bounded queue sizes, row limits, cache sizes, retained history, ownership checks and clean shutdown are stable enough to block; physical device latency, memory and GPU results are report evidence until the reference run is reproducible.
 
 ## Reliability
 
@@ -74,5 +94,6 @@ Never compare one app's main process against another app's full process tree. Do
 - Integration tests using disposable SSH, database, container and Kubernetes fixtures.
 - UI tests for navigation, accessibility, keyboard/IME and destructive confirmations.
 - Cross-platform build matrix in GitHub Actions.
+- Deterministic P22 bounds in normal CI; soak and sampling reports on the regression schedule.
 - Long-running soak tests and resource regression reports.
 - Feature parity matrix updated with test evidence.

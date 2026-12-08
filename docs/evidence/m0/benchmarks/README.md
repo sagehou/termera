@@ -75,6 +75,39 @@ The sampler reads `/proc/<pid>/smaps_rollup` for each member of the scope and ne
 
 Verify the sampler with `python3 -B -m unittest discover -s scripts/benchmarks`. The tests cover nested scopes, exited workers, empty scopes, incomplete memory data and PID namespace visibility.
 
+### Sample a macOS process tree
+
+The macOS sampler follows `ps` children and optionally sums `vmmap -summary` physical footprints. It needs the application process IDs and any helper roots that the OS reparented; add each root with `--root`.
+
+```sh
+python3 scripts/benchmarks/sample_macos.py --root <app-pid> --root <helper-pid> \
+    --samples 61 --interval 1 --footprint > macos-warm-idle-run-1.csv
+```
+
+RSS can double-count shared pages. Record the footprint separately and attribute GPU memory with Instruments/Metal; do not invent a process GPU number.
+
+### Sample a Windows process tree
+
+Run the PowerShell sampler from the desktop session that owns the app. It follows CIM parent links, sums Private Bytes and Working Set, and fills GPU process memory only when the `GPU Process Memory` counters expose a PID instance.
+
+```powershell
+./scripts/benchmarks/sample_windows.ps1 -RootProcessId <app-pid> -Samples 61 `
+  -IntervalSeconds 1 -Output windows-warm-idle-run-1.csv
+```
+
+Do not add `gpu_committed_bytes` to process memory. Leave it blank when the counter set is unavailable.
+
+### Sample an Android package
+
+Use the package PSS and thermal status while the app is in the measured state. Record startup with `adb shell am start -W` and frame timing with Perfetto separately.
+
+```sh
+python3 scripts/benchmarks/sample_android.py --package org.termera.app \
+    --samples 61 --interval 1 > android-idle-run-1.csv
+```
+
+The deterministic P22 component suite and the still-open physical-device matrix are recorded in [P22 evidence](../../p22/README.md).
+
 ## Evidence collected
 
 - Verified the Linux x64 archive SHA-256 against the pinned release. Its payload is a 64-bit x86-64 ELF executable. The Windows, macOS and Android hashes above are publisher metadata.
@@ -82,3 +115,4 @@ Verify the sampler with `python3 -B -m unittest discover -s scripts/benchmarks`.
 - On Debian 12.15 x64, uniTerm v2.0.1 mapped a window under Xvfb after the system WebKitGTK `2.50.6-1~deb12u2` package and its helper executables were installed. Run the app in a D-Bus session. A shared-library-only setup failed because `WebKitNetworkProcess` is launched by its system path. GTK reported software rendering in the virtual session.
 - Three virtual runs used fresh profiles and waited five seconds after the X11 window mapped. Each collected six samples at nominal one-second intervals. For each sample, enumerate descendants of the app PID through `/proc/<pid>/stat` or `ps -eo pid,ppid,comm`, then sum `Rss` and `Pss` from their `smaps_rollup` files. The samples included three processes each: uniTerm, WebKitNetworkProcess and WebKitWebProcess. Run-median PSS was 595,171, 581,957 and 574,330 KiB. This short process-accounting rehearsal used Xvfb, software rendering, and parent/child membership because the container cgroup is read-only. [Raw virtual samples](uniterm-x11-virtual.csv)
 - The development environment is a headless Linux container. Collect physical Windows, macOS, Linux and Android samples using this procedure and compare the Slint and VT proofs when available. No memory or startup target has been frozen. The `60 MB` and `30%` hypotheses in the quality gates remain open.
+- P22 adds deterministic component bounds for sessions, terminal output, result grids, monitoring, AI context, approvals and file/tenant security, plus macOS, Windows and Android samplers. It does not add matched physical reference samples; [P22 evidence](../../p22/README.md) lists the missing devices and review steps.
