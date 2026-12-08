@@ -380,10 +380,7 @@ fn parse_pragma(rest: &str) -> (Option<String>, PragmaForm) {
     (name, form)
 }
 
-fn classify_segment(
-    segment: &str,
-    depth: usize,
-) -> Result<(RiskClass, Vec<&'static str>), Error> {
+fn classify_segment(segment: &str, depth: usize) -> Result<(RiskClass, Vec<&'static str>), Error> {
     let Some(tokens) = tokenize(segment) else {
         return Ok((RiskClass::Mutating, vec!["unparsed_command"]));
     };
@@ -1156,20 +1153,17 @@ mod tests {
     #[test]
     fn split_strings_are_classified_as_commands() {
         assert_eq!(risk("env -S 'rm -rf /'"), RiskClass::Destructive);
-        assert_eq!(risk("env --split-string 'rm -rf /'"), RiskClass::Destructive);
+        assert_eq!(
+            risk("env --split-string 'rm -rf /'"),
+            RiskClass::Destructive
+        );
         assert_eq!(
             risk("env --split-string='rm -rf /'"),
             RiskClass::Destructive
         );
         assert_eq!(risk("env -S\"rm -rf /\""), RiskClass::Destructive);
-        assert_eq!(
-            risk("env -S 'echo $(rm -rf /)'"),
-            RiskClass::Destructive
-        );
-        assert_eq!(
-            risk("env -S 'sh -c \"rm -rf /\"'"),
-            RiskClass::Destructive
-        );
+        assert_eq!(risk("env -S 'echo $(rm -rf /)'"), RiskClass::Destructive);
+        assert_eq!(risk("env -S 'sh -c \"rm -rf /\"'"), RiskClass::Destructive);
         assert_eq!(risk("env -S 'echo hi'"), RiskClass::ReadOnly);
         assert_eq!(
             risk("env -S 'echo hi' rm -rf /"),
