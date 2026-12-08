@@ -29,10 +29,8 @@ use tokio::{
 
 use crate::{
     Column, DatabaseCapabilities, DatabaseConnection, DatabaseEngine, DatabaseProfile,
-    DatabaseProvider, MAX_CELL_BYTES, MAX_COLUMNS, MAX_PARAMETERS, Parameters, Query, QueryActivity,
-    QueryControl, QueryResult, Row, Value,
-    net::Socket,
-    stream::materialized_rows,
+    DatabaseProvider, MAX_CELL_BYTES, MAX_COLUMNS, MAX_PARAMETERS, Parameters, Query,
+    QueryActivity, QueryControl, QueryResult, Row, Value, net::Socket, stream::materialized_rows,
 };
 
 const REDIS_CAPABILITIES: DatabaseCapabilities = DatabaseCapabilities::STREAMING_RESULTS
@@ -514,11 +512,7 @@ enum Reply {
     Array(Option<Vec<Reply>>),
 }
 
-fn tabulate(
-    command: &[String],
-    reply: Reply,
-    activity: &QueryActivity,
-) -> Result<Prepared, Error> {
+fn tabulate(command: &[String], reply: Reply, activity: &QueryActivity) -> Result<Prepared, Error> {
     let name = command
         .first()
         .map_or_else(String::new, |value| value.to_ascii_uppercase());
@@ -527,39 +521,50 @@ fn tabulate(
             if items.is_empty() {
                 return Ok((vec![Column::new("value", None)?], Vec::new()));
             }
+            if name == "SCAN" && items.len() == 2 {
+                let cursor = scalar_value(&items[0])?;
+                let Reply::Array(Some(keys)) = &items[1] else {
+                    return Err(Error::Internal);
+                };
+                let columns = vec![Column::new("cursor", None)?, Column::new("key", None)?];
+                if keys.is_empty() {
+                    return Ok((columns, vec![Row::new(vec![cursor, Value::Null])?]));
+                }
+                let rows = keys
+                    .iter()
+                    .map(|key| Row::new(vec![cursor.clone(), scalar_value(key)?]))
+                    .collect::<Result<Vec<_>, _>>()?;
+                return Ok((columns, rows));
+            }
             if items.iter().all(is_scalar) {
                 if name == "HGETALL" && items.len() % 2 == 0 {
                     let mut rows = Vec::with_capacity(items.len() / 2);
-                    for pair in items.chunks_exact(2) {
+                    for pair in items.as_chunks::<2>().0 {
                         rows.push(Row::new(vec![
                             scalar_value(&pair[0])?,
                             scalar_value(&pair[1])?,
                         ])?);
                     }
                     return Ok((
-                        vec![
-                            Column::new("field", None)?,
-                            Column::new("value", None)?,
-                        ],
+                        vec![Column::new("field", None)?, Column::new("value", None)?],
                         rows,
                     ));
                 }
                 if name == "ZRANGE"
-                    && command.iter().any(|arg| arg.eq_ignore_ascii_case("WITHSCORES"))
+                    && command
+                        .iter()
+                        .any(|arg| arg.eq_ignore_ascii_case("WITHSCORES"))
                     && items.len() % 2 == 0
                 {
                     let mut rows = Vec::with_capacity(items.len() / 2);
-                    for pair in items.chunks_exact(2) {
+                    for pair in items.as_chunks::<2>().0 {
                         rows.push(Row::new(vec![
                             scalar_value(&pair[0])?,
                             scalar_value(&pair[1])?,
                         ])?);
                     }
                     return Ok((
-                        vec![
-                            Column::new("member", None)?,
-                            Column::new("score", None)?,
-                        ],
+                        vec![Column::new("member", None)?, Column::new("score", None)?],
                         rows,
                     ));
                 }
@@ -567,12 +572,12 @@ fn tabulate(
                     .iter()
                     .map(|item| Row::new(vec![scalar_value(item)?]))
                     .collect::<Result<Vec<_>, _>>()?;
-                return Ok((
-                    vec![Column::new("value", None)?],
-                    rows,
-                ));
+                return Ok((vec![Column::new("value", None)?], rows));
             }
-            if items.iter().all(|item| matches!(item, Reply::Array(Some(_)))) {
+            if items
+                .iter()
+                .all(|item| matches!(item, Reply::Array(Some(_))))
+            {
                 let width = items
                     .iter()
                     .map(|item| match item {
@@ -613,10 +618,7 @@ fn tabulate(
                 .iter()
                 .map(|item| Row::new(vec![Value::Text(render_reply(item))]))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok((
-                vec![Column::new("value", None)?],
-                rows,
-            ))
+            Ok((vec![Column::new("value", None)?], rows))
         }
         reply => {
             activity.check()?;
@@ -751,7 +753,10 @@ fn parse_command(sql: &str) -> Result<Vec<String>, Error> {
     if arguments.len() > MAX_PARAMETERS {
         return Err(Error::ResourceExhausted);
     }
-    if arguments.iter().any(|argument| argument.len() > MAX_CELL_BYTES) {
+    if arguments
+        .iter()
+        .any(|argument| argument.len() > MAX_CELL_BYTES)
+    {
         return Err(Error::ResourceExhausted);
     }
     Ok(arguments)
@@ -899,12 +904,26 @@ mod tests {
 
     #[test]
     fn provider_reports_redis_capabilities() {
-        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         let provider = RedisProvider::new(runtime.handle().clone());
         assert_eq!(provider.engine(), DatabaseEngine::Redis);
-        assert!(provider.capabilities().contains(DatabaseCapabilities::STREAMING_RESULTS));
-        assert!(provider.capabilities().contains(DatabaseCapabilities::QUERY_CANCELLATION));
-        assert!(!provider.capabilities().contains(DatabaseCapabilities::TRANSACTIONS));
+        assert!(
+            provider
+                .capabilities()
+                .contains(DatabaseCapabilities::STREAMING_RESULTS)
+        );
+        assert!(
+            provider
+                .capabilities()
+                .contains(DatabaseCapabilities::QUERY_CANCELLATION)
+        );
+        assert!(
+            !provider
+                .capabilities()
+                .contains(DatabaseCapabilities::TRANSACTIONS)
+        );
     }
 
     fn command(parts: &[&str]) -> Vec<String> {
@@ -947,6 +966,38 @@ mod tests {
             ensure_command_policy(&["FLUSHALL".into()], false),
             Err(Error::PermissionDenied)
         );
+    }
+
+    #[test]
+    fn scan_is_presented_as_cursor_and_keys() {
+        let command = vec!["SCAN".to_owned(), "0".to_owned()];
+        let reply = Reply::Array(Some(vec![
+            Reply::Bulk(Some(b"7".to_vec())),
+            Reply::Array(Some(vec![
+                Reply::Bulk(Some(b"alpha".to_vec())),
+                Reply::Bulk(Some(b"beta".to_vec())),
+            ])),
+        ]));
+        let activity = QueryActivity::new(
+            QueryControl::new(),
+            Instant::now() + std::time::Duration::from_secs(5),
+            Arc::new(|| ()),
+        );
+        let (columns, rows) = tabulate(&command, reply, &activity).unwrap();
+        assert_eq!(columns[0].name(), "cursor");
+        assert_eq!(columns[1].name(), "key");
+        assert_eq!(rows[0].get(0), Some(&Value::Text("7".into())));
+        assert_eq!(rows[0].get(1), Some(&Value::Text("alpha".into())));
+        assert_eq!(rows[1].get(1), Some(&Value::Text("beta".into())));
+
+        let reply = Reply::Array(Some(vec![
+            Reply::Bulk(Some(b"0".to_vec())),
+            Reply::Array(Some(Vec::new())),
+        ]));
+        let (columns, rows) = tabulate(&command, reply, &activity).unwrap();
+        assert_eq!(columns[0].name(), "cursor");
+        assert_eq!(rows[0].get(0), Some(&Value::Text("0".into())));
+        assert_eq!(rows[0].get(1), Some(&Value::Null));
     }
 
     #[test]

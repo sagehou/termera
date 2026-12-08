@@ -22,7 +22,8 @@ use std::{
 use termera_databases::{
     DatabaseConnection, DatabaseEndpoint, DatabaseEngine, DatabaseProfile, DatabaseProvider,
     DatabaseTls, MAX_BATCH_ROWS, MysqlProvider, Parameters, PostgresProvider, Query, QueryControl,
-    QueryResult, Row, RowSet, Value,
+    QueryResult, Row, RowDelete, RowInsert, RowMutation, RowSet, RowUpdate, SchemaNavigator,
+    SchemaNodeKind, SchemaPath, SqlTable, Value,
 };
 use termera_domain::{ConnectionId, Error, Owner, RequestContext, TenantId, UserId};
 use termera_security::SecretBytes;
@@ -133,21 +134,21 @@ impl TestServer {
     }
 
     fn insert_values(&self, columns: usize, rows: usize) -> String {
-        let row = if self.postgres() {
-            let placeholders = (1..=columns)
-                .map(|index| format!("${index}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("({placeholders})")
-        } else {
-            let placeholders = std::iter::repeat_n("?", columns)
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("({placeholders})")
-        };
-        std::iter::repeat_n(row, rows)
-            .collect::<Vec<_>>()
-            .join(", ")
+        let mut index = 1_usize;
+        let mut tuples = Vec::with_capacity(rows);
+        for _ in 0..rows {
+            let mut placeholders = Vec::with_capacity(columns);
+            for _ in 0..columns {
+                if self.postgres() {
+                    placeholders.push(format!("${index}"));
+                    index += 1;
+                } else {
+                    placeholders.push("?".to_owned());
+                }
+            }
+            tuples.push(format!("({})", placeholders.join(", ")));
+        }
+        tuples.join(", ")
     }
 }
 
@@ -258,6 +259,7 @@ async fn run_network_suite(server: &TestServer, provider: Arc<dyn DatabaseProvid
     parameter_round_trip(connection.as_ref()).await;
     metadata_and_errors(connection.as_ref(), server).await;
     transactions(connection.as_ref()).await;
+    workbench_services(connection.as_ref(), server).await;
     bounded_streaming(connection.as_ref(), server).await;
     cancellation(connection.as_ref(), server).await;
     deadline(connection.as_ref(), server).await;
@@ -443,6 +445,141 @@ async fn transactions(connection: &dyn DatabaseConnection) {
     .await;
     execute_ok(connection, "COMMIT", Parameters::None).await;
     assert_eq!(count(connection).await, 2);
+}
+
+async fn workbench_services(connection: &dyn DatabaseConnection, server: &TestServer) {
+    let never = || false;
+    let control = QueryControl::new();
+    let request = RequestContext::new(owner(1), Instant::now() + WAIT, &never);
+    let navigator = SchemaNavigator::new(connection, server.engine).expect("schema navigator");
+    let root = navigator
+        .list(request, &control, &SchemaPath::root())
+        .await
+        .expect("schema roots");
+    let (kind, name) = if server.postgres() {
+        (SchemaNodeKind::Schema, "public")
+    } else {
+        (SchemaNodeKind::Database, server.database.as_str())
+    };
+    assert!(
+        root.nodes()
+            .iter()
+            .any(|node| node.kind() == kind && node.name() == name),
+        "missing schema root {name}"
+    );
+    let database = SchemaPath::root().push(kind, name).expect("schema path");
+    let tables = navigator
+        .list(request, &control, &database)
+        .await
+        .expect("schema tables");
+    assert!(
+        tables
+            .nodes()
+            .iter()
+            .any(|node| node.name() == "termera_network_items"),
+        "missing network items table"
+    );
+    let table_path = database
+        .push(SchemaNodeKind::Table, "termera_network_items")
+        .expect("table path");
+    let columns = navigator
+        .list(request, &control, &table_path)
+        .await
+        .expect("schema columns");
+    let column_names = columns
+        .nodes()
+        .iter()
+        .filter(|node| node.kind() == SchemaNodeKind::Column)
+        .map(|node| node.name())
+        .collect::<Vec<_>>();
+    assert!(column_names.contains(&"id"));
+    assert!(column_names.contains(&"name"));
+
+    execute_ok(
+        connection,
+        "DROP TABLE IF EXISTS termera_network_edit",
+        Parameters::None,
+    )
+    .await;
+    execute_ok(
+        connection,
+        "CREATE TABLE termera_network_edit (\
+            id BIGINT PRIMARY KEY, name VARCHAR(64) NOT NULL, version BIGINT NOT NULL)",
+        Parameters::None,
+    )
+    .await;
+    let table = SqlTable::new("termera_network_edit").expect("edit table");
+    let table = if server.postgres() {
+        table.in_schema("public").expect("edit schema")
+    } else {
+        table
+            .in_database(server.database.as_str())
+            .expect("edit database")
+    };
+    let insert = RowMutation::Insert(
+        RowInsert::new(
+            table.clone(),
+            [
+                ("id".to_owned(), Value::Integer(1)),
+                ("name".to_owned(), Value::Text("alpha".to_owned())),
+                ("version".to_owned(), Value::Integer(1)),
+            ],
+        )
+        .expect("insert plan"),
+    );
+    let outcome = insert
+        .apply(connection, server.engine, false, request, &control)
+        .await
+        .expect("insert row");
+    assert_eq!(outcome.affected_rows(), 1);
+
+    let update = RowMutation::Update(
+        RowUpdate::new(
+            table.clone(),
+            [("id".to_owned(), Value::Integer(1))],
+            [
+                ("name".to_owned(), Value::Text("beta".to_owned())),
+                ("version".to_owned(), Value::Integer(2)),
+            ],
+        )
+        .expect("update plan")
+        .with_version("version", Value::Integer(1))
+        .expect("version guard"),
+    );
+    update
+        .apply(connection, server.engine, false, request, &control)
+        .await
+        .expect("update row");
+
+    let stale = RowMutation::Update(
+        RowUpdate::new(
+            table.clone(),
+            [("id".to_owned(), Value::Integer(1))],
+            [("name".to_owned(), Value::Text("gamma".to_owned()))],
+        )
+        .expect("stale plan")
+        .with_version("version", Value::Integer(1))
+        .expect("stale guard"),
+    );
+    assert_eq!(
+        stale
+            .apply(connection, server.engine, false, request, &control)
+            .await
+            .expect_err("stale update"),
+        Error::SourceChanged
+    );
+
+    let delete = RowMutation::Delete(
+        RowDelete::new(table, [("id".to_owned(), Value::Integer(1))])
+            .expect("delete plan")
+            .with_version("version", Value::Integer(2))
+            .expect("delete guard"),
+    );
+    let outcome = delete
+        .apply(connection, server.engine, false, request, &control)
+        .await
+        .expect("delete row");
+    assert_eq!(outcome.affected_rows(), 1);
 }
 
 async fn bounded_streaming(connection: &dyn DatabaseConnection, server: &TestServer) {

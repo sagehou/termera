@@ -68,7 +68,9 @@ impl ScramClient {
         if !server_nonce.starts_with(client_nonce) || server_nonce.len() == client_nonce.len() {
             return Err(Error::AuthenticationFailed);
         }
-        let salt = STANDARD.decode(salt).map_err(|_| Error::AuthenticationFailed)?;
+        let salt = STANDARD
+            .decode(salt)
+            .map_err(|_| Error::AuthenticationFailed)?;
         if salt.is_empty() {
             return Err(Error::AuthenticationFailed);
         }
@@ -85,11 +87,7 @@ impl ScramClient {
         let proof = xor(&client_key, &client_signature);
         let server_key = hmac(&self.salted, b"Server Key");
         self.server_signature = Some(hmac(&server_key, auth_message.as_bytes()));
-        Ok(format!(
-            "{client_final_without_proof},p={}",
-            STANDARD.encode(proof)
-        )
-        .into_bytes())
+        Ok(format!("{client_final_without_proof},p={}", STANDARD.encode(proof)).into_bytes())
     }
 
     pub(crate) fn verify(&self, server_final: &[u8]) -> Result<(), Error> {
@@ -204,7 +202,11 @@ mod tests {
         client
             .verify(b"v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
             .unwrap();
-        assert!(client.verify(b"v=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").is_err());
+        assert!(
+            client
+                .verify(b"v=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+                .is_err()
+        );
     }
 
     #[test]

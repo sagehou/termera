@@ -18,15 +18,12 @@ use reqwest::Method;
 use serde_json::{Value as JsonValue, json};
 use termera_domain::{CapabilityFuture, Error, Owner, RequestContext};
 use termera_security::SecretBytes;
-use tokio::{
-    sync::Semaphore,
-    time::timeout_at,
-};
+use tokio::{sync::Semaphore, time::timeout_at};
 
 use crate::{
     Column, DatabaseCapabilities, DatabaseConnection, DatabaseEngine, DatabaseProfile,
-    DatabaseProvider, Parameters, Query, QueryActivity, QueryControl, QueryResult, Row, Value,
-    MAX_CELL_BYTES, MAX_COLUMNS,
+    DatabaseProvider, MAX_CELL_BYTES, MAX_COLUMNS, Parameters, Query, QueryActivity, QueryControl,
+    QueryResult, Row, Value,
     http::{self, HttpClient},
     sql::{self, SqlDialect},
     stream::materialized_rows,
@@ -161,11 +158,7 @@ impl DatabaseConnection for RqliteConnection {
                 .clone()
                 .try_acquire_owned()
                 .map_err(|_| Error::ResourceExhausted)?;
-            let activity = QueryActivity::new(
-                control.clone(),
-                request.deadline(),
-                Arc::new(|| ()),
-            );
+            let activity = QueryActivity::new(control.clone(), request.deadline(), Arc::new(|| ()));
             let read = self.read_only || is_query_keyword(&facts.first_keyword);
             let path = if read { "/db/query" } else { "/db/execute" };
             let url = self.client.url(&self.host, self.port, path)?;
@@ -313,13 +306,13 @@ fn rows_from_result(result: &JsonValue, activity: QueryActivity) -> Result<Query
 
 fn affected_from_result(result: &JsonValue) -> Result<QueryResult, Error> {
     statement_error(result)?;
+    // rqlite omits `rows_affected` for some DDL statements. Treat a missing
+    // count as zero rather than turning a successful statement into an error.
     let rows_affected = result
         .get("rows_affected")
         .and_then(JsonValue::as_u64)
-        .ok_or(Error::Unavailable)?;
-    let last_insert_id = result
-        .get("last_insert_id")
-        .and_then(JsonValue::as_i64);
+        .unwrap_or(0);
+    let last_insert_id = result.get("last_insert_id").and_then(JsonValue::as_i64);
     Ok(QueryResult::affected(rows_affected, last_insert_id))
 }
 
@@ -328,14 +321,10 @@ fn cell_value(value: &JsonValue, declared: Option<&str>) -> Result<Value, Error>
         return Ok(Value::Null);
     }
     match declared.map(str::to_ascii_lowercase).as_deref() {
-        Some("integer" | "int") => value
-            .as_i64()
-            .map(Value::Integer)
-            .ok_or(Error::Unsupported),
-        Some("real" | "float" | "double") => value
-            .as_f64()
-            .map(Value::Real)
-            .ok_or(Error::Unsupported),
+        Some("integer" | "int") => value.as_i64().map(Value::Integer).ok_or(Error::Unsupported),
+        Some("real" | "float" | "double") => {
+            value.as_f64().map(Value::Real).ok_or(Error::Unsupported)
+        }
         Some("text" | "string") => Ok(Value::Text(match value {
             JsonValue::String(text) => text.clone(),
             other => other.to_string(),
@@ -389,7 +378,12 @@ fn statement_error(result: &JsonValue) -> Result<(), Error> {
 fn response_error(status: reqwest::StatusCode, bytes: &[u8]) -> Error {
     let message = serde_json::from_slice::<JsonValue>(bytes)
         .ok()
-        .and_then(|value| value.get("error").and_then(JsonValue::as_str).map(str::to_owned));
+        .and_then(|value| {
+            value
+                .get("error")
+                .and_then(JsonValue::as_str)
+                .map(str::to_owned)
+        });
     match message {
         Some(message) => sql_error(&message),
         None => http::status_error(status),
@@ -489,6 +483,16 @@ mod tests {
     }
 
     #[test]
+    fn ddl_results_without_rows_affected_are_zero() {
+        let result = serde_json::json!({});
+        let affected = affected_from_result(&result)
+            .unwrap()
+            .as_affected()
+            .expect("affected result");
+        assert_eq!(affected.rows_affected(), 0);
+    }
+
+    #[test]
     fn http_success_with_statement_error_is_not_a_success() {
         let body = json!({"results": [{"error": "no such table: missing"}]});
         let activity = QueryActivity::new(
@@ -497,7 +501,10 @@ mod tests {
             Arc::new(|| ()),
         );
         let result = body.pointer("/results/0").expect("statement result");
-        assert_eq!(rows_from_result(result, activity).unwrap_err(), Error::NotFound);
+        assert_eq!(
+            rows_from_result(result, activity).unwrap_err(),
+            Error::NotFound
+        );
 
         let body = json!({"results": [{"error": "UNIQUE constraint failed: items.id"}]});
         let result = body.pointer("/results/0").expect("statement result");

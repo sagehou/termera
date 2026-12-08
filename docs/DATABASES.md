@@ -1,6 +1,6 @@
 # Database providers
 
-`termera-databases` is the UI-independent database framework for P16 [#14](https://github.com/sagehou/termera/issues/14). It implements the provider contract, validated connection profiles with owner-scoped credential references, single-statement query execution, checked parameter binding, cancellation and timeouts, bounded result streaming, SQL adapters for SQLite, PostgreSQL/CockroachDB, MySQL/MariaDB/TiDB and rqlite, and native-command adapters for Redis, MongoDB and Elasticsearch. The workbench UI, schema tree, typed transactions, row editing, and the remaining reference engines are later increments.
+`termera-databases` is the UI-independent database framework for P16 [#14](https://github.com/sagehou/termera/issues/14). It implements the provider contract, validated connection profiles with owner-scoped credential references, single-statement query execution, checked parameter binding, cancellation and timeouts, bounded result streaming, SQL adapters for SQLite, PostgreSQL/CockroachDB, MySQL/MariaDB/TiDB and rqlite, native-command adapters for Redis, MongoDB and Elasticsearch, and the workbench services described below. The native and Web workbench views, application routing, and the remaining reference engines are later increments.
 
 The crate depends on `termera-domain` for request scope and stable errors and on `termera-security` for opaque credential references. It does not depend on Slint, Svelte, or a terminal engine.
 
@@ -37,12 +37,12 @@ A profile stores only routing metadata and an opaque credential reference. It ne
 
 | Engine | State | Notes |
 |---|---|---|
-| SQLite | in-progress | Provider, connection, positional and named parameter binding, streaming, cancellation, transactions through SQL, `RETURNING`, read-only mode. Schema navigation, typed transactions and row editing are pending. |
-| PostgreSQL | in-progress | Provider, connection, positional parameter binding, prepared statements, streaming, cancellation, transactions through SQL, `RETURNING`, read-only session mode, TLS with public roots or a profile CA. Schema navigation, typed transactions and row editing are pending. |
+| SQLite | in-progress | Provider, connection, positional and named parameter binding, streaming, cancellation, transactions through SQL, `RETURNING`, read-only mode. Schema navigation, typed transactions, safe row editing, query history, result grid and CSV/JSON transfer services are implemented; the native UI is pending. |
+| PostgreSQL | in-progress | Provider, connection, positional parameter binding, prepared statements, streaming, cancellation, transactions through SQL, `RETURNING`, read-only session mode, TLS with public roots or a profile CA. Schema navigation, typed transactions, safe row editing, query history, result grid and CSV/JSON transfer services are implemented; the native UI and complex result types are pending. |
 | CockroachDB | in-progress | Uses the PostgreSQL adapter and pgwire path. Compatibility is defined by the scalar type and SQL boundaries below; `NUMERIC` results and arrays are not decoded yet. |
-| MySQL | in-progress | Provider, connection, positional parameter binding, text/prepared execution, streaming, cancellation through a second `KILL QUERY` session, transactions through SQL, read-only session mode, TLS with public roots or a profile CA. Schema navigation, typed transactions and row editing are pending. |
+| MySQL | in-progress | Provider, connection, positional parameter binding, text/prepared execution, streaming, cancellation through a second `KILL QUERY` session, transactions through SQL, read-only session mode, TLS with public roots or a profile CA. Schema navigation, typed transactions, safe row editing, query history, result grid and CSV/JSON transfer services are implemented; the native UI is pending. |
 | MariaDB | in-progress | Same adapter as MySQL. The provider does not advertise `ROW_RETURNING` because the guarantee does not hold across MySQL, MariaDB releases and TiDB. |
-| TiDB | in-progress | MySQL wire protocol; the hosted suite covers connect, queries, parameters, streaming, transactions, read-only mode and cancellation against a standalone TiDB server. |
+| TiDB | in-progress | MySQL wire protocol; the hosted suite covers connect, queries, parameters, streaming, transactions, read-only mode, schema navigation, safe row editing and cancellation against a standalone TiDB server. TiDB currently treats session read-only as a no-op; the adapter's statement allowlist is the write boundary. |
 | rqlite | in-progress | Provider over the rqlite HTTP API. One SQL statement per request, positional parameters, bounded pages, local cancellation and a read-only query endpoint. No interactive transactions, named parameters or `ROW_RETURNING`. |
 | Redis | in-progress | Provider over RESP. One command line per query, typed scalar/array results, bounded reply parsing, a read-only command allowlist and local cancellation by closing the socket. No SQL parameters or transactions. |
 | MongoDB | in-progress | Provider over OP_MSG with BSON and SCRAM-SHA-256. One JSON command per query, cursor streaming through `getMore`, write-affecting counts, a read-only command policy and local cancellation by closing the socket. No SQL parameters or transactions. |
@@ -142,7 +142,7 @@ A server-side cancellation maps SQLSTATE `57014` to `cancelled` (or `deadline_ex
 
 ### Transactions and read-only profiles
 
-`BEGIN`, `COMMIT`, and `ROLLBACK` execute on the primary session. A read-only profile runs `SET SESSION TRANSACTION READ ONLY`, with `SET SESSION tx_read_only = 1` as the compatibility fallback for older servers. The statement allowlist rejects session changes, transaction control, and writes before dispatch. The server-side session mode remains the data boundary; the read-only profile is not a sandbox for stored routines or server-side file operations.
+`BEGIN`, `COMMIT`, and `ROLLBACK` execute on the primary session. A read-only profile runs `SET SESSION TRANSACTION READ ONLY`, with `SET SESSION tx_read_only = 1` as the compatibility fallback for older servers. The statement allowlist rejects session changes, transaction control, and writes before dispatch. The server-side session mode remains the data boundary for MySQL and MariaDB; the read-only profile is not a sandbox for stored routines or server-side file operations. TiDB does not currently enforce session read-only (error `1235` identifies the no-op); for TiDB the adapter's statement allowlist is the only local write boundary and the database account's privileges are the remaining boundary.
 
 ### Cancellation and timeouts
 
@@ -181,7 +181,7 @@ TiDB's common transaction and availability codes (`9004`, `9001`, `9002`, `9005`
 - Positional `?` parameters are sent as the rqlite statement array. Named parameters and binary parameters are not supported in this increment and return `unsupported`.
 - The adapter uses the SQLite lexical scanner, so a script or a second statement is rejected before the request. A read-only profile uses the query endpoint and the `SELECT`/`EXPLAIN`/`VALUES`/`TABLE`/`WITH` allowlist.
 - `INTEGER`, `REAL`, `TEXT`, `BOOLEAN`, `BLOB`, `NULL` and rqlite time values map to the framework's scalar values. A blob is decoded from rqlite's base64 representation. Column names and declared types are preserved when the response supplies them.
-- rqlite commits one request at a time. Interactive `BEGIN`/`COMMIT` transactions, `ROW_RETURNING`, schema navigation and last-insert guarantees are outside this increment.
+- rqlite commits one request at a time. Interactive `BEGIN`/`COMMIT` transactions, `ROW_RETURNING` and last-insert guarantees are outside this increment. Schema navigation uses a synthetic `main` database over `sqlite_schema`; typed transactions and safe row editing are therefore unavailable.
 - Cancellation stops the local HTTP wait and closes the request; it cannot interrupt a statement already accepted by the server. The adapter therefore labels cancellation as local in the capability matrix.
 - SQL errors are mapped from rqlite's error text without exposing that text to callers: missing relations become `not_found`, unique/constraint/lock failures become `conflict`, syntax and type errors become `invalid_input`, and authorization failures become `permission_denied`. A per-statement `error` in an HTTP 200 response is mapped through the same rules and is never treated as an empty or successful result; a top-level `error` keeps its existing status/error handling.
 
@@ -261,7 +261,13 @@ Do not log SQL, command text, parameter values, row values, or credentials. The 
 
 ## Verification
 
-The database workflow runs formatting, workspace-boundary checks, Clippy and the SQLite suite on every change. It also starts each network engine in a separate hosted job and runs the matching suite with `--ignored`: the SQL `network` suite for PostgreSQL, CockroachDB, MySQL, MariaDB and TiDB, and the `engines` suite for Redis, MongoDB, Elasticsearch and rqlite. This increment provides the jobs and fixtures; the hosted results are still pending and must be recorded on the draft PR before merge.
+The database workflow runs formatting, workspace-boundary checks, Clippy and the SQLite suite on every change. It also starts each network engine in a separate hosted job and runs the matching suite with `--ignored`: the SQL `network` suite for PostgreSQL, CockroachDB, MySQL, MariaDB and TiDB, and the `engines` suite for Redis, MongoDB, Elasticsearch and rqlite. The hosted results for the final workbench head are recorded on the draft PR.
+
+Hosted evidence for this increment:
+
+- Database providers run [47981209046](https://github.com/sagehou/termera/actions/runs/47981209046): SQLite, PostgreSQL, CockroachDB, MySQL, MariaDB, TiDB, Redis, MongoDB, Elasticsearch and rqlite jobs passed.
+- Rust CI run [47981209090](https://github.com/sagehou/termera/actions/runs/47981209090): Linux, macOS and Windows workspace jobs passed.
+- Draft PR [#68](https://github.com/sagehou/termera/pull/68).
 
 ```sh
 cargo fmt --all -- --check
@@ -290,6 +296,7 @@ The same environment convention applies to `TERMERA_TEST_COCKROACH_*`, `TERMERA_
 | Cancellation and timeouts | `sqlite_cancels_running_statements_and_recovers`, `sqlite_honors_request_cancellation_and_deadlines`, `sqlite_cancels_streaming_results_and_rejects_concurrent_queries`, `streams_deliver_pages_and_observe_cancellation_and_deadlines`, `cancellation` and `deadline` in the network suite, `elasticsearch_cancels_an_inflight_request` |
 | Bounded result streaming | `rows_and_pages_enforce_bounded_budgets`, `sqlite_streams_large_results_in_bounded_pages`, `bounded_streaming` in the network suite |
 | SQLite end-to-end | `sqlite_executes_parameterized_statements_end_to_end`, `sqlite_keeps_transaction_state_on_one_connection`, `sqlite_file_lifecycle_read_only_and_reopen` |
+| Workbench services | `workbench_schema_navigation_lists_sqlite_objects`, `workbench_transaction_commits_and_rolls_back`, `workbench_safe_row_editing_uses_optimistic_concurrency`, `workbench_result_grid_and_transfer_are_bounded_and_round_trip`, `workbench_services` in the network suite, and the `workbench::*` unit suites |
 | Network end-to-end | `create_items`, `parameter_round_trip`, `metadata_and_errors`, `transactions`, `read_only`, `ownership_and_close`, `tls_root_validation` in the network suite |
 | Ownership and lifecycle | `sqlite_rejects_cross_owner_and_invalid_bindings`, `sqlite_file_lifecycle_read_only_and_reopen`, `dropping_a_stream_abandons_the_query`, `ownership_and_close` in the network suite |
 | Read-only policy | `access_policy_rejects_implicit_creation_and_read_only_creation`, `ensure_read_only` scanner tests, `read_only` in the network suite |
@@ -351,7 +358,7 @@ The network adapters add reviewed crates; all are compatible with GPL-3.0-only d
 | CockroachDB | PostgreSQL wire path; scalar types above. `NUMERIC`, arrays, ranges, and Cockroach-specific types are not decoded yet. |
 | MySQL | 5.7/8.0 wire protocol; `mysql_native_password` and `caching_sha2_password`; TLS required by default. |
 | MariaDB | MySQL wire protocol; `ed25519` and client certificates are not enabled. `SET SESSION TRANSACTION READ ONLY` falls back to `tx_read_only`. |
-| TiDB | MySQL wire protocol; standalone unistore fixture in CI; TiDB-specific error codes are mapped where they reach the driver. |
+| TiDB | MySQL wire protocol; standalone unistore fixture in CI; TiDB-specific error codes are mapped where they reach the driver. Session read-only is a TiDB no-op, so the local statement allowlist is the write boundary. |
 | TLS | Public roots plus one optional profile CA. No custom cipher policy, SNI override, or client certificate yet. |
 | Types | SQL network results are scalar; complex SQL types return `unsupported` rather than being silently stringified. Native adapters render documents and objects as JSON text. |
 | Parameters | SQL network adapters are positional only; Redis, MongoDB and Elasticsearch do not accept SQL parameter sets. |
@@ -375,11 +382,28 @@ Issue [#14](https://github.com/sagehou/termera/issues/14) also lists engines tha
 
 These engines must not be advertised as supported until the evidence is recorded and the provider is implemented behind the same owner, cancellation, timeout and bounded-stream contract. Profiles for them are not registered in `DatabaseProviders`.
 
+## Workbench services
+
+The workbench layer is UI-independent and sits directly on the provider contracts. It does not resolve saved profiles or own the native/Web views.
+
+| Service | Behavior |
+|---|---|
+| `QueryDraft` | Validates an editable statement buffer. Empty drafts are allowed while editing; execution reuses the normal `Query` checks. |
+| `QueryHistory` | A bounded, owner- and connection-scoped in-memory ring. It stores SQL text plus stable outcome codes, never parameters or row values, and is never logged or persisted. Defaults: 100 entries and 4 MiB of statement text. |
+| `ResultGrid` | A forward-only virtualized page cache over `RowSet`. Default bounds: 16 cached pages and 65,536 observed rows. Loaded pages evict from the front; a request for an evicted or not-yet-loaded page returns `not_found` so the view can load forward or ask the user to rerun. |
+| `SchemaNavigator` | One-level-at-a-time tree listing, capped at 512 nodes per call. SQLite roots are attached databases; PostgreSQL/CockroachDB roots are schemas; MySQL/MariaDB/TiDB roots are databases; rqlite exposes a synthetic `main`; Redis lists `SCAN` keys; MongoDB lists collections and indexes; Elasticsearch lists indices. System catalogs are hidden by default. |
+| `Transaction` | A typed `BEGIN`/`COMMIT`/`ROLLBACK` guard over one serialized connection. A cancellation, deadline, or lost transport while finishing reports `outcome_unknown` because the server may have committed first. Dropping a `Transaction` does not silently roll back; the caller must finish it. |
+| Row mutations | `RowInsert`, `RowUpdate` and `RowDelete` quote identifiers and bind every value. Updates and deletes require stable key values and may carry an optimistic version column. Each mutation shows its engine, qualified table, operation and expected row count; update/delete require confirmation. Exactly one affected row is required, otherwise the transaction rolls back with `source_changed`. Read-only profiles are refused before dispatch. |
+| CSV/JSON transfer | Export consumes a `RowSet` and streams bounded chunks to a caller-supplied sink. CSV import is one transaction, one parameterized multi-row statement per batch, and rolls back on any malformed or rejected row. Limits: 16 MiB, 100,000 rows, 256 columns, 1 MiB per field and 4 MiB per row. CSV export guards spreadsheet formulas by default; `null_text` defaults to `\N`. |
+
+Schema listings are display metadata only. They are not used to build identifiers for row editing; the caller supplies a separately validated `SqlTable` and key columns. Row values and SQL text are omitted from Debug output throughout this layer.
+
+The native and Web workbench UI, virtualized table rendering, query-editor controls, and application routing remain follow-up work. The services are ready to be consumed in-process or through the shared application boundary.
+
 ## Next increments
 
 1. Route saved database profiles and `Capability::Database` through the shared application boundary.
-2. Add schema navigation and the native result grid with virtualized pages.
-3. Add safe row editing with transactions and optimistic concurrency where the engine supports it.
-4. Add custom CA and client-certificate profile fields, then positive TLS fixtures for every network engine.
-5. Add the independently validated engines (`Oracle`, `SQL Server`, `ClickHouse`, `DM`, `GBase 8s`) with their own capability matrices and fixtures.
-6. Add query history, import/export, and typed transaction APIs.
+2. Add the native and Web workbench views that consume `SchemaNavigator`, `ResultGrid`, `QueryHistory`, transactions and row mutations.
+3. Add custom CA and client-certificate profile fields, then positive TLS fixtures for every network engine.
+4. Add the independently validated engines (`Oracle`, `SQL Server`, `ClickHouse`, `DM`, `GBase 8s`) with their own capability matrices and fixtures.
+5. Extend native schema detail (Redis value types, Elasticsearch mappings) and add JSON import if a concrete workflow requires it.

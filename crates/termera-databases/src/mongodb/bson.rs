@@ -58,8 +58,9 @@ impl Bson {
 
     pub(crate) fn to_json(&self) -> JsonValue {
         match self {
-            Self::Double(value) => serde_json::Number::from_f64(*value)
-                .map_or(JsonValue::Null, JsonValue::Number),
+            Self::Double(value) => {
+                serde_json::Number::from_f64(*value).map_or(JsonValue::Null, JsonValue::Number)
+            }
             Self::String(value) => JsonValue::String(value.clone()),
             Self::Document(document) => document_to_json(document),
             Self::Array(values) => JsonValue::Array(values.iter().map(Self::to_json).collect()),
@@ -90,10 +91,7 @@ impl Bson {
             Self::Timestamp(value) => {
                 let mut inner = JsonMap::new();
                 inner.insert("t".into(), JsonValue::Number((*value >> 32).into()));
-                inner.insert(
-                    "i".into(),
-                    JsonValue::Number((*value & 0xFFFF_FFFF).into()),
-                );
+                inner.insert("i".into(), JsonValue::Number((*value & 0xFFFF_FFFF).into()));
                 let mut object = JsonMap::new();
                 object.insert("$timestamp".into(), JsonValue::Object(inner));
                 JsonValue::Object(object)
@@ -271,10 +269,7 @@ pub(crate) fn decode_document(bytes: &[u8]) -> Result<Document, Error> {
     Ok(document)
 }
 
-pub(crate) fn decode_document_at(
-    bytes: &[u8],
-    position: &mut usize,
-) -> Result<Document, Error> {
+pub(crate) fn decode_document_at(bytes: &[u8], position: &mut usize) -> Result<Document, Error> {
     let start = *position;
     let length = read_i32(bytes, position)?;
     if length < 5 {
@@ -353,9 +348,7 @@ fn decode_value(tag: u8, bytes: &[u8], position: &mut usize) -> Result<Bson, Err
             }
             let code = read_string(bytes, position)?;
             let _scope = decode_document_at(bytes, position)?;
-            let consumed = (*position)
-                .checked_sub(start)
-                .ok_or(Error::Internal)?;
+            let consumed = (*position).checked_sub(start).ok_or(Error::Internal)?;
             if consumed != total as usize {
                 return Err(Error::InvalidInput);
             }
@@ -383,9 +376,7 @@ fn read_u8(bytes: &[u8], position: &mut usize) -> Result<u8, Error> {
 }
 
 fn read_exact<'a>(bytes: &'a [u8], position: &mut usize, length: usize) -> Result<&'a [u8], Error> {
-    let end = (*position)
-        .checked_add(length)
-        .ok_or(Error::InvalidInput)?;
+    let end = (*position).checked_add(length).ok_or(Error::InvalidInput)?;
     let value = bytes.get(*position..end).ok_or(Error::InvalidInput)?;
     *position = end;
     Ok(value)
@@ -442,8 +433,7 @@ fn read_string(bytes: &[u8], position: &mut usize) -> Result<String, Error> {
 
 pub(crate) fn parse_command(text: &str) -> Result<Document, Error> {
     let mut deserializer = serde_json::Deserializer::from_str(text);
-    let object = OrderedObject::deserialize(&mut deserializer)
-        .map_err(|_| Error::InvalidInput)?;
+    let object = OrderedObject::deserialize(&mut deserializer).map_err(|_| Error::InvalidInput)?;
     deserializer.end().map_err(|_| Error::InvalidInput)?;
     if object.0.is_empty() {
         return Err(Error::InvalidInput);
@@ -569,11 +559,9 @@ fn extended_json(object: &JsonMap<String, JsonValue>) -> Result<Option<Bson>, Er
             Ok(Some(Bson::DateTime(number.ok_or(Error::InvalidInput)?)))
         }
         "$binary" => {
-            let text = value.as_str().or_else(|| {
-                value
-                    .get("base64")
-                    .and_then(JsonValue::as_str)
-            });
+            let text = value
+                .as_str()
+                .or_else(|| value.get("base64").and_then(JsonValue::as_str));
             let text = text.ok_or(Error::InvalidInput)?;
             let bytes = STANDARD.decode(text).map_err(|_| Error::InvalidInput)?;
             Ok(Some(Bson::Binary(bytes)))
@@ -609,7 +597,10 @@ mod tests {
         let document = vec![
             ("name".into(), Bson::String("alpha".into())),
             ("count".into(), Bson::Int32(2)),
-            ("nested".into(), Bson::Document(vec![("ok".into(), Bson::Bool(true))])),
+            (
+                "nested".into(),
+                Bson::Document(vec![("ok".into(), Bson::Bool(true))]),
+            ),
             ("tags".into(), Bson::Array(vec![Bson::String("a".into())])),
         ];
         let encoded = encode_document(&document).unwrap();
@@ -628,9 +619,9 @@ mod tests {
         let document = parse_command(r#"{"_id":{"$oid":"0123456789abcdef01234567"}}"#).unwrap();
         assert!(matches!(&document[0].1, Bson::ObjectId(_)));
         assert_eq!(
-            parse_command(r#"{"insert":"items","documents":[{"n":{"$numberLong":"7"}}]}"#)
-                .unwrap()[1]
-                .0,
+            parse_command(r#"{"insert":"items","documents":[{"n":{"$numberLong":"7"}}]}"#).unwrap()
+                [1]
+            .0,
             "documents"
         );
     }
@@ -640,7 +631,8 @@ mod tests {
         assert_eq!(parse_command("[]"), Err(Error::InvalidInput));
         assert_eq!(parse_command("not json"), Err(Error::InvalidInput));
         assert_eq!(parse_command(r#"{"a":{"$unknown":1}}"#).unwrap()[0].0, "a");
-        let mut malformed = encode_document(&[("a".into(), Bson::Int32(1))]).unwrap();
+        let document = vec![("a".into(), Bson::Int32(1))];
+        let mut malformed = encode_document(&document).unwrap();
         malformed[0] = 3;
         assert!(decode_document(&malformed).is_err());
     }

@@ -18,22 +18,16 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use reqwest::{
-    Method, StatusCode,
-    header::CONTENT_TYPE,
-};
+use reqwest::{Method, StatusCode, header::CONTENT_TYPE};
 use serde_json::Value as JsonValue;
 use termera_domain::{CapabilityFuture, Error, Owner, RequestContext};
 use termera_security::SecretBytes;
-use tokio::{
-    sync::Semaphore,
-    time::timeout_at,
-};
+use tokio::{sync::Semaphore, time::timeout_at};
 
 use crate::{
     Column, DatabaseCapabilities, DatabaseConnection, DatabaseEngine, DatabaseProfile,
-    DatabaseProvider, MAX_COLUMNS, Parameters, Query, QueryActivity, QueryControl, QueryResult, Row,
-    Value,
+    DatabaseProvider, MAX_COLUMNS, Parameters, Query, QueryActivity, QueryControl, QueryResult,
+    Row, Value,
     http::{self, HttpClient},
     stream::materialized_rows,
 };
@@ -314,13 +308,13 @@ fn path_segment(text: &str) -> String {
 }
 
 fn ensure_read_only(method: &Method, path: &str) -> Result<(), Error> {
-    if method == &Method::GET || method == &Method::HEAD {
+    if method == Method::GET || method == Method::HEAD {
         return Ok(());
     }
     if has_write_segment(path) {
         return Err(Error::PermissionDenied);
     }
-    if method == &Method::POST {
+    if method == Method::POST {
         let allowed = [
             "_search",
             "_count",
@@ -381,11 +375,7 @@ fn json_result(value: JsonValue, activity: QueryActivity) -> Result<QueryResult,
             .iter()
             .map(|value| Row::new(vec![json_value(value)]))
             .collect::<Result<Vec<_>, _>>()?;
-        return materialized_rows(
-            vec![Column::new("value", None)?],
-            rows,
-            activity,
-        );
+        return materialized_rows(vec![Column::new("value", None)?], rows, activity);
     }
     if let Some(aggregations) = value.get("aggregations") {
         return materialized_rows(
@@ -418,7 +408,11 @@ fn json_result(value: JsonValue, activity: QueryActivity) -> Result<QueryResult,
                 .iter()
                 .map(|value| Row::new(vec![Value::Text(value.to_string())]))
                 .collect::<Result<Vec<_>, _>>()?;
-            materialized_rows(vec![Column::new("document", Some("object".into()))?], rows, activity)
+            materialized_rows(
+                vec![Column::new("document", Some("object".into()))?],
+                rows,
+                activity,
+            )
         }
         JsonValue::Object(object) => {
             let mut keys = object.keys().cloned().collect::<Vec<_>>();
@@ -430,10 +424,7 @@ fn json_result(value: JsonValue, activity: QueryActivity) -> Result<QueryResult,
                 .iter()
                 .map(|key| Column::new(key.clone(), None))
                 .collect::<Result<Vec<_>, _>>()?;
-            let values = keys
-                .iter()
-                .map(|key| json_value(&object[key]))
-                .collect();
+            let values = keys.iter().map(|key| json_value(&object[key])).collect();
             materialized_rows(columns, vec![Row::new(values)?], activity)
         }
         other => materialized_rows(

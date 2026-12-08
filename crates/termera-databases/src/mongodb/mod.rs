@@ -41,9 +41,7 @@ use crate::{
     DatabaseProvider, MAX_CELL_BYTES, MAX_COLUMNS, Parameters, Query, QueryActivity, QueryControl,
     QueryResult, Row, RowPage, RowStream, Value,
     net::Socket,
-    stream::{
-        PageBuilder, QueryGuard, Started, send_page, send_started, wait_for_start,
-    },
+    stream::{PageBuilder, QueryGuard, Started, send_page, send_started, wait_for_start},
 };
 
 use bson::{Bson, Document};
@@ -269,7 +267,10 @@ impl DatabaseConnection for MongoConnection {
                 return Err(Error::InvalidInput);
             }
             ensure_command_policy(&command, self.state.read_only)?;
-            command.push(("$db".into(), Bson::String(self.state.config.database.clone())));
+            command.push((
+                "$db".into(),
+                Bson::String(self.state.config.database.clone()),
+            ));
             let permit = self.state.acquire()?;
             let activity = QueryActivity::new(control.clone(), request.deadline(), Arc::new(|| ()));
             self.state.begin(activity.clone())?;
@@ -279,13 +280,7 @@ impl DatabaseConnection for MongoConnection {
             let state = self.state.clone();
             let worker_activity = activity.clone();
             let job = self.runtime.spawn_blocking(move || {
-                run_query(
-                    &state,
-                    &command,
-                    &worker_activity,
-                    meta_tx,
-                    row_tx,
-                );
+                run_query(&state, &command, &worker_activity, meta_tx, row_tx);
                 state.finish();
                 drop(permit);
                 let _ = completion_tx.send(());
@@ -364,10 +359,10 @@ fn run_query(
     let mut rows = Some(rows);
     let result = execute_with_client(state, command, activity, &mut meta, &mut rows);
     if let Err(error) = result {
-        if needs_reconnect(error) {
-            if let Ok(mut client) = state.client.lock() {
-                client.take();
-            }
+        if needs_reconnect(error)
+            && let Ok(mut client) = state.client.lock()
+        {
+            client.take();
         }
         if let Some(meta) = meta.take() {
             let _ = meta.send(Err(error));
@@ -389,7 +384,10 @@ fn execute_with_client(
     meta: &mut Option<oneshot::Sender<Result<Started, Error>>>,
     rows: &mut Option<mpsc::Sender<Result<RowPage, Error>>>,
 ) -> Result<(), Error> {
-    let mut client = state.client.try_lock().map_err(|_| Error::ResourceExhausted)?;
+    let mut client = state
+        .client
+        .try_lock()
+        .map_err(|_| Error::ResourceExhausted)?;
     if client.is_none() {
         let opened = MongoClient::open(&state.config, activity.deadline())?;
         *client = Some(opened);
@@ -421,8 +419,12 @@ fn cursor_result(
     let Bson::Document(cursor) = cursor else {
         return Err(Error::Unavailable);
     };
-    let mut id = cursor_value(cursor, "id").and_then(Bson::as_i64).unwrap_or(0);
-    let namespace = cursor_value(cursor, "ns").and_then(Bson::as_str).unwrap_or_default();
+    let mut id = cursor_value(cursor, "id")
+        .and_then(Bson::as_i64)
+        .unwrap_or(0);
+    let namespace = cursor_value(cursor, "ns")
+        .and_then(Bson::as_str)
+        .unwrap_or_default();
     let collection = namespace
         .split_once('.')
         .map(|(_, collection)| collection)
@@ -486,7 +488,9 @@ fn cursor_result(
         let Bson::Document(cursor) = cursor else {
             return Err(Error::Unavailable);
         };
-        id = cursor_value(cursor, "id").and_then(Bson::as_i64).unwrap_or(0);
+        id = cursor_value(cursor, "id")
+            .and_then(Bson::as_i64)
+            .unwrap_or(0);
         batch = cursor_value(cursor, "nextBatch")
             .cloned()
             .unwrap_or(Bson::Array(Vec::new()));
@@ -552,10 +556,7 @@ fn scalar_result(
         .iter()
         .map(|(key, _)| Column::new(key.clone(), None))
         .collect::<Result<Vec<_>, _>>()?;
-    let values = fields
-        .iter()
-        .map(|(_, value)| bson_value(value))
-        .collect();
+    let values = fields.iter().map(|(_, value)| bson_value(value)).collect();
     send_materialized(meta, rows, columns, vec![Row::new(values)?], activity)
 }
 
@@ -658,14 +659,12 @@ fn object_id(bytes: &[u8; 12]) -> String {
 fn valid_database(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 63
-        && !name
-            .chars()
-            .any(|character| {
-                matches!(
-                    character,
-                    '/' | '\\' | '.' | '"' | '$' | '*' | '<' | '>' | ':' | '|' | '?' | '\0'
-                )
-            })
+        && !name.chars().any(|character| {
+            matches!(
+                character,
+                '/' | '\\' | '.' | '"' | '$' | '*' | '<' | '>' | ':' | '|' | '?' | '\0'
+            )
+        })
 }
 
 fn needs_reconnect(error: Error) -> bool {
@@ -703,12 +702,11 @@ fn ensure_command_policy(command: &Document, read_only: bool) -> Result<(), Erro
         if name == "aggregate" {
             reject_writing_pipeline(command)?;
         }
-        if name == "explain" {
-            if let Some((_, Bson::Document(nested))) =
+        if name == "explain"
+            && let Some((_, Bson::Document(nested))) =
                 command.iter().find(|(key, _)| key == "explain")
-            {
-                ensure_command_policy(nested, true)?;
-            }
+        {
+            ensure_command_policy(nested, true)?;
         }
         return Ok(());
     }
@@ -734,9 +732,7 @@ fn ensure_command_policy(command: &Document, read_only: bool) -> Result<(), Erro
 }
 
 fn reject_writing_pipeline(command: &Document) -> Result<(), Error> {
-    let Some((_, Bson::Array(pipeline))) =
-        command.iter().find(|(key, _)| key == "pipeline")
-    else {
+    let Some((_, Bson::Array(pipeline))) = command.iter().find(|(key, _)| key == "pipeline") else {
         return Ok(());
     };
     for stage in pipeline {
@@ -936,15 +932,35 @@ fn check_reply(document: &Document) -> Result<(), Error> {
             _ => false,
         })
         .unwrap_or(false);
-    if ok {
-        return Ok(());
+    if !ok {
+        let code = document
+            .iter()
+            .find(|(key, _)| key == "code")
+            .and_then(|(_, value)| value.as_i64())
+            .unwrap_or(0);
+        return Err(mongo_error(code));
     }
-    let code = document
-        .iter()
-        .find(|(key, _)| key == "code")
-        .and_then(|(_, value)| value.as_i64())
-        .unwrap_or(0);
-    Err(mongo_error(code))
+    if let Some((_, Bson::Array(errors))) = document.iter().find(|(key, _)| key == "writeErrors")
+        && let Some(Bson::Document(error)) = errors.first()
+    {
+        let code = error
+            .iter()
+            .find(|(key, _)| key == "code")
+            .and_then(|(_, value)| value.as_i64())
+            .unwrap_or(0);
+        return Err(mongo_error(code));
+    }
+    if let Some((_, Bson::Document(error))) =
+        document.iter().find(|(key, _)| key == "writeConcernError")
+    {
+        let code = error
+            .iter()
+            .find(|(key, _)| key == "code")
+            .and_then(|(_, value)| value.as_i64())
+            .unwrap_or(0);
+        return Err(mongo_error(code));
+    }
+    Ok(())
 }
 
 fn reply_done(document: &Document) -> bool {
@@ -987,12 +1003,26 @@ mod tests {
 
     #[test]
     fn provider_reports_mongodb_capabilities() {
-        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         let provider = MongoProvider::new(runtime.handle().clone());
         assert_eq!(provider.engine(), DatabaseEngine::MongoDb);
-        assert!(provider.capabilities().contains(DatabaseCapabilities::STREAMING_RESULTS));
-        assert!(provider.capabilities().contains(DatabaseCapabilities::QUERY_CANCELLATION));
-        assert!(!provider.capabilities().contains(DatabaseCapabilities::TRANSACTIONS));
+        assert!(
+            provider
+                .capabilities()
+                .contains(DatabaseCapabilities::STREAMING_RESULTS)
+        );
+        assert!(
+            provider
+                .capabilities()
+                .contains(DatabaseCapabilities::QUERY_CANCELLATION)
+        );
+        assert!(
+            !provider
+                .capabilities()
+                .contains(DatabaseCapabilities::TRANSACTIONS)
+        );
     }
 
     #[test]
@@ -1010,6 +1040,21 @@ mod tests {
             ensure_command_policy(&aggregate, true),
             Err(Error::PermissionDenied)
         );
+    }
+
+    #[test]
+    fn write_errors_are_mapped_to_conflict() {
+        let document = vec![
+            ("ok".into(), Bson::Int32(1)),
+            (
+                "writeErrors".into(),
+                Bson::Array(vec![Bson::Document(vec![(
+                    "code".into(),
+                    Bson::Int32(11000),
+                )])]),
+            ),
+        ];
+        assert_eq!(check_reply(&document), Err(Error::Conflict));
     }
 
     #[test]

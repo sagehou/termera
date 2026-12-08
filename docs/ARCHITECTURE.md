@@ -28,7 +28,7 @@ Desktop / Android (Slint)             Docker Web (Svelte)
 - `termera-core`: application services and orchestration; no UI dependency.
 - `termera-session`: session lifecycle, reconnect, cancellation, output flow control.
 - `termera-files`: rooted file-provider adapters and bounded directory enumeration.
-- `termera-databases`: database provider contracts, validated connection profiles, credential references, bounded query streams, SQL adapters for SQLite, PostgreSQL/CockroachDB, MySQL/MariaDB/TiDB and rqlite, and native-command adapters for Redis, MongoDB and Elasticsearch.
+- `termera-databases`: database provider contracts, validated connection profiles, credential references, bounded query streams, SQL adapters for SQLite, PostgreSQL/CockroachDB, MySQL/MariaDB/TiDB and rqlite, native-command adapters for Redis, MongoDB and Elasticsearch, and UI-independent workbench services for schema navigation, result grids, query history, transactions, safe row editing and CSV/JSON transfer.
 - `termera-terminal`: terminal state adapter, input encoding, rendering model, scrollback policies.
 - `termera-storage`: SQLite persistence, migrations, import/export.
 - `termera-security`: secret references, key management, encryption, secure defaults.
