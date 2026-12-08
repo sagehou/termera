@@ -230,10 +230,7 @@ async fn start_mcp_server() -> (Arc<McpClient>, tokio::task::JoinHandle<Result<(
     let (client_transport, server_transport) = duplex_pair();
     let registry = Arc::new(termera_ai::tools::ToolRegistry::new());
     registry
-        .register(
-            read_definition(),
-            RecordingExecutor::new("terminal output"),
-        )
+        .register(read_definition(), RecordingExecutor::new("terminal output"))
         .unwrap();
     let mut server_grants = ScopeGrant::new(owner());
     server_grants.allow_session(session()).unwrap();
