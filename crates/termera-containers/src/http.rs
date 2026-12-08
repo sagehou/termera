@@ -363,7 +363,7 @@ impl Response {
                     },
                 });
             }
-            if buffer.len() > MAX_HEADER_BYTES {
+            if buffer.len() >= MAX_HEADER_BYTES {
                 return Err(Error::ResourceExhausted);
             }
             if read_chunk(&mut stream, &mut buffer, watch).await? == 0 {

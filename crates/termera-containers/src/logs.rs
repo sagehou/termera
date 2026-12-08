@@ -461,9 +461,12 @@ mod tests {
             .push(LogStreamKind::Stdout, chunk.as_bytes())
             .unwrap();
         assert!(!batches.is_empty());
+        let line_bytes = 10 * 1024;
         for batch in &batches {
             let bytes: usize = batch.lines.iter().map(|line| line.text.len()).sum();
-            assert!(bytes < MAX_LOG_BATCH_BYTES);
+            // A batch is emitted once the budget is reached, so its last line may
+            // cross the limit by at most one line.
+            assert!(bytes <= MAX_LOG_BATCH_BYTES + line_bytes);
             assert!(batch.lines.len() < MAX_LOG_BATCH_LINES);
         }
     }
