@@ -91,7 +91,7 @@ async fn serve(mut stream: TcpStream, authentication: bool, seen: Arc<Seen>) {
                 stream
                     .write_all(&[
                         0, 0, 0, 1, // FramebufferUpdate, one rectangle
-                        0, 0, 0, 2, 0, 2, // x, y, width, height
+                        0, 0, 0, 0, 0, 2, 0, 2, // x, y, width, height
                         0, 0, 0, 0, // Raw encoding
                         255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 255, 255, 255, 0,
                     ])
