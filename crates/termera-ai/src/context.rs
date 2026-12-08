@@ -204,17 +204,9 @@ impl ContextItem {
 /// The default refuses an attachment that contains a credential. A client may
 /// authorize the conversation explicitly, and then only the attached value is
 /// included verbatim; credentials inside tool output are still redacted.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ContextPolicy {
     allow_secrets: bool,
-}
-
-impl Default for ContextPolicy {
-    fn default() -> Self {
-        Self {
-            allow_secrets: false,
-        }
-    }
 }
 
 impl ContextPolicy {

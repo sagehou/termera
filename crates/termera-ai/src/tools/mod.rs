@@ -503,7 +503,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::runtime::CallScope;
+    use crate::{context::ToolCall, runtime::CallScope};
     use termera_domain::{Owner, TenantId, UserId};
 
     fn owner() -> Owner {

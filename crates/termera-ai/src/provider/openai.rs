@@ -146,10 +146,10 @@ impl State {
             return Ok(());
         };
         if let Some(delta) = choice.get("delta") {
-            if let Some(content) = delta.get("content").and_then(Value::as_str) {
-                if !content.is_empty() {
-                    pending.push_back(ChatEvent::Text(content.to_owned()));
-                }
+            if let Some(content) = delta.get("content").and_then(Value::as_str)
+                && !content.is_empty()
+            {
+                pending.push_back(ChatEvent::Text(content.to_owned()));
             }
             if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
                 for call in calls {
@@ -210,24 +210,24 @@ impl State {
             }
         };
         let builder = &mut self.tools[position];
-        if let Some(id) = call.get("id").and_then(Value::as_str) {
-            if !id.is_empty() {
-                if id.len() > 128 {
-                    return Err(Error::InvalidInput);
-                }
-                builder.id = id.to_owned();
+        if let Some(id) = call.get("id").and_then(Value::as_str)
+            && !id.is_empty()
+        {
+            if id.len() > 128 {
+                return Err(Error::InvalidInput);
             }
+            builder.id = id.to_owned();
         }
         let Some(function) = call.get("function") else {
             return Ok(());
         };
-        if let Some(name) = function.get("name").and_then(Value::as_str) {
-            if !name.is_empty() {
-                if name.len() > 64 {
-                    return Err(Error::InvalidInput);
-                }
-                builder.name = name.to_owned();
+        if let Some(name) = function.get("name").and_then(Value::as_str)
+            && !name.is_empty()
+        {
+            if name.len() > 64 {
+                return Err(Error::InvalidInput);
             }
+            builder.name = name.to_owned();
         }
         if let Some(arguments) = function.get("arguments").and_then(Value::as_str) {
             if builder.arguments.len() + arguments.len() > MAX_TOOL_ARGUMENT_BYTES {

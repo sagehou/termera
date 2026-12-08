@@ -386,25 +386,14 @@ impl Agent {
             .definitions()
             .into_iter()
             .filter(|definition| {
-                if self
-                    .services
-                    .grants
-                    .permits_tool(definition.name())
-                    .is_err()
-                {
-                    return false;
-                }
-                if let Some(skill) = &self.services.skill {
-                    if !skill.allows(definition.name()) {
-                        return false;
-                    }
-                }
-                if self.services.policy.mode() == ApprovalMode::ReadOnly
-                    && definition.risk() != RiskClass::ReadOnly
-                {
-                    return false;
-                }
-                true
+                self.services.grants.permits_tool(definition.name()).is_ok()
+                    && self
+                        .services
+                        .skill
+                        .as_ref()
+                        .is_none_or(|skill| skill.allows(definition.name()))
+                    && (self.services.policy.mode() != ApprovalMode::ReadOnly
+                        || definition.risk() == RiskClass::ReadOnly)
             })
             .collect()
     }

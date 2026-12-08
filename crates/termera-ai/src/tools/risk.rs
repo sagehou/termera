@@ -130,7 +130,7 @@ pub fn classify_command(command: &str) -> Result<RiskAssessment, Error> {
     let mut risk = RiskClass::ReadOnly;
     let mut reasons: Vec<&'static str> = Vec::new();
     for segment in
-        command.split(|character: char| matches!(character, ';' | '&' | '|' | '\n' | '`'))
+        command.split([';', '&', '|', '\n', '`'])
     {
         let (segment_risk, segment_reasons) = classify_segment(segment)?;
         risk = risk.max(segment_risk);

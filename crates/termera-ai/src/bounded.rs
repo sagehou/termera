@@ -17,15 +17,14 @@ pub const MAX_ENTRY_CHARS: usize = 4_096;
 /// Every other control character is dropped instead of being rendered.
 pub fn bounded_text(text: &str, max: usize) -> String {
     let mut output = String::new();
-    let mut count = 0_usize;
-    for character in text.chars() {
-        if count >= max {
-            break;
-        }
-        if character == '\n' || character == '\t' || !character.is_control() {
-            output.push(character);
-            count += 1;
-        }
+    for character in text
+        .chars()
+        .filter(|character| {
+            *character == '\n' || *character == '\t' || !character.is_control()
+        })
+        .take(max)
+    {
+        output.push(character);
     }
     output
 }
@@ -45,17 +44,12 @@ pub fn bounded_bytes(text: &str, max: usize) -> String {
 /// Copy one line of `text`, replacing line breaks and bounds with spaces.
 pub fn single_line(text: &str, max: usize) -> String {
     let mut output = String::new();
-    let mut count = 0_usize;
-    for character in text.chars() {
-        if count >= max {
-            break;
-        }
+    for character in text.chars().take(max) {
         if character == '\n' || character == '\r' || character == '\t' {
             output.push(' ');
         } else if !character.is_control() {
             output.push(character);
         }
-        count += 1;
     }
     output
 }

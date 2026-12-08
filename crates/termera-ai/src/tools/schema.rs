@@ -111,10 +111,10 @@ fn check_schema(schema: &Value, depth: usize) -> Result<(), Error> {
             return Err(Error::InvalidInput);
         }
     }
-    if let Some(additional) = object.get("additionalProperties") {
-        if !additional.is_boolean() {
-            return Err(Error::InvalidInput);
-        }
+    if let Some(additional) = object.get("additionalProperties")
+        && !additional.is_boolean()
+    {
+        return Err(Error::InvalidInput);
     }
     if let Some(items) = object.get("items") {
         check_schema(items, depth + 1)?;
@@ -148,25 +148,25 @@ fn check_value(
     let Value::Object(object) = schema else {
         return Ok(());
     };
-    if let Some(kind) = object.get("type") {
-        if !type_matches(kind, instance) {
-            return Err(SchemaIssue::new(path.clone(), "type"));
-        }
+    if let Some(kind) = object.get("type")
+        && !type_matches(kind, instance)
+    {
+        return Err(SchemaIssue::new(path.clone(), "type"));
     }
-    if let Some(values) = object.get("enum").and_then(Value::as_array) {
-        if !values.iter().any(|candidate| candidate == instance) {
-            return Err(SchemaIssue::new(path.clone(), "enum"));
-        }
+    if let Some(values) = object.get("enum").and_then(Value::as_array)
+        && !values.iter().any(|candidate| candidate == instance)
+    {
+        return Err(SchemaIssue::new(path.clone(), "enum"));
     }
-    if let Some(minimum) = object.get("minimum").and_then(Value::as_f64) {
-        if instance.as_f64().is_some_and(|value| value < minimum) {
-            return Err(SchemaIssue::new(path.clone(), "minimum"));
-        }
+    if let Some(minimum) = object.get("minimum").and_then(Value::as_f64)
+        && instance.as_f64().is_some_and(|value| value < minimum)
+    {
+        return Err(SchemaIssue::new(path.clone(), "minimum"));
     }
-    if let Some(maximum) = object.get("maximum").and_then(Value::as_f64) {
-        if instance.as_f64().is_some_and(|value| value > maximum) {
-            return Err(SchemaIssue::new(path.clone(), "maximum"));
-        }
+    if let Some(maximum) = object.get("maximum").and_then(Value::as_f64)
+        && instance.as_f64().is_some_and(|value| value > maximum)
+    {
+        return Err(SchemaIssue::new(path.clone(), "maximum"));
     }
     if let Some(text) = instance.as_str() {
         let length = text.chars().count();
@@ -185,28 +185,28 @@ fn check_value(
             return Err(SchemaIssue::new(path.clone(), "max_length"));
         }
     }
-    if let Value::Object(entries) = instance {
-        if let Some(properties) = object.get("properties").and_then(Value::as_object) {
-            if let Some(required) = object.get("required").and_then(Value::as_array) {
-                for name in required.iter().filter_map(Value::as_str) {
-                    if !entries.contains_key(name) {
-                        return Err(SchemaIssue::new(format!("{path}.{name}"), "required"));
-                    }
+    if let Value::Object(entries) = instance
+        && let Some(properties) = object.get("properties").and_then(Value::as_object)
+    {
+        if let Some(required) = object.get("required").and_then(Value::as_array) {
+            for name in required.iter().filter_map(Value::as_str) {
+                if !entries.contains_key(name) {
+                    return Err(SchemaIssue::new(format!("{path}.{name}"), "required"));
                 }
             }
-            for (name, entry) in entries {
-                match properties.get(name) {
-                    Some(child) => {
-                        path.push('.');
-                        path.push_str(name);
-                        check_value(child, entry, path, depth + 1)?;
-                        path.truncate(path.len() - name.len() - 1);
-                    }
-                    None if object.get("additionalProperties") == Some(&Value::Bool(false)) => {
-                        return Err(SchemaIssue::new(format!("{path}.{name}"), "additional"));
-                    }
-                    None => {}
+        }
+        for (name, entry) in entries {
+            match properties.get(name) {
+                Some(child) => {
+                    path.push('.');
+                    path.push_str(name);
+                    check_value(child, entry, path, depth + 1)?;
+                    path.truncate(path.len() - name.len() - 1);
                 }
+                None if object.get("additionalProperties") == Some(&Value::Bool(false)) => {
+                    return Err(SchemaIssue::new(format!("{path}.{name}"), "additional"));
+                }
+                None => {}
             }
         }
     }

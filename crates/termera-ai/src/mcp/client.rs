@@ -442,7 +442,7 @@ impl McpClient {
         let result = self
             .request(scope, "initialize", Some(params))
             .await
-            .map_err(|error| {
+            .inspect_err(|_| {
                 self.audit.record(
                     self.owner,
                     AuditCategory::Mcp,
@@ -450,7 +450,6 @@ impl McpClient {
                     "error",
                     Some(&self.server),
                 );
-                error
             })?;
         let protocol_version = result
             .get("protocolVersion")
@@ -601,12 +600,11 @@ impl McpClient {
                 }
             }
         }
-        if text.is_empty() {
-            if let Some(structured) = result.get("structuredContent") {
-                if let Ok(encoded) = serde_json::to_string(structured) {
-                    text = encoded;
-                }
-            }
+        if text.is_empty()
+            && let Some(structured) = result.get("structuredContent")
+            && let Ok(encoded) = serde_json::to_string(structured)
+        {
+            text = encoded;
         }
         if text.is_empty() {
             return Ok(ToolOutcome::error("tool returned no text content"));

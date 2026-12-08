@@ -171,10 +171,10 @@ impl State {
                 {
                     "tool_use" => self.start_tool(block)?,
                     "text" => {
-                        if let Some(text) = block.get("text").and_then(Value::as_str) {
-                            if !text.is_empty() {
-                                pending.push_back(ChatEvent::Text(text.to_owned()));
-                            }
+                        if let Some(text) = block.get("text").and_then(Value::as_str)
+                            && !text.is_empty()
+                        {
+                            pending.push_back(ChatEvent::Text(text.to_owned()));
                         }
                     }
                     _ => {}
@@ -190,10 +190,10 @@ impl State {
                     .unwrap_or_default()
                 {
                     "text_delta" => {
-                        if let Some(text) = delta.get("text").and_then(Value::as_str) {
-                            if !text.is_empty() {
-                                pending.push_back(ChatEvent::Text(text.to_owned()));
-                            }
+                        if let Some(text) = delta.get("text").and_then(Value::as_str)
+                            && !text.is_empty()
+                        {
+                            pending.push_back(ChatEvent::Text(text.to_owned()));
                         }
                     }
                     "input_json_delta" => {

@@ -86,7 +86,7 @@ impl McpServerLimits {
     }
 
     pub fn with_max_message_bytes(mut self, bytes: usize) -> Result<Self, Error> {
-        if bytes < 1024 || bytes > MAX_FRAME_BYTES {
+        if !(1024..=MAX_FRAME_BYTES).contains(&bytes) {
             return Err(Error::InvalidInput);
         }
         self.max_message_bytes = bytes;
@@ -203,17 +203,17 @@ impl McpServer {
         if scope.owner() != self.owner {
             return Err(Error::PermissionDenied);
         }
-        if let Some(required) = &self.required_token {
-            if !tokens_match(required, presented) {
-                self.audit.record(
-                    self.owner,
-                    AuditCategory::Mcp,
-                    "mcp.auth",
-                    "denied",
-                    Some(&self.name),
-                );
-                return Err(Error::PermissionDenied);
-            }
+        if let Some(required) = &self.required_token
+            && !tokens_match(required, presented)
+        {
+            self.audit.record(
+                self.owner,
+                AuditCategory::Mcp,
+                "mcp.auth",
+                "denied",
+                Some(&self.name),
+            );
+            return Err(Error::PermissionDenied);
         }
         self.audit.record(
             self.owner,
@@ -236,19 +236,20 @@ impl McpServer {
             match frame {
                 JsonRpcFrame::Request(request) => {
                     let cancellation = Cancellation::new();
-                    {
-                        let mut pending = lock(&state.pending);
-                        if pending.len() >= self.limits.max_pending {
-                            drop(pending);
-                            let response = JsonRpcResponse::failure(
-                                request.id().clone(),
-                                JsonRpcError::new(INTERNAL_ERROR, "too many pending requests"),
-                            );
-                            self.send(&transport, &response.to_value()).await?;
-                            continue;
-                        }
-                        pending.insert(request.id().clone(), cancellation.clone());
+                    let busy = {
+                        let pending = lock(&state.pending);
+                        pending.len() >= self.limits.max_pending
+                    };
+                    if busy {
+                        let response = JsonRpcResponse::failure(
+                            request.id().clone(),
+                            JsonRpcError::new(INTERNAL_ERROR, "too many pending requests"),
+                        );
+                        self.send(&transport, &response.to_value()).await?;
+                        continue;
                     }
+                    lock(&state.pending)
+                        .insert(request.id().clone(), cancellation.clone());
                     let server = self.clone();
                     let transport = transport.clone();
                     let state = state.clone();
@@ -267,10 +268,11 @@ impl McpServer {
                             .params()
                             .and_then(|params| params.get("requestId"))
                             .and_then(JsonRpcId::from_value);
-                        if let Some(id) = id {
-                            if let Some(cancellation) = lock(&state.pending).get(&id) {
-                                cancellation.cancel();
-                            }
+                        if let Some(cancellation) = id
+                            .as_ref()
+                            .and_then(|id| lock(&state.pending).get(id).cloned())
+                        {
+                            cancellation.cancel();
                         }
                     }
                 }
