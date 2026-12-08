@@ -93,9 +93,10 @@ async fn fixture_pod(connection: &dyn ContainerConnection, cluster: &Cluster) ->
             .pods(context(), &cluster.namespace)
             .await
             .expect("pod listing");
-        if let Some(pod) = pods.iter().find(|pod| {
-            pod.name.starts_with(&cluster.deployment) && pod.phase == PodPhase::Running
-        }) {
+        if let Some(pod) = pods
+            .iter()
+            .find(|pod| pod.name.starts_with(&cluster.deployment) && pod.phase == PodPhase::Running)
+        {
             return pod.name.clone();
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
