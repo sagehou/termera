@@ -655,7 +655,10 @@ mod tests {
         };
         assert_eq!(assess("SELECT * FROM users"), RiskClass::ReadOnly);
         assert_eq!(assess("INSERT INTO users VALUES (1)"), RiskClass::Mutating);
-        assert_eq!(assess("EXPLAIN ANALYZE DELETE FROM users"), RiskClass::Mutating);
+        assert_eq!(
+            assess("EXPLAIN ANALYZE DELETE FROM users"),
+            RiskClass::Mutating
+        );
         assert_eq!(assess("DROP TABLE users"), RiskClass::Destructive);
     }
 

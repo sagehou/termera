@@ -992,10 +992,7 @@ fn valid_tool_id(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        collections::VecDeque,
-        sync::Mutex,
-    };
+    use std::{collections::VecDeque, sync::Mutex};
 
     use super::*;
 
@@ -1009,8 +1006,7 @@ mod tests {
     impl McpTransport for RecordingTransport {
         fn authenticate<'a>(&'a self, auth: &'a McpAuth) -> CapabilityFuture<'a, ()> {
             Box::pin(async move {
-                *self.token.lock().unwrap() =
-                    auth.token().map(|token| token.expose().to_owned());
+                *self.token.lock().unwrap() = auth.token().map(|token| token.expose().to_owned());
                 Ok(())
             })
         }
@@ -1049,10 +1045,7 @@ mod tests {
         }
     }
 
-    fn client_with(
-        transport: Arc<RecordingTransport>,
-        auth: McpAuth,
-    ) -> Arc<McpClient> {
+    fn client_with(transport: Arc<RecordingTransport>, auth: McpAuth) -> Arc<McpClient> {
         Arc::new(
             McpClient::new(McpClientConfig {
                 owner: owner(1),
@@ -1100,8 +1093,7 @@ mod tests {
             Some("initialize")
         );
         assert!(frames.iter().any(|frame| {
-            frame.get("method").and_then(Value::as_str)
-                == Some("notifications/initialized")
+            frame.get("method").and_then(Value::as_str) == Some("notifications/initialized")
         }));
     }
 

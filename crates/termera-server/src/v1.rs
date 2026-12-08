@@ -251,9 +251,7 @@ impl<'a> Service<'a> {
         request: RequestContext<'_>,
     ) -> Result<AssistantConversation, ErrorResponse> {
         request.check()?;
-        let id = self
-            .assistant()?
-            .create_conversation(request.owner())?;
+        let id = self.assistant()?.create_conversation(request.owner())?;
         Ok(AssistantConversation { id: id.to_string() })
     }
 
@@ -299,21 +297,19 @@ impl<'a> Service<'a> {
                     plan: None,
                     code: None,
                 },
-                crate::assistant::AssistantEventKind::ApprovalRequired(plan) => {
-                    AssistantEvent {
-                        sequence: event.sequence().to_string(),
-                        kind: "approval",
-                        text: None,
-                        plan: Some(AssistantPlan {
-                            id: plan.id().to_string(),
-                            tool: plan.tool().to_owned(),
-                            target: plan.target().display(),
-                            risk: plan.risk().code(),
-                            preview: plan.preview().to_owned(),
-                        }),
-                        code: None,
-                    }
-                }
+                crate::assistant::AssistantEventKind::ApprovalRequired(plan) => AssistantEvent {
+                    sequence: event.sequence().to_string(),
+                    kind: "approval",
+                    text: None,
+                    plan: Some(AssistantPlan {
+                        id: plan.id().to_string(),
+                        tool: plan.tool().to_owned(),
+                        target: plan.target().display(),
+                        risk: plan.risk().code(),
+                        preview: plan.preview().to_owned(),
+                    }),
+                    code: None,
+                },
                 crate::assistant::AssistantEventKind::Usage(_) => AssistantEvent {
                     sequence: event.sequence().to_string(),
                     kind: "usage",
@@ -359,8 +355,7 @@ impl<'a> Service<'a> {
         } else {
             ApprovalDecision::deny(input.reason.unwrap_or("operator denied the request"))
         };
-        self.assistant()?
-            .decide(request.owner(), plan, decision)?;
+        self.assistant()?.decide(request.owner(), plan, decision)?;
         Ok(())
     }
 
@@ -413,8 +408,7 @@ fn parse_u64(text: &str) -> Result<u64, ErrorResponse> {
     if text.is_empty() || text.len() > 20 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(Error::InvalidInput.into());
     }
-    text.parse::<u64>()
-        .map_err(|_| Error::InvalidInput.into())
+    text.parse::<u64>().map_err(|_| Error::InvalidInput.into())
 }
 
 fn parse_conversation(text: &str) -> Result<ConversationId, ErrorResponse> {

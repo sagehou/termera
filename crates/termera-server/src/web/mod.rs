@@ -24,9 +24,7 @@ use std::{
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{
-        DefaultBodyLimit, Path, Query, State, WebSocketUpgrade, rejection::BytesRejection,
-    },
+    extract::{DefaultBodyLimit, Path, Query, State, WebSocketUpgrade, rejection::BytesRejection},
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -503,9 +501,7 @@ async fn assistant_conversation(
     let conversation = v1::Service::with_assistant(&web.app, web.assistant.as_ref())
         .assistant_new_conversation(web.request(owner, &cancelled))
         .await
-        .inspect_err(|error| {
-            web.record_denial("assistant.conversation", Some(owner), error)
-        })?;
+        .inspect_err(|error| web.record_denial("assistant.conversation", Some(owner), error))?;
     Ok((StatusCode::CREATED, Json(conversation)))
 }
 
@@ -635,10 +631,7 @@ fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
         .route("/sessions", post(open_session))
         .route("/sessions/{id}", delete(close_session))
         .route("/sessions/{id}/stream", get(upgrade))
-        .route(
-            "/assistant/conversations",
-            post(assistant_conversation),
-        )
+        .route("/assistant/conversations", post(assistant_conversation))
         .route("/assistant/runs", post(assistant_start_run))
         .route("/assistant/runs/{id}", get(assistant_run))
         .route("/assistant/runs/{id}/cancel", post(assistant_cancel_run))

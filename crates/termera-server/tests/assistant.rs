@@ -15,15 +15,15 @@ use serde_json::{Value, json};
 use termera_ai::{
     AuditLog, CallScope, SecretText, Skill,
     mcp::{
-        McpAuth, McpClient, McpClientConfig, McpPolicy, McpServer, McpServerConfig, McpServerLimits,
-        McpTransport, duplex_pair,
+        McpAuth, McpClient, McpClientConfig, McpPolicy, McpServer, McpServerConfig,
+        McpServerLimits, McpTransport, duplex_pair,
     },
     provider::{
         ModelBody, ModelRequest, ModelResponse, ModelTransport, ProviderKind, ProviderProfile,
     },
     tools::{
-        ApprovalDecision, ApprovalPolicy, Approvals, AutoApprover, RiskClass, ScopeGrant, TargetKind,
-        ToolDefinition, ToolExecution, ToolExecutor, ToolOutcome,
+        ApprovalDecision, ApprovalPolicy, Approvals, AutoApprover, RiskClass, ScopeGrant,
+        TargetKind, ToolDefinition, ToolExecution, ToolExecutor, ToolOutcome,
     },
 };
 use termera_domain::{CapabilityFuture, Error, Owner, SessionId, TenantId, UserId};
@@ -393,10 +393,12 @@ async fn the_server_entry_runs_approval_skills_and_mcp() {
     assert_eq!(requests[0]["tools"].as_array().unwrap().len(), 2);
 
     let conversation = assistant.conversation(owner(), conversation).unwrap();
-    assert!(conversation
-        .messages()
-        .iter()
-        .any(|message| message.text().contains("terminal output")));
+    assert!(
+        conversation
+            .messages()
+            .iter()
+            .any(|message| message.text().contains("terminal output"))
+    );
 
     drop(mcp);
 }

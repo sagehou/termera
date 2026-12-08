@@ -39,7 +39,7 @@ Use this matrix to decide which actions the client should offer. Enable a capabi
 
 P18 introduces the first host-operations increment. Host monitoring and firewalld/UFW command adapters are implemented and tested on Linux; macOS, Windows, and Android return `unsupported` until their native adapters land, and the Web client has no local host access. Packet capture remains a later increment with the documented privilege boundaries. [Host operations](OPERATIONS.md)
 
-P20 introduces the first AI increment. Provider streaming, the tool policy, the agent loop, Skills, prompts and the MCP client and server are platform-neutral Rust and are hosted-tested on Linux, Windows and macOS. An Android deployment is bounded by app process lifetime, and a Web deployment terminates MCP in the server rather than the browser. The native and Web conversation, approval and settings views are not yet implemented. [AI integration](AI.md)
+P20 introduces the first AI increment. Provider streaming, the tool policy, the agent loop, Skills, prompts and the MCP client and server are platform-neutral Rust and are hosted-tested on Linux, Windows and macOS. An Android deployment is bounded by app process lifetime, and a Web deployment terminates MCP in the server rather than the browser. The server entry, v1 contract and Web routes for conversations, runs, approvals and Skills are implemented; the native and Web views, and the host-side executors, are not yet implemented. [AI integration](AI.md)
 
 ## Automated evidence
 

@@ -114,13 +114,14 @@ P18 starts with the UI-independent host operations crate. The Linux monitor and 
 
 ## AI and extensibility
 
-P20 starts with the UI-independent AI layer. Both provider protocols stream into one event model, tool calls are schema-validated and audited, mutations follow a configurable approval mode with single-use consent, the agent scope is limited to granted sessions and workspace roots, Skills and the prompt library are owner-scoped, and MCP client and server are covered by framed transport tests including authentication, permissions and cancellation. Native and Web conversation, approval and settings views remain later increments, as do the executors that connect the catalog tools to the SSH, database, file, container and host adapters. Hosted run [48092888600](https://github.com/sagehou/termera/actions/runs/48092888600) passed the contracts job on Ubuntu and the compatibility jobs on Windows and macOS; [48092888745](https://github.com/sagehou/termera/actions/runs/48092888745) passed the workspace suite on Linux, Windows and macOS. [AI integration](AI.md)
+P20 starts with the UI-independent AI layer. Both provider protocols stream into one event model, tool calls are schema-validated and audited, mutations follow a configurable approval mode with single-use consent, the agent scope is limited to granted sessions and workspace roots, Skills and the prompt library are owner-scoped, and MCP client and server are covered by framed transport tests including authentication, permissions and cancellation. The server entry composes the service in `termera-server::assistant::Assistant`; the v1 contract and Web routes cover conversations, runs, events, approval decisions, cancellation and Skills, with host-side executor registration as the explicit boundary. Native and Web conversation and settings views, and the executors that connect the catalog tools to the SSH, database, file, container and host adapters, remain later increments. Hosted run [48092888600](https://github.com/sagehou/termera/actions/runs/48092888600) passed the contracts job on Ubuntu and the compatibility jobs on Windows and macOS; [48092888745](https://github.com/sagehou/termera/actions/runs/48092888745) passed the workspace suite on Linux, Windows and macOS. [AI integration](AI.md)
 
 | Feature | Status |
 |---|---|
 | OpenAI-compatible provider | in-progress |
 | Anthropic-compatible provider | in-progress |
 | Multi-turn agent loop | in-progress |
+| Server assistant entry (v1 and Web routes) | in-progress |
 | Configurable command risk and confirmation policy | in-progress |
 | MCP server | in-progress |
 | MCP client | in-progress |

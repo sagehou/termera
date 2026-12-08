@@ -154,12 +154,7 @@ enum Admission {
 }
 
 impl ServerState {
-    fn admit(
-        &self,
-        id: JsonRpcId,
-        cancellation: Cancellation,
-        max_pending: usize,
-    ) -> Admission {
+    fn admit(&self, id: JsonRpcId, cancellation: Cancellation, max_pending: usize) -> Admission {
         let mut pending = lock(&self.pending);
         if pending.contains_key(&id) {
             return Admission::Duplicate;
@@ -289,8 +284,11 @@ impl McpServer {
             match frame {
                 JsonRpcFrame::Request(request) => {
                     let cancellation = Cancellation::new();
-                    let admission =
-                        state.admit(request.id().clone(), cancellation.clone(), self.limits.max_pending);
+                    let admission = state.admit(
+                        request.id().clone(),
+                        cancellation.clone(),
+                        self.limits.max_pending,
+                    );
                     match admission {
                         Admission::Duplicate => {
                             let response = JsonRpcResponse::failure(

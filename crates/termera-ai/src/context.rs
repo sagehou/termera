@@ -505,8 +505,7 @@ impl Conversation {
         if self.context_items >= MAX_CONTEXT_ITEMS {
             return Err(Error::ResourceExhausted);
         }
-        if !policy.allows_secrets()
-            && (contains_secret(&item.label) || contains_secret(&item.text))
+        if !policy.allows_secrets() && (contains_secret(&item.label) || contains_secret(&item.text))
         {
             return Err(Error::PermissionDenied);
         }
@@ -661,12 +660,14 @@ mod tests {
         conversation
             .attach(item, ContextPolicy::with_secret_authorization())
             .unwrap();
-        assert!(conversation
-            .messages()
-            .last()
-            .unwrap()
-            .text()
-            .contains("api_key=hunter2"));
+        assert!(
+            conversation
+                .messages()
+                .last()
+                .unwrap()
+                .text()
+                .contains("api_key=hunter2")
+        );
     }
 
     #[test]

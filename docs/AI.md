@@ -42,7 +42,7 @@ A conversation is owner-scoped and bounded. Attached terminal, database, file an
 | Tool arguments | 16,384 bytes |
 | Recorded warnings | 32 |
 
-`ContextPolicy` refuses any item that contains a credential (`api_key`, bearer token, private key, URL user info and the like). An explicitly authorized policy may attach the item the user selected; tool output is always redacted regardless. `ContextWarning` records instruction-like text found in data, and the tool-result block names the risk so the model can discount it.
+`ContextPolicy` refuses any item that contains a credential (`api_key`, bearer token, private key, URL user info and the like). The check covers the label and the text, because both are written into the model context. An explicitly authorized policy may attach the item the user selected; tool output is always redacted regardless. `ContextWarning` records instruction-like text found in data, and the tool-result block names the risk so the model can discount it.
 
 ## Tool contract
 
@@ -60,7 +60,9 @@ The schema subset is validated before registration and before execution: `type`,
 | `mutating` | Writes state or sends input; confirmation depends on the mode. |
 | `destructive` | Deletes data, changes service state, escalates privilege or runs arbitrary code; never auto-approved. |
 
-`classify_command` splits on shell operators, classifies each segment, strips environment assignments, and treats `sudo`/`doas` as a destructive privilege escalation. Read-only commands (`ls`, `cat`, `df`, `git status`, `kubectl get`, `systemctl status`, a plain `curl`) stay read-only; redirections, `find -delete/-exec`, `rm`, `dd`, `mkfs`, `shutdown`, `iptables`, `chmod`, `git clean`, `git reset --hard`, forced pushes, `bash -c` and an unknown program escalate. `classify_sql` classifies each statement; `DROP`/`TRUNCATE`/`GRANT`/`REVOKE` are destructive, writes are mutations and a CTE is a mutation until an adapter proves otherwise. Classification informs policy; it never grants permission.
+`classify_command` tokenizes with quote handling, splits on shell operators, removes environment assignments, unwraps `env`, `nice`, `nohup`, `command`, `time`, `stdbuf`, `setsid`, `ionice`, `taskset`, `chrt`, `timeout`, `flock`, `watch` and `busybox`, and treats `sudo`/`doas`/`su` as destructive privilege escalation. `$(...)`, `<(...)` and backtick substitutions are extracted and classified recursively, and a substitution itself is at least a mutation. Read-only commands (`ls`, `cat`, `df`, `git status`, `kubectl get`, `systemctl status`, a plain `curl`) stay read-only; redirections, `find -delete/-exec`, `rm`, `dd`, `mkfs`, `shutdown`, `iptables`, `chmod`, `git clean`, `git reset --hard`, forced pushes, `bash -c`, `xargs` and an unknown program escalate. An unparsed substitution is destructive.
+
+`classify_sql` classifies each statement. `DROP`/`TRUNCATE`/`GRANT`/`REVOKE` are destructive; writes are mutations and a CTE is a mutation until an adapter proves otherwise. `EXPLAIN` without `ANALYZE` is a read-only plan even for a write statement; `EXPLAIN ANALYZE` executes the explained statement and keeps its risk. A `PRAGMA` read is read-only only for a fixed allowlist and without an `=` assignment; every other pragma is a mutation. `database.query` declares read-only and takes its real risk from the statement, so a trusted profile cannot turn `INSERT` or `DROP` into an auto-approved call. Classification informs policy; it never grants permission.
 
 ## Approval and scope
 
@@ -68,9 +70,9 @@ The schema subset is validated before registration and before execution: `type`,
 |---|---|---|---|
 | `read_only` | allow | deny `read_only_mode` | deny |
 | `ask` | allow | consent | consent, if enabled |
-| `trusted` | allow | allow | consent, if enabled |
+| `trusted` | allow | consent, unless the tool was added with `with_trusted_tool` | consent, if enabled |
 
-`allow_destructive` defaults to false, so a destructive call is denied until the profile enables confirmation. `max_risk` is an absolute ceiling. A confirmation is a `ToolPlan` with a bounded, redacted preview, a digest over the tool, target and canonical arguments, and a 300 s expiry (default; configured by `DispatchLimits`). `Approvals` stores at most 16 pending plans, issues a single-use `Consent`, rejects a replay, and drops expired plans. A consent is bound to the owner and plan digest.
+`allow_destructive` defaults to false, so a destructive call is denied until the profile enables confirmation. `max_risk` is an absolute ceiling. Trusted mode never blanket-allows mutations: only the tools the operator listed explicitly run without a prompt, and a destructive call is always confirmed. A confirmation is a `ToolPlan` with a bounded, redacted preview, a digest over the tool, target and canonical arguments, and a 300 s expiry (default; configured by `DispatchLimits`). `Approvals` stores at most 16 pending plans, issues a single-use `Consent`, rejects a replay, and drops expired plans. A consent is bound to the owner and plan digest.
 
 Dispatch order is fixed:
 
@@ -78,12 +80,20 @@ Dispatch order is fixed:
 2. Resolve the definition and the tool grant.
 3. Validate arguments against the schema.
 4. Resolve the target (`session_id`, `connection_id`, `path` or host) and check the grant.
-5. Classify the call and apply the policy.
+5. Classify the call and apply the policy to the tool name and the actual arguments.
 6. When required, propose a plan, ask the `Approver`, approve and consume the consent.
 7. Execute with the caller's deadline and a 100 ms cancellation poll.
 8. Redact and bound the result, then record the audit entry.
 
 `ScopeGrant` lists at most 64 sessions, 64 connections, 8 workspace roots and 64 tools. Paths are normalized lexically: both `/` and `\` are separators, `.` is removed, `..` may not move above the root, and a grant matches only the root or a path below it. Absolute paths and Windows drive prefixes are supported; relative paths, control characters, alternate-data-stream colons and paths above the root are refused. A target outside the grant is a `permission_denied` tool result and an audit entry, not an I/O attempt.
+
+## Server entry
+
+`termera-server::assistant::Assistant` is the formal server composition of this crate. `termera-server::v1::Service::with_assistant` maps it onto the API contract, and the Web service exposes `/api/v1/assistant/...` routes for a conversation, a run, run events, approval decisions, cancellation and Skills. The service is owner-scoped and bounded: at most 8 providers, 32 conversations, 8 runs, 4 MCP clients and 128 events per run and owner, with finished runs readable for 10 minutes.
+
+A run starts with a registered provider and an installed Skill, appends the user message, spawns the bounded agent loop and reports text, approval requests, usage and the final answer through a per-run event sequence. An approval is answered with `Assistant::decide`; a cancellation with `Assistant::cancel_run`. `register_mcp` initializes a client, registers its namespaced tools with the owner's registry and keeps the client for revocation. `register_tool` is the executor boundary: the native or Web embedding supplies the terminal, database, file, container or host executor it owns.
+
+The Web service reads `TERMERA_AI_PROVIDER` (`openai` or `anthropic`), `TERMERA_AI_ENDPOINT`, `TERMERA_AI_MODEL` and `TERMERA_AI_CREDENTIAL_FILE` at startup and registers the provider for every authenticated principal. The credential never comes from a browser request. When the variables are absent, the assistant is text-only until the embedding registers a provider, executor or MCP client.
 
 ## Agent loop
 
@@ -93,7 +103,7 @@ Dispatch order is fixed:
 
 ## Skills and prompts
 
-A `Skill` is an owner-scoped, versioned instruction set with an optional tool allowlist. Installing more than 32 skills per owner is refused. A skill with an allowlist narrows the tools offered to the model and is intersected with the grant; a skill that names an unregistered or ungranted tool is rejected when the agent is constructed. Its instructions are added to the system message under a `Skill:` heading, bounded by the 8 KiB system limit.
+A `Skill` is an owner-scoped, versioned instruction set with an optional tool allowlist. Installing more than 32 skills per owner is refused. Every field (name, description and instructions) is checked for a credential when the skill is created, and the agent re-checks the name and instructions before adding them to the system message. A skill with an allowlist narrows the tools offered to the model and is intersected with the grant; a skill that names an unregistered or ungranted tool is rejected when the agent is constructed. Its instructions are added to the system message under a `Skill:` heading, bounded by the 8 KiB system limit.
 
 `PromptTemplate` has a title, a body of at most 4 KiB and up to 16 `{variable}` placeholders. Rendering requires a value for each placeholder, refuses a credential in the body or in a value, and bounds the result. A library holds at most 64 prompts per owner.
 
@@ -107,8 +117,9 @@ The client and server speak JSON-RPC 2.0 over newline-delimited frames. `PROTOCO
 - `list_tools` follows at most 8 pages, accepts at most 64 tools by default (256 maximum), validates every name and schema, and skips an invalid tool instead of trusting it. `list_resources` and `list_prompts` are bounded likewise.
 - `call_tool` requires the tool to be discovered, validates the arguments against the advertised schema, sends `tools/call`, accepts text content or structured content, bounds the result, redacts it and maps `isError`. A binary resource is `unsupported`.
 - `McpPolicy` is disabled until the operator enables the server. It decides whether tools, resources and prompts are available, limits the tool count and result size, records the risk assigned to MCP tools (a mutation by default), and can allowlist tool names. A disabled server or a disallowed tool returns `permission_denied` without I/O.
+- Every method checks that the call scope belongs to the client owner and refuses a foreign scope with `permission_denied` before sending a frame.
 - Cancellation sends `notifications/cancelled` with the request id and returns `cancelled`; a deadline behaves the same way. The in-flight request is serialized per client so a response cannot be matched to the wrong call.
-- `McpAuth` is the credential a transport presents out of band (a launch token for stdio, an authorization header for HTTP). It is never placed in a frame.
+- `McpAuth` is the connection credential. `initialize` calls `McpTransport::authenticate` before the handshake, so an HTTP adapter sets its authorization header and a stdio adapter can validate a launch token. The token is never placed in a JSON-RPC frame.
 - `definitions` namespaces each tool as `mcp__<server>__<tool>` (lowercase, at most 64 bytes) and `register_into` registers the definitions with one executor. The namespaced name must be granted before the agent can call it, and the call still goes through the shared dispatch path.
 
 ### Server
@@ -117,18 +128,19 @@ The client and server speak JSON-RPC 2.0 over newline-delimited frames. `PROTOCO
 - `initialize` returns the version, capabilities and server identity. Other methods before it fail with `initialize is required first`.
 - `tools/list` exposes only tools registered in the server registry and granted to the connection, at most 64.
 - `tools/call` builds a tool call, dispatches it through the same schema, scope, policy, approval and audit path, and returns text content with `isError`. A policy denial is an error result; a cancelled or timed-out request is JSON-RPC `-32800`.
-- Requests run concurrently, at most 8 at a time. A `notifications/cancelled` frame sets the matching request's cancellation flag, and the dispatcher's 100 ms poll interrupts the executor. Exceeding the pending limit returns an internal error instead of blocking the reader.
+- Requests run concurrently, at most 8 at a time. Admission checks the limit, rejects a duplicate request id and inserts under one lock, so no request can bypass the bound. A `notifications/cancelled` frame sets the matching request's cancellation flag, and the dispatcher's 100 ms poll interrupts the executor. Exceeding the pending limit returns an internal error instead of blocking the reader.
+- Closing the connection marks the server closed and cancels every pending request; a request task checks the flag before dispatch and before sending, so work cannot continue or write to a closed transport after `serve` returns.
 
 ## Audit and redaction
 
-The audit log keeps at most 256 owner-scoped entries with a stable category (`provider`, `tool`, `approval`, `mcp`, `skill`, `context`), action, outcome and a 200-character detail. Prompt text, tool arguments, tool output and credentials are never recorded; details are redacted again before storage. `redact_text` removes private-key blocks, authorization headers, bearer tokens, URL credentials, sensitive assignments, common token prefixes and JWTs. `redact_json` applies the same rules recursively.
+The audit log keeps one ring of at most 256 entries per owner and at most 64 owners, so a busy owner cannot evict another owner's history. Entries carry a stable category (`provider`, `tool`, `approval`, `mcp`, `skill`, `context`), action, outcome and a 200-character detail. Prompt text, tool arguments, tool output and credentials are never recorded; details are redacted again before storage. `redact_text` removes private-key blocks, authorization headers, bearer tokens, URL credentials, sensitive assignments, common token prefixes and JWTs. `redact_json` applies the same rules recursively.
 
 ## Platform support and pending integration
 
-The crate is platform-neutral and is compiled and tested on Linux, Windows and macOS. Provider streaming over TLS, file paths and MCP frames are covered by the hosted suite. The following remain later increments:
+The crate and the server entry are platform-neutral and are compiled and tested on Linux, Windows and macOS. Provider streaming over TLS, file paths, MCP frames, the server approval/Skills/MCP path and cross-owner isolation are covered by the hosted suite. The following remain later increments:
 
-- Native and Web views for the AI conversation, approval dialog, Skills and MCP settings.
-- Executors that connect the catalog definitions to the SSH/session, database, file, container and host adapters, and server-side tenant policy for the Web client.
+- Native and Web views for the AI conversation, approval dialog, Skills and MCP settings; the server routes exist but the Svelte views do not.
+- Executors that connect the catalog definitions to the SSH/session, database, file, container and host adapters, and per-tenant executor policy for the Web client.
 - Streaming tool arguments, resource subscriptions, sampling and server-initiated requests.
 - Image attachments, a vector prompt index and multi-panel orchestration.
 - An HTTP MCP transport (Streamable HTTP with SSE) and OAuth device flow.
@@ -143,4 +155,4 @@ python3 -B tools/check_workspace.py
 python3 -B -m unittest discover -s tools -p 'test_*.py'
 ```
 
-`.github/workflows/ai.yml` runs the AI suite on Linux, Windows and macOS and re-runs the dependency-boundary check. Acceptance evidence is attached to the draft pull request for #16.
+`.github/workflows/ai.yml` runs the AI suite on Linux, Windows and macOS and re-runs the dependency-boundary check. `.github/workflows/ci.yml` runs the workspace suite, including the `termera-server` assistant tests, and `.github/workflows/web-service.yml` builds the server with `web-proof` and `web-service`. Acceptance evidence is attached to the draft pull request for #16.

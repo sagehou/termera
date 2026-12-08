@@ -86,10 +86,36 @@ const READ_ONLY_COMMANDS: [&str; 33] = [
 const READ_ONLY_NETWORK: [&str; 5] = ["ss", "netstat", "ping", "dig", "nslookup"];
 
 const DESTRUCTIVE_COMMANDS: [&str; 30] = [
-    "rm", "rmdir", "dd", "fdisk", "parted", "shred", "truncate", "shutdown", "reboot", "poweroff",
-    "halt", "init", "kill", "killall", "pkill", "useradd", "userdel", "usermod", "passwd",
-    "chmod", "chown", "chgrp", "mount", "umount", "iptables", "ip6tables", "nft", "ufw",
-    "firewall-cmd", "crontab",
+    "rm",
+    "rmdir",
+    "dd",
+    "fdisk",
+    "parted",
+    "shred",
+    "truncate",
+    "shutdown",
+    "reboot",
+    "poweroff",
+    "halt",
+    "init",
+    "kill",
+    "killall",
+    "pkill",
+    "useradd",
+    "userdel",
+    "usermod",
+    "passwd",
+    "chmod",
+    "chown",
+    "chgrp",
+    "mount",
+    "umount",
+    "iptables",
+    "ip6tables",
+    "nft",
+    "ufw",
+    "firewall-cmd",
+    "crontab",
 ];
 
 const SUDO_VALUE_FLAGS: [&str; 13] = [
@@ -223,7 +249,10 @@ fn classify_sql_statement(statement: &str) -> (RiskClass, Vec<&'static str>) {
             return (inner_risk, reasons);
         }
         // A plain plan does not execute the statement.
-        return (RiskClass::ReadOnly, vec!["read_only_command", "explain_plan"]);
+        return (
+            RiskClass::ReadOnly,
+            vec!["read_only_command", "explain_plan"],
+        );
     }
     if let Some(rest) = strip_word_prefix(text, "pragma") {
         let (name, writes) = parse_pragma(rest);
@@ -283,7 +312,9 @@ fn parse_explain(mut rest: &str) -> (bool, &str) {
         }
         if let Some(after) = strip_word_prefix(rest, "format") {
             let after = after.trim_start();
-            let after = after.strip_prefix('=').map_or(after, |value| value.trim_start());
+            let after = after
+                .strip_prefix('=')
+                .map_or(after, |value| value.trim_start());
             let width = after
                 .chars()
                 .take_while(|character| character.is_ascii_alphanumeric())
@@ -449,10 +480,7 @@ fn classify_segment(segment: &str) -> Result<(RiskClass, Vec<&'static str>), Err
                 risk = RiskClass::Destructive;
                 push_reason(&mut reasons, "delete_data");
             } else if arguments.iter().any(|argument| {
-                matches!(
-                    argument.as_str(),
-                    "-exec" | "-execdir" | "-ok" | "-okdir"
-                )
+                matches!(argument.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")
             }) {
                 risk = RiskClass::Destructive;
                 push_reason(&mut reasons, "arbitrary_code");
@@ -461,9 +489,10 @@ fn classify_segment(segment: &str) -> Result<(RiskClass, Vec<&'static str>), Err
             }
         }
         "sed" => {
-            if arguments.iter().any(|argument| {
-                argument.starts_with("-i") || argument == "--in-place"
-            }) {
+            if arguments
+                .iter()
+                .any(|argument| argument.starts_with("-i") || argument == "--in-place")
+            {
                 risk = risk.max(RiskClass::Mutating);
                 push_reason(&mut reasons, "write_command");
             } else {
@@ -477,7 +506,15 @@ fn classify_segment(segment: &str) -> Result<(RiskClass, Vec<&'static str>), Err
         "docker" | "podman" | "nerdctl" => {
             let positional = first_positional(
                 arguments,
-                &["--context", "-H", "--host", "--config", "-c", "--log-level", "-l"],
+                &[
+                    "--context",
+                    "-H",
+                    "--host",
+                    "--config",
+                    "-c",
+                    "--log-level",
+                    "-l",
+                ],
             );
             container_risk(positional, &mut risk, &mut reasons);
         }
@@ -752,9 +789,9 @@ fn first_positional<'a>(tokens: &'a [String], value_flags: &[&str]) -> &'a [Stri
     while index < tokens.len() && tokens[index].starts_with('-') && tokens[index] != "-" {
         let token = &tokens[index];
         let follows = value_flags.iter().any(|flag| token == flag)
-            || value_flags
-                .iter()
-                .any(|flag| token.starts_with("--") && token.starts_with(flag) && token.contains('='));
+            || value_flags.iter().any(|flag| {
+                token.starts_with("--") && token.starts_with(flag) && token.contains('=')
+            });
         index += 1;
         if follows && index < tokens.len() {
             index += 1;
@@ -824,14 +861,14 @@ fn extract_substitutions(command: &str) -> Extraction {
                 extraction.truncated = true;
                 break;
             }
-            extraction.commands.push(characters[index + 1..end].iter().collect());
+            extraction
+                .commands
+                .push(characters[index + 1..end].iter().collect());
             extraction.cleaned.push(' ');
             index = end + 1;
             continue;
         }
-        if (character == '$' || character == '<')
-            && characters.get(index + 1) == Some(&'(')
-        {
+        if (character == '$' || character == '<') && characters.get(index + 1) == Some(&'(') {
             let Some((inner, end)) = balanced(&characters, index + 1) else {
                 extraction.truncated = true;
                 break;
@@ -947,7 +984,10 @@ mod tests {
         assert_eq!(risk("git status"), RiskClass::ReadOnly);
         assert_eq!(risk("kubectl get pods -n demo"), RiskClass::ReadOnly);
         assert_eq!(risk("systemctl status sshd"), RiskClass::ReadOnly);
-        assert_eq!(risk("curl https://example.test/status"), RiskClass::ReadOnly);
+        assert_eq!(
+            risk("curl https://example.test/status"),
+            RiskClass::ReadOnly
+        );
         assert_eq!(risk("FOO=1 ls"), RiskClass::ReadOnly);
         assert_eq!(risk("env FOO=1 ls"), RiskClass::ReadOnly);
         assert_eq!(risk("nice -n 5 ls"), RiskClass::ReadOnly);
@@ -976,7 +1016,10 @@ mod tests {
         assert_eq!(risk("nice rm -rf /"), RiskClass::Destructive);
         assert_eq!(risk("nohup rm -rf /"), RiskClass::Destructive);
         assert_eq!(risk("timeout 5 rm -rf /"), RiskClass::Destructive);
-        assert_eq!(risk("sudo -u root env FOO=1 rm -rf /"), RiskClass::Destructive);
+        assert_eq!(
+            risk("sudo -u root env FOO=1 rm -rf /"),
+            RiskClass::Destructive
+        );
         assert_eq!(risk("busybox rm -rf /"), RiskClass::Destructive);
         assert_eq!(risk("flock /tmp/lock rm -rf /"), RiskClass::Destructive);
         assert_eq!(risk("watch rm -rf /"), RiskClass::Destructive);
@@ -1016,7 +1059,10 @@ mod tests {
             sql_risk("-- comment\nSELECT 1; DROP TABLE users"),
             RiskClass::Destructive
         );
-        assert_eq!(sql_risk("INSERT INTO users VALUES (1)"), RiskClass::Mutating);
+        assert_eq!(
+            sql_risk("INSERT INTO users VALUES (1)"),
+            RiskClass::Mutating
+        );
         assert_eq!(sql_risk("TRUNCATE users"), RiskClass::Destructive);
         assert_eq!(sql_risk("EXPLAIN SELECT 1"), RiskClass::ReadOnly);
         assert_eq!(
@@ -1040,10 +1086,7 @@ mod tests {
             sql_risk("EXPLAIN ANALYZE DROP TABLE users"),
             RiskClass::Destructive
         );
-        assert_eq!(
-            sql_risk("EXPLAIN (VERBOSE) SELECT 1"),
-            RiskClass::ReadOnly
-        );
+        assert_eq!(sql_risk("EXPLAIN (VERBOSE) SELECT 1"), RiskClass::ReadOnly);
     }
 
     #[test]

@@ -25,7 +25,7 @@ use termera_ai::{
     mcp::McpClient,
     provider::{HttpTransport, ModelTransport, Provider, ProviderProfile, TokenUsage},
     tools::{
-        ApprovalDecision, ApprovalPolicy, ApprovalRequest, Approver, Approvals, ScopeGrant,
+        ApprovalDecision, ApprovalPolicy, ApprovalRequest, Approvals, Approver, ScopeGrant,
         ToolDefinition, ToolExecutor, ToolPlan, ToolRegistry, valid_tool_name,
     },
 };
@@ -385,7 +385,10 @@ impl Assistant {
         let conversation = Conversation::new(owner);
         let id = conversation.id();
         let mut conversations = lock(&self.conversations);
-        let count = conversations.keys().filter(|(key, _)| key.0 == owner).count();
+        let count = conversations
+            .keys()
+            .filter(|(key, _)| key.0 == owner)
+            .count();
         if count >= MAX_CONVERSATIONS_PER_OWNER {
             return Err(Error::ResourceExhausted);
         }
@@ -481,7 +484,10 @@ impl Assistant {
         if lock(&self.mcp).contains_key(&(owner, alias.to_owned())) {
             return Err(Error::Conflict);
         }
-        let count = lock(&self.mcp).keys().filter(|(key, _)| key.0 == owner).count();
+        let count = lock(&self.mcp)
+            .keys()
+            .filter(|(key, _)| key.0 == owner)
+            .count();
         if count >= MAX_MCP_PER_OWNER {
             return Err(Error::ResourceExhausted);
         }
@@ -590,7 +596,10 @@ impl Assistant {
         {
             return Err(Error::ResourceExhausted);
         }
-        let run_id = self.next_run.fetch_add(1, Ordering::AcqRel).saturating_add(1);
+        let run_id = self
+            .next_run
+            .fetch_add(1, Ordering::AcqRel)
+            .saturating_add(1);
         let tool_registry = self.registry(owner);
         let agent = Agent::new(
             owner,
@@ -654,7 +663,9 @@ impl Assistant {
                 pending: pending.clone(),
             };
             let mut conversation = conversation;
-            let result = agent.run(&mut conversation, &scope, &approver, &mut sink).await;
+            let result = agent
+                .run(&mut conversation, &scope, &approver, &mut sink)
+                .await;
             if let Ok(mut stored) = conversations.lock() {
                 if let Some(slot) = stored.get_mut(&(owner, conversation_id)) {
                     *slot = conversation;
@@ -707,12 +718,7 @@ impl Assistant {
     }
 
     /// Read the events of a run after a sequence number.
-    pub fn events(
-        &self,
-        owner: Owner,
-        run: u64,
-        after: u64,
-    ) -> Result<RunSnapshot, Error> {
+    pub fn events(&self, owner: Owner, run: u64, after: u64) -> Result<RunSnapshot, Error> {
         self.prune_runs(owner);
         let shared = lock(&self.runs)
             .get(&(owner, run))
@@ -723,7 +729,9 @@ impl Assistant {
 
     /// Answer one pending approval request.
     pub fn decide(&self, owner: Owner, plan: u64, decision: ApprovalDecision) -> Result<(), Error> {
-        let sender = lock(&self.pending).remove(&(owner, plan)).ok_or(Error::NotFound)?;
+        let sender = lock(&self.pending)
+            .remove(&(owner, plan))
+            .ok_or(Error::NotFound)?;
         self.audit.record(
             owner,
             AuditCategory::Approval,

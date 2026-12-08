@@ -246,7 +246,13 @@ mod tests {
                 Some(&format!("tool-{index}")),
             );
         }
-        log.record(owner(2), AuditCategory::Provider, "provider.turn", "ok", None);
+        log.record(
+            owner(2),
+            AuditCategory::Provider,
+            "provider.turn",
+            "ok",
+            None,
+        );
         let first = log.entries(owner(1), 0);
         assert_eq!(first.len(), MAX_AUDIT_ENTRIES);
         assert_eq!(first[0].sequence(), 5);
@@ -258,13 +264,7 @@ mod tests {
     fn the_owner_set_is_bounded_and_evicts_the_oldest_activity() {
         let log = AuditLog::new();
         for user in 1..=(MAX_AUDIT_OWNERS as u128 + 4) {
-            log.record(
-                owner(user),
-                AuditCategory::Tool,
-                "tool.call",
-                "ok",
-                None,
-            );
+            log.record(owner(user), AuditCategory::Tool, "tool.call", "ok", None);
         }
         assert_eq!(log.owners(), MAX_AUDIT_OWNERS);
         assert!(log.entries(owner(1), 0).is_empty());

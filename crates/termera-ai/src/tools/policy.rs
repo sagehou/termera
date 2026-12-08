@@ -652,9 +652,11 @@ mod tests {
                 .decide(RiskClass::Mutating, "terminal.send"),
             PolicyDecision::Deny("risk_above_limit")
         );
-        assert!(ApprovalPolicy::trusted()
-            .with_trusted_tool("Bad Tool")
-            .is_err());
+        assert!(
+            ApprovalPolicy::trusted()
+                .with_trusted_tool("Bad Tool")
+                .is_err()
+        );
     }
 
     #[test]

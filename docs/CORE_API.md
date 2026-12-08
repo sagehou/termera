@@ -14,9 +14,9 @@ Domain and core use the Rust standard library. The native client calls `termera-
 | `termera-containers` | Container and orchestrator provider contracts, validated endpoint and kubeconfig profiles, bounded log and exec streams, container inspection, and plan/consent/audit mutations. [Container providers](CONTAINERS.md) |
 | `termera-ops` | Host monitoring with explicit consumer demand, owner-authorized connectivity diagnostics, and firewalld/UFW confirmation plans with exact commands and a bounded audit log. [Host operations](OPERATIONS.md) |
 | `termera-ai` | OpenAI-compatible and Anthropic-compatible streaming providers, a schema-validated tool registry, command and SQL risk classification, approval modes with single-use consent, the bounded agent loop, Skills, prompts, and an MCP client and server. [AI integration](AI.md) |
-| `termera-native`, `termera-server` | In-process service API and the v1 transport mapping. |
+| `termera-native`, `termera-server` | In-process service API, the v1 transport mapping, and the owner-scoped assistant composition (`termera-server::assistant::Assistant`). |
 | `termera-test-fixtures` | In-memory store and protocol provider, with tests for both client paths. |
-| `termera-terminal`, `termera-storage`, `termera-security`, `termera-protocols`, `termera-ai` | Crate boundaries for the owners of the terminal, persistence, secret store, protocol and AI implementations. |
+| `termera-terminal`, `termera-storage`, `termera-security`, `termera-protocols` | Crate boundaries for the terminal, persistence, secret store and protocol implementations. |
 
 The dependency check inspects Cargo's declared and resolved graph. It rejects reverse dependencies, production use of fixture crates, and UI or terminal-engine dependencies in the protected core graph. The session crate uses Tokio. [Architecture](ARCHITECTURE.md#dependency-direction) · [Session runtime](SESSION_RUNTIME.md)
 
@@ -43,6 +43,8 @@ The dependency check inspects Cargo's declared and resolved graph. It rejects re
 | Failure | Return a stable `code` string such as `not_found`, `unsupported`, `cancelled` or `deadline_exceeded`. |
 
 Identifiers use 32 lowercase hexadecimal digits and sequence numbers use decimal strings. Session state contains a stable `name` and an optional `error` with a code. Sequence numbers start at one and increase within a session. Web connection responses expose display metadata and omit credential references, login names and network addresses.
+
+`termera-server::v1::Service::with_assistant` adds the owner-scoped assistant operations. A run is identified by a decimal string, and its events carry a decimal sequence, a stable kind (`text`, `approval`, `usage`, `completed` or `failed`), optional text, an optional plan with tool, target, risk and a redacted preview, and an optional error code. A decision names the plan and approves or denies it with an optional bounded reason. Every operation checks the authenticated owner and a foreign conversation, run or plan returns `not_found`.
 
 Keep v1 field names, types and meanings stable. New optional fields can be added compatibly. A breaking change uses a new major path and event contract. The adapter keeps schema changes at the transport boundary.
 
