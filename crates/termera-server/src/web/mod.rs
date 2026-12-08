@@ -172,10 +172,12 @@ impl Web {
         })
     }
 
+    #[cfg(feature = "web-service")]
     pub(crate) fn assistant(&self) -> &Arc<Assistant> {
         &self.assistant
     }
 
+    #[cfg(feature = "web-service")]
     pub(crate) fn owners(&self) -> Vec<Owner> {
         self.credentials.keys().copied().collect()
     }

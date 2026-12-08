@@ -7203,46 +7203,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "termera-containers"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "getrandom 0.4.3",
- "httparse",
- "rustls",
- "rustls-pemfile",
- "serde_json",
- "sha1 0.10.7",
- "tempfile",
- "termera-domain",
- "termera-security",
- "tokio",
- "tokio-rustls",
- "webpki-roots",
-]
-
-[[package]]
-name = "termera-containers"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "getrandom 0.4.3",
- "httparse",
- "rustls",
- "rustls-pemfile",
- "serde_json",
- "sha1 0.10.7",
- "tempfile",
- "termera-domain",
- "termera-security",
- "tokio",
- "tokio-rustls",
- "webpki-roots",
-]
-
-[[package]]
 name = "termera-core"
 version = "0.1.0"
 dependencies = [
