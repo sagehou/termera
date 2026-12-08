@@ -248,7 +248,7 @@ mod tests {
             ConnectionId::new(3).unwrap(),
             "Fixture",
             engine,
-            ContainerEndpoint::unix("/var/run/docker.sock").unwrap(),
+            ContainerEndpoint::unix(std::env::temp_dir().join("docker.sock")).unwrap(),
         )
         .unwrap()
     }

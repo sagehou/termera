@@ -262,6 +262,10 @@ const PODS: &str = r#"{"items":[
    "status":{"phase":"Pending","containerStatuses":[]}}
 ]}"#;
 
+const DEPLOYMENT: &str = r#"{"metadata":{"name":"web","namespace":"default","uid":"uid-1","generation":4,"creationTimestamp":"2024-01-02T03:04:05Z"},
+ "spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"app","image":"nginx:1.27"}]}}},
+ "status":{"readyReplicas":1,"availableReplicas":1}}"#;
+
 const DEPLOYMENTS: &str = r#"{"items":[{"metadata":{"name":"web","namespace":"default","uid":"uid-1","generation":4,"creationTimestamp":"2024-01-02T03:04:05Z"},
  "spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"app","image":"nginx:1.27"}]}}},
  "status":{"readyReplicas":1,"availableReplicas":1}}]}"#;
@@ -434,7 +438,7 @@ async fn restarts_scale_and_deletes_require_a_matching_consent() {
             ("/version", vec![json(VERSION)]),
             (
                 "/apis/apps/v1/namespaces/default/deployments/web",
-                vec![json(DEPLOYMENTS)],
+                vec![json(DEPLOYMENT)],
             ),
             (
                 "/api/v1/namespaces/default/pods/web-1",
@@ -565,7 +569,7 @@ async fn a_changed_object_makes_the_plan_stale() {
             ("/version", vec![json(VERSION)]),
             (
                 "/apis/apps/v1/namespaces/default/deployments/web",
-                vec![json(DEPLOYMENTS), json(changed)],
+                vec![json(DEPLOYMENT), json(changed)],
             ),
         ],
         None,
@@ -631,7 +635,7 @@ async fn api_errors_map_to_the_stable_taxonomy() {
                 vec![kube_error(404, "NotFound")],
             ),
             (
-                "/api/v1/namespaces/conflict/",
+                "/apis/apps/v1/namespaces/conflict/",
                 vec![kube_error(409, "Conflict")],
             ),
         ],

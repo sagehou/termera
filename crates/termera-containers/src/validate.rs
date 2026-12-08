@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn paths_must_be_absolute_and_bounded() {
-        assert!(valid_absolute_path(Path::new("/var/run/docker.sock")));
+        assert!(valid_absolute_path(&std::env::temp_dir().join("docker.sock")));
         assert!(!valid_absolute_path(Path::new("var/run/docker.sock")));
         assert!(!valid_absolute_path(Path::new("")));
     }

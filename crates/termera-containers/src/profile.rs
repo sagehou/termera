@@ -461,6 +461,11 @@ mod tests {
         ConnectionId::new(9).unwrap()
     }
 
+    /// An absolute path on every supported platform.
+    fn absolute(name: &str) -> PathBuf {
+        std::env::temp_dir().join(name)
+    }
+
     fn reference() -> SecretRef {
         SecretRef::new(7).unwrap()
     }
@@ -500,13 +505,13 @@ mod tests {
             id(),
             "Local Docker",
             ContainerEngine::Docker,
-            ContainerEndpoint::unix("/var/run/docker.sock").unwrap(),
+            ContainerEndpoint::unix(absolute("docker.sock")).unwrap(),
         )
         .unwrap();
         assert_eq!(docker.engine(), ContainerEngine::Docker);
         assert_eq!(
             docker.endpoint().socket_path(),
-            Some(Path::new("/var/run/docker.sock"))
+            Some(absolute("docker.sock").as_path())
         );
         assert_eq!(docker.access(), AccessPolicy::ReadWrite);
         assert_eq!(docker.kubeconfig_policy(), KubeconfigPolicy::strict());
@@ -523,7 +528,7 @@ mod tests {
                 id(),
                 "   ",
                 ContainerEngine::Docker,
-                ContainerEndpoint::unix("/var/run/docker.sock").unwrap()
+                ContainerEndpoint::unix(absolute("docker.sock")).unwrap()
             )
             .err(),
             Some(Error::InvalidInput)
@@ -555,9 +560,9 @@ mod tests {
 
         let profile = ContainerProfile::new(id(), "Remote", ContainerEngine::Docker, tcp)
             .unwrap()
-            .with_tls_root("/etc/termera/ca.pem")
+            .with_tls_root(absolute("ca.pem"))
             .unwrap();
-        assert_eq!(profile.tls_root(), Some(Path::new("/etc/termera/ca.pem")));
+        assert_eq!(profile.tls_root(), Some(absolute("ca.pem").as_path()));
         assert_eq!(
             profile.clone().with_tls_root("relative.pem").err(),
             Some(Error::InvalidInput)
@@ -567,14 +572,14 @@ mod tests {
         assert_eq!(
             ContainerProfile::new(id(), "Clear", ContainerEngine::Docker, clear())
                 .unwrap()
-                .with_tls_root("/etc/termera/ca.pem")
+                .with_tls_root(absolute("ca.pem"))
                 .err(),
             Some(Error::InvalidInput)
         );
         assert_eq!(
             ContainerProfile::new(id(), "Clear client cert", ContainerEngine::Docker, clear())
                 .unwrap()
-                .with_client_certificate("/etc/termera/client.pem", reference())
+                .with_client_certificate(absolute("client.pem"), reference())
                 .err(),
             Some(Error::InvalidInput)
         );
@@ -585,11 +590,11 @@ mod tests {
         let endpoint = ContainerEndpoint::tcp("127.0.0.1", port(), ContainerTls::Required).unwrap();
         let profile = ContainerProfile::new(id(), "TLS", ContainerEngine::Podman, endpoint)
             .unwrap()
-            .with_client_certificate("/etc/termera/client.pem", reference())
+            .with_client_certificate(absolute("client.pem"), reference())
             .unwrap();
         assert_eq!(
             profile.client_certificate(),
-            Some(Path::new("/etc/termera/client.pem"))
+            Some(absolute("client.pem").as_path())
         );
         assert_eq!(profile.client_key(), Some(reference()));
         let resolved = resolve_credential(&FixtureStore, owner(), &profile).unwrap();
@@ -618,14 +623,14 @@ mod tests {
             id(),
             "Local",
             ContainerEngine::Docker,
-            ContainerEndpoint::unix("/var/run/docker.sock").unwrap(),
+            ContainerEndpoint::unix(absolute("docker.sock")).unwrap(),
         )
         .unwrap()
     }
 
     #[test]
     fn cluster_profiles_select_a_context_and_default_namespace() {
-        let endpoint = ContainerEndpoint::kubeconfig("/home/sage/.kube/config")
+        let endpoint = ContainerEndpoint::kubeconfig(absolute("kube-config"))
             .unwrap()
             .with_context("kind-termera")
             .unwrap()
@@ -634,13 +639,13 @@ mod tests {
         assert_eq!(endpoint.context(), Some("kind-termera"));
         assert_eq!(endpoint.namespace(), Some("default"));
         assert_eq!(
-            ContainerEndpoint::kubeconfig("/home/sage/.kube/config")
+            ContainerEndpoint::kubeconfig(absolute("kube-config"))
                 .unwrap()
                 .with_namespace("Default"),
             Err(Error::InvalidInput)
         );
         assert_eq!(
-            ContainerEndpoint::unix("/var/run/docker.sock")
+            ContainerEndpoint::unix(absolute("docker.sock"))
                 .unwrap()
                 .with_namespace("default"),
             Err(Error::Unsupported)
@@ -666,7 +671,7 @@ mod tests {
                 id(),
                 "Cluster",
                 ContainerEngine::Kubernetes,
-                ContainerEndpoint::unix("/var/run/docker.sock").unwrap()
+                ContainerEndpoint::unix(absolute("docker.sock")).unwrap()
             )
             .err(),
             Some(Error::InvalidInput)
