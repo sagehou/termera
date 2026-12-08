@@ -42,7 +42,10 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tower_http::services::{ServeDir, ServeFile};
 
 use self::lease::Lease;
-use crate::v1;
+use crate::{
+    assistant::{Assistant, AssistantConfig},
+    v1,
+};
 
 pub(crate) const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const RECONNECT_GRACE: Duration = Duration::from_secs(10);
@@ -123,6 +126,7 @@ pub(crate) fn decode_digest(digest: &str) -> Option<[u8; 32]> {
 
 pub(crate) struct Web {
     app: Application,
+    assistant: Arc<Assistant>,
     sessions: Arc<SessionManager>,
     leases: Mutex<BTreeMap<SessionId, Arc<Lease>>>,
     stop: CancellationToken,
@@ -155,6 +159,7 @@ impl Web {
         };
         Ok(Self {
             app: Application::new(store, sessions.clone()),
+            assistant: Arc::new(Assistant::new(AssistantConfig::default())),
             sessions,
             leases: Mutex::default(),
             stop: CancellationToken::new(),
@@ -165,6 +170,16 @@ impl Web {
             id_prefix: format!("{:032x}-", u128::from_be_bytes(instance)),
             audit_sequence: production.then(|| AtomicU64::new(0)),
         })
+    }
+
+    #[cfg(feature = "web-service")]
+    pub(crate) fn assistant(&self) -> &Arc<Assistant> {
+        &self.assistant
+    }
+
+    #[cfg(feature = "web-service")]
+    pub(crate) fn owners(&self) -> Vec<Owner> {
+        self.credentials.keys().copied().collect()
     }
 
     fn owner(&self, token: Option<&str>) -> Result<Owner, ApiError> {
@@ -218,6 +233,15 @@ impl Web {
 
     fn record_denial(&self, event: &'static str, owner: Option<Owner>, error: &ApiError) {
         self.audit(event, owner, None, error.1);
+    }
+
+    fn record_v1_denial(
+        &self,
+        event: &'static str,
+        owner: Option<Owner>,
+        error: &v1::ErrorResponse,
+    ) {
+        self.audit(event, owner, None, error.code);
     }
 
     fn request<'a>(
@@ -456,6 +480,165 @@ async fn upgrade(
         }))
 }
 
+fn json_content(headers: &HeaderMap) -> Result<(), ApiError> {
+    if headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        != Some("application/json")
+    {
+        return Err(ApiError(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "invalid_input",
+        ));
+    }
+    Ok(())
+}
+
+async fn assistant_conversation(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+) -> Result<(StatusCode, Json<v1::AssistantConversation>), ApiError> {
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("assistant.conversation", None, error))?;
+    let cancelled = || web.stop.is_cancelled();
+    let conversation = v1::Service::with_assistant(&web.app, web.assistant.as_ref())
+        .assistant_new_conversation(web.request(owner, &cancelled))
+        .await
+        .inspect_err(|error| web.record_v1_denial("assistant.conversation", Some(owner), error))?;
+    Ok((StatusCode::CREATED, Json(conversation)))
+}
+
+async fn assistant_start_run(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    bytes: Result<Bytes, BytesRejection>,
+) -> Result<(StatusCode, Json<v1::AssistantRun>), ApiError> {
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("assistant.run", None, error))?;
+    json_content(&headers)?;
+    let bytes = bytes.map_err(|error| ApiError(error.status(), "invalid_input"))?;
+    let input: v1::NewAssistantRun<'_> =
+        serde_json::from_slice(&bytes).map_err(|_| Error::InvalidInput)?;
+    let cancelled = || web.stop.is_cancelled();
+    let run = v1::Service::with_assistant(&web.app, web.assistant.as_ref())
+        .assistant_start_run(web.request(owner, &cancelled), input)
+        .await
+        .inspect_err(|error| web.record_v1_denial("assistant.run", Some(owner), error))?;
+    Ok((StatusCode::ACCEPTED, Json(run)))
+}
+
+async fn assistant_run(
+    State(web): State<Arc<Web>>,
+    Path(run): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Result<Json<v1::AssistantRunState>, ApiError> {
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("assistant.events", None, error))?;
+    let after = after_parameter(&uri)?.to_string();
+    let cancelled = || web.stop.is_cancelled();
+    let state = v1::Service::with_assistant(&web.app, web.assistant.as_ref())
+        .assistant_run(web.request(owner, &cancelled), &run, &after)
+        .await
+        .inspect_err(|error| web.record_v1_denial("assistant.events", Some(owner), error))?;
+    Ok(Json(state))
+}
+
+fn after_parameter(uri: &Uri) -> Result<u64, ApiError> {
+    let Some(query) = uri.query() else {
+        return Ok(0);
+    };
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key == "after" {
+            if value.is_empty()
+                || value.len() > 20
+                || !value.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return Err(Error::InvalidInput.into());
+            }
+            return value.parse().map_err(|_| Error::InvalidInput.into());
+        }
+    }
+    Ok(0)
+}
+
+async fn assistant_cancel_run(
+    State(web): State<Arc<Web>>,
+    Path(run): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("assistant.cancel", None, error))?;
+    let cancelled = || web.stop.is_cancelled();
+    v1::Service::with_assistant(&web.app, web.assistant.as_ref())
+        .assistant_cancel(web.request(owner, &cancelled), &run)
+        .await
+        .inspect_err(|error| web.record_v1_denial("assistant.cancel", Some(owner), error))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn assistant_decide(
+    State(web): State<Arc<Web>>,
+    Path(plan): Path<String>,
+    headers: HeaderMap,
+    bytes: Result<Bytes, BytesRejection>,
+) -> Result<StatusCode, ApiError> {
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("assistant.decide", None, error))?;
+    json_content(&headers)?;
+    let bytes = bytes.map_err(|error| ApiError(error.status(), "invalid_input"))?;
+    let input: v1::AssistantApproval<'_> =
+        serde_json::from_slice(&bytes).map_err(|_| Error::InvalidInput)?;
+    let cancelled = || web.stop.is_cancelled();
+    v1::Service::with_assistant(&web.app, web.assistant.as_ref())
+        .assistant_decide(web.request(owner, &cancelled), &plan, input)
+        .await
+        .inspect_err(|error| web.record_v1_denial("assistant.decide", Some(owner), error))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn assistant_skills(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<v1::AssistantSkill>>, ApiError> {
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("assistant.skills", None, error))?;
+    let cancelled = || web.stop.is_cancelled();
+    let skills = v1::Service::with_assistant(&web.app, web.assistant.as_ref())
+        .assistant_skills(web.request(owner, &cancelled))
+        .await
+        .inspect_err(|error| web.record_v1_denial("assistant.skills", Some(owner), error))?;
+    Ok(Json(skills))
+}
+
+async fn assistant_install_skill(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    bytes: Result<Bytes, BytesRejection>,
+) -> Result<StatusCode, ApiError> {
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("assistant.skill.install", None, error))?;
+    json_content(&headers)?;
+    let bytes = bytes.map_err(|error| ApiError(error.status(), "invalid_input"))?;
+    let input: v1::NewAssistantSkill<'_> =
+        serde_json::from_slice(&bytes).map_err(|_| Error::InvalidInput)?;
+    let cancelled = || web.stop.is_cancelled();
+    v1::Service::with_assistant(&web.app, web.assistant.as_ref())
+        .assistant_install_skill(web.request(owner, &cancelled), input)
+        .await
+        .inspect_err(|error| web.record_v1_denial("assistant.skill.install", Some(owner), error))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
     let origin = web.origin.to_str().expect("validated browser origin");
     let websocket_origin = if let Some(host) = origin.strip_prefix("https://") {
@@ -472,6 +655,23 @@ fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
         .route("/sessions", post(open_session))
         .route("/sessions/{id}", delete(close_session))
         .route("/sessions/{id}/stream", get(upgrade))
+        .route("/assistant/conversations", post(assistant_conversation))
+        .route(
+            "/assistant/runs",
+            post(assistant_start_run).layer(DefaultBodyLimit::max(65_536)),
+        )
+        .route("/assistant/runs/{id}", get(assistant_run))
+        .route("/assistant/runs/{id}/cancel", post(assistant_cancel_run))
+        .route(
+            "/assistant/approvals/{id}",
+            post(assistant_decide).layer(DefaultBodyLimit::max(65_536)),
+        )
+        .route(
+            "/assistant/skills",
+            get(assistant_skills)
+                .post(assistant_install_skill)
+                .layer(DefaultBodyLimit::max(65_536)),
+        )
         .fallback(|| async { ApiError::from(Error::NotFound) })
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn(

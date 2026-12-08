@@ -3,6 +3,7 @@
 //! Web service contract adapters over the shared application services.
 #![forbid(unsafe_code)]
 
+pub mod assistant;
 pub mod v1;
 
 #[cfg(feature = "web-proof")]

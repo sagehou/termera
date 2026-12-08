@@ -38,9 +38,9 @@ Desktop / Android (Slint)             Docker Web (Svelte)
 - `termera-sync`: encrypted append-only configuration revisions, conflict resolution, a resumable journal and Git/WebDAV/SFTP/S3 transports.
 - `termera-security`: secret references, key management, encryption, secure defaults.
 - `termera-protocols`: protocol adapters grouped by capability.
-- `termera-ai`: model providers, tool policy, agent loop, Skills and MCP.
+- `termera-ai`: OpenAI-compatible and Anthropic-compatible providers with bounded streaming, a schema-validated tool registry with command and SQL risk classification, configurable approval modes with single-use consent, the bounded agent loop, owner-scoped Skills and prompts, and an MCP client and server over framed JSON-RPC.
 - `termera-native`: Slint application and platform integration.
-- `termera-server`: Web/API service, authentication, tenant boundaries, WebSocket streaming.
+- `termera-server`: Web/API service, authentication, tenant boundaries, WebSocket streaming, and the owner-scoped assistant composition used by the v1 and Web entries.
 - `termera-test-fixtures`: in-memory implementations and cross-client service tests.
 - `web`: Svelte client.
 
@@ -54,6 +54,7 @@ The workspace may begin with fewer crates, but these dependency boundaries must 
 - Database adapters implement the `termera-databases` provider and connection contracts without depending on a UI framework.
 - Container adapters implement the `termera-containers` provider and connection contracts. A mutation is only reachable through an `ActionPlan` and a matching `Consent`, and every attempt is recorded in a bounded audit log.
 - Host operations implement the `termera-ops` services. Monitoring is demand-gated and rate-limited, diagnostics accept only owner-authorized target IDs, and firewall mutations are previewed as exact commands and run at most once after confirmation.
+- The server registers `termera-ai` through `termera-server::assistant::Assistant`: provider configuration stays server-side, conversations, runs, Skills and MCP clients are owner-scoped, and the v1 and Web entries expose the run, approval, cancellation and Skills operations. AI work uses `termera-ai::Provider` over an injected `ModelTransport`; a tool call reaches an executor only after the schema, grant, risk and approval checks, and every attempt is audited. The MCP server reuses the same dispatch path, verifies the credential presented by the transport, and cancels an in-flight request on `notifications/cancelled`.
 - Settings are validated and migrated by `termera-settings`; `termera-storage` persists the bounded document and includes it in configuration archives. Sync credentials and passphrases never enter the document.
 - `termera-sync` merges exported archives three ways, encrypts each revision with the owner's sync passphrase, and publishes only through an injected `RevisionStore`. It reuses the verified WebDAV, S3 and SFTP providers and a dedicated Git checkout; SMB stays capability-gated until #63.
 - Native and Web clients call application services.
