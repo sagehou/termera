@@ -7318,6 +7318,7 @@ dependencies = [
  "sha2 0.11.3",
  "subtle",
  "tempfile",
+ "termera-ai",
  "termera-core",
  "termera-protocols",
  "termera-security",

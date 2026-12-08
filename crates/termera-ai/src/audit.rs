@@ -2,7 +2,11 @@
 
 //! A bounded, owner-scoped history of AI, tool and MCP work.
 
-use std::{collections::VecDeque, sync::Mutex, time::SystemTime};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Mutex,
+    time::SystemTime,
+};
 
 use termera_domain::Owner;
 
@@ -12,8 +16,10 @@ use crate::{
     sync::lock,
 };
 
-/// Maximum entries retained by one audit log.
+/// Maximum entries retained per owner.
 pub const MAX_AUDIT_ENTRIES: usize = 256;
+/// Maximum owners whose entries are retained at once.
+pub const MAX_AUDIT_OWNERS: usize = 64;
 
 /// The area that produced an audit entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,15 +90,18 @@ impl AuditEntry {
 #[derive(Debug, Default)]
 struct AuditState {
     next_sequence: u64,
-    entries: VecDeque<AuditEntry>,
+    /// One ring per owner, so a busy owner cannot evict another owner's history.
+    owners: BTreeMap<Owner, VecDeque<AuditEntry>>,
 }
 
 /// A bounded, owner-scoped history of provider, tool, approval, MCP and skill
 /// activity.
 ///
-/// Entries carry stable action and outcome codes plus a short, redacted detail
-/// string. Prompt text, tool arguments, tool output, and credentials are never
-/// recorded.
+/// Each owner keeps its own ring of [`MAX_AUDIT_ENTRIES`] entries. At most
+/// [`MAX_AUDIT_OWNERS`] owners are retained; when a new owner arrives at the
+/// limit, the owner whose newest entry is oldest is dropped. Entries carry
+/// stable action and outcome codes plus a short, redacted detail string. Prompt
+/// text, tool arguments, tool output, and credentials are never recorded.
 #[derive(Debug, Default)]
 pub struct AuditLog {
     state: Mutex<AuditState>,
@@ -125,10 +134,21 @@ impl AuditLog {
         let mut state = lock(&self.state);
         state.next_sequence = state.next_sequence.saturating_add(1);
         let sequence = state.next_sequence;
-        if state.entries.len() >= MAX_AUDIT_ENTRIES {
-            state.entries.pop_front();
+        if !state.owners.contains_key(&owner) && state.owners.len() >= MAX_AUDIT_OWNERS {
+            let oldest = state
+                .owners
+                .iter()
+                .min_by_key(|(_, entries)| entries.back().map_or(0, AuditEntry::sequence))
+                .map(|(owner, _)| *owner);
+            if let Some(oldest) = oldest {
+                state.owners.remove(&oldest);
+            }
         }
-        state.entries.push_back(AuditEntry {
+        let entries = state.owners.entry(owner).or_default();
+        if entries.len() >= MAX_AUDIT_ENTRIES {
+            entries.pop_front();
+        }
+        entries.push_back(AuditEntry {
             sequence,
             owner,
             category,
@@ -143,19 +163,30 @@ impl AuditLog {
     /// Return only the entries owned by `owner` after `after`.
     pub fn entries(&self, owner: Owner, after: u64) -> Vec<AuditEntry> {
         lock(&self.state)
-            .entries
-            .iter()
-            .filter(|entry| entry.owner == owner && entry.sequence > after)
-            .cloned()
-            .collect()
+            .owners
+            .get(&owner)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter(|entry| entry.sequence > after)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
+    /// Total retained entries across owners.
     pub fn len(&self) -> usize {
-        lock(&self.state).entries.len()
+        lock(&self.state).owners.values().map(VecDeque::len).sum()
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Number of owners with retained entries.
+    pub fn owners(&self) -> usize {
+        lock(&self.state).owners.len()
     }
 }
 
@@ -200,6 +231,45 @@ mod tests {
         assert_eq!(entries[0].detail(), Some("terminal.read"));
         assert_eq!(log.entries(second, 0).len(), 1);
         assert!(log.entries(first, sequence).is_empty());
+        assert_eq!(log.owners(), 2);
+    }
+
+    #[test]
+    fn each_owner_keeps_its_own_ring() {
+        let log = AuditLog::new();
+        for index in 0..(MAX_AUDIT_ENTRIES + 4) {
+            log.record(
+                owner(1),
+                AuditCategory::Mcp,
+                "mcp.call",
+                "ok",
+                Some(&format!("tool-{index}")),
+            );
+        }
+        log.record(owner(2), AuditCategory::Provider, "provider.turn", "ok", None);
+        let first = log.entries(owner(1), 0);
+        assert_eq!(first.len(), MAX_AUDIT_ENTRIES);
+        assert_eq!(first[0].sequence(), 5);
+        assert_eq!(first.last().unwrap().sequence(), 260);
+        assert_eq!(log.entries(owner(2), 0).len(), 1);
+    }
+
+    #[test]
+    fn the_owner_set_is_bounded_and_evicts_the_oldest_activity() {
+        let log = AuditLog::new();
+        for user in 1..=(MAX_AUDIT_OWNERS as u128 + 4) {
+            log.record(
+                owner(user),
+                AuditCategory::Tool,
+                "tool.call",
+                "ok",
+                None,
+            );
+        }
+        assert_eq!(log.owners(), MAX_AUDIT_OWNERS);
+        assert!(log.entries(owner(1), 0).is_empty());
+        assert!(log.entries(owner(2), 0).is_empty());
+        assert_eq!(log.entries(owner(MAX_AUDIT_OWNERS as u128 + 4), 0).len(), 1);
     }
 
     #[test]
@@ -218,23 +288,5 @@ mod tests {
         assert!(!detail.contains("hunter2"));
         assert!(!detail.contains('\n'));
         assert!(detail.starts_with("api_key=<redacted>"));
-    }
-
-    #[test]
-    fn the_ring_keeps_the_newest_entries() {
-        let log = AuditLog::new();
-        for index in 0..(MAX_AUDIT_ENTRIES + 4) {
-            log.record(
-                owner(1),
-                AuditCategory::Mcp,
-                "mcp.call",
-                "ok",
-                Some(&format!("tool-{index}")),
-            );
-        }
-        let entries = log.entries(owner(1), 0);
-        assert_eq!(entries.len(), MAX_AUDIT_ENTRIES);
-        assert_eq!(entries[0].sequence(), 5);
-        assert_eq!(entries.last().unwrap().sequence(), 260);
     }
 }

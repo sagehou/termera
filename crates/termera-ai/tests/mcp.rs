@@ -10,13 +10,13 @@ use std::{
     time::Duration,
 };
 
-use serde_json::json;
+use serde_json::{Value, json};
 use termera_ai::{
     AuditLog, CallScope, DispatchLimits, Dispatcher, DispatcherConfig, NoopToolSink, SecretText,
     ToolCall,
     mcp::{
-        McpAuth, McpClient, McpClientConfig, McpPolicy, McpServer, McpServerConfig,
-        McpServerLimits, McpTransport, PROTOCOL_VERSION, duplex_pair,
+        DuplexTransport, McpAuth, McpClient, McpClientConfig, McpPolicy, McpServer,
+        McpServerConfig, McpServerLimits, McpTransport, PROTOCOL_VERSION, duplex_pair,
     },
     tools::{
         ApprovalPolicy, Approvals, AutoApprover, RiskClass, ScopeGrant, TargetKind, ToolDefinition,
@@ -469,4 +469,141 @@ async fn advertised_schemas_are_validated_before_a_call() {
             .unwrap_err(),
         Error::InvalidInput
     );
+}
+
+fn server_with_limits(
+    tools: Arc<ToolRegistry>,
+    grants: ScopeGrant,
+    limits: McpServerLimits,
+) -> Arc<McpServer> {
+    Arc::new(
+        McpServer::new(McpServerConfig {
+            owner: owner(),
+            name: "demo".to_owned(),
+            version: "0.1.0".to_owned(),
+            tools,
+            policy: ApprovalPolicy::trusted(),
+            grants,
+            approvals: Arc::new(Approvals::new()),
+            audit: Arc::new(AuditLog::new()),
+            approver: Arc::new(AutoApprover::approve()),
+            required_token: None,
+            limits,
+        })
+        .unwrap(),
+    )
+}
+
+fn request_frame(value: Value) -> Vec<u8> {
+    serde_json::to_vec(&value).unwrap()
+}
+
+async fn receive_value(client: &DuplexTransport) -> Value {
+    let frame = tokio::time::timeout(Duration::from_secs(3), client.receive_frame())
+        .await
+        .expect("a response frame")
+        .expect("a readable frame")
+        .expect("an open connection");
+    serde_json::from_slice(&frame).unwrap()
+}
+
+fn initialize_frame() -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        },
+    })
+}
+
+fn slow_call_frame(id: u64) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "tools/call",
+        "params": {
+            "name": "terminal.slow",
+            "arguments": {"session_id": session().to_string()},
+        },
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_server_bounds_pending_requests() {
+    let (client_transport, server_transport) = duplex_pair();
+    let server = server_with_limits(
+        registry(None),
+        grants(true),
+        McpServerLimits::new().with_max_pending(1).unwrap(),
+    );
+    let scope = CallScope::with_timeout(owner(), Duration::from_secs(15));
+    let transport: Arc<dyn McpTransport> = Arc::new(server_transport);
+    let task = tokio::spawn(async move { server.serve(transport, None, &scope).await });
+
+    client_transport
+        .send_frame(&request_frame(initialize_frame()))
+        .await
+        .unwrap();
+    assert_eq!(receive_value(&client_transport).await["id"], json!(1));
+    client_transport
+        .send_frame(&request_frame(slow_call_frame(2)))
+        .await
+        .unwrap();
+    client_transport
+        .send_frame(&request_frame(slow_call_frame(3)))
+        .await
+        .unwrap();
+
+    let first = receive_value(&client_transport).await;
+    let second = receive_value(&client_transport).await;
+    assert!(
+        [first, second]
+            .iter()
+            .any(|value| value["error"]["message"] == "too many pending requests")
+    );
+    drop(client_transport);
+    let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closing_the_connection_cancels_an_in_flight_tool() {
+    let observed = Arc::new(AtomicBool::new(false));
+    let (client_transport, server_transport) = duplex_pair();
+    let server = server_with_limits(
+        registry(Some(observed.clone())),
+        grants(true),
+        McpServerLimits::new(),
+    );
+    let scope = CallScope::with_timeout(owner(), Duration::from_secs(15));
+    let transport: Arc<dyn McpTransport> = Arc::new(server_transport);
+    let task = tokio::spawn(async move { server.serve(transport, None, &scope).await });
+
+    client_transport
+        .send_frame(&request_frame(initialize_frame()))
+        .await
+        .unwrap();
+    assert_eq!(receive_value(&client_transport).await["id"], json!(1));
+    client_transport
+        .send_frame(&request_frame(slow_call_frame(2)))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    drop(client_transport);
+
+    let result = tokio::time::timeout(Duration::from_secs(3), task)
+        .await
+        .expect("the server closes promptly")
+        .expect("the server task joins");
+    assert_eq!(result, Ok(()));
+    for _ in 0..40 {
+        if observed.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(observed.load(Ordering::SeqCst));
 }

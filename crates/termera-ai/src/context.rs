@@ -195,7 +195,14 @@ impl ContextItem {
 
     /// The credential forms found in this item, empty when it is safe to attach.
     pub fn secret_kinds(&self) -> Vec<SecretKind> {
-        detect_secrets(&self.text)
+        let mut kinds = detect_secrets(&self.label);
+        for kind in detect_secrets(&self.text) {
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+        kinds.sort();
+        kinds
     }
 }
 
@@ -498,7 +505,9 @@ impl Conversation {
         if self.context_items >= MAX_CONTEXT_ITEMS {
             return Err(Error::ResourceExhausted);
         }
-        if !policy.allows_secrets() && contains_secret(&item.text) {
+        if !policy.allows_secrets()
+            && (contains_secret(&item.label) || contains_secret(&item.text))
+        {
             return Err(Error::PermissionDenied);
         }
         let text = bounded_text(&item.text, MAX_CONTEXT_ITEM_CHARS);
@@ -637,6 +646,27 @@ mod tests {
             .attach(secret, ContextPolicy::with_secret_authorization())
             .unwrap();
         assert_eq!(conversation.context_items(), 2);
+    }
+
+    #[test]
+    fn a_context_label_cannot_smuggle_a_credential() {
+        let mut conversation = Conversation::new(owner());
+        let item = ContextItem::file("api_key=hunter2", "selected text").unwrap();
+        assert_eq!(item.secret_kinds(), vec![SecretKind::ApiKey]);
+        assert_eq!(
+            conversation.attach(item.clone(), ContextPolicy::new()),
+            Err(Error::PermissionDenied)
+        );
+        assert!(conversation.messages().is_empty());
+        conversation
+            .attach(item, ContextPolicy::with_secret_authorization())
+            .unwrap();
+        assert!(conversation
+            .messages()
+            .last()
+            .unwrap()
+            .text()
+            .contains("api_key=hunter2"));
     }
 
     #[test]

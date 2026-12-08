@@ -17,6 +17,10 @@ use std::{
 
 use axum::http::{HeaderValue, Uri};
 use serde::Deserialize;
+use termera_ai::{
+    SecretText,
+    provider::{HttpTransport, ModelTransport, ProviderKind, ProviderProfile},
+};
 use termera_core::domain::{
     ConnectionId, ConnectionProfile, ConnectionTarget, Error, HostKeyStore, Owner, RequestContext,
     SecretRef, SshEndpoint, Store,
@@ -64,6 +68,49 @@ fn required_path(key: &'static str) -> io::Result<PathBuf> {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("set {key}")))
+}
+
+fn required_env(key: &'static str) -> io::Result<String> {
+    env::var(key)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("set {key}")))
+}
+
+/// Register one server-configured provider for every authenticated principal.
+///
+/// The credential is read from an operator-provided file, never from a browser
+/// request. When `TERMERA_AI_PROVIDER` is absent the assistant stays text-only
+/// until the embedding registers a provider itself.
+fn configure_assistant(web: &Web) -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(kind) = env::var("TERMERA_AI_PROVIDER") else {
+        return Ok(());
+    };
+    let kind = match kind.as_str() {
+        "openai" => ProviderKind::OpenAiCompatible,
+        "anthropic" => ProviderKind::AnthropicCompatible,
+        _ => {
+            return Err(invalid_config("TERMERA_AI_PROVIDER must be openai or anthropic").into());
+        }
+    };
+    let endpoint = required_env("TERMERA_AI_ENDPOINT")?;
+    let model = required_env("TERMERA_AI_MODEL")?;
+    let credential_path = required_path("TERMERA_AI_CREDENTIAL_FILE")?;
+    let credential = String::from_utf8(read_file(&credential_path, 8192)?)
+        .map_err(|_| invalid_config("the AI credential file must be UTF-8"))?;
+    let credential = credential.trim_end_matches(['\r', '\n']).to_owned();
+    let profile = ProviderProfile::new(kind, &endpoint, &model)?;
+    let transport: Arc<dyn ModelTransport> = Arc::new(HttpTransport::new()?);
+    for owner in web.owners() {
+        web.assistant().register_provider_with(
+            owner,
+            "default",
+            profile.clone(),
+            SecretText::new(credential.clone())?,
+            transport.clone(),
+        )?;
+    }
+    Ok(())
 }
 
 fn read_bounded(reader: impl Read, limit: usize) -> io::Result<Vec<u8>> {
@@ -213,6 +260,7 @@ pub async fn serve(
         sessions,
         true,
     )?;
+    configure_assistant(&web)?;
     web::run(listener, Arc::new(web), shutdown).await
 }
 

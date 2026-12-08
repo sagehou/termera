@@ -141,8 +141,35 @@ pub struct McpServerConfig {
 
 struct ServerState {
     initialized: AtomicBool,
+    closed: AtomicBool,
     next_call: AtomicU64,
     pending: Mutex<HashMap<JsonRpcId, Cancellation>>,
+}
+
+/// The result of trying to admit one concurrent request.
+enum Admission {
+    Accepted,
+    Busy,
+    Duplicate,
+}
+
+impl ServerState {
+    fn admit(
+        &self,
+        id: JsonRpcId,
+        cancellation: Cancellation,
+        max_pending: usize,
+    ) -> Admission {
+        let mut pending = lock(&self.pending);
+        if pending.contains_key(&id) {
+            return Admission::Duplicate;
+        }
+        if pending.len() >= max_pending {
+            return Admission::Busy;
+        }
+        let _ = pending.insert(id, cancellation);
+        Admission::Accepted
+    }
 }
 
 /// One owner-scoped MCP server.
@@ -224,41 +251,82 @@ impl McpServer {
         );
         let state = Arc::new(ServerState {
             initialized: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
             next_call: AtomicU64::new(0),
             pending: Mutex::new(HashMap::new()),
         });
+        let result = self.serve_frames(&state, &transport, scope).await;
+        state.closed.store(true, Ordering::Release);
+        let pending: Vec<Cancellation> = lock(&state.pending)
+            .drain()
+            .map(|(_, cancellation)| cancellation)
+            .collect();
+        for cancellation in pending {
+            cancellation.cancel();
+        }
+        self.audit.record(
+            self.owner,
+            AuditCategory::Mcp,
+            "mcp.serve",
+            "closed",
+            Some(&self.name),
+        );
+        result
+    }
+
+    async fn serve_frames(
+        &self,
+        state: &Arc<ServerState>,
+        transport: &Arc<dyn McpTransport>,
+        scope: &CallScope,
+    ) -> Result<(), Error> {
         loop {
             scope.check()?;
-            let frame = match self.receive(&transport, scope).await? {
+            let frame = match self.receive(transport, scope).await? {
                 Some(frame) => frame,
                 None => break,
             };
             match frame {
                 JsonRpcFrame::Request(request) => {
                     let cancellation = Cancellation::new();
-                    let busy = {
-                        let pending = lock(&state.pending);
-                        pending.len() >= self.limits.max_pending
-                    };
-                    if busy {
-                        let response = JsonRpcResponse::failure(
-                            request.id().clone(),
-                            JsonRpcError::new(INTERNAL_ERROR, "too many pending requests"),
-                        );
-                        self.send(&transport, &response.to_value()).await?;
-                        continue;
+                    let admission =
+                        state.admit(request.id().clone(), cancellation.clone(), self.limits.max_pending);
+                    match admission {
+                        Admission::Duplicate => {
+                            let response = JsonRpcResponse::failure(
+                                request.id().clone(),
+                                JsonRpcError::new(INVALID_REQUEST, "duplicate request id"),
+                            );
+                            self.send(transport, &response.to_value()).await?;
+                            continue;
+                        }
+                        Admission::Busy => {
+                            let response = JsonRpcResponse::failure(
+                                request.id().clone(),
+                                JsonRpcError::new(INTERNAL_ERROR, "too many pending requests"),
+                            );
+                            self.send(transport, &response.to_value()).await?;
+                            continue;
+                        }
+                        Admission::Accepted => {}
                     }
-                    let _ = lock(&state.pending).insert(request.id().clone(), cancellation.clone());
                     let server = self.clone();
                     let transport = transport.clone();
                     let state = state.clone();
                     let deadline = Instant::now() + self.limits.request_timeout;
                     tokio::spawn(async move {
+                        if state.closed.load(Ordering::Acquire) {
+                            let _ = lock(&state.pending).remove(request.id());
+                            return;
+                        }
+                        let id = request.id().clone();
                         let response = server
                             .handle_request(&state, request, cancellation, deadline)
                             .await;
-                        let _ = server.send(&transport, &response.to_value()).await;
-                        let _ = lock(&state.pending).remove(&response.id().clone());
+                        if !state.closed.load(Ordering::Acquire) {
+                            let _ = server.send(&transport, &response.to_value()).await;
+                        }
+                        let _ = lock(&state.pending).remove(&id);
                     });
                 }
                 JsonRpcFrame::Notification(notification) => {
@@ -278,13 +346,6 @@ impl McpServer {
                 JsonRpcFrame::Response(_) => {}
             }
         }
-        self.audit.record(
-            self.owner,
-            AuditCategory::Mcp,
-            "mcp.serve",
-            "closed",
-            Some(&self.name),
-        );
         Ok(())
     }
 

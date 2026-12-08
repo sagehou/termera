@@ -185,9 +185,7 @@ fn check_value(
             return Err(SchemaIssue::new(path.clone(), "max_length"));
         }
     }
-    if let Value::Object(entries) = instance
-        && let Some(properties) = object.get("properties").and_then(Value::as_object)
-    {
+    if let Value::Object(entries) = instance {
         if let Some(required) = object.get("required").and_then(Value::as_array) {
             for name in required.iter().filter_map(Value::as_str) {
                 if !entries.contains_key(name) {
@@ -195,18 +193,20 @@ fn check_value(
                 }
             }
         }
-        for (name, entry) in entries {
-            match properties.get(name) {
-                Some(child) => {
-                    path.push('.');
-                    path.push_str(name);
-                    check_value(child, entry, path, depth + 1)?;
-                    path.truncate(path.len() - name.len() - 1);
+        if let Some(properties) = object.get("properties").and_then(Value::as_object) {
+            for (name, entry) in entries {
+                match properties.get(name) {
+                    Some(child) => {
+                        path.push('.');
+                        path.push_str(name);
+                        check_value(child, entry, path, depth + 1)?;
+                        path.truncate(path.len() - name.len() - 1);
+                    }
+                    None if object.get("additionalProperties") == Some(&Value::Bool(false)) => {
+                        return Err(SchemaIssue::new(format!("{path}.{name}"), "additional"));
+                    }
+                    None => {}
                 }
-                None if object.get("additionalProperties") == Some(&Value::Bool(false)) => {
-                    return Err(SchemaIssue::new(format!("{path}.{name}"), "additional"));
-                }
-                None => {}
             }
         }
     }
@@ -337,6 +337,20 @@ mod tests {
                 .unwrap_err()
                 .reason(),
             "max_items"
+        );
+    }
+
+    #[test]
+    fn required_is_enforced_without_a_properties_schema() {
+        let schema = json!({"type": "object", "required": ["x"]});
+        assert_eq!(
+            validate(&schema, &json!({})).unwrap_err().reason(),
+            "required"
+        );
+        assert!(validate(&schema, &json!({"x": 1})).is_ok());
+        assert_eq!(
+            validate(&schema, &json!({"y": 1})).unwrap_err().reason(),
+            "required"
         );
     }
 

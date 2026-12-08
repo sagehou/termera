@@ -80,6 +80,9 @@ impl Skill {
         if instructions.trim().is_empty() {
             return Err(Error::InvalidInput);
         }
+        if contains_secret(&name) || contains_secret(&instructions) {
+            return Err(Error::PermissionDenied);
+        }
         Ok(Self {
             id,
             name,
@@ -236,7 +239,7 @@ impl PromptTemplate {
         if title.trim().is_empty() || body.trim().is_empty() {
             return Err(Error::InvalidInput);
         }
-        if contains_secret(&body) {
+        if contains_secret(&title) || contains_secret(&body) {
             return Err(Error::PermissionDenied);
         }
         let mut variables = Vec::new();
@@ -423,6 +426,24 @@ mod tests {
                 .unwrap()
                 .with_version(0)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn skills_refuse_credentials_in_every_field() {
+        assert_eq!(
+            Skill::new("deploy", "Deploy", "api_key=hunter2"),
+            Err(Error::PermissionDenied)
+        );
+        assert_eq!(
+            Skill::new("deploy", "api_key=hunter2", "steps"),
+            Err(Error::PermissionDenied)
+        );
+        assert_eq!(
+            Skill::new("deploy", "Deploy", "steps")
+                .unwrap()
+                .with_description("api_key=hunter2"),
+            Err(Error::PermissionDenied)
         );
     }
 

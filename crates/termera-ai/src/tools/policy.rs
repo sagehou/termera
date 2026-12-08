@@ -33,6 +33,8 @@ pub const DEFAULT_PLAN_TTL: Duration = Duration::from_secs(300);
 pub const MAX_PLAN_PREVIEW_CHARS: usize = 480;
 /// Most consumed consents remembered for replay rejection.
 pub const MAX_USED_CONSENTS: usize = 256;
+/// Most tools trusted to mutate without a per-call prompt.
+pub const MAX_TRUSTED_TOOLS: usize = 16;
 
 /// How much the operator wants to be asked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,6 +81,7 @@ pub struct ApprovalPolicy {
     mode: ApprovalMode,
     allow_destructive: bool,
     max_risk: RiskClass,
+    trusted_tools: Vec<String>,
 }
 
 impl ApprovalPolicy {
@@ -87,6 +90,7 @@ impl ApprovalPolicy {
             mode,
             allow_destructive: false,
             max_risk: RiskClass::Destructive,
+            trusted_tools: Vec::new(),
         }
     }
 
@@ -114,6 +118,21 @@ impl ApprovalPolicy {
         self
     }
 
+    /// Trust one tool to mutate without a per-call prompt in trusted mode.
+    /// Destructive operations still require consent.
+    pub fn with_trusted_tool(mut self, tool: &str) -> Result<Self, Error> {
+        if !valid_tool_name(tool) {
+            return Err(Error::InvalidInput);
+        }
+        if !self.trusted_tools.iter().any(|existing| existing == tool) {
+            if self.trusted_tools.len() >= MAX_TRUSTED_TOOLS {
+                return Err(Error::ResourceExhausted);
+            }
+            self.trusted_tools.push(tool.to_owned());
+        }
+        Ok(self)
+    }
+
     pub const fn mode(&self) -> ApprovalMode {
         self.mode
     }
@@ -126,7 +145,11 @@ impl ApprovalPolicy {
         self.max_risk
     }
 
-    pub fn decide(&self, risk: RiskClass) -> PolicyDecision {
+    pub fn trusted_tools(&self) -> &[String] {
+        &self.trusted_tools
+    }
+
+    pub fn decide(&self, risk: RiskClass, tool: &str) -> PolicyDecision {
         if risk > self.max_risk {
             return PolicyDecision::Deny("risk_above_limit");
         }
@@ -140,10 +163,14 @@ impl ApprovalPolicy {
             ApprovalMode::ReadOnly => PolicyDecision::Deny("read_only_mode"),
             ApprovalMode::Ask => PolicyDecision::RequireConsent,
             ApprovalMode::Trusted => {
-                if risk == RiskClass::Destructive {
-                    PolicyDecision::RequireConsent
-                } else {
+                // Trusted mode does not blanket-allow mutations: only a tool
+                // the operator listed explicitly runs without a prompt.
+                if risk == RiskClass::Mutating
+                    && self.trusted_tools.iter().any(|trusted| trusted == tool)
+                {
                     PolicyDecision::Allow
+                } else {
+                    PolicyDecision::RequireConsent
                 }
             }
         }
@@ -580,37 +607,54 @@ mod tests {
     #[test]
     fn policies_cover_read_only_trusted_and_destructive_rules() {
         assert_eq!(
-            ApprovalPolicy::read_only().decide(RiskClass::Mutating),
+            ApprovalPolicy::read_only().decide(RiskClass::Mutating, "terminal.send"),
             PolicyDecision::Deny("read_only_mode")
         );
         assert_eq!(
-            ApprovalPolicy::read_only().decide(RiskClass::ReadOnly),
+            ApprovalPolicy::read_only().decide(RiskClass::ReadOnly, "terminal.read"),
             PolicyDecision::Allow
         );
         assert_eq!(
-            ApprovalPolicy::ask().decide(RiskClass::Mutating),
+            ApprovalPolicy::ask().decide(RiskClass::Mutating, "terminal.send"),
             PolicyDecision::RequireConsent
         );
         assert_eq!(
-            ApprovalPolicy::trusted().decide(RiskClass::Mutating),
+            ApprovalPolicy::trusted().decide(RiskClass::Mutating, "terminal.send"),
+            PolicyDecision::RequireConsent
+        );
+        assert_eq!(
+            ApprovalPolicy::trusted()
+                .with_trusted_tool("terminal.send")
+                .unwrap()
+                .decide(RiskClass::Mutating, "terminal.send"),
             PolicyDecision::Allow
         );
         assert_eq!(
-            ApprovalPolicy::trusted().decide(RiskClass::Destructive),
+            ApprovalPolicy::trusted()
+                .with_trusted_tool("terminal.send")
+                .unwrap()
+                .decide(RiskClass::Mutating, "terminal.read"),
+            PolicyDecision::RequireConsent
+        );
+        assert_eq!(
+            ApprovalPolicy::trusted().decide(RiskClass::Destructive, "terminal.send"),
             PolicyDecision::Deny("destructive_disabled")
         );
         assert_eq!(
             ApprovalPolicy::trusted()
                 .with_destructive(true)
-                .decide(RiskClass::Destructive),
+                .decide(RiskClass::Destructive, "terminal.send"),
             PolicyDecision::RequireConsent
         );
         assert_eq!(
             ApprovalPolicy::trusted()
                 .with_max_risk(RiskClass::ReadOnly)
-                .decide(RiskClass::Mutating),
+                .decide(RiskClass::Mutating, "terminal.send"),
             PolicyDecision::Deny("risk_above_limit")
         );
+        assert!(ApprovalPolicy::trusted()
+            .with_trusted_tool("Bad Tool")
+            .is_err());
     }
 
     #[test]

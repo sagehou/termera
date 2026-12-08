@@ -16,6 +16,7 @@ use crate::{
     context::{Conversation, ConversationId, MAX_MESSAGE_CHARS, MAX_SYSTEM_CHARS, ToolCall},
     dispatch::{DispatchLimits, Dispatcher, DispatcherConfig, ToolReport, ToolSink},
     provider::{ChatEvent, FinishReason, Provider, TokenUsage},
+    redact::contains_secret,
     runtime::CallScope,
     skills::Skill,
     tools::{
@@ -209,6 +210,9 @@ impl Agent {
             return Err(Error::InvalidInput);
         }
         if let Some(skill) = &services.skill {
+            if contains_secret(skill.name()) || contains_secret(skill.instructions()) {
+                return Err(Error::PermissionDenied);
+            }
             for tool in skill.allowed_tools() {
                 if services.tools.definition(tool.as_str()).is_none() {
                     return Err(Error::InvalidInput);
@@ -403,6 +407,9 @@ impl Agent {
         let Some(skill) = &self.services.skill else {
             return Ok(request);
         };
+        if contains_secret(skill.name()) || contains_secret(skill.instructions()) {
+            return Err(Error::PermissionDenied);
+        }
         let mut system = conversation.system().map(str::to_owned).unwrap_or_default();
         if !system.is_empty() {
             system.push_str("\n\n");

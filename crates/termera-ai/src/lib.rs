@@ -39,7 +39,7 @@ pub use agent::{
     DEFAULT_MAX_TOOL_CALLS, DEFAULT_TOOL_CALLS_PER_STEP, MAX_STEPS_LIMIT, MAX_TOOL_CALLS_LIMIT,
     MAX_TOOL_CALLS_PER_STEP_LIMIT, NoopSink,
 };
-pub use audit::{AuditCategory, AuditEntry, AuditLog, MAX_AUDIT_ENTRIES};
+pub use audit::{AuditCategory, AuditEntry, AuditLog, MAX_AUDIT_ENTRIES, MAX_AUDIT_OWNERS};
 pub use bounded::{
     BoundedSet, MAX_DETAIL_CHARS, MAX_ENTRY_CHARS, bounded_bytes, bounded_text, single_line,
 };

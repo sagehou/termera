@@ -463,7 +463,7 @@ pub fn standard_definitions() -> Result<Vec<ToolDefinition>, Error> {
             "database.query",
             "Run a SQL statement through a database connection.",
             query,
-            RiskClass::Mutating,
+            RiskClass::ReadOnly,
             TargetKind::Connection,
         )?
         .with_argument_risk(ArgumentRisk::Sql),
@@ -637,6 +637,26 @@ mod tests {
             .build()
             .unwrap()
             .block_on(future)
+    }
+
+    #[test]
+    fn database_risk_comes_from_the_statement() {
+        let definition = standard_definitions()
+            .unwrap()
+            .into_iter()
+            .find(|tool| tool.name() == "database.query")
+            .unwrap();
+        let connection = termera_domain::ConnectionId::new(1).unwrap().to_string();
+        let assess = |sql: &str| {
+            definition
+                .assess(&json!({"connection_id": connection.clone(), "sql": sql}))
+                .unwrap()
+                .risk()
+        };
+        assert_eq!(assess("SELECT * FROM users"), RiskClass::ReadOnly);
+        assert_eq!(assess("INSERT INTO users VALUES (1)"), RiskClass::Mutating);
+        assert_eq!(assess("EXPLAIN ANALYZE DELETE FROM users"), RiskClass::Mutating);
+        assert_eq!(assess("DROP TABLE users"), RiskClass::Destructive);
     }
 
     #[test]

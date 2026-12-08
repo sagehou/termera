@@ -265,7 +265,7 @@ impl Dispatcher {
             }
         };
         let mut approved = false;
-        match self.policy.decide(assessment.risk()) {
+        match self.policy.decide(assessment.risk(), definition.name()) {
             PolicyDecision::Deny(reason) => {
                 self.audit.record(
                     self.owner,

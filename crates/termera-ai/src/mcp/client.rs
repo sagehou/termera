@@ -430,10 +430,11 @@ impl McpClient {
     /// Perform the handshake and record the server capabilities.
     pub async fn initialize(&self, scope: &CallScope) -> Result<McpServerInfo, Error> {
         self.check_enabled()?;
-        scope.check()?;
+        self.check_scope(scope)?;
         if let Some(info) = self.server_info() {
             return Ok(info);
         }
+        self.transport.authenticate(&self.auth).await?;
         let params = json!({
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {},
@@ -497,6 +498,7 @@ impl McpClient {
 
     /// List the server tools, bounded by the policy and the pagination limit.
     pub async fn list_tools(&self, scope: &CallScope) -> Result<Vec<McpTool>, Error> {
+        self.check_scope(scope)?;
         let info = self.initialized_info()?;
         if !self.policy.allow_tools || !info.supports_tools {
             return Err(Error::Unsupported);
@@ -556,6 +558,7 @@ impl McpClient {
         name: &str,
         arguments: Value,
     ) -> Result<ToolOutcome, Error> {
+        self.check_scope(scope)?;
         let info = self.initialized_info()?;
         if !self.policy.allow_tools || !info.supports_tools {
             return Err(Error::PermissionDenied);
@@ -626,6 +629,7 @@ impl McpClient {
 
     /// List resources, bounded by the policy.
     pub async fn list_resources(&self, scope: &CallScope) -> Result<Vec<McpResource>, Error> {
+        self.check_scope(scope)?;
         let info = self.initialized_info()?;
         if !self.policy.allow_resources || !info.supports_resources {
             return Err(Error::PermissionDenied);
@@ -675,6 +679,7 @@ impl McpClient {
         scope: &CallScope,
         uri: &str,
     ) -> Result<McpResourceContent, Error> {
+        self.check_scope(scope)?;
         let info = self.initialized_info()?;
         if !self.policy.allow_resources || !info.supports_resources {
             return Err(Error::PermissionDenied);
@@ -719,6 +724,7 @@ impl McpClient {
 
     /// List prompts, bounded by the policy.
     pub async fn list_prompts(&self, scope: &CallScope) -> Result<Vec<McpPrompt>, Error> {
+        self.check_scope(scope)?;
         let info = self.initialized_info()?;
         if !self.policy.allow_prompts || !info.supports_prompts {
             return Err(Error::PermissionDenied);
@@ -793,6 +799,14 @@ impl McpClient {
         Ok(registered)
     }
 
+    fn check_scope(&self, scope: &CallScope) -> Result<(), Error> {
+        scope.check()?;
+        if scope.owner() != self.owner {
+            return Err(Error::PermissionDenied);
+        }
+        Ok(())
+    }
+
     fn initialized_info(&self) -> Result<McpServerInfo, Error> {
         self.check_enabled()?;
         let state = lock(&self.state);
@@ -817,7 +831,7 @@ impl McpClient {
         params: Option<Value>,
     ) -> Result<Value, Error> {
         self.check_enabled()?;
-        scope.check()?;
+        self.check_scope(scope)?;
         let _guard = self.in_flight.lock().await;
         let id = {
             let mut state = lock(&self.state);
@@ -978,7 +992,118 @@ fn valid_tool_id(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        collections::VecDeque,
+        sync::Mutex,
+    };
+
     use super::*;
+
+    #[derive(Default)]
+    struct RecordingTransport {
+        token: Mutex<Option<String>>,
+        frames: Mutex<Vec<Value>>,
+        replies: Mutex<VecDeque<Vec<u8>>>,
+    }
+
+    impl McpTransport for RecordingTransport {
+        fn authenticate<'a>(&'a self, auth: &'a McpAuth) -> CapabilityFuture<'a, ()> {
+            Box::pin(async move {
+                *self.token.lock().unwrap() =
+                    auth.token().map(|token| token.expose().to_owned());
+                Ok(())
+            })
+        }
+
+        fn send<'a>(&'a self, frame: Vec<u8>) -> CapabilityFuture<'a, ()> {
+            Box::pin(async move {
+                let value: Value =
+                    serde_json::from_slice(&frame).map_err(|_| Error::InvalidInput)?;
+                self.frames.lock().unwrap().push(value.clone());
+                if value.get("method").and_then(Value::as_str) == Some("initialize") {
+                    let reply = json!({
+                        "jsonrpc": "2.0",
+                        "id": value["id"].clone(),
+                        "result": {
+                            "protocolVersion": PROTOCOL_VERSION,
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "demo", "version": "1"},
+                        },
+                    });
+                    let reply = serde_json::to_vec(&reply).map_err(|_| Error::Internal)?;
+                    self.replies.lock().unwrap().push_back(reply);
+                }
+                Ok(())
+            })
+        }
+
+        fn receive<'a>(&'a self) -> CapabilityFuture<'a, Option<Vec<u8>>> {
+            Box::pin(async move { Ok(self.replies.lock().unwrap().pop_front()) })
+        }
+    }
+
+    fn owner(user: u128) -> Owner {
+        Owner {
+            tenant_id: termera_domain::TenantId::new(1).unwrap(),
+            user_id: termera_domain::UserId::new(user).unwrap(),
+        }
+    }
+
+    fn client_with(
+        transport: Arc<RecordingTransport>,
+        auth: McpAuth,
+    ) -> Arc<McpClient> {
+        Arc::new(
+            McpClient::new(McpClientConfig {
+                owner: owner(1),
+                server: "demo".to_owned(),
+                transport,
+                policy: McpPolicy::enabled(),
+                auth,
+                audit: Arc::new(AuditLog::new()),
+                max_message_bytes: 4096,
+            })
+            .unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_scope_from_another_owner_cannot_drive_the_client() {
+        let transport = Arc::new(RecordingTransport::default());
+        let client = client_with(transport.clone(), McpAuth::None);
+        let scope = CallScope::with_timeout(owner(2), std::time::Duration::from_secs(5));
+        assert_eq!(
+            client.initialize(&scope).await.unwrap_err(),
+            Error::PermissionDenied
+        );
+        assert!(transport.frames.lock().unwrap().is_empty());
+        assert!(transport.token.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn the_credential_reaches_the_transport_before_the_handshake() {
+        let transport = Arc::new(RecordingTransport::default());
+        let client = client_with(
+            transport.clone(),
+            McpAuth::Token(SecretText::new("test-token").unwrap()),
+        );
+        let scope = CallScope::with_timeout(owner(1), std::time::Duration::from_secs(5));
+        let info = client.initialize(&scope).await.unwrap();
+        assert_eq!(info.protocol_version(), PROTOCOL_VERSION);
+        assert_eq!(
+            transport.token.lock().unwrap().as_deref(),
+            Some("test-token")
+        );
+        let frames = transport.frames.lock().unwrap();
+        assert_eq!(
+            frames[0].get("method").and_then(Value::as_str),
+            Some("initialize")
+        );
+        assert!(frames.iter().any(|frame| {
+            frame.get("method").and_then(Value::as_str)
+                == Some("notifications/initialized")
+        }));
+    }
 
     #[test]
     fn policies_are_disabled_by_default_and_filter_tools() {

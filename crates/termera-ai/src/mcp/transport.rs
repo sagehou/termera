@@ -21,6 +21,14 @@ const DUPLEX_BUFFER: usize = 64 * 1024;
 
 /// A bidirectional framed connection.
 pub trait McpTransport: Send + Sync {
+    /// Present the connection credential before the MCP handshake.
+    ///
+    /// A line transport authenticates out of band and accepts the default. An
+    /// HTTP transport sets the authorization header from the token here.
+    fn authenticate<'a>(&'a self, _auth: &'a McpAuth) -> CapabilityFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn send<'a>(&'a self, frame: Vec<u8>) -> CapabilityFuture<'a, ()>;
 
     /// The next frame, or `None` when the peer closed the connection.
