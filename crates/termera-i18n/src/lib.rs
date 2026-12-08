@@ -209,12 +209,14 @@ impl Translations {
         id: &str,
         arguments: Option<&FluentArgs<'_>>,
     ) -> Result<String, TranslationError> {
-        let candidates: Vec<&'static str> = if self.pseudo {
-            vec![DEFAULT_FALLBACK]
+        let selected_candidates = [self.selected, self.fallback, DEFAULT_FALLBACK];
+        let pseudo_candidates = [DEFAULT_FALLBACK];
+        let candidates: &[&'static str] = if self.pseudo {
+            &pseudo_candidates
         } else {
-            vec![self.selected, self.fallback, DEFAULT_FALLBACK]
+            &selected_candidates
         };
-        for tag in candidates {
+        for &tag in candidates {
             let catalog = &self.catalogs[tag];
             if let Some(pattern) = catalog
                 .messages

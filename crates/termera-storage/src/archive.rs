@@ -317,18 +317,9 @@ fn merge_settings(
     remote: Option<&SettingsDocument>,
     conflicts: &mut Vec<ConfigurationConflict>,
 ) -> Result<Option<SettingsDocument>, Error> {
-    let base = base
-        .map(|settings| serde_json::to_value(settings))
-        .transpose()
-        .map_err(|_| Error::Internal)?;
-    let local = local
-        .map(|settings| serde_json::to_value(settings))
-        .transpose()
-        .map_err(|_| Error::Internal)?;
-    let remote = remote
-        .map(|settings| serde_json::to_value(settings))
-        .transpose()
-        .map_err(|_| Error::Internal)?;
+    let base = base.map(settings_value).transpose()?;
+    let local = local.map(settings_value).transpose()?;
+    let remote = remote.map(settings_value).transpose()?;
     let merged = merge_value(
         base.as_ref(),
         local.as_ref(),
@@ -336,9 +327,15 @@ fn merge_settings(
         "settings",
         conflicts,
     );
-    merged
-        .map(|value| serde_json::from_value(value).map_err(|_| Error::Internal))
-        .transpose()
+    merged.map(settings_from_value).transpose()
+}
+
+fn settings_value(settings: &SettingsDocument) -> Result<Value, Error> {
+    serde_json::to_value(settings).map_err(|_| Error::Internal)
+}
+
+fn settings_from_value(value: Value) -> Result<SettingsDocument, Error> {
+    serde_json::from_value(value).map_err(|_| Error::Internal)
 }
 
 fn merge_value(

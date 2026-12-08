@@ -71,18 +71,24 @@ pub enum Key {
 impl Key {
     pub fn parse(text: &str) -> Result<Self, Error> {
         let mut characters = text.chars();
-        if let (Some(character), None) = (characters.next(), characters.next()) {
-            if character.is_ascii_lowercase() || character.is_ascii_digit() {
-                return Ok(Self::Character(character));
+        let character = match (characters.next(), characters.next()) {
+            (Some(character), None) => {
+                (character.is_ascii_lowercase() || character.is_ascii_digit()).then_some(character)
             }
+            _ => None,
+        };
+        if let Some(character) = character {
+            return Ok(Self::Character(character));
         }
-        if let Some(number) = text
+        let function = match text
             .strip_prefix('f')
             .and_then(|rest| rest.parse::<u8>().ok())
         {
-            if (1..=24).contains(&number) {
-                return Ok(Self::Function(number));
-            }
+            Some(number) if (1..=24).contains(&number) => Some(number),
+            _ => None,
+        };
+        if let Some(number) = function {
+            return Ok(Self::Function(number));
         }
         match text {
             "enter" => Ok(Self::Enter),
@@ -346,10 +352,11 @@ impl Keybindings {
         }
         let mut chords = BTreeMap::new();
         for command in COMMANDS {
-            if let Some(chord) = self.get(command) {
-                if chords.insert(chord, *command).is_some() {
-                    return Err(Error::Conflict);
-                }
+            let duplicate = self
+                .get(command)
+                .is_some_and(|chord| chords.insert(chord, *command).is_some());
+            if duplicate {
+                return Err(Error::Conflict);
             }
         }
         Ok(())

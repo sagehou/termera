@@ -505,7 +505,7 @@ impl Background {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppearanceSettings {
     theme: UiTheme,
@@ -543,16 +543,6 @@ impl AppearanceSettings {
 
     pub const fn background(&self) -> &Background {
         &self.background
-    }
-}
-
-impl Default for AppearanceSettings {
-    fn default() -> Self {
-        Self {
-            theme: UiTheme::System,
-            terminal_theme: TerminalTheme::default(),
-            background: Background::Default,
-        }
     }
 }
 

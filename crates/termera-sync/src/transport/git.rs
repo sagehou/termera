@@ -58,16 +58,14 @@ impl GitRevisionStore {
     }
 
     async fn pull(&self, request: RequestContext<'_>) -> Result<(), Error> {
-        let branch = self.branch.clone();
-        let remote = self.remote.clone();
         self.run(
             request,
             &[
                 "pull",
                 "--ff-only",
                 "--quiet",
-                remote.as_str(),
-                branch.as_str(),
+                self.remote.as_str(),
+                self.branch.as_str(),
             ],
             false,
         )
@@ -77,14 +75,13 @@ impl GitRevisionStore {
 
     async fn push(&self, request: RequestContext<'_>) -> Result<(), Error> {
         let target = format!("HEAD:refs/heads/{}", self.branch);
-        let remote = self.remote.clone();
         self.run(
             request,
             &[
                 "push",
                 "--no-verify",
                 "--quiet",
-                remote.as_str(),
+                self.remote.as_str(),
                 target.as_str(),
             ],
             false,

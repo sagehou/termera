@@ -99,9 +99,9 @@ impl SettingsDocument {
         let probe: VersionProbe =
             serde_json::from_slice(encoded).map_err(|_| Error::InvalidInput)?;
         match probe.version {
-            1 => migrate_v1(encoded),
-            version if version == SCHEMA_VERSION => decode_v2(encoded),
             0 => Err(Error::InvalidInput),
+            1 => migrate_v1(encoded),
+            SCHEMA_VERSION => decode_v2(encoded),
             _ => Err(Error::Unsupported),
         }
     }

@@ -141,10 +141,7 @@ impl SyncEngine {
             request.check()?;
             let latest = self.latest(request).await?;
             if let Some(pending) = journal.pending.as_ref().cloned() {
-                if !self.can_resume(&pending, latest) {
-                    journal.pending = None;
-                    self.journal.save(request, journal.clone()).await?;
-                } else {
+                if self.can_resume(&pending, latest) {
                     if !pending.applied {
                         self.archive
                             .replace(request, pending.merged.clone())
@@ -155,15 +152,17 @@ impl SyncEngine {
                         }
                         self.journal.save(request, journal.clone()).await?;
                     }
-                    if let (Some(uploaded), Some(meta)) = (pending.uploaded, latest) {
-                        if uploaded == meta {
-                            self.commit(request, journal, meta, &pending.merged).await?;
-                            return Ok(SyncOutcome {
-                                action: SyncAction::Published,
-                                revision: Some(meta),
-                                conflicts: Vec::new(),
-                            });
-                        }
+                    if let Some(uploaded) = pending
+                        .uploaded
+                        .filter(|uploaded| latest == Some(*uploaded))
+                    {
+                        self.commit(request, journal, uploaded, &pending.merged)
+                            .await?;
+                        return Ok(SyncOutcome {
+                            action: SyncAction::Published,
+                            revision: Some(uploaded),
+                            conflicts: Vec::new(),
+                        });
                     }
                     let revision = self
                         .publish(request, journal, &pending.merged, latest)
@@ -174,6 +173,8 @@ impl SyncEngine {
                         conflicts: Vec::new(),
                     });
                 }
+                journal.pending = None;
+                self.journal.save(request, journal.clone()).await?;
             }
 
             let latest = self.latest(request).await?;

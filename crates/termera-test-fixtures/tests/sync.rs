@@ -77,8 +77,8 @@ async fn webdav_revision_store_round_trips() {
         .unwrap();
     assert_eq!(store.list(request()).await.unwrap(), vec![first, second]);
     assert_eq!(
-        store.read(request(), &first).await.unwrap(),
-        b"first revision".to_vec()
+        store.read(request(), &first).await.unwrap().as_slice(),
+        b"first revision"
     );
     assert_eq!(
         store
@@ -135,8 +135,8 @@ async fn s3_revision_store_round_trips() {
         .unwrap();
     assert_eq!(store.list(request()).await.unwrap(), vec![first, second]);
     assert_eq!(
-        store.read(request(), &first).await.unwrap(),
-        b"first revision".to_vec()
+        store.read(request(), &first).await.unwrap().as_slice(),
+        b"first revision"
     );
     assert_eq!(
         store
