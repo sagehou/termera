@@ -658,7 +658,9 @@ mod tests {
             }
             let _ = stream.write_all(&response).await;
             let _ = stream.flush().await;
-            let _ = stream.read(&mut buffer).await;
+            // Closing the connection is the response terminator. Waiting for the
+            // client to close first would deadlock a test that awaits the server
+            // while it still holds the response.
         });
         (port, handle)
     }
