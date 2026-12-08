@@ -86,6 +86,25 @@ pub enum ConnectionTarget {
         host: String,
         port: NonZeroU16,
     },
+    /// An RDP endpoint. The credentials are held by the owner-scoped secret store.
+    Rdp {
+        host: String,
+        port: NonZeroU16,
+        username: String,
+        domain: String,
+    },
+    /// A SPICE endpoint. The credentials are held by the owner-scoped secret store.
+    Spice {
+        host: String,
+        port: NonZeroU16,
+    },
+    /// An SSH endpoint with X11 forwarding enabled. The SSH credentials are
+    /// held by the owner-scoped secret store.
+    X11 {
+        host: String,
+        port: NonZeroU16,
+        username: Option<String>,
+    },
     /// An FTP endpoint. Clear-text FTP is stored explicitly; explicit FTPS is the default.
     Ftp {
         host: String,
@@ -180,6 +199,16 @@ fn valid_target(target: &ConnectionTarget) -> bool {
             valid_host(host) && username.as_deref().is_none_or(valid_label)
         }
         ConnectionTarget::Vnc { host, .. } => valid_host(host),
+        ConnectionTarget::Rdp {
+            host,
+            username,
+            domain,
+            ..
+        } => valid_host(host) && valid_account(username, false) && valid_rdp_domain(domain),
+        ConnectionTarget::Spice { host, .. } => valid_host(host),
+        ConnectionTarget::X11 { host, username, .. } => {
+            valid_host(host) && username.as_deref().is_none_or(valid_label)
+        }
         ConnectionTarget::Ftp { host, username, .. } => {
             valid_host(host) && valid_account(username, false)
         }
@@ -208,6 +237,11 @@ fn valid_account(name: &str, forbid_colon: bool) -> bool {
         && name.len() <= 256
         && !name.chars().any(char::is_control)
         && !(forbid_colon && name.contains(':'))
+}
+
+/// An RDP domain is optional but must fit on one protocol field.
+fn valid_rdp_domain(domain: &str) -> bool {
+    domain.len() <= 255 && !domain.chars().any(char::is_control)
 }
 
 /// Accept a host with an optional port, using the same rules as a bare host.
@@ -528,6 +562,92 @@ mod tests {
     }
 
     #[test]
+    fn desktop_endpoints_validate_hosts_accounts_and_domains() {
+        let id = ConnectionId::new(1).unwrap();
+        let port = NonZeroU16::new(3389).unwrap();
+        let rdp = |host: &str, username: &str, domain: &str| ConnectionTarget::Rdp {
+            host: host.into(),
+            port,
+            username: username.into(),
+            domain: domain.into(),
+        };
+        for (host, username, domain) in [
+            ("rdp.example", "operator", ""),
+            ("2001:db8::7", "operator", "EXAMPLE"),
+            ("127.0.0.1", "operator", "example.test"),
+        ] {
+            assert!(
+                ConnectionProfile::new(id, "RDP".into(), rdp(host, username, domain), None).is_ok(),
+                "{host} {username} {domain}"
+            );
+        }
+        for (host, username, domain) in [
+            ("", "operator", ""),
+            ("rdp example", "operator", ""),
+            ("rdp.example", "", ""),
+            ("rdp.example", "operator", "bad\ndomain"),
+        ] {
+            assert_eq!(
+                ConnectionProfile::new(id, "RDP".into(), rdp(host, username, domain), None),
+                Err(Error::InvalidInput)
+            );
+        }
+
+        assert!(
+            ConnectionProfile::new(
+                id,
+                "SPICE".into(),
+                ConnectionTarget::Spice {
+                    host: "spice.example".into(),
+                    port: NonZeroU16::new(5930).unwrap(),
+                },
+                None,
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            ConnectionProfile::new(
+                id,
+                "SPICE".into(),
+                ConnectionTarget::Spice {
+                    host: "spice.example/path".into(),
+                    port: NonZeroU16::new(5930).unwrap(),
+                },
+                None,
+            ),
+            Err(Error::InvalidInput)
+        );
+        for username in [None, Some("operator".to_owned())] {
+            assert!(
+                ConnectionProfile::new(
+                    id,
+                    "X11".into(),
+                    ConnectionTarget::X11 {
+                        host: "ssh.example".into(),
+                        port: NonZeroU16::new(22).unwrap(),
+                        username,
+                    },
+                    None,
+                )
+                .is_ok()
+            );
+        }
+        assert_eq!(
+            ConnectionProfile::new(
+                id,
+                "X11".into(),
+                ConnectionTarget::X11 {
+                    host: "ssh.example".into(),
+                    port: NonZeroU16::new(22).unwrap(),
+                    username: Some("bad\nuser".into()),
+                },
+                None,
+            ),
+            Err(Error::InvalidInput)
+        );
+    }
+
+    #[test]
     fn only_browsable_endpoints_offer_the_files_workspace() {
         let port = NonZeroU16::new(22).unwrap();
         let browsable = [
@@ -563,6 +683,25 @@ mod tests {
             }
             .supports_files()
         );
+        for target in [
+            ConnectionTarget::Rdp {
+                host: "host.example".into(),
+                port,
+                username: "operator".into(),
+                domain: String::new(),
+            },
+            ConnectionTarget::Spice {
+                host: "host.example".into(),
+                port,
+            },
+            ConnectionTarget::X11 {
+                host: "host.example".into(),
+                port,
+                username: None,
+            },
+        ] {
+            assert!(!target.supports_files());
+        }
     }
 
     #[test]

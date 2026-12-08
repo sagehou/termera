@@ -7,11 +7,13 @@ mod scp;
 mod sftp;
 mod transport;
 mod tunnel;
+mod x11;
 
 pub use auth::{Authentication, Challenge, ChallengeResponder, Prompt};
 pub use scp::{ScpFile, ScpFiles};
 pub use sftp::{SftpFile, SftpFiles, SftpUpload};
 pub use tunnel::{Tunnel, TunnelMode};
+pub use x11::{X11Channel, X11Display, X11Forwarding, X11Options};
 
 use std::{
     io,
@@ -54,6 +56,9 @@ pub struct JumpHost {
 pub struct SshOptions {
     pub auth: Authentication,
     pub jumps: Vec<JumpHost>,
+    /// Request X11 forwarding on the destination session channel. The
+    /// connection then exposes `SshConnection::open_x11`.
+    pub x11: bool,
 }
 
 #[derive(Clone)]
@@ -125,12 +130,20 @@ impl SshProvider {
             .map(|hop| (&hop.profile, &hop.auth))
             .chain(std::iter::once((profile, &options.auth)))
         {
-            let ConnectionTarget::Ssh {
-                host,
-                port,
-                username: Some(user),
-            } = profile.target()
-            else {
+            let (host, port, username) = match profile.target() {
+                ConnectionTarget::Ssh {
+                    host,
+                    port,
+                    username,
+                }
+                | ConnectionTarget::X11 {
+                    host,
+                    port,
+                    username,
+                } => (host, port, username),
+                _ => return Err(Error::InvalidInput),
+            };
+            let Some(user) = username else {
                 return Err(Error::InvalidInput);
             };
             let endpoint = SshEndpoint::new(host, *port)?;
@@ -150,6 +163,12 @@ impl SshProvider {
                 auth,
             });
         }
+        let (x11, x11_channels) = if options.x11 {
+            let (sender, receiver) = mpsc::unbounded_channel();
+            (Some(sender), Some(receiver))
+        } else {
+            (None, None)
+        };
         let config = client_config();
         let mut links: Vec<Link> = Vec::with_capacity(route.len());
         for DialTarget {
@@ -188,6 +207,7 @@ impl SshProvider {
                 Client {
                     pin,
                     forward: forward.clone(),
+                    x11: x11.clone(),
                     _ended: ended.clone().drop_guard(),
                 },
             )
@@ -202,7 +222,10 @@ impl SshProvider {
                 _releasing: releasing,
             });
         }
-        Ok(SshConnection { links })
+        Ok(SshConnection {
+            links,
+            x11: x11_channels,
+        })
     }
 }
 
@@ -251,6 +274,8 @@ impl Connector for SshConnector {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
         if matches!(target, ConnectionTarget::Ssh { .. }) {
             &[Capability::Terminal]
+        } else if matches!(target, ConnectionTarget::X11 { .. }) {
+            &[Capability::RemoteDesktop]
         } else {
             &[]
         }
@@ -298,6 +323,7 @@ struct Link {
 struct Client {
     pin: SshFingerprint,
     forward: Arc<Mutex<Option<Forwarded>>>,
+    x11: Option<mpsc::UnboundedSender<X11Channel>>,
     _ended: DropGuard,
 }
 
@@ -459,7 +485,26 @@ impl client::Handler for Client {
     reject_channel!(server_channel_open_session);
     reject_channel!(server_channel_open_direct_tcpip, _host: &str, _port: u32, _origin: &str, _origin_port: u32);
     reject_channel!(server_channel_open_direct_streamlocal, _path: &str);
-    reject_channel!(server_channel_open_x11, _origin: &str, _origin_port: u32);
+    async fn server_channel_open_x11(
+        &mut self,
+        channel: Channel<client::Msg>,
+        originator_address: &str,
+        originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<(), ClientError> {
+        if let Some(sender) = &self.x11
+            && !sender.is_closed()
+        {
+            reply.accept().await;
+            let _ = sender.send(X11Channel::new(
+                originator_address.to_owned(),
+                originator_port,
+                channel,
+            ));
+        }
+        Ok(())
+    }
 
     async fn disconnected(
         &mut self,
@@ -474,6 +519,7 @@ impl client::Handler for Client {
 
 pub struct SshConnection {
     links: Vec<Link>,
+    x11: Option<mpsc::UnboundedReceiver<X11Channel>>,
 }
 
 impl SshConnection {
