@@ -102,6 +102,11 @@ jobs:
         run: |
           cargo generate-lockfile
           git diff -- Cargo.lock
+      - name: Upload the regenerated lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-lock
+          path: Cargo.lock
 
   compatibility:
     name: Compatibility (${{ matrix.os }})
