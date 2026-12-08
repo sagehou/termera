@@ -19,14 +19,12 @@ use tokio::{
     time,
 };
 use tokio_util::sync::CancellationToken;
-use vnc::{
-    PixelFormat, VncClient, VncConnector, VncEncoding, VncError, VncEvent, X11Event,
-};
+use vnc::{PixelFormat, VncClient, VncConnector, VncEncoding, VncError, VncEvent, X11Event};
 use zeroize::Zeroizing;
 
 use crate::{
-    Event, Failure, FRAME_INTERVAL, Input, MAX_MONITORS, Monitor, SessionOptions, frame::FrameSink,
-    frame::Surface, frame::Size, valid_clipboard,
+    Event, FRAME_INTERVAL, Failure, Input, MAX_MONITORS, Monitor, SessionOptions, frame::FrameSink,
+    frame::Size, frame::Surface, valid_clipboard,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -103,15 +101,7 @@ pub(crate) async fn run(
     config.validate()?;
     let mut attempts = 0u8;
     loop {
-        let end = connect_once(
-            &config,
-            options,
-            &mut inputs,
-            &frames,
-            &events,
-            &stop,
-        )
-        .await;
+        let end = connect_once(&config, options, &mut inputs, &frames, &events, &stop).await;
         if stop.is_cancelled() {
             return Ok(());
         }
@@ -190,10 +180,7 @@ async fn connect_once(
         }
     };
     let _ = stream.set_nodelay(true);
-    let password = config
-        .password
-        .as_ref()
-        .map(|value| value.to_string());
+    let password = config.password.as_ref().map(|value| value.to_string());
     let connector = VncConnector::new(stream)
         .set_auth_method(std::future::ready(password.ok_or(VncError::NoPassword)))
         .set_pixel_format(PixelFormat::rgba())

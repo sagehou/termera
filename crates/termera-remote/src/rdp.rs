@@ -27,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use crate::{
-    Event, Failure, FRAME_INTERVAL, Input, MAX_MONITORS, Monitor, SessionOptions, buttons,
+    Event, FRAME_INTERVAL, Failure, Input, MAX_MONITORS, Monitor, SessionOptions, buttons,
     frame::FrameSink, frame::Size, frame::Surface, input::ClipboardState, keymap,
 };
 
@@ -264,7 +264,11 @@ fn connect_and_drive(
     let mut rdp_config = Config::new(
         &config.host,
         &config.username,
-        config.password.as_deref().map(String::as_str).unwrap_or_default(),
+        config
+            .password
+            .as_deref()
+            .map(String::as_str)
+            .unwrap_or_default(),
     );
     rdp_config.port = config.port;
     rdp_config.domain = config.domain.clone();
@@ -285,18 +289,20 @@ fn connect_and_drive(
     let policy = config.certificate;
     let certificate_events = events.clone();
     let certificate_rejected = rejected.clone();
-    rdp_config.verify_certificate = Some(CertificateCheck(Arc::new(move |server: &ServerCertificate| {
-        let accepted = match policy {
-            Some(CertificatePolicy::Pinned(expected)) => server.sha256 == expected,
-            Some(CertificatePolicy::AcceptAny) => true,
-            None => false,
-        };
-        if !accepted {
-            certificate_rejected.store(true, Ordering::Release);
-            let _ = certificate_events.send(Event::Certificate(server.fingerprint()));
-        }
-        accepted
-    })));
+    rdp_config.verify_certificate = Some(CertificateCheck(Arc::new(
+        move |server: &ServerCertificate| {
+            let accepted = match policy {
+                Some(CertificatePolicy::Pinned(expected)) => server.sha256 == expected,
+                Some(CertificatePolicy::AcceptAny) => true,
+                None => false,
+            };
+            if !accepted {
+                certificate_rejected.store(true, Ordering::Release);
+                let _ = certificate_events.send(Event::Certificate(server.fingerprint()));
+            }
+            accepted
+        },
+    )));
 
     let clipboard = ClipboardState::new();
     let (clipboard_channel, clipboard_handle) = rdp::cliprdr(Box::new(Clipboard {
@@ -337,7 +343,8 @@ fn connect_and_drive(
 
 fn direct_connector(
     stop: CancellationToken,
-) -> impl Fn(&str, u16, Instant) -> Result<rdp::ConnectorStream, rdp::Error> + Send + Sync + 'static {
+) -> impl Fn(&str, u16, Instant) -> Result<rdp::ConnectorStream, rdp::Error> + Send + Sync + 'static
+{
     move |host, port, deadline| {
         if stop.is_cancelled() {
             return Err(rdp::Error::Timeout);

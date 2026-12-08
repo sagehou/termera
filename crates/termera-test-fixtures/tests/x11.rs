@@ -11,8 +11,8 @@ use std::{
 };
 
 use termera_domain::{
-    ConnectionId, ConnectionProfile, ConnectionTarget, Error, HostKeyStore, Owner,
-    RequestContext, SecretRef, SshEndpoint, TenantId, UserId,
+    ConnectionId, ConnectionProfile, ConnectionTarget, Error, HostKeyStore, Owner, RequestContext,
+    SecretRef, SshEndpoint, TenantId, UserId,
 };
 use termera_protocols::ssh::{Authentication, SshOptions, SshProvider, X11Display, X11Options};
 use termera_security::{SecretBytes, SecretStore};
@@ -99,12 +99,7 @@ async fn an_ssh_x11_channel_is_bridged_to_the_local_display() {
     let server = server::Server::start_with_x11(payload.clone()).await;
     let store = Arc::new(SqliteStore::open(":memory:", Handle::current()).unwrap());
     store
-        .set_trusted_host_key(
-            request(),
-            &endpoint(server.address),
-            None,
-            Some(server.pin),
-        )
+        .set_trusted_host_key(request(), &endpoint(server.address), None, Some(server.pin))
         .await
         .unwrap();
     let vault = Arc::new(Vault::default());
@@ -127,7 +122,10 @@ async fn an_ssh_x11_channel_is_bridged_to_the_local_display() {
         .connect(owner(), &profile(server.address, secret), &options, &stop)
         .await
         .unwrap();
-    let forwarding = connection.open_x11(X11Options::default(), &stop).await.unwrap();
+    let forwarding = connection
+        .open_x11(X11Options::default(), &stop)
+        .await
+        .unwrap();
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let display = X11Display::tcp("127.0.0.1", listener.local_addr().unwrap().port()).unwrap();
@@ -141,7 +139,10 @@ async fn an_ssh_x11_channel_is_bridged_to_the_local_display() {
     let bridge = tokio::spawn(forwarding.run(display));
 
     timeout(TEST_TIMEOUT, async {
-        while !server.x11_completed.load(std::sync::atomic::Ordering::Acquire) {
+        while !server
+            .x11_completed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -157,12 +158,7 @@ async fn x11_forwarding_requires_the_connection_option() {
     let server = server::Server::start_with_x11(Vec::new()).await;
     let store = Arc::new(SqliteStore::open(":memory:", Handle::current()).unwrap());
     store
-        .set_trusted_host_key(
-            request(),
-            &endpoint(server.address),
-            None,
-            Some(server.pin),
-        )
+        .set_trusted_host_key(request(), &endpoint(server.address), None, Some(server.pin))
         .await
         .unwrap();
     let vault = Arc::new(Vault::default());
@@ -186,7 +182,10 @@ async fn x11_forwarding_requires_the_connection_option() {
         .await
         .unwrap();
     assert_eq!(
-        connection.open_x11(X11Options::default(), &stop).await.err(),
+        connection
+            .open_x11(X11Options::default(), &stop)
+            .await
+            .err(),
         Some(Error::Unsupported)
     );
     stop.cancel();

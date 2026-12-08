@@ -79,5 +79,9 @@ async fn main() -> ExitCode {
     .unwrap_or(false);
     let _ = commands.send(Input::Release);
     let _ = session.shutdown();
-    if echoed { ExitCode::SUCCESS } else { ExitCode::from(1) }
+    if echoed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
 }

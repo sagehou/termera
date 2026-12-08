@@ -206,7 +206,12 @@ impl Surface {
         self.rectangle(source_x, source_y, width, height)?;
         let pitch = usize::from(self.size.width) * 3;
         let row_bytes = usize::from(width) * 3;
-        let mut temporary = vec![0; row_bytes.checked_mul(usize::from(height)).ok_or(Failure::Geometry)?];
+        let mut temporary = vec![
+            0;
+            row_bytes
+                .checked_mul(usize::from(height))
+                .ok_or(Failure::Geometry)?
+        ];
         for row in 0..usize::from(height) {
             let first = (usize::from(source_y) + row) * pitch + usize::from(source_x) * 3;
             temporary[row * row_bytes..(row + 1) * row_bytes]
@@ -224,13 +229,7 @@ impl Surface {
         Frame::new(self.size, 0, ready, self.rgb.clone())
     }
 
-    fn rectangle(
-        &self,
-        x: u16,
-        y: u16,
-        width: u16,
-        height: u16,
-    ) -> Result<Rectangle, Failure> {
+    fn rectangle(&self, x: u16, y: u16, width: u16, height: u16) -> Result<Rectangle, Failure> {
         let right = u32::from(x) + u32::from(width);
         let bottom = u32::from(y) + u32::from(height);
         if width == 0
@@ -394,17 +393,20 @@ mod tests {
         surface
             .apply_rrggbb(0, 0, 3, 1, &[0x00112233, 0x00445566, 0x00778899], 3)
             .unwrap();
-        assert_eq!(&surface.rgb[..9], &[0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99]);
+        assert_eq!(
+            &surface.rgb[..9],
+            &[0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99]
+        );
         surface.copy(1, 0, 0, 0, 2, 1).unwrap();
-        assert_eq!(&surface.rgb[..9], &[0x11, 0x22, 0x33, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66]);
+        assert_eq!(
+            &surface.rgb[..9],
+            &[0x11, 0x22, 0x33, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66]
+        );
         assert_eq!(
             surface.apply_rrggbb(2, 1, 2, 1, &[0; 4], 2),
             Err(Failure::Geometry)
         );
-        assert_eq!(
-            surface.copy(2, 0, 2, 0, 2, 1),
-            Err(Failure::Geometry)
-        );
+        assert_eq!(surface.copy(2, 0, 2, 0, 2, 1), Err(Failure::Geometry));
     }
 
     #[test]

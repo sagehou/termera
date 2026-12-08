@@ -77,10 +77,7 @@ impl Viewport {
         if !x.is_finite() || !y.is_finite() {
             return None;
         }
-        if x < self.left
-            || y < self.top
-            || x > self.left + self.width
-            || y > self.top + self.height
+        if x < self.left || y < self.top || x > self.left + self.width || y > self.top + self.height
         {
             return None;
         }
@@ -178,11 +175,8 @@ mod tests {
 
     #[test]
     fn a_frame_becomes_a_slint_image_with_the_same_geometry() {
-        let frame = Frame::from_rgb(
-            size(2, 2),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
-        )
-        .unwrap();
+        let frame =
+            Frame::from_rgb(size(2, 2), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).unwrap();
         let image = frame_image(&frame);
         assert_eq!(image.size().width, 2);
         assert_eq!(image.size().height, 2);

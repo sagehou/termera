@@ -45,9 +45,7 @@ impl SpiceConfig {
     }
 
     pub fn validate(&self) -> Result<(), Failure> {
-        if self.host.trim().is_empty()
-            || self.host.chars().any(char::is_control)
-            || self.port == 0
+        if self.host.trim().is_empty() || self.host.chars().any(char::is_control) || self.port == 0
         {
             return Err(Failure::Input);
         }

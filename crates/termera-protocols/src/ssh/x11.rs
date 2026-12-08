@@ -110,10 +110,7 @@ impl X11Display {
                 display.parse::<u32>().map_err(|_| Error::InvalidInput)?,
                 screen.parse::<u32>().map_err(|_| Error::InvalidInput)?,
             ),
-            None => (
-                rest.parse::<u32>().map_err(|_| Error::InvalidInput)?,
-                0,
-            ),
+            None => (rest.parse::<u32>().map_err(|_| Error::InvalidInput)?, 0),
         };
         if display > MAX_DISPLAY || screen > MAX_SCREEN {
             return Err(Error::InvalidInput);
@@ -427,13 +424,26 @@ mod tests {
             })
         );
         assert_eq!(X11Display::parse(":0").unwrap().tcp_port(), 6000);
+        assert_eq!(X11Display::tcp("127.0.0.1", 7777).unwrap().tcp_port(), 7777);
         assert_eq!(
-            X11Display::tcp("127.0.0.1", 7777).unwrap().tcp_port(),
-            7777
+            X11Display::parse(":5").unwrap().unix_path(),
+            "/tmp/.X11-unix/X5"
         );
-        assert_eq!(X11Display::parse(":5").unwrap().unix_path(), "/tmp/.X11-unix/X5");
-        for value in ["", " ", "host", "host:", ":64", ":0.256", "bad host:0", "host/path:0"] {
-            assert_eq!(X11Display::parse(value), Err(Error::InvalidInput), "{value}");
+        for value in [
+            "",
+            " ",
+            "host",
+            "host:",
+            ":64",
+            ":0.256",
+            "bad host:0",
+            "host/path:0",
+        ] {
+            assert_eq!(
+                X11Display::parse(value),
+                Err(Error::InvalidInput),
+                "{value}"
+            );
         }
     }
 
@@ -442,6 +452,11 @@ mod tests {
         assert_eq!(X11Options::new(0), Ok(X11Options::default()));
         assert!(X11Options::new(255).is_ok());
         assert_eq!(X11Options::new(256), Err(Error::InvalidInput));
-        assert!(X11Options::new(0).unwrap().single_connection().single_connection);
+        assert!(
+            X11Options::new(0)
+                .unwrap()
+                .single_connection()
+                .single_connection
+        );
     }
 }

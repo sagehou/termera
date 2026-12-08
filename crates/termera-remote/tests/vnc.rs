@@ -8,9 +8,7 @@ use std::{
     time::Duration,
 };
 
-use termera_remote::{
-    Event, Input, Provider, Session, SessionOptions, Size, VncConfig, buttons,
-};
+use termera_remote::{Event, Input, Provider, Session, SessionOptions, Size, VncConfig, buttons};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -121,7 +119,9 @@ async fn serve(mut stream: TcpStream, authentication: bool, seen: Arc<Seen>) {
                     if !clipboard_sent {
                         clipboard_sent = true;
                         stream
-                            .write_all(&[3, 0, 0, 0, 0, 0, 0, 6, b'r', b'e', b'm', b'o', b't', b'e'])
+                            .write_all(&[
+                                3, 0, 0, 0, 0, 0, 0, 6, b'r', b'e', b'm', b'o', b't', b'e',
+                            ])
                             .await
                             .unwrap();
                     }
@@ -149,7 +149,11 @@ async fn vnc_auth_frame_input_and_clipboard_are_exercised() {
     });
     let stop = CancellationToken::new();
     let mut session = Session::start(
-        Provider::Vnc(VncConfig::new("127.0.0.1", port).unwrap().with_password("fixture")),
+        Provider::Vnc(
+            VncConfig::new("127.0.0.1", port)
+                .unwrap()
+                .with_password("fixture"),
+        ),
         SessionOptions::default(),
         stop.clone(),
     )

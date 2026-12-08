@@ -159,8 +159,13 @@ pub enum Event {
     DesktopLayout(Vec<Monitor>),
     /// The server certificate fingerprint that needs owner approval.
     Certificate(String),
-    Reconnecting { attempt: u8, limit: u8 },
-    Disconnected { reconnectable: bool },
+    Reconnecting {
+        attempt: u8,
+        limit: u8,
+    },
+    Disconnected {
+        reconnectable: bool,
+    },
     Failure(Failure),
     Closed,
 }
@@ -232,8 +237,22 @@ impl Session {
             .name("termera-remote".into())
             .spawn(move || {
                 let result = match provider {
-                    Provider::Vnc(config) => run_vnc(config, options, inputs, worker_frames.clone(), worker_events.clone(), worker_stop.clone()),
-                    Provider::Rdp(config) => run_rdp(config, options, inputs, worker_frames.clone(), worker_events.clone(), worker_stop.clone()),
+                    Provider::Vnc(config) => run_vnc(
+                        config,
+                        options,
+                        inputs,
+                        worker_frames.clone(),
+                        worker_events.clone(),
+                        worker_stop.clone(),
+                    ),
+                    Provider::Rdp(config) => run_rdp(
+                        config,
+                        options,
+                        inputs,
+                        worker_frames.clone(),
+                        worker_events.clone(),
+                        worker_stop.clone(),
+                    ),
                     Provider::Spice(_) => Err(Failure::Unsupported),
                 };
                 if let Err(failure) = result

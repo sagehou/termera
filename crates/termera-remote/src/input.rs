@@ -38,7 +38,12 @@ pub enum Input {
     /// Pointer position and held button mask in desktop pixels.
     Pointer { x: u16, y: u16, buttons: u8 },
     /// A wheel step: positive scrolls away from the user.
-    Wheel { x: u16, y: u16, delta: i16, buttons: u8 },
+    Wheel {
+        x: u16,
+        y: u16,
+        delta: i16,
+        buttons: u8,
+    },
     /// Releases every held key and pointer button.
     Release,
     /// Sends text to the remote clipboard.
@@ -53,9 +58,7 @@ impl Input {
     fn validate(&self) -> Result<(), Failure> {
         match self {
             Self::Clipboard(text) if !valid_clipboard(text) => Err(Failure::Clipboard),
-            Self::Text { text, .. } if text.chars().count() > MAX_TEXT_CHARS => {
-                Err(Failure::Input)
-            }
+            Self::Text { text, .. } if text.chars().count() > MAX_TEXT_CHARS => Err(Failure::Input),
             _ => Ok(()),
         }
     }
@@ -136,7 +139,10 @@ impl ClipboardState {
     pub(crate) fn write_remote(&self, text: &str) {
         let text = text.to_owned();
         *self.text.lock().unwrap_or_else(|error| error.into_inner()) = text.clone();
-        *self.remote.lock().unwrap_or_else(|error| error.into_inner()) = Some(text);
+        *self
+            .remote
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(text);
     }
 
     pub(crate) fn take_remote(&self) -> Option<String> {
@@ -161,7 +167,10 @@ mod tests {
     fn invalid_clipboard_never_consumes_capacity() {
         let (commands, mut receiver, stop) = commands(1);
         for text in ["a\0b".to_owned(), "x".repeat(MAX_CLIPBOARD_BYTES + 1)] {
-            assert_eq!(commands.send(Input::Clipboard(text)), Err(Failure::Clipboard));
+            assert_eq!(
+                commands.send(Input::Clipboard(text)),
+                Err(Failure::Clipboard)
+            );
         }
         assert!(receiver.try_recv().is_err());
         assert!(!stop.is_cancelled());

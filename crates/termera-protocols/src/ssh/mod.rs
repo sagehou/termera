@@ -222,7 +222,10 @@ impl SshProvider {
                 _releasing: releasing,
             });
         }
-        Ok(SshConnection { links, x11: x11_channels })
+        Ok(SshConnection {
+            links,
+            x11: x11_channels,
+        })
     }
 }
 
