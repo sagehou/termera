@@ -308,9 +308,9 @@ impl McpServer {
                         }
                         Admission::Accepted => {}
                     }
-                    let server = self.clone();
-                    let transport = transport.clone();
-                    let state = state.clone();
+                    let server = Arc::clone(self);
+                    let transport = Arc::clone(transport);
+                    let state = Arc::clone(state);
                     let deadline = Instant::now() + self.limits.request_timeout;
                     tokio::spawn(async move {
                         if state.closed.load(Ordering::Acquire) {

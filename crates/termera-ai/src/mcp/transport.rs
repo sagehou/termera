@@ -14,6 +14,8 @@ use tokio::{
     sync::Mutex,
 };
 
+use super::client::McpAuth;
+
 /// Largest single frame accepted.
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
 const READ_CHUNK: usize = 8 * 1024;
