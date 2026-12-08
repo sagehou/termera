@@ -233,6 +233,15 @@ impl Web {
         self.audit(event, owner, None, error.1);
     }
 
+    fn record_v1_denial(
+        &self,
+        event: &'static str,
+        owner: Option<Owner>,
+        error: &v1::ErrorResponse,
+    ) {
+        self.audit(event, owner, None, error.code);
+    }
+
     fn request<'a>(
         &self,
         owner: Owner,
@@ -501,7 +510,7 @@ async fn assistant_conversation(
     let conversation = v1::Service::with_assistant(&web.app, web.assistant.as_ref())
         .assistant_new_conversation(web.request(owner, &cancelled))
         .await
-        .inspect_err(|error| web.record_denial("assistant.conversation", Some(owner), error))?;
+        .inspect_err(|error| web.record_v1_denial("assistant.conversation", Some(owner), error))?;
     Ok((StatusCode::CREATED, Json(conversation)))
 }
 
@@ -521,7 +530,7 @@ async fn assistant_start_run(
     let run = v1::Service::with_assistant(&web.app, web.assistant.as_ref())
         .assistant_start_run(web.request(owner, &cancelled), input)
         .await
-        .inspect_err(|error| web.record_denial("assistant.run", Some(owner), error))?;
+        .inspect_err(|error| web.record_v1_denial("assistant.run", Some(owner), error))?;
     Ok((StatusCode::ACCEPTED, Json(run)))
 }
 
@@ -539,7 +548,7 @@ async fn assistant_run(
     let state = v1::Service::with_assistant(&web.app, web.assistant.as_ref())
         .assistant_run(web.request(owner, &cancelled), &run, &after)
         .await
-        .inspect_err(|error| web.record_denial("assistant.events", Some(owner), error))?;
+        .inspect_err(|error| web.record_v1_denial("assistant.events", Some(owner), error))?;
     Ok(Json(state))
 }
 
@@ -555,7 +564,7 @@ async fn assistant_cancel_run(
     v1::Service::with_assistant(&web.app, web.assistant.as_ref())
         .assistant_cancel(web.request(owner, &cancelled), &run)
         .await
-        .inspect_err(|error| web.record_denial("assistant.cancel", Some(owner), error))?;
+        .inspect_err(|error| web.record_v1_denial("assistant.cancel", Some(owner), error))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -576,7 +585,7 @@ async fn assistant_decide(
     v1::Service::with_assistant(&web.app, web.assistant.as_ref())
         .assistant_decide(web.request(owner, &cancelled), &plan, input)
         .await
-        .inspect_err(|error| web.record_denial("assistant.decide", Some(owner), error))?;
+        .inspect_err(|error| web.record_v1_denial("assistant.decide", Some(owner), error))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -591,7 +600,7 @@ async fn assistant_skills(
     let skills = v1::Service::with_assistant(&web.app, web.assistant.as_ref())
         .assistant_skills(web.request(owner, &cancelled))
         .await
-        .inspect_err(|error| web.record_denial("assistant.skills", Some(owner), error))?;
+        .inspect_err(|error| web.record_v1_denial("assistant.skills", Some(owner), error))?;
     Ok(Json(skills))
 }
 
@@ -611,7 +620,7 @@ async fn assistant_install_skill(
     v1::Service::with_assistant(&web.app, web.assistant.as_ref())
         .assistant_install_skill(web.request(owner, &cancelled), input)
         .await
-        .inspect_err(|error| web.record_denial("assistant.skill.install", Some(owner), error))?;
+        .inspect_err(|error| web.record_v1_denial("assistant.skill.install", Some(owner), error))?;
     Ok(StatusCode::NO_CONTENT)
 }
 

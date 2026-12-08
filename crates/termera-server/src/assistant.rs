@@ -29,7 +29,7 @@ use termera_ai::{
         ToolDefinition, ToolExecutor, ToolPlan, ToolRegistry, valid_tool_name,
     },
 };
-use termera_domain::{CapabilityFuture, Error, Owner};
+use termera_core::domain::{CapabilityFuture, Error, Owner};
 
 /// Most providers one owner may register.
 pub const MAX_PROVIDERS_PER_OWNER: usize = 8;
@@ -212,10 +212,8 @@ impl RunShared {
             state.events.pop_front();
             state.truncated = true;
         }
-        state.events.push_back(AssistantEvent {
-            sequence: state.sequence,
-            kind,
-        });
+        let sequence = state.sequence;
+        state.events.push_back(AssistantEvent { sequence, kind });
     }
 
     fn add_plan(&self, plan: u64) {

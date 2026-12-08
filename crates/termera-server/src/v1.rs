@@ -329,7 +329,7 @@ impl<'a> Service<'a> {
                     kind: "failed",
                     text: None,
                     plan: None,
-                    code: Some(*code),
+                    code: Some(code),
                 },
             })
             .collect();

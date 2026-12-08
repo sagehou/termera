@@ -25,7 +25,7 @@ web-transport = [
 ]
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "ws"], optional = true }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws"], optional = true }
 getrandom = { version = "0.4.3", optional = true }
 serde = { version = "1.0.229", features = ["derive"], optional = true }
 serde_json = { version = "1.0.154", optional = true }

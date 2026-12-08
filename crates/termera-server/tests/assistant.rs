@@ -26,7 +26,7 @@ use termera_ai::{
         TargetKind, ToolDefinition, ToolExecution, ToolExecutor, ToolOutcome,
     },
 };
-use termera_domain::{CapabilityFuture, Error, Owner, SessionId, TenantId, UserId};
+use termera_core::domain::{CapabilityFuture, Error, Owner, SessionId, TenantId, UserId};
 use termera_server::assistant::{Assistant, AssistantConfig, AssistantEventKind, RunRequest};
 
 fn owner() -> Owner {
