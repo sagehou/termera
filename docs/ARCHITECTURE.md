@@ -31,6 +31,7 @@ Desktop / Android (Slint)             Docker Web (Svelte)
 - `termera-databases`: database provider contracts, validated connection profiles, credential references, bounded query streams, SQL adapters for SQLite, PostgreSQL/CockroachDB, MySQL/MariaDB/TiDB and rqlite, native-command adapters for Redis, MongoDB and Elasticsearch, and UI-independent workbench services for schema navigation, result grids, query history, transactions, safe row editing and CSV/JSON transfer.
 - `termera-containers`: container and orchestrator provider contracts, validated endpoint and kubeconfig profiles, a Docker-compatible Engine API adapter for Docker and Podman, a Kubernetes adapter with kubeconfig contexts, bounded log and exec streams, resource listings and metrics, and operator-confirmed mutations with an audit history.
 - `termera-ops`: bounded host monitoring with explicit consumer demand, authorized connectivity diagnostics, and firewalld/UFW confirmation plans with exact commands and an audit history.
+- `termera-remote`: UI-independent VNC and RDP providers, a blocked SPICE boundary, bounded frame/input flow, and platform capability records. X11 forwarding is part of the SSH transport.
 - `termera-terminal`: terminal state adapter, input encoding, rendering model, scrollback policies.
 - `termera-storage`: SQLite persistence, migrations, import/export.
 - `termera-security`: secret references, key management, encryption, secure defaults.
@@ -84,7 +85,7 @@ Do not assume Ghostty's current feature set is identical to the reference termin
 
 Slint renders the native interface. Platform services provide secure credential storage, filesystem access, PTY, serial devices, notifications, global shortcuts, and packaging. Each service has a capability interface and platform adapter.
 
-Remote desktop providers own their connections and frame decoding. The native client consumes owned pixel buffers and coalesces pending frames before drawing them in Slint. The session receives input in remote framebuffer coordinates. X11 forwarding uses its own SSH transport and display integration. [Remote desktop decision](DECISIONS.md#adr-013-native-remote-desktop-frames-in-slint)
+Remote desktop providers own their connections and frame decoding in the UI-independent `termera-remote` crate. The native client consumes owned RGB frames and coalesces pending frames before drawing them in Slint. The session receives input in remote framebuffer coordinates. VNC uses RFB, RDP uses a pure-Rust TLS/NLA stack, SPICE remains provider-blocked, and X11 forwarding uses an SSH session channel with a local-display bridge. [Remote desktop](REMOTE_DESKTOP.md) · [ADR-013](DECISIONS.md#adr-013-native-remote-desktop-frames-in-slint)
 
 ## Web
 

@@ -1,0 +1,17 @@
+[package]
+name = "termera-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rdp-proto = "1.0.0"
+termera-domain.workspace = true
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-util = "0.7.20"
+vnc-rs = "0.6.1"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["test-util"] }

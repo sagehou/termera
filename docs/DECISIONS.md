@@ -151,7 +151,17 @@ VNC is the first proven frame source. Evaluate IronRDP's decoded output against 
 - Two current exceptions show the rule in practice. The SSH transport stays on `russh` 0.65.4 because 0.66.0 requires pre-release `ssh-cipher` and `ssh-encoding` builds; 0.65.4 is the latest release whose full graph is released crates. SMB stays unimplemented for the same reason (`sspi` pins pre-release `rsa`/`pkcs1`).
 - `cc` and `tower-http` follow the rule directly: both move to their current stable release in the same change that introduces this policy.
 
-## ADR-015: Injected AI transport and framed MCP
+## ADR-015: Remote desktop providers for P19
+
+**Status:** Accepted
+
+- VNC uses `vnc-rs` 0.6.1, the transport exercised by P06, behind a UI-independent provider. The adapter offers `None` and `VncAuth`, Raw/CopyRect/ZRLE/TRLE, Latin-1 clipboard, resize and bounded reconnect. It does not claim TLS, VeNCrypt, Apple ARD or JPEG Tight support.
+- RDP uses `rdp-proto` 1.0.0, a pure-Rust stack with only `ring`, `rustls` and `zeroize` as direct dependencies. The adapter enables TLS/NLA, bitmap updates, clipboard, Display Control and auto-reconnect, and requires an explicit certificate policy. IronRDP 0.17 is rejected because its connector pins the pre-release `picky 7.0.0-rc.25`, which conflicts with ADR-014.
+- SPICE remains a blocked provider boundary. spice-gtk needs native LGPL packaging and a hosted QEMU fixture; the evaluated pure-Rust client is experimental and does not meet the clipboard/TLS/frame acceptance conditions.
+- X11 forwarding is an SSH transport capability. It sends `x11-req` on a kept-open session channel with a fresh fake MIT magic cookie and bridges server-opened X11 channels to a local display. It never parses or logs X11 payloads.
+- Frames cross the provider/view boundary as one bounded pending RGB image; input uses one bounded command queue. A full queue cancels the session rather than dropping a key or button release. [Remote desktop](REMOTE_DESKTOP.md)
+
+## ADR-016: Injected AI transport and framed MCP
 
 **Status:** Accepted; implemented in `termera-ai`.
 

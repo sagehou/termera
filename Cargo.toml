@@ -10,6 +10,7 @@ members = [
     "crates/termera-native",
     "crates/termera-ops",
     "crates/termera-protocols",
+    "crates/termera-remote",
     "crates/termera-security",
     "crates/termera-server",
     "crates/termera-session",
