@@ -299,6 +299,7 @@ impl RevisionStore for GitRevisionStore {
 fn validate_directory(directory: &str) -> Result<(), Error> {
     if directory.is_empty()
         || directory.len() > 64
+        || directory.starts_with('-')
         || !directory
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))

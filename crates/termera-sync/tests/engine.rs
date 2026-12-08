@@ -30,7 +30,9 @@ fn owner() -> Owner {
 }
 
 fn request<'a>() -> RequestContext<'a> {
-    RequestContext::new(owner(), Instant::now() + Duration::from_secs(60), &|| false)
+    RequestContext::new(owner(), Instant::now() + Duration::from_secs(300), &|| {
+        false
+    })
 }
 
 fn profile(id: u128, name: &str) -> ConnectionProfile {

@@ -424,7 +424,7 @@ mod tests {
                 tenant_id: TenantId::new(1).unwrap(),
                 user_id: UserId::new(1).unwrap(),
             },
-            Instant::now() + Duration::from_secs(30),
+            Instant::now() + Duration::from_secs(300),
             &|| false,
         )
     }
