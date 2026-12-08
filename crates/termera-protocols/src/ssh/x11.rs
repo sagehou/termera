@@ -160,18 +160,26 @@ impl X11Display {
     }
 
     async fn connect(&self) -> Result<X11Stream, Error> {
-        let result = match &self.host {
-            Some(host) => TcpStream::connect((host.as_str(), self.tcp_port())).await,
-            #[cfg(unix)]
-            None => UnixStream::connect(self.unix_path()).await,
-            #[cfg(not(unix))]
-            None => return Err(Error::Unsupported),
+        let connect = async {
+            match &self.host {
+                Some(host) => TcpStream::connect((host.as_str(), self.tcp_port()))
+                    .await
+                    .map(X11Stream::from),
+                #[cfg(unix)]
+                None => UnixStream::connect(self.unix_path())
+                    .await
+                    .map(X11Stream::from),
+                #[cfg(not(unix))]
+                None => Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "X11 forwarding needs an external TCP display",
+                )),
+            }
         };
-        timeout(X11_CONNECT_TIMEOUT, result)
+        timeout(X11_CONNECT_TIMEOUT, connect)
             .await
             .map_err(|_| Error::DeadlineExceeded)?
             .map_err(|_| Error::Unavailable)
-            .map(X11Stream::from)
     }
 }
 
@@ -353,7 +361,7 @@ impl SshConnection {
         let Some(channels) = self.x11.take() else {
             return Err(Error::Unsupported);
         };
-        let mut channel = timeout(X11_REQUEST_TIMEOUT, async {
+        let channel = timeout(X11_REQUEST_TIMEOUT, async {
             let mut channel = self
                 .link()
                 .handle

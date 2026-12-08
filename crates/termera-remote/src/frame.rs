@@ -119,10 +119,6 @@ impl Surface {
         }
     }
 
-    pub(crate) const fn size(&self) -> Size {
-        self.size
-    }
-
     /// Returns true when the size changed and the surface was cleared.
     pub(crate) fn resize(&mut self, size: Size) -> bool {
         if self.size == size {

@@ -2,7 +2,7 @@
 
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -67,6 +67,10 @@ async fn serve(mut stream: TcpStream, authentication: bool, seen: Arc<Seen>) {
             _ => return,
         };
         match message {
+            0 => {
+                let mut format = [0; 19];
+                stream.read_exact(&mut format).await.unwrap();
+            }
             2 => {
                 let mut padding = [0; 3];
                 stream.read_exact(&mut padding).await.unwrap();
