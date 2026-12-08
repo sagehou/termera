@@ -711,6 +711,14 @@ impl ContainerConnection for EngineConnection {
         Box::pin(async move { self.list_containers(request).await })
     }
 
+    fn inspect<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        target: &'a ResourceRef,
+    ) -> CapabilityFuture<'a, ContainerDetail> {
+        Box::pin(async move { self.inspect_container(request, target).await })
+    }
+
     fn images<'a>(
         &'a self,
         request: RequestContext<'a>,
@@ -1079,11 +1087,7 @@ fn parse_detail(value: &Value) -> Result<ContainerDetail, Error> {
         .unwrap_or_default();
     Ok(ContainerDetail {
         id: id.to_owned(),
-        name: bounded(
-            text(value, "Name")
-                .unwrap_or(id)
-                .trim_start_matches('/'),
-        ),
+        name: bounded(text(value, "Name").unwrap_or(id).trim_start_matches('/')),
         image: bounded(
             config
                 .and_then(|config| config.get("Image"))

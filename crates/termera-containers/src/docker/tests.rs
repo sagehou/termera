@@ -371,10 +371,7 @@ async fn a_plan_is_bound_to_its_connection() {
     let running = json_response(r#"{"Name":"/web","State":{"Status":"running"}}"#);
     let fixture = Fixture::start(vec![
         ("/version", vec![json_response(VERSION)]),
-        (
-            "/v1.41/containers/web/json",
-            vec![running.clone(), running],
-        ),
+        ("/v1.41/containers/web/json", vec![running.clone(), running]),
         (
             "/v1.41/containers/web/stop",
             vec![empty_response("204 No Content")],
@@ -387,7 +384,10 @@ async fn a_plan_is_bound_to_its_connection() {
     assert_ne!(first.connection(), second.connection());
 
     let plan = first
-        .plan(context(owner(1)), &Action::stop_container("web", 5).unwrap())
+        .plan(
+            context(owner(1)),
+            &Action::stop_container("web", 5).unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -435,10 +435,7 @@ async fn container_inspection_is_advertised_and_parsed() {
             .contains(Operation::InspectContainer)
     );
     let detail = connection
-        .inspect(
-            context(owner(1)),
-            &ResourceRef::container("web").unwrap(),
-        )
+        .inspect(context(owner(1)), &ResourceRef::container("web").unwrap())
         .await
         .unwrap();
     assert_eq!(detail.id, "0123456789abcdef0123456789abcdef");

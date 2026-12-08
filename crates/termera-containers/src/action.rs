@@ -530,7 +530,12 @@ mod tests {
     }
 
     fn plan(action: Action, preview: &str) -> ActionPlan {
-        ActionPlan::new(ContainerEngine::Docker, connection(), action, preview.to_owned())
+        ActionPlan::new(
+            ContainerEngine::Docker,
+            connection(),
+            action,
+            preview.to_owned(),
+        )
     }
 
     #[test]
