@@ -274,7 +274,7 @@ impl DockerApi {
             headers: &[],
             body: None,
         };
-        let mut response = self.client.send(request, watch).await?;
+        let response = self.client.send(request, watch).await?;
         match response.status() {
             200..=204 => Ok(()),
             304 => Err(Error::Conflict),
@@ -987,7 +987,7 @@ async fn exec_exit(
     Err(Error::Unavailable)
 }
 
-fn text(value: &Value, key: &str) -> Option<&str> {
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 

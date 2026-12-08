@@ -311,7 +311,7 @@ impl ResourceRef {
     }
 
     /// The namespace of a namespaced cluster object.
-    pub fn namespace(&self) -> Option<&str> {
+    pub fn namespace_name(&self) -> Option<&str> {
         match self {
             Self::Pod { namespace, .. }
             | Self::Deployment { namespace, .. }
@@ -419,7 +419,7 @@ mod tests {
             "kube-system"
         );
         assert_eq!(
-            ResourceRef::service("default", "web").unwrap().namespace(),
+            ResourceRef::service("default", "web").unwrap().namespace_name(),
             Some("default")
         );
         assert_eq!(

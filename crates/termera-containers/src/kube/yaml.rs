@@ -166,7 +166,7 @@ impl Parser {
             self.index += 1;
             let value = if raw_value.is_empty() {
                 match self.lines.get(self.index).cloned() {
-                    Some((next_indent, next)) if next_indent > indent => {
+                    Some((next_indent, _next)) if next_indent > indent => {
                         self.block_at(next_indent, depth + 1)?
                     }
                     Some((next_indent, next))

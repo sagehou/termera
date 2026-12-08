@@ -105,6 +105,7 @@ impl AsyncWrite for Stream {
     }
 }
 
+#[derive(Clone)]
 enum Endpoint {
     Unix { path: PathBuf },
     Tcp { host: String, port: u16 },
@@ -144,6 +145,7 @@ impl<'a> Request<'a> {
 }
 
 /// A client bound to one endpoint.
+#[derive(Clone)]
 pub(crate) struct Client {
     endpoint: Endpoint,
     host_header: String,

@@ -137,6 +137,10 @@ impl Fixture {
         Self { port, seen, task }
     }
 
+    fn port(&self) -> u16 {
+        self.port
+    }
+
     fn paths(&self) -> Vec<String> {
         self.seen.lock().unwrap().clone()
     }

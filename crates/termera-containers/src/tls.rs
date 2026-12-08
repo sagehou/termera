@@ -79,16 +79,14 @@ pub(crate) fn client_config(
 
 /// Build a client configuration that accepts any server certificate. It exists
 /// only for a kubeconfig that disables verification and a profile policy that
-/// allows it; the signature checks still use the provider's algorithms.
+/// allows it; the signature checks still use the installed provider's
+/// algorithms.
 pub(crate) fn insecure_client_config(
     identity: Option<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)>,
 ) -> Result<Arc<ClientConfig>, Error> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|_| Error::Internal)?
+    let builder = ClientConfig::builder()
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(NoVerification { provider }));
+        .with_custom_certificate_verifier(Arc::new(NoVerification));
     let config = match identity {
         Some((chain, key)) => builder
             .with_client_auth_cert(chain, key)
@@ -98,14 +96,19 @@ pub(crate) fn insecure_client_config(
     Ok(Arc::new(config))
 }
 
-struct NoVerification {
-    provider: Arc<CryptoProvider>,
-}
+/// A verifier that accepts the presented certificate chain. The handshake
+/// signatures are still checked against the provider's supported algorithms.
+struct NoVerification;
 
 impl std::fmt::Debug for NoVerification {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("NoVerification")
     }
+}
+
+fn provider() -> Result<&'static Arc<CryptoProvider>, rustls::Error> {
+    CryptoProvider::get_default()
+        .ok_or_else(|| rustls::Error::General("no crypto provider is installed".to_owned()))
 }
 
 impl ServerCertVerifier for NoVerification {
@@ -130,7 +133,7 @@ impl ServerCertVerifier for NoVerification {
             message,
             certificate,
             signature,
-            &self.provider.signature_verification_algorithms,
+            &provider()?.signature_verification_algorithms,
         )
     }
 
@@ -144,14 +147,18 @@ impl ServerCertVerifier for NoVerification {
             message,
             certificate,
             signature,
-            &self.provider.signature_verification_algorithms,
+            &provider()?.signature_verification_algorithms,
         )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider
-            .signature_verification_algorithms
-            .supported_schemes()
+        provider()
+            .map(|provider| {
+                provider
+                    .signature_verification_algorithms
+                    .supported_schemes()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -202,7 +209,10 @@ Wf86aX6PepsntZv2GYlA5UpabfT2EZICICpJ5h/iI+i341gBmLiAFQOyTDT+/wQc
     fn roots_include_the_public_bundle_and_refuse_junk() {
         let store = roots(None).unwrap();
         assert!(!store.is_empty());
-        assert_eq!(roots(Some(b"junk")), Err(Error::InvalidInput));
+        assert_eq!(
+            roots(Some(b"junk")).err(),
+            Some(Error::InvalidInput)
+        );
     }
 
     #[test]

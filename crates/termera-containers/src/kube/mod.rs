@@ -25,7 +25,7 @@ use crate::{
     exec::{
         EXEC_INPUT_QUEUE, EXEC_OUTPUT_QUEUE, ExecChunk, ExecRequest, ExecSession, ExecStreamKind,
     },
-    http::{self, Client, MAX_BODY_BYTES, Request, Stream, Watch, status_error},
+    http::{self, Client, MAX_BODY_BYTES, Request, Watch, status_error},
     logs::{LOG_QUEUE_DEPTH, LogBatch, LogBatcher, LogOptions, LogStream, send_batch},
     operation::{Operation, OperationSet},
     profile::{ContainerEndpoint, ContainerEngine, ContainerProfile},
@@ -633,7 +633,11 @@ impl KubeConnection {
         self.ensure(request)?;
         self.require(action.operation())?;
         let preview = self.preview_action(action, Watch::Request(request)).await?;
-        Ok(ActionPlan::new(self.engine, action.clone(), preview))
+        Ok(ActionPlan::new(
+            ContainerEngine::Kubernetes,
+            action.clone(),
+            preview,
+        ))
     }
 
     async fn apply_action(
