@@ -671,14 +671,11 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_loopback_port_is_not_reported_reachable() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let diagnostics = Diagnostics::new();
+    fn a_refused_probe_is_reported_and_audited() {
+        let (diagnostics, calls, audit) = fake(DiagnosticOutcome::Refused);
         let owner = owner(1);
         diagnostics
-            .authorize(owner, vec![target(1, "127.0.0.1", port)])
+            .authorize(owner, vec![target(1, "example.test", 9)])
             .unwrap();
         let never = || false;
         let request = RequestContext::new(owner, Instant::now() + Duration::from_secs(5), &never);
@@ -689,7 +686,9 @@ mod tests {
                 DiagnosticOptions::default(),
             )
             .unwrap();
-        assert_ne!(report.outcome, DiagnosticOutcome::Reachable);
+        assert_eq!(report.outcome, DiagnosticOutcome::Refused);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(audit.entries(owner, 0)[1].outcome(), "refused");
     }
 
     #[test]
