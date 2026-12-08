@@ -290,14 +290,14 @@ impl LogBatcher {
     ) -> Result<Vec<LogBatch>, Error> {
         let mut batches = Vec::new();
         if !self.pending.is_empty() && self.pending_stream != Some(stream) {
-            self.flush_pending(&mut batches)?;
+            self.flush_pending(&mut batches, false)?;
         }
         self.pending_stream = Some(stream);
         let mut start = 0;
         while let Some(offset) = bytes[start..].iter().position(|byte| *byte == b'\n') {
             let end = start + offset;
             self.pending.extend_from_slice(&bytes[start..end]);
-            self.flush_pending(&mut batches)?;
+            self.flush_pending(&mut batches, true)?;
             start = end + 1;
         }
         self.pending.extend_from_slice(&bytes[start..]);
@@ -316,14 +316,20 @@ impl LogBatcher {
     pub(crate) fn finish(mut self) -> Result<Vec<LogBatch>, Error> {
         let mut batches = Vec::new();
         if !self.pending.is_empty() {
-            self.flush_pending(&mut batches)?;
+            self.flush_pending(&mut batches, false)?;
         }
         batches.push(self.take_batch(true));
         Ok(batches)
     }
 
-    fn flush_pending(&mut self, batches: &mut Vec<LogBatch>) -> Result<(), Error> {
-        if self.pending.is_empty() {
+    /// Emit the pending bytes as one line. A newline boundary forces a line even
+    /// when it is empty, so blank log lines are preserved.
+    fn flush_pending(
+        &mut self,
+        batches: &mut Vec<LogBatch>,
+        at_newline: bool,
+    ) -> Result<(), Error> {
+        if self.pending.is_empty() && !at_newline {
             self.pending_stream = None;
             return Ok(());
         }

@@ -534,7 +534,7 @@ users:
 - name: kind-user
   user:
     client-certificate-data: Y2VydA==
-    client-key-data: a2V5
+    client-key-data: czNjcjN0LWtleQ==
 "#;
 
     const TOKEN_KUBECONFIG: &str = r#"apiVersion: v1
@@ -579,11 +579,11 @@ users:
         assert_eq!(resolved.server.port, 6443);
         assert_eq!(resolved.namespace.as_deref(), Some("default"));
         assert_eq!(resolved.certificate.as_deref(), Some(&b"cert"[..]));
-        assert_eq!(resolved.key.as_ref().unwrap().as_bytes(), b"key");
+        assert_eq!(resolved.key.as_ref().unwrap().as_bytes(), b"s3cr3t-key");
         assert_eq!(resolved.ca.as_deref(), Some(&b"ca-pem"[..]));
         assert!(resolved.token.is_none());
         let debug = format!("{resolved:?}");
-        assert!(!debug.contains("key"));
+        assert!(!debug.contains("s3cr3t"));
         assert!(debug.contains("SecretBytes(..)"));
     }
 
@@ -628,7 +628,7 @@ users:
     fn unsupported_credentials_and_oversized_files_are_refused() {
         let directory = tempfile::tempdir().unwrap();
         let exec = KUBECONFIG.replace(
-            "    client-key-data: a2V5\n",
+            "    client-key-data: czNjcjN0LWtleQ==\n",
             "    exec:\n      command: aws\n",
         );
         let path = write_kubeconfig(directory.path(), &exec);
@@ -638,7 +638,7 @@ users:
         );
 
         let basic = KUBECONFIG.replace(
-            "    client-key-data: a2V5\n",
+            "    client-key-data: czNjcjN0LWtleQ==\n",
             &format!("    username: admin\n    {BASIC_AUTH_SECRET_FIELD}: not-a-secret\n"),
         );
         let path = write_kubeconfig(directory.path(), &basic);

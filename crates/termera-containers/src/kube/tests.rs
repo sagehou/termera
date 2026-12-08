@@ -262,9 +262,9 @@ const PODS: &str = r#"{"items":[
    "status":{"phase":"Pending","containerStatuses":[]}}
 ]}"#;
 
-const DEPLOYMENTS: &str = r#"{"metadata":{"name":"web","namespace":"default","uid":"uid-1","generation":4,"creationTimestamp":"2024-01-02T03:04:05Z"},
+const DEPLOYMENTS: &str = r#"{"items":[{"metadata":{"name":"web","namespace":"default","uid":"uid-1","generation":4,"creationTimestamp":"2024-01-02T03:04:05Z"},
  "spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"app","image":"nginx:1.27"}]}}},
- "status":{"readyReplicas":1,"availableReplicas":1}}"#;
+ "status":{"readyReplicas":1,"availableReplicas":1}}]}"#;
 
 const SERVICES: &str = r#"{"items":[
   {"metadata":{"name":"web","namespace":"default"},
