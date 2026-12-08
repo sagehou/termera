@@ -293,6 +293,10 @@ jobs:
           done
           docker logs tidb
           exit 1
+      - name: Check the TiDB SQL endpoint
+        run: |
+          docker run --rm --network host mysql:8.4 \
+            mysql -h127.0.0.1 -P4000 -uroot -e 'SELECT 1'
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update

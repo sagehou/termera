@@ -1049,6 +1049,9 @@ fn text(row: &Row, index: usize) -> Result<String, Error> {
         Some(Value::Integer(value)) => Ok(value.to_string()),
         Some(Value::Bool(value)) => Ok(value.to_string()),
         Some(Value::Real(value)) => Ok(value.to_string()),
+        Some(Value::Bytes(value)) => std::str::from_utf8(value)
+            .map(str::to_owned)
+            .map_err(|_| Error::Internal),
         _ => Err(Error::Internal),
     }
 }
@@ -1060,7 +1063,9 @@ fn optional_text(row: &Row, index: usize) -> Result<Option<String>, Error> {
         Some(Value::Integer(value)) => Ok(Some(value.to_string())),
         Some(Value::Bool(value)) => Ok(Some(value.to_string())),
         Some(Value::Real(value)) => Ok(Some(value.to_string())),
-        Some(Value::Bytes(_)) => Err(Error::Internal),
+        Some(Value::Bytes(value)) => std::str::from_utf8(value)
+            .map(|value| Some(value.to_owned()))
+            .map_err(|_| Error::Internal),
     }
 }
 
