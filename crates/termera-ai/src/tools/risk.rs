@@ -452,8 +452,7 @@ fn classify_segment(segment: &str, depth: usize) -> Result<(RiskClass, Vec<&'sta
                         index += 1;
                         break;
                     }
-                    if token.starts_with("--") {
-                        let long = &token[2..];
+                    if let Some(long) = token.strip_prefix("--") {
                         let (name, inline) = long
                             .split_once('=')
                             .map_or((long, None), |(name, value)| (name, Some(value)));
