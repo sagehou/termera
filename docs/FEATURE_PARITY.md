@@ -102,13 +102,15 @@ Database scope includes connection profiles, schema/tree navigation, query edito
 | nerdctl / containerd | validating | containerd's gRPC API, namespace and content-store model, and per-OS socket fixtures are required before a provider is registered. [Container providers](CONTAINERS.md) |
 | WSLC | validating | The Windows named-pipe transport, the WSLC service contract, and Windows hosted fixtures are required; the profile model refuses a WSLC endpoint until then. [Container providers](CONTAINERS.md) |
 | Container logs, exec, images, metrics | in-progress | Bounded, cancellable log and exec streams, image and network listings, container statistics, and pod metrics. The native and Web container views are planned. [Container providers](CONTAINERS.md) |
-| Host monitoring (CPU, memory, disk, network, processes, ports, interfaces) | planned |
-| Network and port scan | planned |
-| Packet capture | validating |
-| Firewall management (firewalld / UFW) | planned |
+| Host monitoring (CPU, memory, disk, network, processes, ports, interfaces) | in-progress | Linux adapter for CPU, memory, disks, interfaces, processes, ports, and systemd services. Sampling is rate-limited, demand-gated, owner-scoped, and bounded; the cached sample is removed when the last watch drops. macOS, Windows, and Android adapters are planned. [Host operations](OPERATIONS.md) |
+| Network and port scan | in-progress | Owner-authorized TCP reachability diagnostics with explicit target allowlists, deadlines, cancellation, bounded resolution, and audit. Broader discovery and port sweeps are planned. [Host operations](OPERATIONS.md) |
+| Packet capture | validating | Permissions and platform differences are documented; no capture adapter or privileged helper is shipped in this increment. [Host operations](OPERATIONS.md#packet-capture-permissions-and-platform-differences) |
+| Firewall management (firewalld / UFW) | in-progress | firewalld and UFW plans show the exact command vector and effect, require confirmation, expire, and run at most once. Linux command adapters and the recording-runner suite are implemented; privileged hosted mutation is planned. [Host operations](OPERATIONS.md) |
 | Local network services | planned |
 
 Container scope includes provider profiles, resource trees, logs, exec, image and lifecycle actions, metrics, and confirmation with an audit history. The provider framework, Docker/Podman and Kubernetes adapters, and their bounded streams are in progress; the native/Web views, image pull/create, watch-based updates, and the containerd and WSLC adapters are planned. Hosted results for the runtime and cluster fixtures passed in run 48021911631 and are recorded in the container providers document.
+
+P18 starts with the UI-independent host operations crate. The Linux monitor and authorized diagnostics are implemented with hosted unit, fixture, and loopback coverage on Linux, macOS, and Windows; firewalld and UFW plans are covered by a recording command runner. Hosted run [48036557605](https://github.com/sagehou/termera/actions/runs/48036557605) passed the Linux contracts and the Windows/macOS compatibility jobs, and [48036557765](https://github.com/sagehou/termera/actions/runs/48036557765) passed the workspace suite on Linux, macOS, and Windows. Privileged firewall mutation, packet capture, SSH tunnels, temporary services, and the native/Web views remain later increments. [Host operations](OPERATIONS.md)
 
 ## AI and extensibility
 
