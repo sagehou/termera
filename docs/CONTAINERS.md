@@ -206,8 +206,8 @@ The Containers workflow runs formatting, workspace-boundary checks, Clippy, and 
 
 Hosted evidence for this increment:
 
-- Container providers run [48009859944](https://github.com/sagehou/termera/actions/runs/48009859944): `contracts`, `docker`, `podman` and `kubernetes` jobs passed. The cluster job ran the full suite against kind v0.24.0 / Kubernetes v1.31.0, including logs, exec over `v5.channel.k8s.io`, and the confirmed restart/scale/delete actions.
-- Rust CI run [48009859871](https://github.com/sagehou/termera/actions/runs/48009859871): the Linux, Windows and macOS workspace jobs passed, including `cargo check`, Clippy, the full workspace tests and the Android ARM64 check.
+- Container providers run [48011549628](https://github.com/sagehou/termera/actions/runs/48011549628): `contracts`, `docker`, `podman` and `kubernetes` jobs passed. The cluster job ran the full suite against kind v0.24.0 / Kubernetes v1.31.0, including logs, exec over `v5.channel.k8s.io`, and the confirmed restart/scale/delete actions.
+- Rust CI run [48011549508](https://github.com/sagehou/termera/actions/runs/48011549508): the Linux, Windows and macOS workspace jobs passed, including `cargo check`, Clippy, the full workspace tests and the Android ARM64 check.
 - Draft PR [#69](https://github.com/sagehou/termera/pull/69).
 
 ```sh
