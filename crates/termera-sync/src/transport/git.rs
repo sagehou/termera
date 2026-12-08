@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    path::PathBuf,
-    process::Stdio,
-    time::Instant,
-};
+use std::{path::PathBuf, process::Stdio, time::Instant};
 
 use termera_domain::{CapabilityFuture, Error, RequestContext};
 use tokio::{io::AsyncReadExt, process::Command};
@@ -84,7 +80,13 @@ impl GitRevisionStore {
         let remote = self.remote.clone();
         self.run(
             request,
-            &["push", "--no-verify", "--quiet", remote.as_str(), target.as_str()],
+            &[
+                "push",
+                "--no-verify",
+                "--quiet",
+                remote.as_str(),
+                target.as_str(),
+            ],
             false,
         )
         .await
@@ -121,9 +123,7 @@ impl GitRevisionStore {
             std::io::ErrorKind::PermissionDenied => Error::PermissionDenied,
             _ => Error::Unavailable,
         })?;
-        let budget = request
-            .deadline()
-            .saturating_duration_since(Instant::now());
+        let budget = request.deadline().saturating_duration_since(Instant::now());
         let output = tokio::select! {
             _ = self.cancel.cancelled() => return Err(Error::Cancelled),
             result = tokio::time::timeout(budget, child.wait_with_output()) => match result {
@@ -382,18 +382,13 @@ mod tests {
         }
         assert!(validate_branch("task/sync").is_ok());
         for invalid in [
-            "",
-            "-branch",
-            ".branch",
-            "/branch",
-            "branch/",
-            "a..b",
-            "a//b",
-            "a.lock",
-            "a\\b",
-            "a b",
+            "", "-branch", ".branch", "/branch", "branch/", "a..b", "a//b", "a.lock", "a\\b", "a b",
         ] {
-            assert_eq!(validate_branch(invalid), Err(Error::InvalidInput), "{invalid}");
+            assert_eq!(
+                validate_branch(invalid),
+                Err(Error::InvalidInput),
+                "{invalid}"
+            );
         }
     }
 
@@ -407,7 +402,10 @@ mod tests {
             git_error(" ! [rejected] main -> main (non-fast-forward)"),
             Error::Conflict
         );
-        assert_eq!(git_error("fatal: not a git repository"), Error::InvalidInput);
+        assert_eq!(
+            git_error("fatal: not a git repository"),
+            Error::InvalidInput
+        );
         assert_eq!(git_error("fatal: unable to access"), Error::Unavailable);
     }
 }

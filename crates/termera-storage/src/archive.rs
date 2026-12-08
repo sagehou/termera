@@ -275,7 +275,7 @@ fn connection_map(records: &[ProfileRecord]) -> BTreeMap<String, ProfileRecord> 
 fn workspace_map(records: &[WorkspaceRecord]) -> BTreeMap<String, WorkspaceRecord> {
     records
         .iter()
-        .map(|record| (record.name.clone(), record.clone()))
+        .map(|record| (record.name().to_owned(), record.clone()))
         .collect()
 }
 

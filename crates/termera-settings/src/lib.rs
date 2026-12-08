@@ -18,6 +18,4 @@ pub use appearance::{
 pub use document::{
     DecodedSettings, MAX_SETTINGS_BYTES, SCHEMA_VERSION, SettingsDocument, SettingsWarning,
 };
-pub use keybinding::{
-    COMMANDS, Key, KeyChord, Keybindings, command_known, default_binding,
-};
+pub use keybinding::{COMMANDS, Key, KeyChord, Keybindings, command_known, default_binding};

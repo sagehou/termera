@@ -27,9 +27,7 @@ use termera_protocols::{
     webdav::WebDavFiles,
 };
 use termera_security::SecretBytes;
-use termera_sync::{
-    DeviceId, RevisionId, RevisionStore, S3RevisionStore, WebDavRevisionStore,
-};
+use termera_sync::{DeviceId, RevisionId, RevisionStore, S3RevisionStore, WebDavRevisionStore};
 use tokio_util::sync::CancellationToken;
 
 fn owner() -> Owner {
@@ -53,9 +51,8 @@ fn unique_device() -> DeviceId {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos() as u64;
-    let value = nanos
-        ^ (u64::from(std::process::id()) << 32)
-        ^ COUNTER.fetch_add(1, Ordering::Relaxed);
+    let value =
+        nanos ^ (u64::from(std::process::id()) << 32) ^ COUNTER.fetch_add(1, Ordering::Relaxed);
     DeviceId::from_hex(&format!("{value:016x}")).unwrap()
 }
 
@@ -92,8 +89,7 @@ async fn webdav_revision_store_round_trips() {
 
     let cleanup = WebDavFiles::new(owner(), &url, None, &stop).unwrap();
     for revision in [first, second] {
-        let path =
-            FilePath::default().join(FileName::new(revision.file_name()).unwrap());
+        let path = FilePath::default().join(FileName::new(revision.file_name()).unwrap());
         cleanup.remove_file(request(), &path).await.unwrap();
     }
 }

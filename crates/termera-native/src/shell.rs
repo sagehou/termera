@@ -233,10 +233,7 @@ impl Shell {
             terminal_open_link: message("shell-terminal-open-link"),
         });
         let mut choices = vec![message("language-system-default")];
-        choices.extend(
-            supported_languages()
-                .map(|tag| language_label(tag).unwrap_or(tag).into()),
-        );
+        choices.extend(supported_languages().map(|tag| language_label(tag).unwrap_or(tag).into()));
         let language_index = match self.preference.tag() {
             None => 0,
             Some(_) => {

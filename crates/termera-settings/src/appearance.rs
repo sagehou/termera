@@ -393,8 +393,13 @@ impl Default for TerminalTheme {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum TerminalThemeWire {
-    Builtin { id: BuiltinTerminalTheme },
-    Custom { name: String, palette: TerminalPalette },
+    Builtin {
+        id: BuiltinTerminalTheme,
+    },
+    Custom {
+        name: String,
+        palette: TerminalPalette,
+    },
 }
 
 impl Serialize for TerminalTheme {
@@ -415,9 +420,9 @@ impl<'de> Deserialize<'de> for TerminalTheme {
         let wire = TerminalThemeWire::deserialize(deserializer)?;
         let theme = match wire {
             TerminalThemeWire::Builtin { id } => Self::Builtin(id),
-            TerminalThemeWire::Custom { name, palette } => Self::Custom(
-                CustomTerminalTheme::new(name, palette).map_err(de::Error::custom)?,
-            ),
+            TerminalThemeWire::Custom { name, palette } => {
+                Self::Custom(CustomTerminalTheme::new(name, palette).map_err(de::Error::custom)?)
+            }
         };
         theme.validate().map_err(de::Error::custom)?;
         Ok(theme)
@@ -558,7 +563,10 @@ mod tests {
     #[test]
     fn colours_round_trip_through_hex() {
         let colour = Rgb::parse("#1A2b3C").unwrap();
-        assert_eq!((colour.red(), colour.green(), colour.blue()), (0x1a, 0x2b, 0x3c));
+        assert_eq!(
+            (colour.red(), colour.green(), colour.blue()),
+            (0x1a, 0x2b, 0x3c)
+        );
         assert_eq!(colour.to_hex(), "#1a2b3c");
         assert_eq!(Rgb::parse("1a2b3c"), Err(Error::InvalidInput));
         assert_eq!(Rgb::parse("#1a2b3"), Err(Error::InvalidInput));
@@ -631,9 +639,8 @@ mod tests {
     #[test]
     fn custom_terminal_theme_round_trips() {
         let palette = TerminalPalette::dark();
-        let theme = TerminalTheme::Custom(
-            CustomTerminalTheme::new("Ocean".to_owned(), palette).unwrap(),
-        );
+        let theme =
+            TerminalTheme::Custom(CustomTerminalTheme::new("Ocean".to_owned(), palette).unwrap());
         let json = serde_json::to_string(&theme).unwrap();
         assert!(json.contains("\"name\":\"Ocean\""));
         assert_eq!(serde_json::from_str::<TerminalTheme>(&json).unwrap(), theme);

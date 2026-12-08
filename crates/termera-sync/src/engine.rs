@@ -17,7 +17,7 @@ use termera_storage::{
 use crate::{
     journal::{Journal, PendingSync, SyncJournal},
     revision::{
-        DeviceId, RevisionId, decode_revision, encrypt_archive, encode_revision, sorted_revisions,
+        DeviceId, RevisionId, decode_revision, encode_revision, encrypt_archive, sorted_revisions,
     },
     transport::RevisionStore,
 };
@@ -146,7 +146,9 @@ impl SyncEngine {
                     self.journal.save(request, journal.clone()).await?;
                 } else {
                     if !pending.applied {
-                        self.archive.replace(request, pending.merged.clone()).await?;
+                        self.archive
+                            .replace(request, pending.merged.clone())
+                            .await?;
                         *local = pending.merged.clone();
                         if let Some(state) = journal.pending.as_mut() {
                             state.applied = true;
@@ -163,8 +165,9 @@ impl SyncEngine {
                             });
                         }
                     }
-                    let revision =
-                        self.publish(request, journal, &pending.merged, latest).await?;
+                    let revision = self
+                        .publish(request, journal, &pending.merged, latest)
+                        .await?;
                     return Ok(SyncOutcome {
                         action: SyncAction::Published,
                         revision: Some(revision),
@@ -176,7 +179,9 @@ impl SyncEngine {
             let latest = self.latest(request).await?;
             match latest {
                 None => {
-                    let revision = self.publish(request, journal, local.as_slice(), None).await?;
+                    let revision = self
+                        .publish(request, journal, local.as_slice(), None)
+                        .await?;
                     return Ok(SyncOutcome {
                         action: SyncAction::Published,
                         revision: Some(revision),
@@ -194,8 +199,9 @@ impl SyncEngine {
                         });
                     }
                     if journal.base_revision == Some(meta) {
-                        let revision =
-                            self.publish(request, journal, local.as_slice(), Some(meta)).await?;
+                        let revision = self
+                            .publish(request, journal, local.as_slice(), Some(meta))
+                            .await?;
                         return Ok(SyncOutcome {
                             action: SyncAction::Published,
                             revision: Some(revision),
@@ -220,8 +226,7 @@ impl SyncEngine {
                                 .await?;
                             *local = merged.encoded.clone();
                         }
-                        self.commit(request, journal, meta, &merged.encoded)
-                            .await?;
+                        self.commit(request, journal, meta, &merged.encoded).await?;
                         return Ok(SyncOutcome {
                             action: SyncAction::Adopted,
                             revision: Some(meta),

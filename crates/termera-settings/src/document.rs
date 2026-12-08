@@ -96,7 +96,8 @@ impl SettingsDocument {
             version: u32,
         }
 
-        let probe: VersionProbe = serde_json::from_slice(encoded).map_err(|_| Error::InvalidInput)?;
+        let probe: VersionProbe =
+            serde_json::from_slice(encoded).map_err(|_| Error::InvalidInput)?;
         match probe.version {
             1 => migrate_v1(encoded),
             version if version == SCHEMA_VERSION => decode_v2(encoded),
@@ -280,10 +281,7 @@ fn migrate_v1(encoded: &[u8]) -> Result<DecodedSettings, Error> {
     };
 
     let document = SettingsDocument::new(appearance, keybindings, locale_fallback)?;
-    Ok(DecodedSettings {
-        document,
-        warnings,
-    })
+    Ok(DecodedSettings { document, warnings })
 }
 
 fn terminal_theme_from_value(value: serde_json::Value) -> Option<TerminalTheme> {
@@ -368,14 +366,9 @@ mod tests {
 
     #[test]
     fn version_one_defaults_missing_and_unknown_appearance() {
-        let decoded = decode_text(
-            r#"{"version": 1, "theme": "neon", "terminal_theme": "neon"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            decoded.document.appearance().theme(),
-            UiTheme::System
-        );
+        let decoded =
+            decode_text(r#"{"version": 1, "theme": "neon", "terminal_theme": "neon"}"#).unwrap();
+        assert_eq!(decoded.document.appearance().theme(), UiTheme::System);
         assert_eq!(
             decoded.document.appearance().terminal_theme(),
             &TerminalTheme::default()
@@ -396,10 +389,7 @@ mod tests {
             r#""keybindings":{}"#,
             r#""keybindings":{"unknown.command":"ctrl+alt+k"}"#,
         );
-        assert_eq!(
-            decode_text(&unknown_command),
-            Err(Error::InvalidInput)
-        );
+        assert_eq!(decode_text(&unknown_command), Err(Error::InvalidInput));
         let future = current.replace(r#""version":2"#, r#""version":3"#);
         assert_eq!(decode_text(&future), Err(Error::Unsupported));
         assert_eq!(decode_text("{}"), Err(Error::InvalidInput));

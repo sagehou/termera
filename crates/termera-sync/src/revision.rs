@@ -292,7 +292,10 @@ mod tests {
         ] {
             assert_eq!(RevisionId::parse_name(invalid), Err(Error::InvalidInput));
         }
-        assert_eq!(RevisionId::new(0, revision.device()), Err(Error::InvalidInput));
+        assert_eq!(
+            RevisionId::new(0, revision.device()),
+            Err(Error::InvalidInput)
+        );
         assert_eq!(
             RevisionId::new(MAX_REVISION_NUMBER + 1, revision.device()),
             Err(Error::InvalidInput)
@@ -302,7 +305,8 @@ mod tests {
     #[test]
     fn revision_files_carry_a_bounded_authenticated_payload() {
         let parents = vec![id(1), id(2)];
-        let encoded = encode_revision(id(3), parents.clone(), 1_800_000_000, b"ciphertext").unwrap();
+        let encoded =
+            encode_revision(id(3), parents.clone(), 1_800_000_000, b"ciphertext").unwrap();
         let decoded = decode_revision(&encoded).unwrap();
         assert_eq!(decoded.header.id().unwrap(), id(3));
         assert_eq!(decoded.header.parents().unwrap(), parents);
@@ -318,7 +322,10 @@ mod tests {
             Err(Error::ResourceExhausted)
         );
         assert_eq!(decode_revision(b"TSYN"), Err(Error::InvalidInput));
-        assert_eq!(decode_revision(b"NOPE\x01\x00\x00\x00\x00"), Err(Error::InvalidInput));
+        assert_eq!(
+            decode_revision(b"NOPE\x01\x00\x00\x00\x00"),
+            Err(Error::InvalidInput)
+        );
     }
 
     #[test]

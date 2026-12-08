@@ -10,9 +10,7 @@ use termera_protocols::ssh::SftpFiles;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use super::{
-    BytesReader, RevisionStore, checked_revisions, read_bounded, revision_path,
-};
+use super::{BytesReader, RevisionStore, checked_revisions, read_bounded, revision_path};
 use crate::revision::{MAX_REVISION_BYTES, MAX_REVISIONS, RevisionId};
 
 /// Append-only revisions in one directory on an authenticated SFTP session.

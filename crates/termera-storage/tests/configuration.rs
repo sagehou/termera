@@ -71,10 +71,7 @@ async fn settings_round_trip_and_follow_the_archive() {
         source.settings(request()).await.unwrap(),
         SettingsDocument::default()
     );
-    source
-        .save_settings(request(), &document)
-        .await
-        .unwrap();
+    source.save_settings(request(), &document).await.unwrap();
     assert_eq!(source.settings(request()).await.unwrap(), document);
 
     let archive = source.export_configuration(request()).await.unwrap();
@@ -101,8 +98,12 @@ async fn three_way_merge_combines_independent_changes() {
             .await
             .unwrap();
     }
-    base.save_connection(request(), first.clone()).await.unwrap();
-    base.save_connection(request(), second.clone()).await.unwrap();
+    base.save_connection(request(), first.clone())
+        .await
+        .unwrap();
+    base.save_connection(request(), second.clone())
+        .await
+        .unwrap();
 
     local
         .save_connection(request(), profile(1, "First local", None))
@@ -241,10 +242,7 @@ async fn merged_archive_replaces_state_and_preserves_credential_references() {
             request(),
             SavedWorkspace::new(
                 "New workspace".into(),
-                vec![
-                    ConnectionId::new(1).unwrap(),
-                    ConnectionId::new(3).unwrap(),
-                ],
+                vec![ConnectionId::new(1).unwrap(), ConnectionId::new(3).unwrap()],
             )
             .unwrap(),
         )
@@ -319,9 +317,9 @@ async fn legacy_archives_keep_current_settings() {
         .import_configuration(request(), serde_json::to_vec(&archive).unwrap())
         .await
         .unwrap();
+    assert_eq!(destination.settings(request()).await.unwrap(), current);
     assert_eq!(
-        destination.settings(request()).await.unwrap(),
-        current
+        destination.list_connections(request()).await.unwrap().len(),
+        1
     );
-    assert_eq!(destination.list_connections(request()).await.unwrap().len(), 1);
 }

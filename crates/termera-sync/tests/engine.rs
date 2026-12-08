@@ -17,8 +17,8 @@ use termera_domain::{
 use termera_security::Passphrase;
 use termera_storage::SqliteStore;
 use termera_sync::{
-    ConfigurationArchive, DeviceId, InMemoryJournal, LocalDirectoryStore, RevisionId, RevisionStore,
-    SyncAction, SyncEngine, SyncJournal, SyncTransportKind, transport_support,
+    ConfigurationArchive, DeviceId, InMemoryJournal, LocalDirectoryStore, RevisionId,
+    RevisionStore, SyncAction, SyncEngine, SyncJournal, SyncTransportKind, transport_support,
 };
 use tokio::runtime::Handle;
 
@@ -82,8 +82,7 @@ fn device(
 #[tokio::test]
 async fn publishes_encrypted_revisions_and_adopts_them_on_another_device() {
     let directory = tempfile::tempdir().unwrap();
-    let transport: Arc<dyn RevisionStore> =
-        Arc::new(LocalDirectoryStore::new(directory.path()));
+    let transport: Arc<dyn RevisionStore> = Arc::new(LocalDirectoryStore::new(directory.path()));
     let passphrase = passphrase();
     let first = device(
         transport.clone(),
@@ -145,7 +144,13 @@ async fn publishes_encrypted_revisions_and_adopts_them_on_another_device() {
         assert!(!bytes.windows(11).any(|window| window == b"connections"));
     }
     assert_eq!(first.engine.audit().len(), 3);
-    assert!(first.engine.audit().iter().all(|entry| entry.error.is_none()));
+    assert!(
+        first
+            .engine
+            .audit()
+            .iter()
+            .all(|entry| entry.error.is_none())
+    );
 }
 
 struct FailingStore {
@@ -223,13 +228,16 @@ async fn an_interrupted_upload_resumes_without_duplicating_or_losing_changes() {
         .save_connection(request(), profile(2, "Second changed"))
         .await
         .unwrap();
-    let second_revision = second.engine.sync(request()).await.unwrap().revision.unwrap();
+    let second_revision = second
+        .engine
+        .sync(request())
+        .await
+        .unwrap()
+        .revision
+        .unwrap();
 
     failing.fail_create.store(true, Ordering::SeqCst);
-    assert_eq!(
-        first.engine.sync(request()).await,
-        Err(Error::Unavailable)
-    );
+    assert_eq!(first.engine.sync(request()).await, Err(Error::Unavailable));
     let journal = first.journal.load(request()).await.unwrap().unwrap();
     let pending = journal.pending.as_ref().unwrap();
     assert!(pending.applied);
@@ -273,8 +281,7 @@ async fn an_interrupted_upload_resumes_without_duplicating_or_losing_changes() {
 #[tokio::test]
 async fn conflicting_edits_are_reported_and_keep_local_data() {
     let directory = tempfile::tempdir().unwrap();
-    let transport: Arc<dyn RevisionStore> =
-        Arc::new(LocalDirectoryStore::new(directory.path()));
+    let transport: Arc<dyn RevisionStore> = Arc::new(LocalDirectoryStore::new(directory.path()));
     let passphrase = passphrase();
     let first = device(
         transport.clone(),
@@ -357,12 +364,7 @@ async fn git_transport_commits_and_reads_revisions() {
     git(directory.path(), &["init", "--bare", "remote.git"]);
     git(
         directory.path(),
-        &[
-            "clone",
-            "--quiet",
-            "remote.git",
-            "work",
-        ],
+        &["clone", "--quiet", "remote.git", "work"],
     );
     std::fs::write(work.join("README.md"), b"fixture").unwrap();
     git(&work, &["add", "README.md"]);
@@ -396,16 +398,16 @@ async fn git_transport_commits_and_reads_revisions() {
         .await
         .unwrap();
     assert_eq!(store.list(request()).await.unwrap(), vec![revision]);
-    assert_eq!(store.read(request(), &revision).await.unwrap(), b"first".to_vec());
+    assert_eq!(
+        store.read(request(), &revision).await.unwrap(),
+        b"first".to_vec()
+    );
     let second = RevisionId::new(2, device).unwrap();
     store
         .create(request(), second, b"second".to_vec())
         .await
         .unwrap();
-    assert_eq!(
-        store.list(request()).await.unwrap(),
-        vec![revision, second]
-    );
+    assert_eq!(store.list(request()).await.unwrap(), vec![revision, second]);
     let bare_path = bare.join("refs/heads/main");
     assert!(bare_path.exists());
 }

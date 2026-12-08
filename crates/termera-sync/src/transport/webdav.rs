@@ -10,9 +10,7 @@ use termera_protocols::webdav::WebDavFiles;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use super::{
-    BytesReader, RevisionStore, checked_revisions, revision_path,
-};
+use super::{BytesReader, RevisionStore, checked_revisions, revision_path};
 use crate::revision::{MAX_REVISION_BYTES, MAX_REVISIONS, RevisionId};
 
 /// Append-only revisions in a WebDAV collection. Uploads use the provider's

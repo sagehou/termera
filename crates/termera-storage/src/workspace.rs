@@ -44,6 +44,12 @@ pub(crate) struct WorkspaceRecord {
     profiles: Vec<String>,
 }
 
+impl WorkspaceRecord {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+}
+
 impl From<SavedWorkspace> for WorkspaceRecord {
     fn from(workspace: SavedWorkspace) -> Self {
         Self {

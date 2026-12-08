@@ -454,7 +454,10 @@ mod tests {
         let index = std::fs::read_dir(directory.path())
             .unwrap()
             .map(|entry| entry.unwrap().path())
-            .find(|path| path.extension().is_some_and(|extension| extension == "json"))
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
             .unwrap();
         let index = std::fs::read(index).unwrap();
         assert!(!index.windows(3).any(|window| window == b"{}"));

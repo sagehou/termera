@@ -8,10 +8,7 @@ use crate::{SqliteStore, database::database_error};
 
 impl SqliteStore {
     /// Read the stored appearance and keybinding document, or safe defaults.
-    pub async fn settings(
-        &self,
-        request: RequestContext<'_>,
-    ) -> Result<SettingsDocument, Error> {
+    pub async fn settings(&self, request: RequestContext<'_>) -> Result<SettingsDocument, Error> {
         self.read(request, |db, owner| {
             stored_settings(db, owner).map(|settings| settings.unwrap_or_default())
         })
@@ -54,11 +51,7 @@ pub(crate) fn stored_settings(
     Ok(Some(decoded.document))
 }
 
-pub(crate) fn write_settings(
-    db: &Connection,
-    owner: Owner,
-    encoded: &str,
-) -> Result<(), Error> {
+pub(crate) fn write_settings(db: &Connection, owner: Owner, encoded: &str) -> Result<(), Error> {
     db.execute(
         "INSERT INTO settings (tenant, user, document) VALUES (?1, ?2, ?3)
          ON CONFLICT (tenant, user) DO UPDATE SET document = excluded.document",

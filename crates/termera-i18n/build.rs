@@ -14,7 +14,10 @@ use std::{
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("crate directory"));
     let locales = manifest_dir.join("../../locales");
-    println!("cargo:rerun-if-changed={}", locales.join("catalog.json").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        locales.join("catalog.json").display()
+    );
     println!("cargo:rerun-if-changed={}", locales.display());
     let source = fs::read_to_string(locales.join("catalog.json"))
         .expect("locales/catalog.json must be readable");

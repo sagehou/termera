@@ -162,7 +162,9 @@ impl Translations {
         Ok(Self {
             catalogs,
             selected: resolve_language(preference, environment),
-            fallback: fallback.and_then(match_language).unwrap_or(DEFAULT_FALLBACK),
+            fallback: fallback
+                .and_then(match_language)
+                .unwrap_or(DEFAULT_FALLBACK),
             pseudo: false,
         })
     }
@@ -176,7 +178,9 @@ impl Translations {
     }
 
     pub fn set_fallback(&mut self, fallback: Option<&str>) {
-        self.fallback = fallback.and_then(match_language).unwrap_or(DEFAULT_FALLBACK);
+        self.fallback = fallback
+            .and_then(match_language)
+            .unwrap_or(DEFAULT_FALLBACK);
     }
 
     pub fn set_pseudo(&mut self, enabled: bool) {
@@ -218,7 +222,9 @@ impl Translations {
                 .and_then(|message| message.value())
             {
                 let mut errors = Vec::new();
-                let text = catalog.messages.format_pattern(pattern, arguments, &mut errors);
+                let text = catalog
+                    .messages
+                    .format_pattern(pattern, arguments, &mut errors);
                 if !errors.is_empty() {
                     return Err(TranslationError::InvalidArguments);
                 }
@@ -357,12 +363,9 @@ mod tests {
 
     #[test]
     fn the_configured_fallback_fills_missing_messages() {
-        let mut text = Translations::new_with_fallback(
-            &LocalePreference::default(),
-            ["fr-CA"],
-            Some("de"),
-        )
-        .unwrap();
+        let mut text =
+            Translations::new_with_fallback(&LocalePreference::default(), ["fr-CA"], Some("de"))
+                .unwrap();
         assert_eq!(text.language(), "fr");
         assert_eq!(text.fallback_language(), "de");
         text.catalogs.insert(
@@ -371,8 +374,11 @@ mod tests {
         );
         text.catalogs.insert(
             "de",
-            Catalog::new("de", "settings-title = Einstellungen\nlanguage-label = Sprache")
-                .unwrap(),
+            Catalog::new(
+                "de",
+                "settings-title = Einstellungen\nlanguage-label = Sprache",
+            )
+            .unwrap(),
         );
         assert_eq!(text.message("settings-title", None).unwrap(), "Réglages");
         assert_eq!(text.message("language-label", None).unwrap(), "Sprache");

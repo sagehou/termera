@@ -76,7 +76,10 @@ impl Key {
                 return Ok(Self::Character(character));
             }
         }
-        if let Some(number) = text.strip_prefix('f').and_then(|rest| rest.parse::<u8>().ok()) {
+        if let Some(number) = text
+            .strip_prefix('f')
+            .and_then(|rest| rest.parse::<u8>().ok())
+        {
             if (1..=24).contains(&number) {
                 return Ok(Self::Function(number));
             }
@@ -167,13 +170,7 @@ pub struct KeyChord {
 }
 
 impl KeyChord {
-    pub fn new(
-        control: bool,
-        alt: bool,
-        shift: bool,
-        meta: bool,
-        key: Key,
-    ) -> Result<Self, Error> {
+    pub fn new(control: bool, alt: bool, shift: bool, meta: bool, key: Key) -> Result<Self, Error> {
         let chord = Self {
             control,
             alt,
@@ -206,13 +203,7 @@ impl KeyChord {
                 _ => return Err(Error::InvalidInput),
             }
         }
-        Self::new(
-            control,
-            alt,
-            shift,
-            meta,
-            key.ok_or(Error::InvalidInput)?,
-        )
+        Self::new(control, alt, shift, meta, key.ok_or(Error::InvalidInput)?)
     }
 
     fn validate(self) -> Result<(), Error> {
@@ -379,10 +370,9 @@ impl Keybindings {
     }
 
     pub fn effective(&self) -> impl Iterator<Item = (&'static str, KeyChord)> + '_ {
-        COMMANDS.iter().filter_map(|command| {
-            self.get(command)
-                .map(|chord| (*command, chord))
-        })
+        COMMANDS
+            .iter()
+            .filter_map(|command| self.get(command).map(|chord| (*command, chord)))
     }
 }
 
@@ -423,7 +413,11 @@ mod tests {
             "ctrl+nonsense",
             "f25",
         ] {
-            assert_eq!(KeyChord::parse(invalid), Err(Error::InvalidInput), "{invalid}");
+            assert_eq!(
+                KeyChord::parse(invalid),
+                Err(Error::InvalidInput),
+                "{invalid}"
+            );
         }
     }
 
@@ -436,11 +430,13 @@ mod tests {
         }
         assert!(bindings.get("command.palette").is_some());
         assert!(bindings.get("unknown.command").is_none());
-        assert!(Keybindings::new(BTreeMap::from([(
-            "unknown.command".to_owned(),
-            chord("ctrl+alt+k"),
-        )]))
-        .is_err());
+        assert!(
+            Keybindings::new(BTreeMap::from([(
+                "unknown.command".to_owned(),
+                chord("ctrl+alt+k"),
+            )]))
+            .is_err()
+        );
     }
 
     #[test]
@@ -448,10 +444,7 @@ mod tests {
         let mut overrides = BTreeMap::new();
         overrides.insert("files.open".to_owned(), chord("ctrl+alt+u"));
         overrides.insert("files.refresh".to_owned(), chord("ctrl+alt+u"));
-        assert_eq!(
-            Keybindings::new(overrides.clone()),
-            Err(Error::Conflict)
-        );
+        assert_eq!(Keybindings::new(overrides.clone()), Err(Error::Conflict));
 
         overrides.remove("files.refresh");
         let bindings = Keybindings::new(overrides).unwrap();
