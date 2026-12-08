@@ -19,9 +19,7 @@ pub fn bounded_text(text: &str, max: usize) -> String {
     let mut output = String::new();
     for character in text
         .chars()
-        .filter(|character| {
-            *character == '\n' || *character == '\t' || !character.is_control()
-        })
+        .filter(|character| *character == '\n' || *character == '\t' || !character.is_control())
         .take(max)
     {
         output.push(character);

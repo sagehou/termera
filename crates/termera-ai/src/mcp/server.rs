@@ -248,8 +248,7 @@ impl McpServer {
                         self.send(&transport, &response.to_value()).await?;
                         continue;
                     }
-                    lock(&state.pending)
-                        .insert(request.id().clone(), cancellation.clone());
+                    lock(&state.pending).insert(request.id().clone(), cancellation.clone());
                     let server = self.clone();
                     let transport = transport.clone();
                     let state = state.clone();

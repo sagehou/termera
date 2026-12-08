@@ -13,13 +13,14 @@ use std::{
 use serde_json::json;
 use termera_ai::{
     AuditLog, CallScope, DispatchLimits, Dispatcher, DispatcherConfig, NoopToolSink, SecretText,
+    ToolCall,
     mcp::{
         McpAuth, McpClient, McpClientConfig, McpPolicy, McpServer, McpServerConfig,
         McpServerLimits, McpTransport, PROTOCOL_VERSION, duplex_pair,
     },
     tools::{
-        ApprovalPolicy, Approvals, AutoApprover, RiskClass, ScopeGrant, TargetKind, ToolCall,
-        ToolDefinition, ToolExecution, ToolExecutor, ToolOutcome, ToolRegistry,
+        ApprovalPolicy, Approvals, AutoApprover, RiskClass, ScopeGrant, TargetKind, ToolDefinition,
+        ToolExecution, ToolExecutor, ToolOutcome, ToolRegistry,
     },
 };
 use termera_domain::{CapabilityFuture, Error, Owner, SessionId, TenantId, UserId};
@@ -112,6 +113,7 @@ fn grants(allow_send: bool) -> ScopeGrant {
     let mut grants = ScopeGrant::new(owner());
     grants.allow_session(session()).unwrap();
     grants.allow_tool("terminal.read").unwrap();
+    grants.allow_tool("terminal.slow").unwrap();
     if allow_send {
         grants.allow_tool("terminal.send").unwrap();
     }
@@ -204,7 +206,7 @@ fn start(
     (client, task)
 }
 
-fn client(transport: Arc<dyn McpTransport>, policy: McpPolicy) -> Arc<McpClient> {
+fn make_client(transport: Arc<dyn McpTransport>, policy: McpPolicy) -> Arc<McpClient> {
     Arc::new(
         McpClient::new(McpClientConfig {
             owner: owner(),
@@ -223,7 +225,7 @@ fn client(transport: Arc<dyn McpTransport>, policy: McpPolicy) -> Arc<McpClient>
 async fn handshake_discovery_and_tool_calls_work() {
     let tools = registry(None);
     let (transport, _server_task) = start(tools.clone(), grants(true), None);
-    let client = client(transport, McpPolicy::enabled());
+    let client = make_client(transport, McpPolicy::enabled());
 
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(10));
     let info = client.initialize(&scope).await.unwrap();
@@ -319,7 +321,7 @@ async fn authentication_rejects_missing_and_wrong_tokens() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn grants_and_policy_bound_what_the_server_exposes() {
     let (transport, _server_task) = start(registry(None), grants(false), None);
-    let client = client(transport, McpPolicy::enabled());
+    let client = make_client(transport, McpPolicy::enabled());
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(10));
     client.initialize(&scope).await.unwrap();
     let list = client.list_tools(&scope).await.unwrap();
@@ -339,7 +341,7 @@ async fn the_server_applies_the_approval_policy_to_remote_calls() {
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(20));
     let transport: Arc<dyn McpTransport> = Arc::new(server_transport);
     let _task = tokio::spawn(async move { server.serve(transport, None, &scope).await });
-    let client = client(Arc::new(client_transport), McpPolicy::enabled());
+    let client = make_client(Arc::new(client_transport), McpPolicy::enabled());
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(10));
     client.initialize(&scope).await.unwrap();
     client.list_tools(&scope).await.unwrap();
@@ -359,7 +361,7 @@ async fn the_server_applies_the_approval_policy_to_remote_calls() {
 async fn a_disabled_server_and_a_disallowed_tool_are_refused() {
     let tools = registry(None);
     let (transport, _server_task) = start(tools, grants(true), None);
-    let disabled = client(transport, McpPolicy::new());
+    let disabled = make_client(transport, McpPolicy::new());
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(5));
     assert_eq!(
         disabled.initialize(&scope).await.unwrap_err(),
@@ -367,7 +369,7 @@ async fn a_disabled_server_and_a_disallowed_tool_are_refused() {
     );
 
     let (transport, _server_task) = start(registry(None), grants(true), None);
-    let client = client(
+    let client = make_client(
         transport,
         McpPolicy::enabled()
             .with_tools(false)
@@ -388,7 +390,7 @@ async fn a_disabled_server_and_a_disallowed_tool_are_refused() {
     );
 
     let (transport, _server_task) = start(registry(None), grants(true), None);
-    let client = client(
+    let client = make_client(
         transport,
         McpPolicy::enabled()
             .with_allowed_tools(&["terminal.slow"])
@@ -414,7 +416,7 @@ async fn cancellation_reaches_the_server_and_interrupts_the_tool() {
     let observed = Arc::new(AtomicBool::new(false));
     let tools = registry(Some(observed.clone()));
     let (transport, _server_task) = start(tools, grants(true), None);
-    let client = client(transport, McpPolicy::enabled());
+    let client = make_client(transport, McpPolicy::enabled());
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(10));
     client.initialize(&scope).await.unwrap();
     client.list_tools(&scope).await.unwrap();
@@ -454,7 +456,7 @@ async fn advertised_schemas_are_validated_before_a_call() {
         )
         .unwrap();
     let (transport, _server_task) = start(registry, grants(true), None);
-    let client = client(transport, McpPolicy::enabled());
+    let client = make_client(transport, McpPolicy::enabled());
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(10));
     client.initialize(&scope).await.unwrap();
     let tools = client.list_tools(&scope).await.unwrap();
