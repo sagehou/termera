@@ -18,7 +18,7 @@ Desktop / Android (Slint)             Docker Web (Svelte)
         |                    |                    |
   Protocol adapters    AI / MCP / Ops       SQLite / secrets
         |
-  SSH / SFTP / DB / K8s / containers / RDP / VNC / ...
+  SSH / SFTP / DB / containers / K8s / RDP / VNC / ...
 ```
 
 ## Workspace boundaries
@@ -29,6 +29,7 @@ Desktop / Android (Slint)             Docker Web (Svelte)
 - `termera-session`: session lifecycle, reconnect, cancellation, output flow control.
 - `termera-files`: rooted file-provider adapters and bounded directory enumeration.
 - `termera-databases`: database provider contracts, validated connection profiles, credential references, bounded query streams, SQL adapters for SQLite, PostgreSQL/CockroachDB, MySQL/MariaDB/TiDB and rqlite, native-command adapters for Redis, MongoDB and Elasticsearch, and UI-independent workbench services for schema navigation, result grids, query history, transactions, safe row editing and CSV/JSON transfer.
+- `termera-containers`: container and orchestrator provider contracts, validated endpoint and kubeconfig profiles, a Docker-compatible Engine API adapter for Docker and Podman, a Kubernetes adapter with kubeconfig contexts, bounded log and exec streams, resource listings and metrics, and operator-confirmed mutations with an audit history.
 - `termera-terminal`: terminal state adapter, input encoding, rendering model, scrollback policies.
 - `termera-storage`: SQLite persistence, migrations, import/export.
 - `termera-security`: secret references, key management, encryption, secure defaults.
@@ -47,6 +48,7 @@ The workspace may begin with fewer crates, but these dependency boundaries must 
 - Core depends on domain and capability traits, not UI frameworks.
 - Protocol implementations implement domain capabilities.
 - Database adapters implement the `termera-databases` provider and connection contracts without depending on a UI framework.
+- Container adapters implement the `termera-containers` provider and connection contracts. A mutation is only reachable through an `ActionPlan` and a matching `Consent`, and every attempt is recorded in a bounded audit log.
 - Native and Web clients call application services.
 - UI state never owns protocol sockets or long-running tasks.
 - Persistence and secret storage are behind interfaces.

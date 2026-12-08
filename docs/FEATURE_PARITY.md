@@ -96,17 +96,19 @@ Database scope includes connection profiles, schema/tree navigation, query edito
 
 | Feature | Status |
 |---|---|
-| Kubernetes | planned |
-| Docker | planned |
-| Podman | planned |
-| nerdctl / containerd | planned |
-| WSLC | validating |
-| Container logs, exec, images, metrics | planned |
+| Kubernetes | in-progress | UI-independent adapter for kubeconfig contexts, namespaces, pods, deployments and services, bounded logs, exec over `v5.channel.k8s.io`, pod metrics, and confirmed restart/scale/delete actions. Hosted CI fixture is defined; the result is pending. [Container providers](CONTAINERS.md) |
+| Docker | in-progress | Engine API adapter over a Unix socket or TLS TCP with version negotiation, listings, statistics, bounded logs, exec, lifecycle actions, confirmation and audit. Hosted CI fixture is defined; the result is pending. [Container providers](CONTAINERS.md) |
+| Podman | in-progress | Independent provider over the Docker-compatible Engine API served by `podman system service`. Hosted CI fixture is defined; the result is pending. [Container providers](CONTAINERS.md) |
+| nerdctl / containerd | validating | containerd's gRPC API, namespace and content-store model, and per-OS socket fixtures are required before a provider is registered. [Container providers](CONTAINERS.md) |
+| WSLC | validating | The Windows named-pipe transport, the WSLC service contract, and Windows hosted fixtures are required; the profile model refuses a WSLC endpoint until then. [Container providers](CONTAINERS.md) |
+| Container logs, exec, images, metrics | in-progress | Bounded, cancellable log and exec streams, image and network listings, container statistics, and pod metrics. The native and Web container views are planned. [Container providers](CONTAINERS.md) |
 | Host monitoring (CPU, memory, disk, network, processes, ports, interfaces) | planned |
 | Network and port scan | planned |
 | Packet capture | validating |
 | Firewall management (firewalld / UFW) | planned |
 | Local network services | planned |
+
+Container scope includes provider profiles, resource trees, logs, exec, image and lifecycle actions, metrics, and confirmation with an audit history. The provider framework, Docker/Podman and Kubernetes adapters, and their bounded streams are in progress; the native/Web views, image pull/create, watch-based updates, and the containerd and WSLC adapters are planned. Hosted results for the runtime and cluster fixtures are attached to the draft PR before merge.
 
 ## AI and extensibility
 
