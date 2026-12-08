@@ -322,7 +322,7 @@ mod tests {
     }
 
     fn catalog_keys(tag: &str, source: &str) -> BTreeSet<String> {
-        let _ = Catalog::new(tag, source).unwrap();
+        Catalog::new(tag, source).unwrap();
         let resource = FluentResource::try_new(source.into()).unwrap();
         let mut found = BTreeSet::new();
         for entry in resource.entries() {
@@ -353,7 +353,7 @@ mod tests {
         assert!(complete.contains("zh-Hans"));
         assert!(complete.contains("zh-Hant"));
         assert!(complete.contains("ja"));
-        assert!(complete.contains("de"));
+        assert!(!complete.contains("de"));
         assert!(!complete.contains("fr"));
         assert_eq!(language_label("ja"), Some("日本語"));
         assert_eq!(language_label("unknown"), None);

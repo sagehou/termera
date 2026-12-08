@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use termera_domain::{
     CapabilityFuture, Error, RequestContext,
-    files::{DirectoryReader, FileKind, FilePath, FileProvider, MAX_READ_BYTES},
+    files::{FileKind, FilePath, FileProvider, MAX_READ_BYTES},
 };
 use termera_protocols::webdav::WebDavFiles;
 use tokio::sync::watch;

@@ -52,10 +52,10 @@ impl Journal {
         {
             return Err(Error::ResourceExhausted);
         }
-        if let Some(pending) = &self.pending {
-            if pending.merged.is_empty() || pending.merged.len() > MAX_ARCHIVE_BYTES {
-                return Err(Error::ResourceExhausted);
-            }
+        if self.pending.as_ref().is_some_and(|pending| {
+            pending.merged.is_empty() || pending.merged.len() > MAX_ARCHIVE_BYTES
+        }) {
+            return Err(Error::ResourceExhausted);
         }
         Ok(())
     }

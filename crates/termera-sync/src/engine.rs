@@ -22,7 +22,6 @@ use crate::{
     transport::RevisionStore,
 };
 
-const MAX_ATTEMPTS: usize = 4;
 const MAX_AUDIT_ENTRIES: usize = 128;
 
 pub use termera_storage::ConfigurationConflict as SyncConflict;
@@ -137,128 +136,121 @@ impl SyncEngine {
         journal: &mut Journal,
         local: &mut Vec<u8>,
     ) -> Result<SyncOutcome, Error> {
-        for _ in 0..MAX_ATTEMPTS {
-            request.check()?;
-            let latest = self.latest(request).await?;
-            if let Some(pending) = journal.pending.as_ref().cloned() {
-                if self.can_resume(&pending, latest) {
-                    if !pending.applied {
-                        self.archive
-                            .replace(request, pending.merged.clone())
-                            .await?;
-                        *local = pending.merged.clone();
-                        if let Some(state) = journal.pending.as_mut() {
-                            state.applied = true;
-                        }
-                        self.journal.save(request, journal.clone()).await?;
-                    }
-                    if let Some(uploaded) = pending
-                        .uploaded
-                        .filter(|uploaded| latest == Some(*uploaded))
-                    {
-                        self.commit(request, journal, uploaded, &pending.merged)
-                            .await?;
-                        return Ok(SyncOutcome {
-                            action: SyncAction::Published,
-                            revision: Some(uploaded),
-                            conflicts: Vec::new(),
-                        });
-                    }
-                    let revision = self
-                        .publish(request, journal, &pending.merged, latest)
+        request.check()?;
+        let latest = self.latest(request).await?;
+        if let Some(pending) = journal.pending.as_ref().cloned() {
+            if self.can_resume(&pending, latest) {
+                if !pending.applied {
+                    self.archive
+                        .replace(request, pending.merged.clone())
                         .await?;
-                    return Ok(SyncOutcome {
-                        action: SyncAction::Published,
-                        revision: Some(revision),
-                        conflicts: Vec::new(),
-                    });
-                }
-                journal.pending = None;
-                self.journal.save(request, journal.clone()).await?;
-            }
-
-            let latest = self.latest(request).await?;
-            match latest {
-                None => {
-                    let revision = self
-                        .publish(request, journal, local.as_slice(), None)
-                        .await?;
-                    return Ok(SyncOutcome {
-                        action: SyncAction::Published,
-                        revision: Some(revision),
-                        conflicts: Vec::new(),
-                    });
-                }
-                Some(meta) => {
-                    if journal.base_revision == Some(meta)
-                        && journal.base_archive.as_deref() == Some(local.as_slice())
-                    {
-                        return Ok(SyncOutcome {
-                            action: SyncAction::Unchanged,
-                            revision: Some(meta),
-                            conflicts: Vec::new(),
-                        });
+                    *local = pending.merged.clone();
+                    if let Some(state) = journal.pending.as_mut() {
+                        state.applied = true;
                     }
-                    if journal.base_revision == Some(meta) {
-                        let revision = self
-                            .publish(request, journal, local.as_slice(), Some(meta))
-                            .await?;
-                        return Ok(SyncOutcome {
-                            action: SyncAction::Published,
-                            revision: Some(revision),
-                            conflicts: Vec::new(),
-                        });
-                    }
-
-                    let received = self.store.read(request, &meta).await?;
-                    let decoded = decode_revision(&received)?;
-                    if decoded.header.id()? != meta {
-                        return Err(Error::InvalidInput);
-                    }
-                    let remote = self.decrypt(decoded.ciphertext).await?;
-                    let merged = self
-                        .merge(journal.base_archive.clone(), local.clone(), remote.clone())
-                        .await?;
-                    let conflicts = merged.conflicts.clone();
-                    if merged.encoded == remote {
-                        if *local != remote {
-                            self.archive
-                                .replace(request, merged.encoded.clone())
-                                .await?;
-                            *local = merged.encoded.clone();
-                        }
-                        self.commit(request, journal, meta, &merged.encoded).await?;
-                        return Ok(SyncOutcome {
-                            action: SyncAction::Adopted,
-                            revision: Some(meta),
-                            conflicts,
-                        });
-                    }
-                    if *local != merged.encoded {
-                        self.archive
-                            .replace(request, merged.encoded.clone())
-                            .await?;
-                        *local = merged.encoded.clone();
-                    }
-                    journal.pending = Some(PendingSync {
-                        remote: Some(meta),
-                        merged: merged.encoded.clone(),
-                        uploaded: None,
-                        applied: true,
-                    });
                     self.journal.save(request, journal.clone()).await?;
-                    let revision = self
-                        .publish(request, journal, &merged.encoded, Some(meta))
+                }
+                if let Some(uploaded) = pending
+                    .uploaded
+                    .filter(|uploaded| latest == Some(*uploaded))
+                {
+                    self.commit(request, journal, uploaded, &pending.merged)
                         .await?;
                     return Ok(SyncOutcome {
                         action: SyncAction::Published,
-                        revision: Some(revision),
-                        conflicts,
+                        revision: Some(uploaded),
+                        conflicts: Vec::new(),
                     });
                 }
+                let revision = self
+                    .publish(request, journal, &pending.merged, latest)
+                    .await?;
+                return Ok(SyncOutcome {
+                    action: SyncAction::Published,
+                    revision: Some(revision),
+                    conflicts: Vec::new(),
+                });
             }
+            journal.pending = None;
+            self.journal.save(request, journal.clone()).await?;
         }
-        Err(Error::Conflict)
+
+        let latest = self.latest(request).await?;
+        let Some(meta) = latest else {
+            let revision = self
+                .publish(request, journal, local.as_slice(), None)
+                .await?;
+            return Ok(SyncOutcome {
+                action: SyncAction::Published,
+                revision: Some(revision),
+                conflicts: Vec::new(),
+            });
+        };
+        if journal.base_revision == Some(meta)
+            && journal.base_archive.as_deref() == Some(local.as_slice())
+        {
+            return Ok(SyncOutcome {
+                action: SyncAction::Unchanged,
+                revision: Some(meta),
+                conflicts: Vec::new(),
+            });
+        }
+        if journal.base_revision == Some(meta) {
+            let revision = self
+                .publish(request, journal, local.as_slice(), Some(meta))
+                .await?;
+            return Ok(SyncOutcome {
+                action: SyncAction::Published,
+                revision: Some(revision),
+                conflicts: Vec::new(),
+            });
+        }
+
+        let received = self.store.read(request, &meta).await?;
+        let decoded = decode_revision(&received)?;
+        if decoded.header.id()? != meta {
+            return Err(Error::InvalidInput);
+        }
+        let remote = self.decrypt(decoded.ciphertext).await?;
+        let merged = self
+            .merge(journal.base_archive.clone(), local.clone(), remote.clone())
+            .await?;
+        let conflicts = merged.conflicts.clone();
+        if merged.encoded == remote {
+            if *local != remote {
+                self.archive
+                    .replace(request, merged.encoded.clone())
+                    .await?;
+                *local = merged.encoded.clone();
+            }
+            self.commit(request, journal, meta, &merged.encoded).await?;
+            return Ok(SyncOutcome {
+                action: SyncAction::Adopted,
+                revision: Some(meta),
+                conflicts,
+            });
+        }
+        if *local != merged.encoded {
+            self.archive
+                .replace(request, merged.encoded.clone())
+                .await?;
+            *local = merged.encoded.clone();
+        }
+        journal.pending = Some(PendingSync {
+            remote: Some(meta),
+            merged: merged.encoded.clone(),
+            uploaded: None,
+            applied: true,
+        });
+        self.journal.save(request, journal.clone()).await?;
+        let revision = self
+            .publish(request, journal, &merged.encoded, Some(meta))
+            .await?;
+        Ok(SyncOutcome {
+            action: SyncAction::Published,
+            revision: Some(revision),
+            conflicts,
+        })
     }
 
     fn can_resume(&self, pending: &PendingSync, latest: Option<RevisionId>) -> bool {

@@ -35,7 +35,7 @@ impl DeviceId {
     }
 
     pub fn from_hex(text: &str) -> Result<Self, Error> {
-        if text.len() != DEVICE_HEX || !text.bytes().all(|byte| is_lower_hex(byte)) {
+        if text.len() != DEVICE_HEX || !text.bytes().all(is_lower_hex) {
             return Err(Error::InvalidInput);
         }
         let mut bytes = [0_u8; DEVICE_BYTES];
