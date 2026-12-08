@@ -49,10 +49,26 @@ npm test
 
 ## Results
 
-Run identifiers and outcomes are recorded here after the hosted checks finish. The acceptance list covers:
+All checks below ran on pull request [#73](https://github.com/sagehou/termera/pull/73) at commit `9dfb639`.
 
-- Encrypted revisions and no plaintext profile or settings in remote files.
-- Same-value conflicts reported without dropping the remote revision.
-- Interrupted apply and interrupted upload resuming from the encrypted journal.
-- Archive version 1 and version 2 compatibility, settings migration and credential-preserving replacement.
-- Manifest-driven locale registration, configured per-message fallback, catalog validation, script/region matching and the Web runtime-switching proof.
+| Check | Run | Result |
+|---|---|---|
+| Rust workspace format, Clippy, tests (Linux) | [48107783348](https://github.com/sagehou/termera/actions/runs/48107783348) | success |
+| Rust workspace tests (Windows, macOS) | [48107783348](https://github.com/sagehou/termera/actions/runs/48107783348) | success |
+| Android ARM64 compilation | [48107783348](https://github.com/sagehou/termera/actions/runs/48107783348) | success |
+| Sync/settings contracts and compatibility | [48107783634](https://github.com/sagehou/termera/actions/runs/48107783634) | success |
+| WebDAV revision transport (WsgiDAV) | [48107783634](https://github.com/sagehou/termera/actions/runs/48107783634) | success |
+| S3 revision transport (MinIO over loopback TLS) | [48107783634](https://github.com/sagehou/termera/actions/runs/48107783634) | success |
+| SFTP revision transport (OpenSSH) | [48107783634](https://github.com/sagehou/termera/actions/runs/48107783634) | success |
+| Locale proofs (Slint and Svelte switching) | [48107783638](https://github.com/sagehou/termera/actions/runs/48107783638) | success |
+| Web proof | [48107783681](https://github.com/sagehou/termera/actions/runs/48107783681) | success |
+| Native shell (Linux, Windows, macOS, Android ARM64) | [48107783464](https://github.com/sagehou/termera/actions/runs/48107783464) | success |
+| Host operations (workspace format and boundary checks) | [48107783446](https://github.com/sagehou/termera/actions/runs/48107783446) | success |
+
+The acceptance list is covered by the passing suites:
+
+- Encrypted revisions and no plaintext profile or settings in remote files: `publishes_encrypted_revisions_and_adopts_them_on_another_device` and `encrypted_journal_survives_a_restart`.
+- Same-value conflicts reported without dropping the remote revision: `conflicting_edits_are_reported_and_keep_local_data` and `three_way_merge_reports_same_value_conflicts_and_keeps_local`.
+- Interrupted apply and interrupted upload resuming from the encrypted journal: `an_interrupted_upload_resumes_without_duplicating_or_losing_changes` and `a_wrong_passphrase_is_reported`.
+- Archive version 1 and 2 compatibility, settings migration and credential-preserving replacement: `configuration` storage tests, `settings_round_trip_and_follow_the_archive`, `legacy_archives_keep_current_settings` and `merged_archive_replaces_state_and_preserves_credential_references`.
+- Manifest-driven locale registration, configured per-message fallback, catalog validation, script/region matching and runtime switching: `termera-i18n` tests, `tools/check_locales.py`, the shared matching cases, Locale proofs and Web proof.
