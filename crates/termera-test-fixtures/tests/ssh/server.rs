@@ -375,9 +375,7 @@ impl server::Handler for Handler {
         if self.echo_channel == Some(channel) {
             session.data(channel, data.to_vec())?;
         }
-        if self.x11_channel == Some(channel)
-            && self.x11_payload.as_deref() == Some(data)
-        {
+        if self.x11_channel == Some(channel) && self.x11_payload.as_deref() == Some(data) {
             self.x11_completed.store(true, Ordering::Release);
         }
         Ok(())
@@ -406,7 +404,21 @@ impl server::Handler for Handler {
         session.channel_success(id)?;
         let channel = session.channel_open_x11("127.0.0.1", 0)?;
         self.x11_channel = Some(channel);
-        session.data(channel, payload)?;
+        Ok(())
+    }
+
+    async fn channel_open_confirmation(
+        &mut self,
+        id: ChannelId,
+        _: u32,
+        _: u32,
+        session: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        if self.x11_channel == Some(id)
+            && let Some(payload) = self.x11_payload.clone()
+        {
+            session.data(id, payload)?;
+        }
         Ok(())
     }
 
