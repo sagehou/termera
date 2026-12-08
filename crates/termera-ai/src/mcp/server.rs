@@ -328,17 +328,15 @@ impl McpServer {
                     });
                 }
                 JsonRpcFrame::Notification(notification) => {
-                    eprintln!("mcp debug: server notification {}", notification.method());
                     if notification.method() == "notifications/cancelled" {
                         let id = notification
                             .params()
                             .and_then(|params| params.get("requestId"))
                             .and_then(JsonRpcId::from_value);
-                        let found = id
+                        if let Some(cancellation) = id
                             .as_ref()
-                            .and_then(|id| lock(&state.pending).get(id).cloned());
-                        eprintln!("mcp debug: cancel id={id:?} found={}", found.is_some());
-                        if let Some(cancellation) = found {
+                            .and_then(|id| lock(&state.pending).get(id).cloned())
+                        {
                             cancellation.cancel();
                         }
                     }

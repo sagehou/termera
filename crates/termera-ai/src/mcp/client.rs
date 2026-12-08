@@ -901,8 +901,7 @@ impl McpClient {
         ) else {
             return;
         };
-        let sent = self.send_value(&notification.to_value()).await;
-        eprintln!("mcp debug: client cancel {id} sent={}", sent.is_ok());
+        let _ = self.send_value(&notification.to_value()).await;
     }
 }
 
