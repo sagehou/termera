@@ -276,7 +276,12 @@ async fn read_only_profiles_and_missing_targets_fail_cleanly() {
         let request = ExecRequest::new(vec!["id".into()]).unwrap();
         assert_eq!(
             readonly
-                .exec(context(), &ResourceRef::container(id).unwrap(), request, &control)
+                .exec(
+                    context(),
+                    &ResourceRef::container(id).unwrap(),
+                    request,
+                    &control
+                )
                 .await
                 .err(),
             Some(Error::PermissionDenied)

@@ -335,7 +335,10 @@ mod tests {
     #[test]
     fn reads_mutations_and_interactive_sessions_are_separate() {
         for operation in Operation::ALL {
-            assert!(!(operation.mutates() && operation.is_read_only()), "{operation}");
+            assert!(
+                !(operation.mutates() && operation.is_read_only()),
+                "{operation}"
+            );
             assert!(OperationSet::READ_ONLY.contains(operation) == operation.is_read_only());
             if operation.mutates() || operation.is_read_only() {
                 assert_eq!(operation.requires_write_access(), operation.mutates());
