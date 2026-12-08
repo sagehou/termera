@@ -348,7 +348,7 @@ impl Assistant {
             return Err(Error::InvalidInput);
         }
         let mut providers = lock(&self.providers);
-        let count = providers.keys().filter(|(key, _)| key.0 == owner).count();
+        let count = providers.keys().filter(|(key, _)| *key == owner).count();
         if !providers.contains_key(&(owner, alias.to_owned())) && count >= MAX_PROVIDERS_PER_OWNER {
             return Err(Error::ResourceExhausted);
         }
@@ -385,7 +385,7 @@ impl Assistant {
         let mut conversations = lock(&self.conversations);
         let count = conversations
             .keys()
-            .filter(|(key, _)| key.0 == owner)
+            .filter(|(key, _)| *key == owner)
             .count();
         if count >= MAX_CONVERSATIONS_PER_OWNER {
             return Err(Error::ResourceExhausted);
@@ -484,7 +484,7 @@ impl Assistant {
         }
         let count = lock(&self.mcp)
             .keys()
-            .filter(|(key, _)| key.0 == owner)
+            .filter(|(key, _)| *key == owner)
             .count();
         if count >= MAX_MCP_PER_OWNER {
             return Err(Error::ResourceExhausted);
@@ -494,7 +494,7 @@ impl Assistant {
         let registered = client.register_into(&self.registry(owner))?;
         let mut mcp = lock(&self.mcp);
         if mcp.contains_key(&(owner, alias.to_owned()))
-            || mcp.keys().filter(|(key, _)| key.0 == owner).count() >= MAX_MCP_PER_OWNER
+            || mcp.keys().filter(|(key, _)| *key == owner).count() >= MAX_MCP_PER_OWNER
         {
             return Err(Error::ResourceExhausted);
         }
@@ -594,7 +594,7 @@ impl Assistant {
         };
         if lock(&self.runs)
             .keys()
-            .filter(|(key, _)| key.0 == owner)
+            .filter(|(key, _)| *key == owner)
             .count()
             >= MAX_RUNS_PER_OWNER
         {
@@ -636,7 +636,7 @@ impl Assistant {
         let shared = Arc::new(RunShared::new());
         {
             let mut runs = lock(&self.runs);
-            if runs.keys().filter(|(key, _)| key.0 == owner).count() >= MAX_RUNS_PER_OWNER {
+            if runs.keys().filter(|(key, _)| *key == owner).count() >= MAX_RUNS_PER_OWNER {
                 let _ = lock(&self.active).remove(&(owner, request.conversation));
                 return Err(Error::ResourceExhausted);
             }
