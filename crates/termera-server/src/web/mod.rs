@@ -24,7 +24,7 @@ use std::{
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, Query, State, WebSocketUpgrade, rejection::BytesRejection},
+    extract::{DefaultBodyLimit, Path, State, WebSocketUpgrade, rejection::BytesRejection},
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -478,12 +478,6 @@ async fn upgrade(
         }))
 }
 
-#[derive(serde::Deserialize)]
-struct AssistantRunQuery {
-    #[serde(default)]
-    after: Option<String>,
-}
-
 fn json_content(headers: &HeaderMap) -> Result<(), ApiError> {
     if headers
         .get(header::CONTENT_TYPE)
@@ -537,19 +531,36 @@ async fn assistant_start_run(
 async fn assistant_run(
     State(web): State<Arc<Web>>,
     Path(run): Path<String>,
-    Query(query): Query<AssistantRunQuery>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Result<Json<v1::AssistantRunState>, ApiError> {
     let owner = web
         .http_owner(&headers)
         .inspect_err(|error| web.record_denial("assistant.events", None, error))?;
-    let after = query.after.unwrap_or_else(|| "0".to_owned());
+    let after = after_parameter(&uri)?.to_string();
     let cancelled = || web.stop.is_cancelled();
     let state = v1::Service::with_assistant(&web.app, web.assistant.as_ref())
         .assistant_run(web.request(owner, &cancelled), &run, &after)
         .await
         .inspect_err(|error| web.record_v1_denial("assistant.events", Some(owner), error))?;
     Ok(Json(state))
+}
+
+fn after_parameter(uri: &Uri) -> Result<u64, ApiError> {
+    let Some(query) = uri.query() else {
+        return Ok(0);
+    };
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key == "after" {
+            if value.is_empty() || value.len() > 20 || !value.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return Err(Error::InvalidInput.into());
+            }
+            return value.parse().map_err(|_| Error::InvalidInput.into());
+        }
+    }
+    Ok(0)
 }
 
 async fn assistant_cancel_run(
