@@ -419,7 +419,9 @@ mod tests {
             "kube-system"
         );
         assert_eq!(
-            ResourceRef::service("default", "web").unwrap().namespace_name(),
+            ResourceRef::service("default", "web")
+                .unwrap()
+                .namespace_name(),
             Some("default")
         );
         assert_eq!(

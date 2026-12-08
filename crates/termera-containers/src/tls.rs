@@ -209,10 +209,7 @@ Wf86aX6PepsntZv2GYlA5UpabfT2EZICICpJ5h/iI+i341gBmLiAFQOyTDT+/wQc
     fn roots_include_the_public_bundle_and_refuse_junk() {
         let store = roots(None).unwrap();
         assert!(!store.is_empty());
-        assert_eq!(
-            roots(Some(b"junk")).err(),
-            Some(Error::InvalidInput)
-        );
+        assert_eq!(roots(Some(b"junk")).err(), Some(Error::InvalidInput));
     }
 
     #[test]
