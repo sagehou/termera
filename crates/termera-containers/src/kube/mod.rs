@@ -118,11 +118,17 @@ impl ContainerProvider for KubeProvider {
                 .namespace
                 .clone()
                 .unwrap_or_else(|| "default".to_owned());
+            let capabilities = cluster_capabilities();
+            let capabilities = if profile.read_only() {
+                capabilities.intersection(OperationSet::READ_ONLY)
+            } else {
+                capabilities
+            };
             Ok(Box::new(KubeConnection {
                 api,
                 owner: request.owner(),
                 read_only: profile.read_only(),
-                capabilities: cluster_capabilities(),
+                capabilities,
                 audit: AuditLog::default(),
                 default_namespace,
                 closed: AtomicBool::new(false),
@@ -653,17 +659,20 @@ impl KubeConnection {
         if !consent.authorizes(plan) {
             return Err(Error::InvalidInput);
         }
-        let current = self
-            .preview_action(plan.action(), Watch::Request(request))
-            .await?;
-        if current != plan.preview() {
-            return Err(Error::SourceChanged);
-        }
         let started = now();
-        let result = self.dispatch(plan.action(), Watch::Request(request)).await;
+        let result = self.execute_action(plan, Watch::Request(request)).await;
         self.audit.record_outcome(plan, started, result);
         result?;
         Ok(ActionOutcome::applied(plan))
+    }
+
+    /// Re-read the object, refuse a stale plan, and dispatch the mutation.
+    async fn execute_action(&self, plan: &ActionPlan, watch: Watch<'_>) -> Result<(), Error> {
+        let current = self.preview_action(plan.action(), watch).await?;
+        if current != plan.preview() {
+            return Err(Error::SourceChanged);
+        }
+        self.dispatch(plan.action(), watch).await
     }
 
     async fn dispatch(&self, action: &Action, watch: Watch<'_>) -> Result<(), Error> {

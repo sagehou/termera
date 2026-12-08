@@ -199,11 +199,11 @@ pub(crate) fn check_operation(
     read_only: bool,
     operation: crate::Operation,
 ) -> Result<(), Error> {
-    if !capabilities.contains(operation) {
-        return Err(Error::Unsupported);
-    }
     if read_only && operation.mutates() {
         return Err(Error::PermissionDenied);
+    }
+    if !capabilities.contains(operation) {
+        return Err(Error::Unsupported);
     }
     Ok(())
 }

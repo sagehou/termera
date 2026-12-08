@@ -318,12 +318,18 @@ impl EngineConnection {
         owner: Owner,
         read_only: bool,
     ) -> Self {
+        let capabilities = runtime_capabilities();
+        let capabilities = if read_only {
+            capabilities.intersection(OperationSet::READ_ONLY)
+        } else {
+            capabilities
+        };
         Self {
             engine,
             api,
             owner,
             read_only,
-            capabilities: runtime_capabilities(),
+            capabilities,
             audit: AuditLog::default(),
             closed: AtomicBool::new(false),
         }
@@ -580,17 +586,20 @@ impl EngineConnection {
         if !consent.authorizes(plan) {
             return Err(Error::InvalidInput);
         }
-        let current = self
-            .preview_action(plan.action(), Watch::Request(request))
-            .await?;
-        if current != plan.preview() {
-            return Err(Error::SourceChanged);
-        }
         let started = now();
-        let result = self.dispatch(plan.action(), Watch::Request(request)).await;
+        let result = self.execute_action(plan, Watch::Request(request)).await;
         self.audit.record_outcome(plan, started, result);
         result?;
         Ok(ActionOutcome::applied(plan))
+    }
+
+    /// Re-read the object, refuse a stale plan, and dispatch the mutation.
+    async fn execute_action(&self, plan: &ActionPlan, watch: Watch<'_>) -> Result<(), Error> {
+        let current = self.preview_action(plan.action(), watch).await?;
+        if current != plan.preview() {
+            return Err(Error::SourceChanged);
+        }
+        self.dispatch(plan.action(), watch).await
     }
 
     async fn dispatch(&self, action: &Action, watch: Watch<'_>) -> Result<(), Error> {

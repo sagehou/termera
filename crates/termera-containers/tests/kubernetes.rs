@@ -21,7 +21,7 @@ use std::{
 use termera_containers::{
     AccessPolicy, Action, Consent, ContainerConnection, ContainerEndpoint, ContainerEngine,
     ContainerProfile, ContainerProvider, ExecRequest, ExecStreamKind, KubeProvider, LogOptions,
-    Operation, ResourceRef, StreamControl,
+    Operation, PodPhase, ResourceRef, StreamControl,
 };
 use termera_domain::{ConnectionId, Error, Owner, RequestContext, TenantId, UserId};
 
@@ -85,22 +85,22 @@ async fn connect(cluster: &Cluster, access: AccessPolicy) -> Box<dyn ContainerCo
         .unwrap_or_else(|error| panic!("connect failed: {error}"))
 }
 
+/// A rollout replaces pods, and a pod that is still starting refuses logs and
+/// exec. Wait for a running one.
 async fn fixture_pod(connection: &dyn ContainerConnection, cluster: &Cluster) -> String {
-    let pods = connection
-        .pods(context(), &cluster.namespace)
-        .await
-        .expect("pod listing");
-    pods.iter()
-        .find(|pod| pod.name.starts_with(&cluster.deployment))
-        .unwrap_or_else(|| {
-            panic!(
-                "no pod for {}; pods: {:?}",
-                cluster.deployment,
-                pods.iter().map(|pod| pod.name.as_str()).collect::<Vec<_>>()
-            )
-        })
-        .name
-        .clone()
+    for _ in 0..30 {
+        let pods = connection
+            .pods(context(), &cluster.namespace)
+            .await
+            .expect("pod listing");
+        if let Some(pod) = pods.iter().find(|pod| {
+            pod.name.starts_with(&cluster.deployment) && pod.phase == PodPhase::Running
+        }) {
+            return pod.name.clone();
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    panic!("no running pod for {}", cluster.deployment);
 }
 
 #[tokio::test]
@@ -311,13 +311,13 @@ async fn read_only_profiles_and_missing_namespaces_fail_cleanly() {
         readonly.plan(context(), &action).await.err(),
         Some(Error::PermissionDenied)
     );
-    assert_eq!(
-        readonly
-            .pods(context(), "termera-missing-namespace")
-            .await
-            .err(),
-        Some(Error::NotFound)
-    );
+    // Kubernetes serves an empty listing for a namespace that holds no objects;
+    // a missing object is what reports `not_found`.
+    let missing = readonly
+        .pods(context(), "termera-missing-namespace")
+        .await
+        .expect("missing namespace listing");
+    assert!(missing.is_empty());
 
     let writable = connect(&cluster, AccessPolicy::ReadWrite).await;
     writable.close(context()).await.expect("close");

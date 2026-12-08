@@ -37,7 +37,7 @@ A profile stores routing metadata and, for mutual TLS, an opaque reference to a 
 - `with_tls_root` adds a certificate authority for a TLS-protected TCP endpoint. It is refused on a clear-text endpoint or on a cluster profile.
 - `with_client_certificate(certificate, key)` stores the public certificate path and an opaque `SecretRef` for the private key. `resolve_credential` reads the key through the owner-scoped `termera-security::SecretStore`; the adapter receives it only for the connection attempt.
 - `KubeconfigPolicy` controls cluster-file trust. The strict default requires the file to be inaccessible to group and others and refuses a cluster that disables certificate verification. `KubeconfigPolicy::permissive()` relaxes both, and each relaxation has its own flag.
-- `AccessPolicy::ReadOnly` refuses every mutating operation before a request is sent. It is an accident-prevention boundary, not a sandbox: the daemon or cluster account's own permissions remain the security boundary.
+- `AccessPolicy::ReadOnly` refuses every mutating operation before a request is sent, and the connection advertises only read operations so a viewer never offers an action it cannot perform. It is an accident-prevention boundary, not a sandbox: the daemon or cluster account's own permissions remain the security boundary.
 - Debug output for profiles shows the credential reference, never secret bytes. Kubeconfig tokens and keys are held in `SecretBytes` and are never logged.
 
 ## Read, mutate, destructive
@@ -55,7 +55,7 @@ A mutation can only run through two calls:
 1. `plan` reads the current object and returns an `ActionPlan` with a preview such as `container web-1 is running` or `deployment default/web uid 5f1c… generation 4 replicas 2`. A read-only profile refuses the plan with `permission_denied`, before any request.
 2. `apply` requires a `Consent` for that exact plan. The consent token covers the engine, operation, target, and preview, so approving one plan cannot authorize another. `apply` also re-reads the object and returns `source_changed` when the preview no longer describes it.
 
-Every applied or failed action is recorded in the connection's bounded `AuditLog` with a stable code (`applied`, `permission_denied`, `source_changed`, …). Audit entries contain no payloads and no credentials, and the log is never persisted or logged.
+Every attempted execution — including a plan refused as stale before dispatch — is recorded in the connection's bounded `AuditLog` with a stable code (`applied`, `source_changed`, `not_found`, …). Audit entries contain no payloads and no credentials, and the log is never persisted or logged.
 
 ## Capability matrix
 
