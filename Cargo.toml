@@ -2,6 +2,7 @@
 members = [
     "crates/termera-ai",
     "crates/termera-core",
+    "crates/termera-databases",
     "crates/termera-domain",
     "crates/termera-files",
     "crates/termera-i18n",

@@ -10,6 +10,7 @@ Domain and core use the Rust standard library. The native client calls `termera-
 | `termera-core` | Save and list profiles, read and write the locale override, and start a session through injected store and provider traits. |
 | `termera-session` | Application-owned session manager, transport cancellation, bounded streams and event sequencing. |
 | `termera-files` | Rooted file-provider adapters. [File provider contract](FILES.md) |
+| `termera-databases` | Database provider and connection contracts, checked parameter binding, bounded row streams, SQL adapters for SQLite, PostgreSQL/CockroachDB, MySQL/MariaDB/TiDB and rqlite, native-command adapters for Redis, MongoDB and Elasticsearch, and UI-independent workbench services. [Database providers](DATABASES.md) |
 | `termera-native`, `termera-server` | In-process service API and the v1 transport mapping. |
 | `termera-test-fixtures` | In-memory store and protocol provider, with tests for both client paths. |
 | `termera-terminal`, `termera-storage`, `termera-security`, `termera-protocols`, `termera-ai` | Crate boundaries for the owners of the terminal, persistence, secret store, protocol and AI implementations. |
@@ -22,6 +23,7 @@ The dependency check inspects Cargo's declared and resolved graph. It rejects re
 - Stores scope every access by both tenant and user. A foreign resource lookup returns `not_found`. A profile stores only a credential reference. The vault resolves that reference within the caller's scope.
 - The service checks the request before dispatch and after reading the selected profile. Adapters check again before starting I/O or committing changes and make in-flight I/O cancellable with their runtime. A successful write or session start returns its committed result. The session's shutdown and reconnect policy owns its lifetime after creation. [P08 / #6](https://github.com/sagehou/termera/issues/6)
 - An explicit locale override preserves the supplied language tag. The default preference carries no tag. P10A owns canonicalization, resolution and translation resources. [P10A / #24](https://github.com/sagehou/termera/issues/24)
+- Database queries use the same request scope. `termera-databases` binds a connection to its request owner, requires a `QueryControl` for in-flight cancellation, and delivers bounded `RowPage`s. Credentials are resolved only through the owner-scoped secret store. [Database providers](DATABASES.md)
 
 ## Web API v1 mapping
 
