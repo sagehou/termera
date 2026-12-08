@@ -99,6 +99,7 @@ impl ToolExecutor for SlowExecutor {
     ) -> CapabilityFuture<'a, ToolOutcome> {
         Box::pin(async move {
             self.started.store(true, Ordering::SeqCst);
+            eprintln!("mcp debug: slow started");
             for _ in 0..300 {
                 if execution.scope().cancellation().is_cancelled() {
                     self.observed.store(true, Ordering::SeqCst);

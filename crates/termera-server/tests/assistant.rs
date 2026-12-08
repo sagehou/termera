@@ -232,7 +232,7 @@ async fn start_mcp_server() -> (Arc<McpClient>, tokio::task::JoinHandle<Result<(
     registry
         .register(
             read_definition(),
-            Arc::new(RecordingExecutor::new("terminal output")),
+            RecordingExecutor::new("terminal output"),
         )
         .unwrap();
     let mut server_grants = ScopeGrant::new(owner());
