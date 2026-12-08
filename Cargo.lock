@@ -7255,6 +7255,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "termera-ops"
+version = "0.1.0"
+dependencies = [
+ "termera-domain",
+]
+
+[[package]]
 name = "termera-protocols"
 version = "0.1.0"
 dependencies = [

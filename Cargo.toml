@@ -8,6 +8,7 @@ members = [
     "crates/termera-files",
     "crates/termera-i18n",
     "crates/termera-native",
+    "crates/termera-ops",
     "crates/termera-protocols",
     "crates/termera-security",
     "crates/termera-server",
