@@ -321,9 +321,7 @@ fn classify_sql_text(text: &str) -> (RiskClass, Vec<&'static str>) {
                 (RiskClass::ReadOnly, vec!["read_only_command"])
             }
         }
-        "show" | "describe" | "desc" | "values" => {
-            (RiskClass::ReadOnly, vec!["read_only_command"])
-        }
+        "show" | "describe" | "desc" | "values" => (RiskClass::ReadOnly, vec!["read_only_command"]),
         // A CTE can wrap a write; keep it a mutation unless the adapter proves
         // the statement read-only.
         "with" | "insert" | "update" | "delete" | "replace" | "merge" | "upsert" | "alter"
@@ -1437,7 +1435,10 @@ mod tests {
             sql_risk("SELECT * FROM users WHERE note = 'into'"),
             RiskClass::ReadOnly
         );
-        assert_eq!(sql_risk("SELECT into_table FROM users"), RiskClass::ReadOnly);
+        assert_eq!(
+            sql_risk("SELECT into_table FROM users"),
+            RiskClass::ReadOnly
+        );
     }
 
     #[test]
