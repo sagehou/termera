@@ -61,8 +61,7 @@ impl<T> IntoIterator for BoundedList<T> {
 /// Trims text to a bounded character count and removes terminal control bytes.
 pub(crate) fn bounded_text(text: &str, max_chars: usize) -> String {
     let mut result = String::new();
-    let mut count = 0;
-    for character in text.trim().chars() {
+    for (count, character) in text.trim().chars().enumerate() {
         if count >= max_chars {
             break;
         }
@@ -71,7 +70,6 @@ pub(crate) fn bounded_text(text: &str, max_chars: usize) -> String {
         } else {
             character
         });
-        count += 1;
     }
     result.trim().to_string()
 }
