@@ -262,6 +262,9 @@ impl RunShared {
     }
 }
 
+type RunMap = BTreeMap<(Owner, u64), Arc<RunShared>>;
+type PendingApprovals = BTreeMap<(Owner, u64), tokio::sync::oneshot::Sender<ApprovalDecision>>;
+
 /// The owner-scoped assistant service.
 pub struct Assistant {
     transport: Option<Arc<dyn ModelTransport>>,
@@ -274,8 +277,8 @@ pub struct Assistant {
     providers: Mutex<BTreeMap<(Owner, String), ProviderEntry>>,
     conversations: Arc<Mutex<BTreeMap<(Owner, ConversationId), Conversation>>>,
     active: Arc<Mutex<BTreeMap<(Owner, ConversationId), u64>>>,
-    runs: Arc<Mutex<BTreeMap<(Owner, u64), Arc<RunShared>>>>,
-    pending: Arc<Mutex<BTreeMap<(Owner, u64), tokio::sync::oneshot::Sender<ApprovalDecision>>>>,
+    runs: Arc<Mutex<RunMap>>,
+    pending: Arc<Mutex<PendingApprovals>>,
     next_run: AtomicU64,
     skills: SkillRegistry,
     prompts: PromptLibrary,
@@ -674,10 +677,10 @@ impl Assistant {
             let result = agent
                 .run(&mut conversation, &scope, &approver, &mut sink)
                 .await;
-            if let Ok(mut stored) = conversations.lock() {
-                if let Some(slot) = stored.get_mut(&(owner, conversation_id)) {
-                    *slot = conversation;
-                }
+            if let Ok(mut stored) = conversations.lock()
+                && let Some(slot) = stored.get_mut(&(owner, conversation_id))
+            {
+                *slot = conversation;
             }
             if let Ok(mut active) = active.lock() {
                 active.remove(&(owner, conversation_id));
@@ -790,7 +793,7 @@ impl Assistant {
 
     fn cleanup_finished(
         &self,
-        runs: &mut BTreeMap<(Owner, u64), Arc<RunShared>>,
+        runs: &mut RunMap,
         owner: Owner,
         now: Instant,
     ) {
@@ -827,7 +830,7 @@ impl AgentSink for AssistantSink {
 struct ChannelApprover {
     owner: Owner,
     run: Arc<RunShared>,
-    pending: Arc<Mutex<BTreeMap<(Owner, u64), tokio::sync::oneshot::Sender<ApprovalDecision>>>>,
+    pending: Arc<Mutex<PendingApprovals>>,
 }
 
 impl Approver for ChannelApprover {
