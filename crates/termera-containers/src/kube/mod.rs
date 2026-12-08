@@ -252,19 +252,18 @@ async fn response_error(status: u16, response: &mut http::Response, watch: Watch
 }
 
 fn status_body_error(status: u16, body: &[u8]) -> Error {
-    if let Ok(value) = serde_json::from_slice::<Value>(body) {
-        if let Some(reason) = value.get("reason").and_then(Value::as_str) {
-            match reason {
-                "NotFound" => return Error::NotFound,
-                "Forbidden" => return Error::PermissionDenied,
-                "Unauthorized" => return Error::AuthenticationFailed,
-                "Conflict" | "AlreadyExists" => return Error::Conflict,
-                "Invalid" | "BadRequest" => return Error::InvalidInput,
-                "Timeout" | "ServerTimeout" => return Error::DeadlineExceeded,
-                "TooManyRequests" => return Error::ResourceExhausted,
-                "ServiceUnavailable" | "InternalError" => return Error::Unavailable,
-                _ => {}
-            }
+    let value: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    if let Some(reason) = value.get("reason").and_then(Value::as_str) {
+        match reason {
+            "NotFound" => return Error::NotFound,
+            "Forbidden" => return Error::PermissionDenied,
+            "Unauthorized" => return Error::AuthenticationFailed,
+            "Conflict" | "AlreadyExists" => return Error::Conflict,
+            "Invalid" | "BadRequest" => return Error::InvalidInput,
+            "Timeout" | "ServerTimeout" => return Error::DeadlineExceeded,
+            "TooManyRequests" => return Error::ResourceExhausted,
+            "ServiceUnavailable" | "InternalError" => return Error::Unavailable,
+            _ => {}
         }
     }
     status_error(status)

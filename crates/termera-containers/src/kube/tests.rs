@@ -41,10 +41,6 @@ fn json(body: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn created() -> Vec<u8> {
-    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec()
-}
-
 fn kube_error(code: u16, reason: &str) -> Vec<u8> {
     let body = format!(
         r#"{{"kind":"Status","status":"Failure","message":"{reason}","reason":"{reason}","code":{code}}}"#
@@ -132,31 +128,32 @@ impl Fixture {
                         .unwrap_or_default()
                         .to_owned();
                     recorded.lock().unwrap().push(path.clone());
-                    if let Some(websocket) = &websocket {
-                        if path.starts_with(websocket.0.as_str()) {
-                            let key = text
-                                .lines()
-                                .find_map(|line| {
-                                    let (name, value) = line.split_once(':')?;
-                                    name.eq_ignore_ascii_case("sec-websocket-key")
-                                        .then(|| value.trim().to_owned())
-                                })
-                                .unwrap_or_default();
-                            let accept =
-                                base64::engine::general_purpose::STANDARD.encode(Sha1::digest(
-                                    format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
-                                ));
-                            let response = format!(
-                                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: v5.channel.k8s.io\r\n\r\n"
-                            );
-                            let _ = stream.write_all(response.as_bytes()).await;
-                            for message in &websocket.1 {
-                                let _ = stream.write_all(&ws_frame(message)).await;
-                            }
-                            let _ = stream.write_all(&[0x88, 0x00]).await;
-                            let _ = stream.flush().await;
-                            return;
+                    let websocket = websocket
+                        .as_ref()
+                        .filter(|websocket| path.starts_with(websocket.0.as_str()));
+                    if let Some(websocket) = websocket {
+                        let key = text
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("sec-websocket-key")
+                                    .then(|| value.trim().to_owned())
+                            })
+                            .unwrap_or_default();
+                        let accept =
+                            base64::engine::general_purpose::STANDARD.encode(Sha1::digest(
+                                format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
+                            ));
+                        let response = format!(
+                            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: v5.channel.k8s.io\r\n\r\n"
+                        );
+                        let _ = stream.write_all(response.as_bytes()).await;
+                        for message in &websocket.1 {
+                            let _ = stream.write_all(&ws_frame(message)).await;
                         }
+                        let _ = stream.write_all(&[0x88, 0x00]).await;
+                        let _ = stream.flush().await;
+                        return;
                     }
                     let response = routes
                         .iter()
@@ -174,7 +171,7 @@ impl Fixture {
                         })
                         .unwrap_or_else(|| kube_error(404, "NotFound"));
                     let _ = stream.write_all(&response).await;
-                    let _ = stream.flush().await;
+                        let _ = stream.flush().await;
                     let _ = stream.shutdown().await;
                 });
             }

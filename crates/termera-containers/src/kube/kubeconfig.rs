@@ -239,10 +239,12 @@ fn resolve(
     if cluster.insecure && !policy.allow_insecure_server() {
         return Err(Error::PermissionDenied);
     }
-    if let Some(server_name) = &cluster.tls_server_name {
-        if !valid_host(server_name) && !valid_dns_label(server_name) {
-            return Err(Error::InvalidInput);
-        }
+    let invalid_server_name = cluster
+        .tls_server_name
+        .as_deref()
+        .is_some_and(|name| !valid_host(name) && !valid_dns_label(name));
+    if invalid_server_name {
+        return Err(Error::InvalidInput);
     }
 
     let ca = match (&cluster.ca_data, &cluster.ca_path) {
@@ -261,10 +263,8 @@ fn resolve(
         (None, Some(value)) if !value.is_empty() => Some(value.to_owned()),
         (None, _) => None,
     };
-    if let Some(namespace) = &namespace {
-        if !valid_dns_label(namespace) {
-            return Err(Error::InvalidInput);
-        }
+    if namespace.as_deref().is_some_and(|name| !valid_dns_label(name)) {
+        return Err(Error::InvalidInput);
     }
 
     let mut token = None;

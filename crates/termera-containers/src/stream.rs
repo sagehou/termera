@@ -83,10 +83,6 @@ impl StreamActivity {
         &self.inner.control
     }
 
-    pub fn deadline(&self) -> Instant {
-        self.inner.deadline
-    }
-
     /// Check cancellation and the deadline at a producer or consumer boundary.
     pub fn check(&self) -> Result<(), Error> {
         if self.inner.abandoned.load(Ordering::Acquire) || self.inner.control.is_cancelled() {

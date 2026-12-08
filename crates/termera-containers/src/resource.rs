@@ -8,10 +8,7 @@ use termera_domain::Error;
 
 use crate::{
     operation::{Operation, ResourceKind},
-    validate::{
-        encode_segment, valid_dns_label, valid_dns_subdomain, valid_image_reference,
-        valid_runtime_object,
-    },
+    validate::{valid_dns_label, valid_dns_subdomain, valid_image_reference, valid_runtime_object},
 };
 
 /// Maximum items one listing call returns before it reports `resource_exhausted`
@@ -333,20 +330,9 @@ impl ResourceRef {
         }
     }
 
-    /// The percent-encoded path segments of a namespaced cluster object.
-    pub(crate) fn path_segments(&self) -> Vec<String> {
-        match self {
-            Self::Pod { namespace, name }
-            | Self::Deployment { namespace, name }
-            | Self::Service { namespace, name } => {
-                vec![encode_segment(namespace), encode_segment(name)]
-            }
-            _ => vec![encode_segment(self.name())],
-        }
-    }
-
-    /// Whether an operation applies to this kind of object.
-    pub(crate) fn supports(&self, operation: Operation) -> bool {
+    /// Whether an operation applies to this kind of object. A caller uses it
+    /// to refuse a mismatched action before building a request.
+    pub fn supports(&self, operation: Operation) -> bool {
         match operation {
             Operation::Logs | Operation::Exec | Operation::Metrics => {
                 matches!(self, Self::Container { .. } | Self::Pod { .. })
@@ -423,16 +409,6 @@ mod tests {
                 .unwrap()
                 .namespace_name(),
             Some("default")
-        );
-        assert_eq!(
-            ResourceRef::container("web").unwrap().path_segments(),
-            vec!["web".to_owned()]
-        );
-        assert_eq!(
-            ResourceRef::pod("default", "web-1")
-                .unwrap()
-                .path_segments(),
-            vec!["default".to_owned(), "web-1".to_owned()]
         );
         assert!(ResourceRef::image("registry:5000/app:1").is_ok());
         assert_eq!(

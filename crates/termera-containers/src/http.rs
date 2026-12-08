@@ -128,20 +128,6 @@ impl<'a> Request<'a> {
             body: None,
         }
     }
-
-    pub(crate) const fn post(path: &'a str, body: &'a [u8]) -> Self {
-        Self {
-            method: "POST",
-            path,
-            headers: &[],
-            body: Some(body),
-        }
-    }
-
-    pub(crate) const fn with_headers(mut self, headers: &'a [(&'a str, &'a str)]) -> Self {
-        self.headers = headers;
-        self
-    }
 }
 
 /// A client bound to one endpoint.
@@ -310,12 +296,9 @@ async fn write_all(stream: &mut Stream, bytes: &[u8], watch: Watch<'_>) -> Resul
     }
     loop {
         watch.check()?;
-        match tokio::time::timeout(CANCEL_POLL_INTERVAL, stream.flush()).await {
-            Ok(result) => {
-                result.map_err(|_| Error::Unavailable)?;
-                return Ok(());
-            }
-            Err(_) => {}
+        if let Ok(result) = tokio::time::timeout(CANCEL_POLL_INTERVAL, stream.flush()).await {
+            result.map_err(|_| Error::Unavailable)?;
+            return Ok(());
         }
     }
 }

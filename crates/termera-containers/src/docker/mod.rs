@@ -17,7 +17,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
 };
 
 use serde_json::Value;
@@ -98,11 +97,6 @@ impl DockerProvider {
             ContainerEngine::Docker | ContainerEngine::Podman => Ok(Self { engine }),
             _ => Err(Error::Unsupported),
         }
-    }
-
-    /// The engine instance used by the Podman provider.
-    pub(crate) fn engine(&self) -> ContainerEngine {
-        self.engine
     }
 }
 
@@ -863,13 +857,12 @@ where
             exec_id,
         } = self;
         let mut decoder = FrameDecoder::new();
-        if !buffered.is_empty() {
-            if emit_exec(&output, &mut decoder, &activity, framed, &buffered)
+        if !buffered.is_empty()
+            && emit_exec(&output, &mut decoder, &activity, framed, &buffered)
                 .await
                 .is_err()
-            {
-                return;
-            }
+        {
+            return;
         }
         let mut chunk = [0_u8; 16 * 1024];
         let mut input_open = true;
@@ -911,10 +904,9 @@ where
                 }
             }
         }
-        if framed {
-            if let Err(error) = decoder.finish() {
-                failure.get_or_insert(error);
-            }
+        let finished = if framed { decoder.finish() } else { Ok(()) };
+        if let Err(error) = finished {
+            failure.get_or_insert(error);
         }
         let code = exec_exit(&api, &exec_id, &activity).await;
         let result = match (failure, code) {
