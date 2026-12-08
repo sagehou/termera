@@ -171,7 +171,7 @@ impl Fixture {
                         })
                         .unwrap_or_else(|| kube_error(404, "NotFound"));
                     let _ = stream.write_all(&response).await;
-                        let _ = stream.flush().await;
+                    let _ = stream.flush().await;
                     let _ = stream.shutdown().await;
                 });
             }

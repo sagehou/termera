@@ -263,7 +263,10 @@ fn resolve(
         (None, Some(value)) if !value.is_empty() => Some(value.to_owned()),
         (None, _) => None,
     };
-    if namespace.as_deref().is_some_and(|name| !valid_dns_label(name)) {
+    if namespace
+        .as_deref()
+        .is_some_and(|name| !valid_dns_label(name))
+    {
         return Err(Error::InvalidInput);
     }
 
