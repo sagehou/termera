@@ -126,7 +126,7 @@ impl ApprovalPolicy {
         self.max_risk
     }
 
-    pub const fn decide(&self, risk: RiskClass) -> PolicyDecision {
+    pub fn decide(&self, risk: RiskClass) -> PolicyDecision {
         if risk > self.max_risk {
             return PolicyDecision::Deny("risk_above_limit");
         }
@@ -311,10 +311,8 @@ impl ApprovalDecision {
 
 /// An asynchronous operator decision, typically a client dialog.
 pub trait Approver: Send + Sync {
-    fn decide<'a>(
-        &'a self,
-        request: &'a ApprovalRequest,
-    ) -> CapabilityFuture<'a, ApprovalDecision>;
+    fn decide<'a>(&'a self, request: &'a ApprovalRequest)
+    -> CapabilityFuture<'a, ApprovalDecision>;
 }
 
 /// An approver that always gives the same answer. It exists for tests and for
@@ -396,10 +394,7 @@ impl Approvals {
             .iter()
             .position(|plan| plan.id == id && plan.owner == owner)
             .ok_or(Error::NotFound)?;
-        let plan = state
-            .pending
-            .remove(position)
-            .ok_or(Error::NotFound)?;
+        let plan = state.pending.remove(position).ok_or(Error::NotFound)?;
         if Instant::now() >= plan.expires_at {
             return Err(Error::DeadlineExceeded);
         }
@@ -473,10 +468,7 @@ impl Approvals {
 }
 
 fn plan_preview(effect: &str, arguments: &Value) -> String {
-    let effect = single_line(
-        &crate::redact::redact_text(effect),
-        MAX_DETAIL_CHARS,
-    );
+    let effect = single_line(&crate::redact::redact_text(effect), MAX_DETAIL_CHARS);
     let mut redacted = arguments.clone();
     redact_json(&mut redacted);
     let encoded = match serde_json::to_string(&redacted) {
@@ -623,11 +615,11 @@ mod tests {
 
     #[test]
     fn plans_redact_credentials_and_digest_stably() {
-        let plan = plan(owner(1));
-        assert!(!plan.preview().contains("hunter2"));
-        assert!(plan.preview().contains("<redacted>"));
+        let draft = plan(owner(1));
+        assert!(!draft.preview().contains("hunter2"));
+        assert!(draft.preview().contains("<redacted>"));
         let same = plan(owner(1));
-        assert_eq!(plan.digest(), same.digest());
+        assert_eq!(draft.digest(), same.digest());
         let different = ToolPlan::new(
             owner(1),
             Some(conversation()),
@@ -641,7 +633,7 @@ mod tests {
             "Run a command on the session",
             &json!({"command": "echo other"}),
         );
-        assert_ne!(plan.digest(), different.digest());
+        assert_ne!(draft.digest(), different.digest());
     }
 
     #[test]
@@ -651,7 +643,10 @@ mod tests {
         assert_eq!(plan.id(), 1);
         assert_eq!(approvals.pending(owner(1)).len(), 1);
         assert!(approvals.pending(owner(2)).is_empty());
-        assert!(matches!(approvals.approve(owner(2), plan.id()), Err(Error::NotFound)));
+        assert!(matches!(
+            approvals.approve(owner(2), plan.id()),
+            Err(Error::NotFound)
+        ));
 
         let consent = approvals.approve(owner(1), plan.id()).unwrap();
         assert!(approvals.pending(owner(1)).is_empty());
@@ -664,7 +659,10 @@ mod tests {
         let approvals = Approvals::new();
         let plan = approvals.propose(plan(owner(1))).unwrap();
         assert_eq!(approvals.deny(owner(1), plan.id()), Ok(()));
-        assert!(matches!(approvals.approve(owner(1), plan.id()), Err(Error::NotFound)));
+        assert!(matches!(
+            approvals.approve(owner(1), plan.id()),
+            Err(Error::NotFound)
+        ));
 
         let stale = ToolPlan::new(
             owner(1),

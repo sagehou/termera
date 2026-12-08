@@ -33,6 +33,10 @@ pub struct HttpTransport {
 impl HttpTransport {
     pub fn new() -> Result<Self, Error> {
         // `rustls-no-provider` leaves provider selection to the application.
+        // `ring` is the provider this workspace enables; installing it here
+        // keeps `ClientConfig::builder` deterministic. The deprecation note
+        // concerns a post-quantum default this workspace does not enable.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let mut roots = RootCertStore::empty();
         roots.extend(TLS_SERVER_ROOTS.iter().cloned());
@@ -140,5 +144,4 @@ mod tests {
     fn the_production_transport_builds_a_client() {
         assert!(HttpTransport::new().is_ok());
     }
-
 }

@@ -92,7 +92,7 @@ impl Skill {
 
     pub fn with_description(mut self, description: &str) -> Result<Self, Error> {
         let description = bounded_text(description, MAX_SKILL_DESCRIPTION_CHARS);
-        if description.contains_secret() {
+        if contains_secret(&description) {
             return Err(Error::PermissionDenied);
         }
         self.description = description;
@@ -412,14 +412,18 @@ mod tests {
         assert!(Skill::new("Deploy", "Deploy", "text").is_err());
         assert!(Skill::new("deploy", "", "text").is_err());
         assert!(Skill::new("deploy", "Deploy", "").is_err());
-        assert!(Skill::new("deploy", "Deploy", "text")
-            .unwrap()
-            .with_allowed_tools(&["Bad Tool"])
-            .is_err());
-        assert!(Skill::new("deploy", "Deploy", "text")
-            .unwrap()
-            .with_version(0)
-            .is_err());
+        assert!(
+            Skill::new("deploy", "Deploy", "text")
+                .unwrap()
+                .with_allowed_tools(&["Bad Tool"])
+                .is_err()
+        );
+        assert!(
+            Skill::new("deploy", "Deploy", "text")
+                .unwrap()
+                .with_version(0)
+                .is_err()
+        );
     }
 
     #[test]

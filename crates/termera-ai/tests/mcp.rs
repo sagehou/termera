@@ -14,17 +14,15 @@ use serde_json::json;
 use termera_ai::{
     AuditLog, CallScope, DispatchLimits, Dispatcher, DispatcherConfig, NoopToolSink, SecretText,
     mcp::{
-        McpAuth, McpClient, McpClientConfig, McpPolicy, McpServer, McpServerConfig, McpServerLimits,
-        McpTransport, PROTOCOL_VERSION, duplex_pair,
+        McpAuth, McpClient, McpClientConfig, McpPolicy, McpServer, McpServerConfig,
+        McpServerLimits, McpTransport, PROTOCOL_VERSION, duplex_pair,
     },
     tools::{
         ApprovalPolicy, Approvals, AutoApprover, RiskClass, ScopeGrant, TargetKind, ToolCall,
         ToolDefinition, ToolExecution, ToolExecutor, ToolOutcome, ToolRegistry,
     },
 };
-use termera_domain::{
-    CapabilityFuture, Error, Owner, SessionId, TenantId, UserId,
-};
+use termera_domain::{CapabilityFuture, Error, Owner, SessionId, TenantId, UserId};
 
 fn owner() -> Owner {
     Owner {
@@ -191,15 +189,17 @@ fn start(
     tools: Arc<ToolRegistry>,
     grants: ScopeGrant,
     token: Option<&str>,
-) -> (Arc<dyn McpTransport>, tokio::task::JoinHandle<Result<(), Error>>) {
+) -> (
+    Arc<dyn McpTransport>,
+    tokio::task::JoinHandle<Result<(), Error>>,
+) {
     let (client_transport, server_transport) = duplex_pair();
     let server = server(tools, grants, ApprovalPolicy::trusted(), token);
     let presented = token.map(|word| SecretText::new(word).unwrap());
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(20));
     let transport: Arc<dyn McpTransport> = Arc::new(server_transport);
-    let task = tokio::spawn(async move {
-        server.serve(transport, presented.as_ref(), &scope).await
-    });
+    let task =
+        tokio::spawn(async move { server.serve(transport, presented.as_ref(), &scope).await });
     let client: Arc<dyn McpTransport> = Arc::new(client_transport);
     (client, task)
 }
@@ -235,11 +235,7 @@ async fn handshake_discovery_and_tool_calls_work() {
     assert!(list.iter().any(|tool| tool.name() == "terminal.read"));
 
     let outcome = client
-        .call_tool(
-            &scope,
-            "terminal.read",
-            json!({"session_id": null}),
-        )
+        .call_tool(&scope, "terminal.read", json!({"session_id": null}))
         .await;
     assert_eq!(outcome.unwrap_err(), Error::InvalidInput);
 
@@ -256,9 +252,11 @@ async fn handshake_discovery_and_tool_calls_work() {
 
     let definitions = client.definitions();
     assert_eq!(definitions.len(), 3);
-    assert!(definitions
-        .iter()
-        .any(|definition| definition.name() == "mcp__demo__terminal_read"));
+    assert!(
+        definitions
+            .iter()
+            .any(|definition| definition.name() == "mcp__demo__terminal_read")
+    );
 
     let registry = Arc::new(ToolRegistry::new());
     assert_eq!(client.register_into(&registry).unwrap(), 3);
@@ -292,7 +290,12 @@ async fn handshake_discovery_and_tool_calls_work() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn authentication_rejects_missing_and_wrong_tokens() {
-    let server = server(registry(None), grants(true), ApprovalPolicy::trusted(), Some("server-token"));
+    let server = server(
+        registry(None),
+        grants(true),
+        ApprovalPolicy::trusted(),
+        Some("server-token"),
+    );
     let (_client, server_transport) = duplex_pair();
     let transport: Arc<dyn McpTransport> = Arc::new(server_transport);
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(5));
@@ -335,9 +338,7 @@ async fn the_server_applies_the_approval_policy_to_remote_calls() {
     );
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(20));
     let transport: Arc<dyn McpTransport> = Arc::new(server_transport);
-    let _task = tokio::spawn(async move {
-        server.serve(transport, None, &scope).await
-    });
+    let _task = tokio::spawn(async move { server.serve(transport, None, &scope).await });
     let client = client(Arc::new(client_transport), McpPolicy::enabled());
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(10));
     client.initialize(&scope).await.unwrap();
@@ -467,4 +468,3 @@ async fn advertised_schemas_are_validated_before_a_call() {
         Error::InvalidInput
     );
 }
-

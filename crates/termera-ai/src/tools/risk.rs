@@ -77,18 +77,44 @@ impl RiskAssessment {
 }
 
 const READ_ONLY_COMMANDS: [&str; 33] = [
-    "ls", "cat", "head", "tail", "wc", "grep", "rg", "ps", "df", "du", "free", "uptime",
-    "uname", "whoami", "id", "hostname", "date", "echo", "printf", "env", "which", "stat",
-    "file", "sort", "uniq", "cut", "tr", "diff", "less", "more", "pwd", "tree", "jq",
+    "ls", "cat", "head", "tail", "wc", "grep", "rg", "ps", "df", "du", "free", "uptime", "uname",
+    "whoami", "id", "hostname", "date", "echo", "printf", "env", "which", "stat", "file", "sort",
+    "uniq", "cut", "tr", "diff", "less", "more", "pwd", "tree", "jq",
 ];
 
 const READ_ONLY_NETWORK: [&str; 5] = ["ss", "netstat", "ping", "dig", "nslookup"];
 
 const DESTRUCTIVE_COMMANDS: [&str; 30] = [
-    "rm", "rmdir", "dd", "fdisk", "parted", "shred", "truncate", "shutdown", "reboot",
-    "poweroff", "halt", "init", "kill", "killall", "pkill", "useradd", "userdel", "usermod",
-    "passwd", "chmod", "chown", "chgrp", "mount", "umount", "iptables", "ip6tables", "nft",
-    "ufw", "firewall-cmd", "crontab",
+    "rm",
+    "rmdir",
+    "dd",
+    "fdisk",
+    "parted",
+    "shred",
+    "truncate",
+    "shutdown",
+    "reboot",
+    "poweroff",
+    "halt",
+    "init",
+    "kill",
+    "killall",
+    "pkill",
+    "useradd",
+    "userdel",
+    "usermod",
+    "passwd",
+    "chmod",
+    "chown",
+    "chgrp",
+    "mount",
+    "umount",
+    "iptables",
+    "ip6tables",
+    "nft",
+    "ufw",
+    "firewall-cmd",
+    "crontab",
 ];
 
 /// Classify one shell command. Unknown words escalate to a mutation.
@@ -103,7 +129,8 @@ pub fn classify_command(command: &str) -> Result<RiskAssessment, Error> {
     }
     let mut risk = RiskClass::ReadOnly;
     let mut reasons: Vec<&'static str> = Vec::new();
-    for segment in command.split(|character: char| matches!(character, ';' | '&' | '|' | '\n' | '`'))
+    for segment in
+        command.split(|character: char| matches!(character, ';' | '&' | '|' | '\n' | '`'))
     {
         let (segment_risk, segment_reasons) = classify_segment(segment)?;
         risk = risk.max(segment_risk);
@@ -141,10 +168,8 @@ pub fn classify_sql(sql: &str) -> Result<RiskAssessment, Error> {
             }
             // A CTE can wrap a write; keep it a mutation unless the adapter
             // proves the statement read-only.
-            "with" | "insert" | "update" | "delete" | "replace" | "merge" | "upsert"
-            | "alter" | "comment" | "create" | "rename" => {
-                (RiskClass::Mutating, "write_command")
-            }
+            "with" | "insert" | "update" | "delete" | "replace" | "merge" | "upsert" | "alter"
+            | "comment" | "create" | "rename" => (RiskClass::Mutating, "write_command"),
             "drop" | "truncate" => (RiskClass::Destructive, "delete_data"),
             "grant" | "revoke" => (RiskClass::Destructive, "privilege_change"),
             _ => (RiskClass::Mutating, "unclassified_statement"),
@@ -277,8 +302,8 @@ fn classify_segment(segment: &str) -> Result<(RiskClass, Vec<&'static str>), Err
             risk = risk.max(RiskClass::Mutating);
             reasons.push("remote_command");
         }
-        "bash" | "sh" | "zsh" | "fish" | "pwsh" | "powershell" | "python" | "python3"
-        | "node" | "perl" | "ruby" | "eval" | "exec" | "xargs" => {
+        "bash" | "sh" | "zsh" | "fish" | "pwsh" | "powershell" | "python" | "python3" | "node"
+        | "perl" | "ruby" | "eval" | "exec" | "xargs" => {
             risk = RiskClass::Destructive;
             reasons.push("arbitrary_code");
         }
@@ -399,21 +424,24 @@ fn is_assignment(token: &str) -> bool {
         return false;
     };
     !name.is_empty()
-        && name
-            .bytes()
-            .enumerate()
-            .all(|(index, byte)| {
-                byte.is_ascii_alphabetic() || byte == b'_' || (index > 0 && byte.is_ascii_digit())
-            })
+        && name.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_alphabetic() || byte == b'_' || (index > 0 && byte.is_ascii_digit())
+        })
 }
 
 fn first_keyword(statement: &str) -> Option<String> {
     let mut text = statement.trim_start();
     loop {
         if let Some(rest) = text.strip_prefix("--") {
-            text = rest.split_once('\n').map_or("", |(_, rest)| rest).trim_start();
+            text = rest
+                .split_once('\n')
+                .map_or("", |(_, rest)| rest)
+                .trim_start();
         } else if let Some(rest) = text.strip_prefix("/*") {
-            text = rest.split_once("*/").map_or("", |(_, rest)| rest).trim_start();
+            text = rest
+                .split_once("*/")
+                .map_or("", |(_, rest)| rest)
+                .trim_start();
         } else {
             break;
         }
@@ -444,7 +472,10 @@ mod tests {
         assert_eq!(risk("git status"), RiskClass::ReadOnly);
         assert_eq!(risk("kubectl get pods -n demo"), RiskClass::ReadOnly);
         assert_eq!(risk("systemctl status sshd"), RiskClass::ReadOnly);
-        assert_eq!(risk("curl https://example.test/status"), RiskClass::ReadOnly);
+        assert_eq!(
+            risk("curl https://example.test/status"),
+            RiskClass::ReadOnly
+        );
     }
 
     #[test]
@@ -464,9 +495,7 @@ mod tests {
     #[test]
     fn command_validation_rejects_unusable_input() {
         assert_eq!(classify_command(""), Err(Error::InvalidInput));
-        assert_eq!(
-            classify_command("ls\u{0}"), Err(Error::InvalidInput)
-        );
+        assert_eq!(classify_command("ls\u{0}"), Err(Error::InvalidInput));
         assert_eq!(
             classify_command(&"x".repeat(MAX_COMMAND_CHARS + 1)),
             Err(Error::InvalidInput)
@@ -480,7 +509,9 @@ mod tests {
             RiskClass::ReadOnly
         );
         assert_eq!(
-            classify_sql("-- comment\nSELECT 1; DROP TABLE users").unwrap().risk(),
+            classify_sql("-- comment\nSELECT 1; DROP TABLE users")
+                .unwrap()
+                .risk(),
             RiskClass::Destructive
         );
         assert_eq!(
@@ -496,7 +527,9 @@ mod tests {
             RiskClass::ReadOnly
         );
         assert_eq!(
-            classify_sql("WITH x AS (SELECT 1) SELECT * FROM x").unwrap().risk(),
+            classify_sql("WITH x AS (SELECT 1) SELECT * FROM x")
+                .unwrap()
+                .risk(),
             RiskClass::Mutating
         );
     }

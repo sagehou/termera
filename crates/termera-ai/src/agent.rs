@@ -147,7 +147,7 @@ pub enum AgentEvent {
 }
 
 /// Receives agent progress on the caller's thread.
-pub trait AgentSink {
+pub trait AgentSink: Send {
     fn event(&mut self, event: &AgentEvent);
 }
 
@@ -362,7 +362,12 @@ impl Agent {
                 let outcome = dispatcher
                     .dispatch(&call, scope, approver, &mut tool_sink)
                     .await?;
-                conversation.push_tool(call.id(), call.name(), outcome.text(), outcome.is_error())?;
+                conversation.push_tool(
+                    call.id(),
+                    call.name(),
+                    outcome.text(),
+                    outcome.is_error(),
+                )?;
             }
         }
         self.services.audit.record(

@@ -19,12 +19,7 @@ mod sse;
 pub use http::HttpTransport;
 pub use sse::{MAX_EVENT_BYTES, SseEvent, SseParser};
 
-use std::{
-    collections::VecDeque,
-    fmt,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::VecDeque, fmt, sync::Arc, time::Duration};
 
 use termera_domain::{CapabilityFuture, Error};
 
@@ -169,7 +164,14 @@ impl Endpoint {
         } else {
             self.path.as_str()
         };
-        format!("{}://{}{}{}{}", self.scheme.as_str(), host, port, path, suffix)
+        format!(
+            "{}://{}{}{}{}",
+            self.scheme.as_str(),
+            host,
+            port,
+            path,
+            suffix
+        )
     }
 
     fn display(&self) -> String {
@@ -182,9 +184,9 @@ fn parse_authority(authority: &str, scheme: Scheme) -> Result<(String, u16), Err
         let end = rest.find(']').ok_or(Error::InvalidInput)?;
         let host = &rest[..end];
         if host.is_empty()
-            || !host
-                .chars()
-                .all(|character| character.is_ascii_hexdigit() || character == ':' || character == '.')
+            || !host.chars().all(|character| {
+                character.is_ascii_hexdigit() || character == ':' || character == '.'
+            })
         {
             return Err(Error::InvalidInput);
         }
@@ -199,7 +201,9 @@ fn parse_authority(authority: &str, scheme: Scheme) -> Result<(String, u16), Err
         return Ok((host.to_ascii_lowercase(), port));
     }
     let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) => {
+        Some((host, port))
+            if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
             (host, parse_port(port)?)
         }
         Some(_) => return Err(Error::InvalidInput),
@@ -451,11 +455,7 @@ impl ModelRequest {
 
 impl fmt::Debug for ModelRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<&str> = self
-            .headers
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect();
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
         formatter
             .debug_struct("ModelRequest")
             .field("url", &self.url)
@@ -526,10 +526,7 @@ fn auth_headers(profile: &ProviderProfile, credential: &SecretText) -> Vec<(Stri
         )),
         ProviderKind::AnthropicCompatible => {
             headers.push(("x-api-key".to_owned(), credential.expose().to_owned()));
-            headers.push((
-                "anthropic-version".to_owned(),
-                "2023-06-01".to_owned(),
-            ));
+            headers.push(("anthropic-version".to_owned(), "2023-06-01".to_owned()));
         }
     }
     headers
@@ -586,7 +583,9 @@ impl Provider {
             return Err(Error::ResourceExhausted);
         }
         let body = match self.profile.kind() {
-            ProviderKind::OpenAiCompatible => openai::request_body(&self.profile, conversation, tools),
+            ProviderKind::OpenAiCompatible => {
+                openai::request_body(&self.profile, conversation, tools)
+            }
             ProviderKind::AnthropicCompatible => {
                 anthropic::request_body(&self.profile, conversation, tools)
             }
@@ -630,11 +629,7 @@ enum WireState {
 }
 
 impl WireState {
-    fn map(
-        &mut self,
-        event: &SseEvent,
-        pending: &mut VecDeque<ChatEvent>,
-    ) -> Result<(), Error> {
+    fn map(&mut self, event: &SseEvent, pending: &mut VecDeque<ChatEvent>) -> Result<(), Error> {
         match self {
             Self::OpenAi(state) => state.map(event, pending),
             Self::Anthropic(state) => state.map(event, pending),
@@ -710,7 +705,10 @@ mod tests {
             "gpt-test",
         )
         .unwrap();
-        assert_eq!(https.request_url(), "https://api.example.test/v1/chat/completions");
+        assert_eq!(
+            https.request_url(),
+            "https://api.example.test/v1/chat/completions"
+        );
         assert_eq!(https.endpoint(), "https://api.example.test/v1");
 
         let local = ProviderProfile::new(
@@ -723,12 +721,14 @@ mod tests {
             local.request_url(),
             "http://127.0.0.1:11434/v1/chat/completions"
         );
-        assert!(ProviderProfile::new(
-            ProviderKind::OpenAiCompatible,
-            "http://api.example.test/v1",
-            "gpt-test"
-        )
-        .is_err());
+        assert!(
+            ProviderProfile::new(
+                ProviderKind::OpenAiCompatible,
+                "http://api.example.test/v1",
+                "gpt-test"
+            )
+            .is_err()
+        );
         for bad in [
             "ftp://api.example.test",
             "https://user:secret@api.example.test",
@@ -766,8 +766,18 @@ mod tests {
             "https://api.anthropic.com/v1/messages"
         );
         assert!(profile.clone().with_max_output_tokens(0).is_err());
-        assert!(profile.clone().with_max_output_tokens(MAX_OUTPUT_TOKENS + 1).is_err());
-        assert!(profile.clone().with_request_timeout(Duration::ZERO).is_err());
+        assert!(
+            profile
+                .clone()
+                .with_max_output_tokens(MAX_OUTPUT_TOKENS + 1)
+                .is_err()
+        );
+        assert!(
+            profile
+                .clone()
+                .with_request_timeout(Duration::ZERO)
+                .is_err()
+        );
         assert!(profile.with_max_response_bytes(0).is_err());
     }
 

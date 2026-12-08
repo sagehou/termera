@@ -261,15 +261,18 @@ pub fn parse_bytes(bytes: &[u8], max_bytes: usize) -> Result<JsonRpcFrame, JsonR
     if bytes.len() > max_bytes {
         return Err(JsonRpcError::new(PARSE_ERROR, "frame is too large"));
     }
-    let value: Value =
-        serde_json::from_slice(bytes).map_err(|_| JsonRpcError::new(PARSE_ERROR, "invalid JSON"))?;
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|_| JsonRpcError::new(PARSE_ERROR, "invalid JSON"))?;
     parse_value(value)
 }
 
 /// Parse one already-decoded JSON value.
 pub fn parse_value(value: Value) -> Result<JsonRpcFrame, JsonRpcError> {
     let Value::Object(mut object) = value else {
-        return Err(JsonRpcError::new(INVALID_REQUEST, "frame must be an object"));
+        return Err(JsonRpcError::new(
+            INVALID_REQUEST,
+            "frame must be an object",
+        ));
     };
     if object.get("jsonrpc").and_then(Value::as_str) != Some(JSONRPC_VERSION) {
         return Err(JsonRpcError::new(
@@ -398,10 +401,7 @@ mod tests {
             panic!("expected a response");
         };
         assert_eq!(response.error().unwrap().code(), METHOD_NOT_FOUND);
-        assert_eq!(
-            response.error().unwrap().domain_error(),
-            Error::Unsupported
-        );
+        assert_eq!(response.error().unwrap().domain_error(), Error::Unsupported);
     }
 
     #[test]
@@ -417,10 +417,7 @@ mod tests {
             assert!(parse_value(value).is_err());
         }
         assert!(parse_bytes(b"not json", 1024).is_err());
-        assert_eq!(
-            parse_bytes(b"{}", 1).unwrap_err().code(),
-            PARSE_ERROR
-        );
+        assert_eq!(parse_bytes(b"{}", 1).unwrap_err().code(), PARSE_ERROR);
     }
 
     #[test]

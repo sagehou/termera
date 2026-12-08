@@ -8,11 +8,11 @@
 //! an adapter can implement [`McpTransport`] over stdio or an authenticated HTTP
 //! channel.
 
+use termera_domain::{CapabilityFuture, Error};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream},
     sync::Mutex,
 };
-use termera_domain::{CapabilityFuture, Error};
 
 /// Largest single frame accepted.
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
@@ -209,12 +209,12 @@ mod tests {
         let second = second.with_limit(16);
         {
             let mut writer = first.writer.lock().await;
-            writer.write_all(b"0123456789abcdef0123456789abcdef").await.unwrap();
+            writer
+                .write_all(b"0123456789abcdef0123456789abcdef")
+                .await
+                .unwrap();
         }
         drop(first);
-        assert_eq!(
-            second.receive_frame().await,
-            Err(Error::ResourceExhausted)
-        );
+        assert_eq!(second.receive_frame().await, Err(Error::ResourceExhausted));
     }
 }

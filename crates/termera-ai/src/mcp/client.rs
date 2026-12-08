@@ -13,8 +13,8 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use super::{
     jsonrpc::{
-        JsonRpcError, JsonRpcFrame, JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse,
-        METHOD_NOT_FOUND, parse_bytes,
+        JsonRpcError, JsonRpcFrame, JsonRpcId, JsonRpcNotification, JsonRpcRequest,
+        JsonRpcResponse, METHOD_NOT_FOUND, parse_bytes,
     },
     transport::{MAX_FRAME_BYTES, McpTransport},
 };
@@ -27,7 +27,7 @@ use crate::{
     sync::lock,
     tools::{
         RiskClass, TargetKind, ToolDefinition, ToolExecution, ToolExecutor, ToolOutcome,
-        ToolRegistry, validate, validate_schema, valid_tool_name,
+        ToolRegistry, valid_tool_name, validate, validate_schema,
     },
 };
 
@@ -479,8 +479,7 @@ impl McpClient {
             supports_resources: result.pointer("/capabilities/resources").is_some(),
             supports_prompts: result.pointer("/capabilities/prompts").is_some(),
         };
-        let notification =
-            JsonRpcNotification::new("notifications/initialized", None)?;
+        let notification = JsonRpcNotification::new("notifications/initialized", None)?;
         self.send_value(&notification.to_value()).await?;
         {
             let mut state = lock(&self.state);
@@ -573,7 +572,7 @@ impl McpClient {
             .into_iter()
             .find(|tool| tool.name == name)
             .ok_or(Error::NotFound)?;
-        if let Err(issue) = validate(&tool.schema, &arguments) {
+        if validate(&tool.schema, &arguments).is_err() {
             return Err(Error::InvalidInput);
         }
         let result = self
@@ -633,7 +632,9 @@ impl McpClient {
         if !self.policy.allow_resources || !info.supports_resources {
             return Err(Error::PermissionDenied);
         }
-        let result = self.request(scope, "resources/list", Some(json!({}))).await?;
+        let result = self
+            .request(scope, "resources/list", Some(json!({})))
+            .await?;
         let mut resources = Vec::new();
         if let Some(list) = result.get("resources").and_then(Value::as_array) {
             for value in list {
@@ -904,13 +905,20 @@ impl ToolExecutor for McpToolExecutor {
     ) -> CapabilityFuture<'a, ToolOutcome> {
         Box::pin(async move {
             let name = execution.call().name();
-            let Some(tool) = self.client.tools().into_iter().find(|tool| {
-                namespaced(&self.client.server, &tool.name) == name
-            }) else {
+            let Some(tool) = self
+                .client
+                .tools()
+                .into_iter()
+                .find(|tool| namespaced(&self.client.server, &tool.name) == name)
+            else {
                 return Err(Error::NotFound);
             };
             self.client
-                .call_tool(execution.scope(), &tool.name, execution.call().arguments().clone())
+                .call_tool(
+                    execution.scope(),
+                    &tool.name,
+                    execution.call().arguments().clone(),
+                )
                 .await
         })
     }
@@ -923,11 +931,13 @@ pub fn namespaced(server: &str, tool: &str) -> String {
     name.push_str(server);
     name.push_str("__");
     for character in tool.chars() {
-        name.push(if character.is_ascii_alphanumeric() || character == '_' || character == '-' {
-            character.to_ascii_lowercase()
-        } else {
-            '_'
-        });
+        name.push(
+            if character.is_ascii_alphanumeric() || character == '_' || character == '-' {
+                character.to_ascii_lowercase()
+            } else {
+                '_'
+            },
+        );
     }
     if name.len() > 64 {
         name.truncate(64);
@@ -1006,8 +1016,12 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(tool.name(), "read_file");
-        assert!(parse_tool(&json!({"name": "read file", "inputSchema": {"type": "object"}})).is_none());
-        assert!(parse_tool(&json!({"name": "read_file", "inputSchema": {"type": "string"}})).is_none());
+        assert!(
+            parse_tool(&json!({"name": "read file", "inputSchema": {"type": "object"}})).is_none()
+        );
+        assert!(
+            parse_tool(&json!({"name": "read_file", "inputSchema": {"type": "string"}})).is_none()
+        );
         assert!(parse_tool(&json!({"name": "read_file"})).is_none());
     }
 

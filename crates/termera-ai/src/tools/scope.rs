@@ -9,12 +9,7 @@
 
 use termera_domain::{ConnectionId, Error, Owner, SessionId};
 
-use crate::{
-    bounded::BoundedSet,
-    context::ToolCall,
-    runtime::CallScope,
-    tools::ToolDefinition,
-};
+use crate::{bounded::BoundedSet, context::ToolCall, runtime::CallScope, tools::ToolDefinition};
 
 /// Most sessions one grant may include.
 pub const MAX_SCOPE_SESSIONS: usize = 64;
@@ -156,11 +151,7 @@ impl ScopeGrant {
             }
             ToolTarget::Path(path) => {
                 let path = normalize_path(path)?;
-                if self
-                    .roots
-                    .iter()
-                    .any(|root| root_contains(root, &path))
-                {
+                if self.roots.iter().any(|root| root_contains(root, &path)) {
                     Ok(())
                 } else {
                     Err(Error::PermissionDenied)
@@ -323,9 +314,7 @@ pub fn valid_tool_name(name: &str) -> bool {
     name.len() <= 64
         && (first.is_ascii_lowercase() || first.is_ascii_digit())
         && bytes.all(|byte| {
-            byte.is_ascii_lowercase()
-                || byte.is_ascii_digit()
-                || matches!(byte, b'_' | b'-' | b'.')
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-' | b'.')
         })
 }
 
@@ -344,12 +333,21 @@ mod tests {
 
     #[test]
     fn paths_are_normalized_and_cannot_escape() {
-        assert_eq!(normalize_path("/work/proj/./src").unwrap(), "/work/proj/src");
+        assert_eq!(
+            normalize_path("/work/proj/./src").unwrap(),
+            "/work/proj/src"
+        );
         assert_eq!(normalize_path("/work/proj/../a").unwrap(), "/work/a");
         assert_eq!(normalize_path("/").unwrap(), "/");
-        assert_eq!(normalize_path("C:\\Work\\Proj\\..\\a").unwrap(), "C:/Work/a");
+        assert_eq!(
+            normalize_path("C:\\Work\\Proj\\..\\a").unwrap(),
+            "C:/Work/a"
+        );
         assert_eq!(normalize_path("C:\\").unwrap(), "C:/");
-        assert_eq!(normalize_path("/work/../../etc"), Err(Error::PermissionDenied));
+        assert_eq!(
+            normalize_path("/work/../../etc"),
+            Err(Error::PermissionDenied)
+        );
         assert_eq!(normalize_path("relative/path"), Err(Error::InvalidInput));
         assert_eq!(normalize_path("/work/a:b"), Err(Error::InvalidInput));
         assert_eq!(normalize_path(""), Err(Error::InvalidInput));
@@ -371,7 +369,11 @@ mod tests {
             Err(Error::PermissionDenied)
         );
         assert!(grant.permits(&ToolTarget::Connection(connection)).is_ok());
-        assert!(grant.permits(&ToolTarget::Path("/work/a".to_owned())).is_ok());
+        assert!(
+            grant
+                .permits(&ToolTarget::Path("/work/a".to_owned()))
+                .is_ok()
+        );
         assert_eq!(
             grant.permits(&ToolTarget::Path("/workspace/a".to_owned())),
             Err(Error::PermissionDenied)

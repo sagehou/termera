@@ -17,8 +17,8 @@ use crate::{
     runtime::CallScope,
     tools::{
         ApprovalDecision, ApprovalPolicy, ApprovalRequest, Approvals, Approver, DEFAULT_PLAN_TTL,
-        PolicyDecision, RiskClass, ScopeGrant, ToolDefinition, ToolExecution, ToolOutcome, ToolPlan,
-        ToolRegistry, ToolTarget, validate,
+        PolicyDecision, RiskClass, ScopeGrant, ToolDefinition, ToolExecution, ToolOutcome,
+        ToolPlan, ToolRegistry, ToolTarget, validate,
     },
 };
 
@@ -109,7 +109,7 @@ impl ToolReport {
 }
 
 /// Progress notifications for a client.
-pub trait ToolSink {
+pub trait ToolSink: Send {
     fn proposed(&mut self, _plan: &ToolPlan) {}
 
     fn started(&mut self, _definition: &ToolDefinition, _target: &ToolTarget) {}
@@ -289,10 +289,7 @@ impl Dispatcher {
                 .with_preview(definition.description(), call.arguments());
                 let plan = self.approvals.propose(plan)?;
                 sink.proposed(&plan);
-                match approver
-                    .decide(&ApprovalRequest::new(plan.clone()))
-                    .await?
-                {
+                match approver.decide(&ApprovalRequest::new(plan.clone())).await? {
                     ApprovalDecision::Approve => {
                         let consent = self.approvals.approve(self.owner, plan.id())?;
                         self.approvals.consume(&consent)?;
@@ -318,9 +315,7 @@ impl Dispatcher {
                             "denied",
                             Some(&reason),
                         );
-                        return Ok(ToolOutcome::error(format!(
-                            "operator denied: {reason}"
-                        )));
+                        return Ok(ToolOutcome::error(format!("operator denied: {reason}")));
                     }
                 }
             }

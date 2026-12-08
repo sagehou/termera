@@ -164,7 +164,11 @@ impl State {
                 let Some(block) = value.get("content_block") else {
                     return Ok(());
                 };
-                match block.get("type").and_then(Value::as_str).unwrap_or_default() {
+                match block
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                {
                     "tool_use" => self.start_tool(block)?,
                     "text" => {
                         if let Some(text) = block.get("text").and_then(Value::as_str) {
@@ -180,7 +184,11 @@ impl State {
                 let Some(delta) = value.get("delta") else {
                     return Ok(());
                 };
-                match delta.get("type").and_then(Value::as_str).unwrap_or_default() {
+                match delta
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                {
                     "text_delta" => {
                         if let Some(text) = delta.get("text").and_then(Value::as_str) {
                             if !text.is_empty() {
@@ -198,10 +206,7 @@ impl State {
             }
             "content_block_stop" => self.flush_tool(pending)?,
             "message_delta" => {
-                if let Some(reason) = value
-                    .pointer("/delta/stop_reason")
-                    .and_then(Value::as_str)
-                {
+                if let Some(reason) = value.pointer("/delta/stop_reason").and_then(Value::as_str) {
                     self.finish = Some(finish_reason(reason));
                 }
                 if let Some(output) = value
@@ -239,7 +244,10 @@ impl State {
             return Err(Error::Unavailable);
         }
         let id = block.get("id").and_then(Value::as_str).unwrap_or_default();
-        let name = block.get("name").and_then(Value::as_str).unwrap_or_default();
+        let name = block
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if id.is_empty() || id.len() > 128 || name.is_empty() || name.len() > 64 {
             return Err(Error::Unavailable);
         }
@@ -272,9 +280,7 @@ impl State {
             serde_json::from_str(&tool.arguments).map_err(|_| Error::InvalidInput)?
         };
         pending.push_back(ChatEvent::ToolCall(ToolCall::new(
-            tool.id,
-            tool.name,
-            arguments,
+            tool.id, tool.name, arguments,
         )?));
         Ok(())
     }
@@ -350,9 +356,7 @@ mod tests {
         .unwrap();
         let mut conversation = conversation();
         let call = ToolCall::new("call_1", "terminal.read", json!({"path": "src"})).unwrap();
-        conversation
-            .push_assistant("", vec![call])
-            .unwrap();
+        conversation.push_assistant("", vec![call]).unwrap();
         conversation
             .push_tool("call_1", "terminal.read", "one", false)
             .unwrap();
@@ -429,7 +433,10 @@ mod tests {
             .unwrap();
         state
             .map(
-                &event("content_block_stop", r#"{"type":"content_block_stop","index":1}"#),
+                &event(
+                    "content_block_stop",
+                    r#"{"type":"content_block_stop","index":1}"#,
+                ),
                 &mut pending,
             )
             .unwrap();
@@ -443,7 +450,10 @@ mod tests {
             )
             .unwrap();
         state
-            .map(&event("message_stop", r#"{"type":"message_stop"}"#), &mut pending)
+            .map(
+                &event("message_stop", r#"{"type":"message_stop"}"#),
+                &mut pending,
+            )
             .unwrap();
 
         let events: Vec<ChatEvent> = pending.into_iter().collect();
@@ -464,9 +474,6 @@ mod tests {
         );
         let mut state = State::new();
         let mut pending = VecDeque::new();
-        assert_eq!(
-            state.map(&error, &mut pending),
-            Err(Error::Unavailable)
-        );
+        assert_eq!(state.map(&error, &mut pending), Err(Error::Unavailable));
     }
 }

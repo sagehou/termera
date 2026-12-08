@@ -325,7 +325,10 @@ fn sensitive_key(key: &str) -> Option<SecretKind> {
     if normalized.contains("privatekey") {
         return Some(SecretKind::PrivateKey);
     }
-    if normalized.contains("password") || normalized.ends_with("passwd") || normalized.ends_with("pwd") {
+    if normalized.contains("password")
+        || normalized.ends_with("passwd")
+        || normalized.ends_with("pwd")
+    {
         return Some(SecretKind::Password);
     }
     if normalized.contains("apikey") {
@@ -406,7 +409,10 @@ mod tests {
         assert!(!redacted.contains("MIIEow"));
         assert!(redacted.contains("redacted private key block"));
 
-        let url = format!("postgres://{}:{}@db.example.test:5432/app", "alice", "hunter2");
+        let url = format!(
+            "postgres://{}:{}@db.example.test:5432/app",
+            "alice", "hunter2"
+        );
         assert!(detect_secrets(&url).contains(&SecretKind::UrlCredentials));
         assert_eq!(
             redact_text(&url),

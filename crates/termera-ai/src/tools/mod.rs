@@ -13,9 +13,9 @@ mod schema;
 mod scope;
 
 pub use policy::{
-    ApprovalDecision, ApprovalMode, ApprovalPolicy, ApprovalRequest, Approver, Approvals,
-    AutoApprover, Consent, DEFAULT_PLAN_TTL, MAX_PENDING_PLANS, MAX_PLAN_PREVIEW_CHARS, PolicyDecision,
-    ToolPlan,
+    ApprovalDecision, ApprovalMode, ApprovalPolicy, ApprovalRequest, Approvals, Approver,
+    AutoApprover, Consent, DEFAULT_PLAN_TTL, MAX_PENDING_PLANS, MAX_PLAN_PREVIEW_CHARS,
+    PolicyDecision, ToolPlan,
 };
 pub use risk::{
     MAX_COMMAND_CHARS, MAX_COMMAND_REASONS, RiskAssessment, RiskClass, classify_command,
@@ -27,12 +27,12 @@ pub use scope::{
     MAX_WORKSPACE_ROOTS, ScopeGrant, ToolExecution, ToolTarget, normalize_path, valid_tool_name,
 };
 
-use std::{fmt, sync::Mutex, sync::Arc};
+use std::{fmt, sync::Arc, sync::Mutex};
 
 use serde_json::{Value, json};
 use termera_domain::{CapabilityFuture, Error};
 
-use crate::{bounded::bounded_text, context::ToolCall, sync::lock};
+use crate::{bounded::bounded_text, sync::lock};
 
 /// Longest tool name.
 pub const MAX_TOOL_NAME_CHARS: usize = 64;
@@ -261,10 +261,8 @@ impl ToolOutcome {
 
 /// The capability adapter that performs a tool call.
 pub trait ToolExecutor: Send + Sync {
-    fn execute<'a>(
-        &'a self,
-        execution: &'a ToolExecution<'a>,
-    ) -> CapabilityFuture<'a, ToolOutcome>;
+    fn execute<'a>(&'a self, execution: &'a ToolExecution<'a>)
+    -> CapabilityFuture<'a, ToolOutcome>;
 }
 
 struct Entry {
@@ -505,7 +503,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::runtime::{CallScope, Cancellation};
+    use crate::runtime::CallScope;
     use termera_domain::{Owner, TenantId, UserId};
 
     fn owner() -> Owner {
@@ -547,22 +545,26 @@ mod tests {
     #[test]
     fn definitions_validate_names_and_schemas() {
         assert!(definition().name() == "terminal.read");
-        assert!(ToolDefinition::new(
-            "Terminal.Read",
-            "x",
-            json!({"type": "object"}),
-            RiskClass::ReadOnly,
-            TargetKind::None
-        )
-        .is_err());
-        assert!(ToolDefinition::new(
-            "terminal.read",
-            "",
-            json!({"type": "object"}),
-            RiskClass::ReadOnly,
-            TargetKind::None
-        )
-        .is_err());
+        assert!(
+            ToolDefinition::new(
+                "Terminal.Read",
+                "x",
+                json!({"type": "object"}),
+                RiskClass::ReadOnly,
+                TargetKind::None
+            )
+            .is_err()
+        );
+        assert!(
+            ToolDefinition::new(
+                "terminal.read",
+                "",
+                json!({"type": "object"}),
+                RiskClass::ReadOnly,
+                TargetKind::None
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -641,6 +643,10 @@ mod tests {
     fn the_standard_catalog_is_valid() {
         let definitions = standard_definitions().unwrap();
         assert!(definitions.len() >= 8);
-        assert!(definitions.iter().any(|tool| tool.name() == "database.query"));
+        assert!(
+            definitions
+                .iter()
+                .any(|tool| tool.name() == "database.query")
+        );
     }
 }

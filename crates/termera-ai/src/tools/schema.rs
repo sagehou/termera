@@ -159,18 +159,12 @@ fn check_value(
         }
     }
     if let Some(minimum) = object.get("minimum").and_then(Value::as_f64) {
-        if instance
-            .as_f64()
-            .is_some_and(|value| value < minimum)
-        {
+        if instance.as_f64().is_some_and(|value| value < minimum) {
             return Err(SchemaIssue::new(path.clone(), "minimum"));
         }
     }
     if let Some(maximum) = object.get("maximum").and_then(Value::as_f64) {
-        if instance
-            .as_f64()
-            .is_some_and(|value| value > maximum)
-        {
+        if instance.as_f64().is_some_and(|value| value > maximum) {
             return Err(SchemaIssue::new(path.clone(), "maximum"));
         }
     }
@@ -196,10 +190,7 @@ fn check_value(
             if let Some(required) = object.get("required").and_then(Value::as_array) {
                 for name in required.iter().filter_map(Value::as_str) {
                     if !entries.contains_key(name) {
-                        return Err(SchemaIssue::new(
-                            format!("{path}.{name}"),
-                            "required",
-                        ));
+                        return Err(SchemaIssue::new(format!("{path}.{name}"), "required"));
                     }
                 }
             }

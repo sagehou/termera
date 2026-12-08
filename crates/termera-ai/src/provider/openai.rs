@@ -7,10 +7,7 @@ use std::collections::VecDeque;
 use serde_json::{Value, json};
 use termera_domain::Error;
 
-use super::{
-    ChatEvent, FinishReason, ProviderProfile, TokenUsage,
-    sse::SseEvent,
-};
+use super::{ChatEvent, FinishReason, ProviderProfile, TokenUsage, sse::SseEvent};
 use crate::{
     context::{Conversation, MAX_TOOL_ARGUMENT_BYTES, MAX_TOOL_CALLS_PER_MESSAGE, Role, ToolCall},
     tools::ToolDefinition,
@@ -197,11 +194,7 @@ impl State {
 
     fn extend_tool(&mut self, call: &Value) -> Result<(), Error> {
         let index = call.get("index").and_then(Value::as_u64).unwrap_or(0);
-        let position = match self
-            .tools
-            .iter()
-            .position(|builder| builder.index == index)
-        {
+        let position = match self.tools.iter().position(|builder| builder.index == index) {
             Some(position) => position,
             None => {
                 if self.tools.len() >= MAX_TOOL_CALLS_PER_MESSAGE {
@@ -364,9 +357,7 @@ mod tests {
         let mut pending = VecDeque::new();
         state
             .map(
-                &event(
-                    r#"{"choices":[{"delta":{"content":"hello "},"finish_reason":null}]}"#,
-                ),
+                &event(r#"{"choices":[{"delta":{"content":"hello "},"finish_reason":null}]}"#),
                 &mut pending,
             )
             .unwrap();

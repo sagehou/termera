@@ -2,18 +2,14 @@
 
 //! Provider streaming, bounded context, cancellation and error mapping.
 
-use std::{
-    collections::VecDeque,
-    sync::Mutex,
-    time::Duration,
-};
+use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use termera_ai::{
-    CallScope, Conversation, ContextItem, ContextPolicy, SecretText,
+    CallScope, ContextItem, ContextPolicy, Conversation, SecretText,
     provider::{
-        ChatEvent, FinishReason, ModelBody, ModelRequest, ModelResponse, ModelTransport,
-        Provider, ProviderKind, ProviderProfile, TokenUsage,
+        ChatEvent, FinishReason, ModelBody, ModelRequest, ModelResponse, ModelTransport, Provider,
+        ProviderKind, ProviderProfile, TokenUsage,
     },
 };
 use termera_domain::{CapabilityFuture, Error, Owner, TenantId, UserId};
@@ -204,15 +200,19 @@ async fn context_attachments_refuse_secrets_without_authorization() {
         conversation.attach(item.clone(), ContextPolicy::new()),
         Err(Error::PermissionDenied)
     );
-    assert!(conversation
-        .attach(item, ContextPolicy::with_secret_authorization())
-        .is_ok());
-    assert!(conversation
-        .messages()
-        .last()
-        .unwrap()
-        .text()
-        .contains("terminal output"));
+    assert!(
+        conversation
+            .attach(item, ContextPolicy::with_secret_authorization())
+            .is_ok()
+    );
+    assert!(
+        conversation
+            .messages()
+            .last()
+            .unwrap()
+            .text()
+            .contains("terminal output")
+    );
 }
 
 #[tokio::test]

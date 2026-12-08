@@ -35,9 +35,7 @@ use crate::{
     runtime::{CallScope, Cancellation},
     secret::SecretText,
     sync::lock,
-    tools::{
-        ApprovalPolicy, Approvals, Approver, ScopeGrant, ToolDefinition, ToolRegistry,
-    },
+    tools::{ApprovalPolicy, Approvals, Approver, ScopeGrant, ToolDefinition, ToolRegistry},
 };
 
 /// Server name reported during the handshake.
@@ -331,14 +329,11 @@ impl McpServer {
                 self.call_tool(state, id, request.params(), cancellation, deadline)
                     .await
             }
-            "resources/list" => {
-                JsonRpcResponse::success(id, json!({"resources": []}))
-            }
+            "resources/list" => JsonRpcResponse::success(id, json!({"resources": []})),
             "prompts/list" => JsonRpcResponse::success(id, json!({"prompts": []})),
-            _ => JsonRpcResponse::failure(
-                id,
-                JsonRpcError::new(METHOD_NOT_FOUND, "unknown method"),
-            ),
+            _ => {
+                JsonRpcResponse::failure(id, JsonRpcError::new(METHOD_NOT_FOUND, "unknown method"))
+            }
         }
     }
 
@@ -379,14 +374,14 @@ impl McpServer {
             .cloned()
             .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
         if self.tools.definition(name).is_none() {
-            return JsonRpcResponse::failure(
-                id,
-                JsonRpcError::new(INVALID_PARAMS, "unknown tool"),
-            );
+            return JsonRpcResponse::failure(id, JsonRpcError::new(INVALID_PARAMS, "unknown tool"));
         }
         let call_id = format!(
             "mcp_{}",
-            state.next_call.fetch_add(1, Ordering::AcqRel).saturating_add(1)
+            state
+                .next_call
+                .fetch_add(1, Ordering::AcqRel)
+                .saturating_add(1)
         );
         let call = match ToolCall::new(call_id, name, arguments) {
             Ok(call) => call,
@@ -405,8 +400,7 @@ impl McpServer {
             grants: self.grants.clone(),
             approvals: self.approvals.clone(),
             audit: self.audit.clone(),
-            limits: DispatchLimits::new()
-                .with_max_output_chars(self.limits.max_result_bytes),
+            limits: DispatchLimits::new().with_max_output_chars(self.limits.max_result_bytes),
         }) {
             Ok(dispatcher) => dispatcher,
             Err(error) => {
@@ -446,14 +440,12 @@ impl McpServer {
                 id,
                 JsonRpcError::new(REQUEST_CANCELLED, "request deadline exceeded"),
             ),
-            Err(Error::PermissionDenied) => JsonRpcResponse::failure(
-                id,
-                JsonRpcError::new(UNAUTHORIZED, "permission denied"),
-            ),
-            Err(error) => JsonRpcResponse::failure(
-                id,
-                JsonRpcError::new(INTERNAL_ERROR, error.code()),
-            ),
+            Err(Error::PermissionDenied) => {
+                JsonRpcResponse::failure(id, JsonRpcError::new(UNAUTHORIZED, "permission denied"))
+            }
+            Err(error) => {
+                JsonRpcResponse::failure(id, JsonRpcError::new(INTERNAL_ERROR, error.code()))
+            }
         }
     }
 
@@ -477,11 +469,7 @@ impl McpServer {
         }
     }
 
-    async fn send(
-        &self,
-        transport: &Arc<dyn McpTransport>,
-        value: &Value,
-    ) -> Result<(), Error> {
+    async fn send(&self, transport: &Arc<dyn McpTransport>, value: &Value) -> Result<(), Error> {
         let encoded = serde_json::to_vec(value).map_err(|_| Error::Internal)?;
         if encoded.len() > self.limits.max_message_bytes {
             return Err(Error::ResourceExhausted);
@@ -533,7 +521,11 @@ mod tests {
     fn limits_are_bounded() {
         assert!(McpServerLimits::new().with_max_pending(0).is_err());
         assert!(McpServerLimits::new().with_max_pending(65).is_err());
-        assert!(McpServerLimits::new().with_request_timeout(Duration::ZERO).is_err());
+        assert!(
+            McpServerLimits::new()
+                .with_request_timeout(Duration::ZERO)
+                .is_err()
+        );
         assert!(McpServerLimits::new().with_max_message_bytes(1).is_err());
         assert!(McpServerLimits::new().with_max_result_bytes(0).is_err());
         assert_eq!(McpServerLimits::new().max_pending(), MAX_PENDING_REQUESTS);
