@@ -953,7 +953,11 @@ pub(super) fn select_remote(window: &ShellWindow, gui: &Gui, id: ConnectionId) {
         ConnectionTarget::Ftp { username, .. } => username,
         ConnectionTarget::WebDav { username, .. } => username,
         ConnectionTarget::S3 { access_key, .. } => access_key,
-        ConnectionTarget::LocalShell | ConnectionTarget::Vnc { .. } => return,
+        ConnectionTarget::Rdp { username, .. } => username,
+        ConnectionTarget::X11 { username, .. } => username.as_deref().unwrap_or_default(),
+        ConnectionTarget::LocalShell
+        | ConnectionTarget::Vnc { .. }
+        | ConnectionTarget::Spice { .. } => return,
     };
     window.set_files_remote_user(username.to_owned().into());
     shell.files.remote.profile = Some(item.profile.clone());

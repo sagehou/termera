@@ -137,6 +137,9 @@ impl From<AvailableConnection> for Connection {
             ConnectionTarget::LocalShell => "local_shell",
             ConnectionTarget::Ssh { .. } => "ssh",
             ConnectionTarget::Vnc { .. } => "vnc",
+            ConnectionTarget::Rdp { .. } => "rdp",
+            ConnectionTarget::Spice { .. } => "spice",
+            ConnectionTarget::X11 { .. } => "x11",
             ConnectionTarget::Ftp {
                 explicit_tls: true, ..
             } => "ftps",
