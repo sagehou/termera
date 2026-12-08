@@ -283,11 +283,10 @@ jobs:
           persist-credentials: false
       - name: Start TiDB
         run: |
-          docker run -d --name tidb -p 4000:4000 pingcap/tidb:v8.5.0 \
+          docker run -d --name tidb -p 4000:4000 -p 10080:10080 pingcap/tidb:v8.5.0 \
             --store=unistore --path=/tmp/tidb
           for attempt in $(seq 1 90); do
-            if (echo > /dev/tcp/127.0.0.1/4000) >/dev/null 2>&1; then
-              docker logs tidb | tail -50
+            if curl -fsS http://127.0.0.1:10080/status >/dev/null; then
               exit 0
             fi
             sleep 1
