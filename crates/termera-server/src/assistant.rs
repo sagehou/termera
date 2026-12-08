@@ -494,7 +494,13 @@ impl Assistant {
         let _ = client.initialize(scope).await?;
         let _ = client.list_tools(scope).await?;
         let registered = client.register_into(&self.registry(owner))?;
-        let _ = lock(&self.mcp).insert((owner, alias.to_owned()), client);
+        let mut mcp = lock(&self.mcp);
+        if mcp.contains_key(&(owner, alias.to_owned()))
+            || mcp.keys().filter(|(key, _)| key.0 == owner).count() >= MAX_MCP_PER_OWNER
+        {
+            return Err(Error::ResourceExhausted);
+        }
+        let _ = mcp.insert((owner, alias.to_owned()), client);
         self.audit.record(
             owner,
             AuditCategory::Mcp,
@@ -632,6 +638,10 @@ impl Assistant {
         let shared = Arc::new(RunShared::new());
         {
             let mut runs = lock(&self.runs);
+            if runs.keys().filter(|(key, _)| key.0 == owner).count() >= MAX_RUNS_PER_OWNER {
+                let _ = lock(&self.active).remove(&(owner, request.conversation));
+                return Err(Error::ResourceExhausted);
+            }
             let _ = runs.insert((owner, run_id), shared.clone());
         }
         self.audit.record(
@@ -786,11 +796,12 @@ impl Assistant {
         owner: Owner,
         now: Instant,
     ) {
-        let expired: Vec<u64> = runs
-            .iter()
-            .filter(|(key, run)| key.0 == owner && run.expired(now))
-            .map(|(key, _)| key.1)
-            .collect();
+        let mut expired = Vec::new();
+        for (key, run) in runs.iter() {
+            if key.0 == owner && run.expired(now) {
+                expired.push(key.1);
+            }
+        }
         for run in expired {
             let _ = runs.remove(&(owner, run));
         }

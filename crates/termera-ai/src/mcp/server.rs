@@ -270,7 +270,7 @@ impl McpServer {
     }
 
     async fn serve_frames(
-        &self,
+        self: &Arc<Self>,
         state: &Arc<ServerState>,
         transport: &Arc<dyn McpTransport>,
         scope: &CallScope,
