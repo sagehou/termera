@@ -338,7 +338,7 @@ fn parse_proc_stat(text: &str) -> Option<(CpuTimes, Vec<CpuTimes>)> {
         } else {
             let label = rest.split_whitespace().next().unwrap_or_default();
             if !label.is_empty() && label.chars().all(|character| character.is_ascii_digit()) {
-                per_core.extend(parse_cpu_times(rest));
+                per_core.extend(parse_cpu_times(&rest[label.len()..]));
             }
         }
     }
@@ -655,10 +655,14 @@ fn parse_ipv6(text: &str) -> Option<Ipv6Addr> {
         return None;
     }
     let mut bytes = [0u8; 16];
-    for index in 0..4 {
-        let chunk = &text[index * 8..(index + 1) * 8];
+    for (chunk, target) in text
+        .as_bytes()
+        .chunks_exact(8)
+        .zip(bytes.chunks_exact_mut(4))
+    {
+        let chunk = std::str::from_utf8(chunk).ok()?;
         let value = u32::from_str_radix(chunk, 16).ok()?.swap_bytes();
-        bytes[index * 4..(index + 1) * 4].copy_from_slice(&value.to_be_bytes());
+        target.copy_from_slice(&value.to_be_bytes());
     }
     Some(Ipv6Addr::from(bytes))
 }
