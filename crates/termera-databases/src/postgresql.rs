@@ -355,6 +355,25 @@ struct PostgresConnection {
     state: Arc<ConnectionState>,
 }
 
+impl Drop for PostgresConnection {
+    fn drop(&mut self) {
+        let client = self
+            .state
+            .client
+            .try_lock()
+            .ok()
+            .and_then(|mut client| client.take());
+        if let Some(client) = client {
+            // `postgres::Client::drop` blocks on its own connection runtime.
+            // Finish it on a plain thread so dropping a connection from inside
+            // the Tokio runtime cannot start a nested runtime.
+            std::thread::spawn(move || {
+                let _ = client.close();
+            });
+        }
+    }
+}
+
 impl DatabaseConnection for PostgresConnection {
     fn engine(&self) -> DatabaseEngine {
         self.engine

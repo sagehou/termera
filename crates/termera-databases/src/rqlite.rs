@@ -306,10 +306,12 @@ fn rows_from_result(result: &JsonValue, activity: QueryActivity) -> Result<Query
 
 fn affected_from_result(result: &JsonValue) -> Result<QueryResult, Error> {
     statement_error(result)?;
+    // rqlite omits `rows_affected` for some DDL statements. Treat a missing
+    // count as zero rather than turning a successful statement into an error.
     let rows_affected = result
         .get("rows_affected")
         .and_then(JsonValue::as_u64)
-        .ok_or(Error::Unavailable)?;
+        .unwrap_or(0);
     let last_insert_id = result.get("last_insert_id").and_then(JsonValue::as_i64);
     Ok(QueryResult::affected(rows_affected, last_insert_id))
 }
@@ -478,6 +480,16 @@ mod tests {
             cell_value(&JsonValue::Null, Some("text")).unwrap(),
             Value::Null
         );
+    }
+
+    #[test]
+    fn ddl_results_without_rows_affected_are_zero() {
+        let result = serde_json::json!({});
+        let affected = affected_from_result(&result)
+            .unwrap()
+            .as_affected()
+            .expect("affected result");
+        assert_eq!(affected.rows_affected(), 0);
     }
 
     #[test]
