@@ -9,12 +9,15 @@ P20 [#16](https://github.com/sagehou/termera/issues/16) is delivered by the UI-i
 | OpenAI-compatible provider | Request body, headers and base URL; streamed text, tool calls and usage; `[DONE]` handling; status mapping. |
 | Anthropic-compatible provider | `/messages` request with a merged system prompt and tool-result blocks; message, content-block and usage events. |
 | Streaming boundaries | Incremental SSE parsing across chunks, multiline data, comments, oversized events, oversized responses and an unterminated stream. |
-| Cancellation | A cancelled scope stops a pending provider read; MCP cancellation reaches the server and interrupts a running executor. |
-| Context and secrets | Bounded history, context limits, refusal of credentials without explicit authorization, tool-output redaction, untrusted framing and injection warnings. |
-| Tool contract | Schema validation before registration and execution, target resolution, command and SQL risk classification, grant enforcement, policy decisions, consent single use and expiry. |
+| Cancellation | A cancelled scope stops a pending provider read; MCP cancellation reaches the server and interrupts a running executor; closing a connection cancels an admitted but unfinished call. |
+| Context and secrets | Bounded history, context limits, refusal of credentials in either the text or the label without explicit authorization, tool-output redaction, untrusted framing and injection warnings. |
+| Tool contract | Schema validation before registration and execution, including `required` without a `properties` block, target resolution, command and SQL risk classification, grant enforcement, per-tool trusted mode, consent single use and expiry. |
+| Command risk | Quoted tokens, environment assignments, wrapper commands (`env`, `nice`, `timeout`, `flock`, `xargs` and the rest), `$(...)`, `<(...)`, backtick substitutions and unparsed-input rejection. |
+| SQL risk | Plain `EXPLAIN` is read-only, `EXPLAIN ANALYZE` keeps the explained statement's risk, a `PRAGMA` write is a mutation and only the read allowlist stays read-only; `database.query` takes its risk from the statement. |
 | Agent loop | Confirmation and execution, denial returned to the conversation, out-of-scope refusal, read-only tool filtering, skill narrowing, step budget and completion events. |
-| MCP | Framed transport, handshake and version check, authentication rejection, tool discovery, schema-checked calls, policy denial, disabled server, allowlisted tools and cancellation. |
-| Audit | Owner scoping, bounded ring, redacted detail and stable action codes. |
+| MCP | Framed transport, handshake and version check, connection authentication before the handshake, owner-bound client scopes, atomic pending admission and duplicate-id rejection, tool discovery, schema-checked calls, policy denial, disabled server, allowlisted tools, cancellation and close cleanup. |
+| Audit | One bounded ring per owner with an owner cap, redacted detail and stable action codes; a busy owner cannot evict another owner's entries. |
+| Server entry | `termera-server::assistant::Assistant` wires providers, conversations, runs, approval decisions, Skills and MCP registration into the v1 contract and Web routes, with bounded owner-scoped state and a cross-owner rejection test. |
 
 ## Local command set
 
@@ -30,7 +33,8 @@ python3 -B -m unittest discover -s tools -p 'test_*.py'
 
 | Workflow | Run | Jobs and result |
 |---|---|---|
-| `.github/workflows/ai.yml` | [48092888600](https://github.com/sagehou/termera/actions/runs/48092888600) | `Contracts and agent` (formatting, dependency boundaries, Clippy, the AI suite) passed on Ubuntu 24.04; `Compatibility` passed on Windows 2025 and macOS 15 Intel. |
-| `.github/workflows/ci.yml` | [48092888745](https://github.com/sagehou/termera/actions/runs/48092888745) | The full workspace suite (formatting, check, boundaries, Clippy and tests) passed on Linux, Windows 2025 and macOS 15 Intel. |
+| `.github/workflows/ai.yml` | [48125747024](https://github.com/sagehou/termera/actions/runs/48125747024) | `Contracts and agent` (formatting, dependency boundaries, Clippy, the AI suite) passed on Ubuntu 24.04; `Compatibility` passed on Windows 2025 and macOS 15 Intel. |
+| `.github/workflows/ci.yml` | [48125746970](https://github.com/sagehou/termera/actions/runs/48125746970) | The full workspace suite (formatting, check, boundaries, Clippy and tests) passed on Linux, Windows 2025 and macOS 15 Intel, including the `termera-server` assistant tests. |
+| `.github/workflows/web-service.yml` | [48125746779](https://github.com/sagehou/termera/actions/runs/48125746779) | The server built and passed Clippy and tests with `web-proof` and `web-service`, including the v1/Web assistant routes and the scoped body limit. |
 
-The code commit is `b16a293`. This environment does not install dependencies, compile, or run tests locally; hosted CI is the acceptance evidence. Merging, closing the issue and releasing remain with the repository owner.
+The code commit is `eb16ba3`. The review round that hardened the risk classifiers, trusted-mode policy, MCP lifecycle and owner checks, audit isolation, context and Skill secret checks, schema `required`, and the server entry is included. This environment does not install dependencies, compile, or run tests locally; hosted CI is the acceptance evidence. Merging, closing the issue and releasing remain with the repository owner.
