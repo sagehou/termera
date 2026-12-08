@@ -8,9 +8,10 @@ use std::{
 };
 
 use termera_databases::{
-    Column, Error, MAX_BATCH_ROWS, MAX_GRID_CACHED_PAGES, MAX_GRID_ROWS, QueryActivity,
-    QueryControl, ResultGrid, Row, RowPage, RowSet, RowStream, Value,
+    Column, MAX_BATCH_ROWS, MAX_GRID_CACHED_PAGES, MAX_GRID_ROWS, QueryActivity, QueryControl,
+    ResultGrid, Row, RowPage, RowSet, RowStream, Value,
 };
+use termera_domain::Error;
 use tokio::sync::mpsc;
 
 const TOTAL_ROWS: u64 = 100_000;

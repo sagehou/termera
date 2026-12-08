@@ -94,10 +94,10 @@ fn approvals_and_audit_are_bounded_and_owner_scoped() {
         &json!({"session_id": "0".repeat(32), "text": "x"}),
     );
     let pending = approvals.propose(plan).unwrap();
-    assert_eq!(
+    assert!(matches!(
         approvals.approve(other_owner(), pending.id()),
         Err(Error::NotFound)
-    );
+    ));
     let consent = approvals.approve(owner(), pending.id()).unwrap();
     assert_eq!(approvals.consume(&consent), Ok(()));
     assert_eq!(approvals.consume(&consent), Err(Error::Conflict));
