@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#![allow(dead_code)]
+
 use russh::{
     Channel, ChannelId, Pty,
     keys::{Algorithm, HashAlg, PrivateKey, PublicKey},
@@ -390,9 +392,9 @@ impl server::Handler for Handler {
         screen: u32,
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        let Some(payload) = self.x11_payload.clone() else {
+        if self.x11_payload.is_none() {
             return session.channel_failure(id);
-        };
+        }
         if single_connection
             || protocol != "MIT-MAGIC-COOKIE-1"
             || screen != 0
