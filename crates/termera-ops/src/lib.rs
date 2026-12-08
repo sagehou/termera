@@ -46,9 +46,9 @@ pub use monitor::{
     AddressFamily, CpuMetrics, DEFAULT_MAX_CORES, DEFAULT_MAX_DISKS, DEFAULT_MAX_INTERFACES,
     DEFAULT_MAX_PORTS, DEFAULT_MAX_PROCESSES, DEFAULT_MAX_SERVICES, DEFAULT_MONITOR_INTERVAL,
     DiskMetrics, HostSnapshot, MAX_CORES_LIMIT, MAX_DISKS_LIMIT, MAX_INTERFACES_LIMIT,
-    MAX_MONITORED_OWNERS, MAX_MONITOR_INTERVAL, MAX_PORTS_LIMIT, MAX_PROCESSES_LIMIT,
+    MAX_MONITOR_INTERVAL, MAX_MONITORED_OWNERS, MAX_PORTS_LIMIT, MAX_PROCESSES_LIMIT,
     MAX_SERVICES_LIMIT, MIN_MONITOR_INTERVAL, MemoryMetrics, Monitor, MonitorConfig, MonitorNote,
-    MonitorReading, MonitorWatch, NetworkInterface, PortInfo, PortProtocol, PortState,
-    ProcessInfo, ServiceInfo,
+    MonitorReading, MonitorWatch, NetworkInterface, PortInfo, PortProtocol, PortState, ProcessInfo,
+    ServiceInfo,
 };
 pub use platform::HostPlatform;

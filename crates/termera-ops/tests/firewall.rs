@@ -77,16 +77,15 @@ fn never() -> bool {
 fn preview_shows_exact_commands_and_apply_runs_them_once() {
     let runner = RecordingRunner::new(Vec::new());
     let firewall = Firewall::with_runner(FirewallBackendKind::Firewalld, runner.clone());
-    let request = RequestContext::new(
-        owner(1),
-        Instant::now() + Duration::from_secs(5),
-        &never,
-    );
+    let request = RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
     let rule = FirewallRule::port(FirewallAction::Allow, 8443, FirewallProtocol::Tcp).unwrap();
     let plan = firewall
         .preview(request, FirewallChange::apply(rule))
         .unwrap();
-    assert!(runner.calls().is_empty(), "preview must not mutate the host");
+    assert!(
+        runner.calls().is_empty(),
+        "preview must not mutate the host"
+    );
     assert_eq!(
         plan.commands().to_vec(),
         vec![
@@ -113,11 +112,7 @@ fn preview_shows_exact_commands_and_apply_runs_them_once() {
 fn ufw_deny_and_delete_plans_are_exact() {
     let runner = RecordingRunner::new(Vec::new());
     let firewall = Firewall::with_runner(FirewallBackendKind::Ufw, runner.clone());
-    let request = RequestContext::new(
-        owner(1),
-        Instant::now() + Duration::from_secs(5),
-        &never,
-    );
+    let request = RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
     let deny = FirewallRule::port(FirewallAction::Deny, 25, FirewallProtocol::Tcp).unwrap();
     let plan = firewall
         .preview(request, FirewallChange::apply(deny))
@@ -159,24 +154,13 @@ fn ufw_deny_and_delete_plans_are_exact() {
 fn a_foreign_owner_cannot_execute_a_plan() {
     let runner = RecordingRunner::new(Vec::new());
     let firewall = Firewall::with_runner(FirewallBackendKind::Firewalld, runner.clone());
-    let first = RequestContext::new(
-        owner(1),
-        Instant::now() + Duration::from_secs(5),
-        &never,
-    );
-    let second = RequestContext::new(
-        owner(2),
-        Instant::now() + Duration::from_secs(5),
-        &never,
-    );
+    let first = RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
+    let second = RequestContext::new(owner(2), Instant::now() + Duration::from_secs(5), &never);
     let rule = FirewallRule::service(FirewallAction::Allow, "ssh").unwrap();
     let plan = firewall
         .preview(first, FirewallChange::apply(rule))
         .unwrap();
-    assert_eq!(
-        firewall.apply(second, plan),
-        Err(Error::PermissionDenied)
-    );
+    assert_eq!(firewall.apply(second, plan), Err(Error::PermissionDenied));
     assert!(runner.calls().is_empty());
     assert_eq!(firewall.pending_plans(), 1);
 }
@@ -190,11 +174,7 @@ fn a_permission_failure_is_mapped_and_audited() {
         output_truncated: false,
     })]);
     let firewall = Firewall::with_runner(FirewallBackendKind::Firewalld, runner);
-    let request = RequestContext::new(
-        owner(1),
-        Instant::now() + Duration::from_secs(5),
-        &never,
-    );
+    let request = RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
     let rule = FirewallRule::port(FirewallAction::Allow, 8080, FirewallProtocol::Tcp).unwrap();
     let plan = firewall
         .preview(request, FirewallChange::apply(rule))
@@ -210,11 +190,7 @@ fn a_permission_failure_is_mapped_and_audited() {
 fn firewalld_rejects_deny_rules_before_a_plan_exists() {
     let runner = RecordingRunner::new(Vec::new());
     let firewall = Firewall::with_runner(FirewallBackendKind::Firewalld, runner);
-    let request = RequestContext::new(
-        owner(1),
-        Instant::now() + Duration::from_secs(5),
-        &never,
-    );
+    let request = RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
     let rule = FirewallRule::port(FirewallAction::Deny, 8080, FirewallProtocol::Tcp).unwrap();
     assert!(matches!(
         firewall.preview(request, FirewallChange::apply(rule)),
@@ -231,11 +207,7 @@ fn status_requires_successful_read_only_commands() {
         Ok(ok("ssh\n")),
     ]);
     let firewall = Firewall::with_runner(FirewallBackendKind::Firewalld, runner.clone());
-    let request = RequestContext::new(
-        owner(1),
-        Instant::now() + Duration::from_secs(5),
-        &never,
-    );
+    let request = RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
     let status = firewall.status(request).unwrap();
     assert!(status.enabled);
     assert_eq!(status.rules.len(), 2);

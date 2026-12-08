@@ -2,8 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    fmt,
-    io,
+    fmt, io,
     net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
@@ -239,7 +238,9 @@ impl Probe for SystemProbe {
         }
         let started = Instant::now();
         let addresses = match (target.host(), target.port()).to_socket_addrs() {
-            Ok(addresses) => addresses.take(MAX_RESOLVED_ADDRESSES).collect::<Vec<SocketAddr>>(),
+            Ok(addresses) => addresses
+                .take(MAX_RESOLVED_ADDRESSES)
+                .collect::<Vec<SocketAddr>>(),
             Err(_) => {
                 return Ok(DiagnosticObservation {
                     resolved: Vec::new(),
@@ -330,11 +331,7 @@ impl Diagnostics {
     }
 
     /// Replaces the owner's authorized targets.
-    pub fn authorize(
-        &self,
-        owner: Owner,
-        targets: Vec<DiagnosticTarget>,
-    ) -> Result<(), Error> {
+    pub fn authorize(&self, owner: Owner, targets: Vec<DiagnosticTarget>) -> Result<(), Error> {
         let scope = DiagnosticScope::new(owner, targets)?;
         let count = scope.targets.len();
         let replaced = {
@@ -461,8 +458,8 @@ mod tests {
     use std::{
         net::TcpListener,
         sync::{
-            atomic::{AtomicUsize, Ordering},
             Arc,
+            atomic::{AtomicUsize, Ordering},
         },
     };
 
@@ -552,7 +549,10 @@ mod tests {
         let diagnostics = Diagnostics::new();
         let owner = owner(1);
         assert_eq!(
-            diagnostics.authorize(owner, vec![target(1, "example.test", 443), target(1, "a.test", 1)]),
+            diagnostics.authorize(
+                owner,
+                vec![target(1, "example.test", 443), target(1, "a.test", 1)]
+            ),
             Err(Error::Conflict)
         );
         let mut targets = Vec::new();
@@ -570,13 +570,13 @@ mod tests {
         let (diagnostics, calls, audit) = fake(DiagnosticOutcome::Reachable);
         let owner = owner(1);
         let never = || false;
-        let request = RequestContext::new(
-            owner,
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request = RequestContext::new(owner, Instant::now() + Duration::from_secs(5), &never);
         assert_eq!(
-            diagnostics.check(request, TargetId::new(9).unwrap(), DiagnosticOptions::default()),
+            diagnostics.check(
+                request,
+                TargetId::new(9).unwrap(),
+                DiagnosticOptions::default()
+            ),
             Err(Error::NotFound)
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -592,13 +592,13 @@ mod tests {
             .authorize(first, vec![target(1, "example.test", 443)])
             .unwrap();
         let never = || false;
-        let request = RequestContext::new(
-            second,
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request = RequestContext::new(second, Instant::now() + Duration::from_secs(5), &never);
         assert_eq!(
-            diagnostics.check(request, TargetId::new(1).unwrap(), DiagnosticOptions::default()),
+            diagnostics.check(
+                request,
+                TargetId::new(1).unwrap(),
+                DiagnosticOptions::default()
+            ),
             Err(Error::NotFound)
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -615,24 +615,25 @@ mod tests {
             .unwrap();
 
         let cancelled = || true;
-        let request = RequestContext::new(
-            owner,
-            Instant::now() + Duration::from_secs(5),
-            &cancelled,
-        );
+        let request =
+            RequestContext::new(owner, Instant::now() + Duration::from_secs(5), &cancelled);
         assert_eq!(
-            diagnostics.check(request, TargetId::new(1).unwrap(), DiagnosticOptions::default()),
+            diagnostics.check(
+                request,
+                TargetId::new(1).unwrap(),
+                DiagnosticOptions::default()
+            ),
             Err(Error::Cancelled)
         );
 
         let never = || false;
-        let expired = RequestContext::new(
-            owner,
-            Instant::now() - Duration::from_secs(1),
-            &never,
-        );
+        let expired = RequestContext::new(owner, Instant::now() - Duration::from_secs(1), &never);
         assert_eq!(
-            diagnostics.check(expired, TargetId::new(1).unwrap(), DiagnosticOptions::default()),
+            diagnostics.check(
+                expired,
+                TargetId::new(1).unwrap(),
+                DiagnosticOptions::default()
+            ),
             Err(Error::DeadlineExceeded)
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -648,16 +649,20 @@ mod tests {
             .authorize(owner, vec![target(1, "127.0.0.1", port)])
             .unwrap();
         let never = || false;
-        let request = RequestContext::new(
-            owner,
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request = RequestContext::new(owner, Instant::now() + Duration::from_secs(5), &never);
         let report = diagnostics
-            .check(request, TargetId::new(1).unwrap(), DiagnosticOptions::default())
+            .check(
+                request,
+                TargetId::new(1).unwrap(),
+                DiagnosticOptions::default(),
+            )
             .unwrap();
         assert_eq!(report.outcome, DiagnosticOutcome::Reachable);
-        assert!(report.resolved.contains(&IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
+        assert!(
+            report
+                .resolved
+                .contains(&IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+        );
         let entries = diagnostics.audit().entries(owner, 0);
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[1].action(), "diagnostics.check");
@@ -676,13 +681,13 @@ mod tests {
             .authorize(owner, vec![target(1, "127.0.0.1", port)])
             .unwrap();
         let never = || false;
-        let request = RequestContext::new(
-            owner,
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request = RequestContext::new(owner, Instant::now() + Duration::from_secs(5), &never);
         let report = diagnostics
-            .check(request, TargetId::new(1).unwrap(), DiagnosticOptions::default())
+            .check(
+                request,
+                TargetId::new(1).unwrap(),
+                DiagnosticOptions::default(),
+            )
             .unwrap();
         assert_ne!(report.outcome, DiagnosticOutcome::Reachable);
     }
@@ -698,18 +703,24 @@ mod tests {
         diagnostics
             .authorize(owner, vec![target(2, "example.test", 8443)])
             .unwrap();
-        let request = RequestContext::new(
-            owner,
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request = RequestContext::new(owner, Instant::now() + Duration::from_secs(5), &never);
         assert_eq!(
-            diagnostics.check(request, TargetId::new(1).unwrap(), DiagnosticOptions::default()),
+            diagnostics.check(
+                request,
+                TargetId::new(1).unwrap(),
+                DiagnosticOptions::default()
+            ),
             Err(Error::NotFound)
         );
-        assert!(diagnostics
-            .check(request, TargetId::new(2).unwrap(), DiagnosticOptions::default())
-            .is_ok());
+        assert!(
+            diagnostics
+                .check(
+                    request,
+                    TargetId::new(2).unwrap(),
+                    DiagnosticOptions::default()
+                )
+                .is_ok()
+        );
         assert!(diagnostics.revoke(owner));
         assert!(!diagnostics.revoke(owner));
     }

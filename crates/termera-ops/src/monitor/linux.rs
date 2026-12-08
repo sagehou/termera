@@ -81,8 +81,8 @@ impl LinuxSource {
         let load_average = read_optional_text(&self.proc_root.join("loadavg"))
             .and_then(|text| parse_load_average(&text))
             .unwrap_or([0.0; 3]);
-        let uptime_seconds = read_optional_text(&self.proc_root.join("uptime"))
-            .and_then(|text| parse_uptime(&text));
+        let uptime_seconds =
+            read_optional_text(&self.proc_root.join("uptime")).and_then(|text| parse_uptime(&text));
 
         Ok(CpuMetrics {
             overall_percent,
@@ -121,7 +121,11 @@ impl LinuxSource {
         })
     }
 
-    fn disks(&self, config: &MonitorConfig, notes: &mut Vec<MonitorNote>) -> BoundedList<DiskMetrics> {
+    fn disks(
+        &self,
+        config: &MonitorConfig,
+        notes: &mut Vec<MonitorNote>,
+    ) -> BoundedList<DiskMetrics> {
         let never = || false;
         let output = match self
             .runner
@@ -150,7 +154,8 @@ impl LinuxSource {
             if let Some(state) = read_optional_text(&base.join("operstate")) {
                 item.state = state;
             }
-            item.mtu = read_optional_text(&base.join("mtu")).and_then(|value| value.parse::<u64>().ok());
+            item.mtu =
+                read_optional_text(&base.join("mtu")).and_then(|value| value.parse::<u64>().ok());
             item.speed_mbps = read_optional_text(&base.join("speed"))
                 .and_then(|value| value.parse::<i64>().ok())
                 .filter(|value| *value > 0)
@@ -492,7 +497,9 @@ fn percentage_u32(part: u64, whole: u64) -> u32 {
     if whole == 0 {
         0
     } else {
-        (part as f64 * 100.0 / whole as f64).round().clamp(0.0, 100.0) as u32
+        (part as f64 * 100.0 / whole as f64)
+            .round()
+            .clamp(0.0, 100.0) as u32
     }
 }
 
@@ -593,11 +600,7 @@ fn parse_process_uid(text: &str) -> Option<u32> {
     None
 }
 
-fn parse_socket_table(
-    text: &str,
-    protocol: PortProtocol,
-    family: AddressFamily,
-) -> Vec<PortInfo> {
+fn parse_socket_table(text: &str, protocol: PortProtocol, family: AddressFamily) -> Vec<PortInfo> {
     let mut items = Vec::new();
     for line in text.lines().skip(1) {
         let tokens = line.split_whitespace().collect::<Vec<_>>();

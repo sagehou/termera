@@ -481,7 +481,10 @@ impl Monitor {
                 return Err(Error::Unavailable);
             }
             if let Some(entry) = state.owners.get_mut(&owner) {
-                entry.consumers = entry.consumers.checked_add(1).ok_or(Error::ResourceExhausted)?;
+                entry.consumers = entry
+                    .consumers
+                    .checked_add(1)
+                    .ok_or(Error::ResourceExhausted)?;
                 false
             } else {
                 if state.owners.len() >= MAX_MONITORED_OWNERS {
@@ -771,8 +774,12 @@ mod tests {
 
     fn monitor(source: Arc<TestSource>, clock: Arc<ManualClock>) -> (Monitor, Arc<AuditLog>) {
         let audit = Arc::new(AuditLog::new());
-        let monitor =
-            Monitor::with_source(MonitorConfig::default(), Box::new(source), clock, audit.clone());
+        let monitor = Monitor::with_source(
+            MonitorConfig::default(),
+            Box::new(source),
+            clock,
+            audit.clone(),
+        );
         (monitor, audit)
     }
 
@@ -864,9 +871,11 @@ mod tests {
             Err(Error::ResourceExhausted)
         ));
         drop(watches.pop());
-        assert!(monitor
-            .watch(owner(MAX_MONITORED_OWNERS as u128 + 1))
-            .is_ok());
+        assert!(
+            monitor
+                .watch(owner(MAX_MONITORED_OWNERS as u128 + 1))
+                .is_ok()
+        );
     }
 
     #[test]

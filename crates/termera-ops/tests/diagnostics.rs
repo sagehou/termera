@@ -8,9 +8,7 @@ use std::{
 };
 
 use termera_domain::{Error, Owner, RequestContext, TenantId, UserId};
-use termera_ops::{
-    DiagnosticOptions, DiagnosticOutcome, DiagnosticTarget, Diagnostics, TargetId,
-};
+use termera_ops::{DiagnosticOptions, DiagnosticOutcome, DiagnosticTarget, Diagnostics, TargetId};
 
 fn owner(user: u128) -> Owner {
     Owner {
@@ -91,7 +89,10 @@ fn an_unauthorized_target_is_never_resolved_or_connected() {
         ),
         Err(Error::NotFound)
     );
-    assert_eq!(diagnostics.audit().entries(owner, 0)[1].outcome(), "not_authorized");
+    assert_eq!(
+        diagnostics.audit().entries(owner, 0)[1].outcome(),
+        "not_authorized"
+    );
 }
 
 #[test]
@@ -136,7 +137,10 @@ fn reauthorization_replaces_the_scope_and_revoke_removes_it() {
         .authorize(owner, vec![target(2, "127.0.0.1", 9)])
         .unwrap();
     assert_eq!(diagnostics.targets(owner).len(), 1);
-    assert_eq!(diagnostics.targets(owner)[0].id(), TargetId::new(2).unwrap());
+    assert_eq!(
+        diagnostics.targets(owner)[0].id(),
+        TargetId::new(2).unwrap()
+    );
     assert!(diagnostics.revoke(owner));
     assert!(!diagnostics.revoke(owner));
     assert!(diagnostics.targets(owner).is_empty());

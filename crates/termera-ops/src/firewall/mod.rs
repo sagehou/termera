@@ -4,8 +4,8 @@ use std::{
     collections::BTreeMap,
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -14,9 +14,9 @@ use termera_domain::{Error, Owner, RequestContext};
 
 use crate::{
     audit::{AuditCategory, AuditLog},
-    bounded::{bounded_text, BoundedList},
+    bounded::{BoundedList, bounded_text},
     clock::{Clock, SystemClock},
-    command::{CommandOutput, CommandRunner, SystemRunner, DEFAULT_COMMAND_TIMEOUT},
+    command::{CommandOutput, CommandRunner, DEFAULT_COMMAND_TIMEOUT, SystemRunner},
     platform::HostPlatform,
     sync::lock,
 };
@@ -95,8 +95,13 @@ impl FirewallAction {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FirewallRuleKind {
-    Port { port: u16, protocol: FirewallProtocol },
-    Service { name: String },
+    Port {
+        port: u16,
+        protocol: FirewallProtocol,
+    },
+    Service {
+        name: String,
+    },
 }
 
 impl FirewallRuleKind {
@@ -168,9 +173,10 @@ impl FirewallRule {
 fn validate_service_name(name: &str) -> Result<(), Error> {
     let valid = !name.is_empty()
         && name.chars().count() <= MAX_SERVICE_CHARS
-        && name.chars().next().is_some_and(|first| {
-            first.is_ascii_alphanumeric() || matches!(first, '_' | '.')
-        })
+        && name
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphanumeric() || matches!(first, '_' | '.'))
         && name.chars().all(|character| {
             character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
         });
@@ -511,9 +517,7 @@ impl Firewall {
                 .map(|pending| (pending.owner, pending.signature, pending.expires));
             match pending {
                 Some((owner, signature, expires))
-                    if owner == plan.owner
-                        && signature == plan.signature
-                        && expires > now =>
+                    if owner == plan.owner && signature == plan.signature && expires > now =>
                 {
                     state.pending.remove(&plan.id);
                     PlanCheck::Ready
@@ -592,12 +596,11 @@ impl Firewall {
                 return Err(Error::Internal);
             };
             let arguments = arguments.iter().map(String::as_str).collect::<Vec<&str>>();
-            match self.inner.runner.run(
-                program,
-                &arguments,
-                DEFAULT_COMMAND_TIMEOUT,
-                &cancelled,
-            ) {
+            match self
+                .inner
+                .runner
+                .run(program, &arguments, DEFAULT_COMMAND_TIMEOUT, &cancelled)
+            {
                 Ok(output) if output.succeeded() => completed += 1,
                 Ok(output) => {
                     let mut error = if output.permission_denied() {
@@ -747,9 +750,7 @@ impl Firewall {
                     (FirewallChangeKind::Apply, FirewallRuleKind::Service { .. }) => {
                         "--add-service"
                     }
-                    (FirewallChangeKind::Remove, FirewallRuleKind::Port { .. }) => {
-                        "--remove-port"
-                    }
+                    (FirewallChangeKind::Remove, FirewallRuleKind::Port { .. }) => "--remove-port",
                     (FirewallChangeKind::Remove, FirewallRuleKind::Service { .. }) => {
                         "--remove-service"
                     }
@@ -909,9 +910,7 @@ fn ufw_rules(text: &str) -> BoundedList<FirewallRuleView> {
         };
         let rest = parts.collect::<Vec<_>>();
         let (action, source_start) = match rest.first().copied() {
-            Some("IN") | Some("OUT") | Some("FWD") => {
-                (format!("{action} {}", rest[0]), 1)
-            }
+            Some("IN") | Some("OUT") | Some("FWD") => (format!("{action} {}", rest[0]), 1),
             _ => (action.to_string(), 0),
         };
         let source = rest[source_start..].join(" ");
@@ -1079,10 +1078,7 @@ mod tests {
         clock: Arc<ManualClock>,
     }
 
-    fn fixture(
-        kind: FirewallBackendKind,
-        responses: Vec<Result<CommandOutput, Error>>,
-    ) -> Fixture {
+    fn fixture(kind: FirewallBackendKind, responses: Vec<Result<CommandOutput, Error>>) -> Fixture {
         let runner = FakeRunner::new(responses);
         let audit = Arc::new(AuditLog::new());
         let clock = Arc::new(ManualClock::new());
@@ -1134,11 +1130,8 @@ mod tests {
     fn firewalld_preview_is_exact_and_runs_nothing() {
         let fixture = fixture(FirewallBackendKind::Firewalld, Vec::new());
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let plan = fixture
             .firewall
             .preview(request, FirewallChange::apply(rule()))
@@ -1169,11 +1162,8 @@ mod tests {
     fn firewalld_apply_runs_the_previewed_commands_once() {
         let fixture = fixture(FirewallBackendKind::Firewalld, Vec::new());
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let plan = fixture
             .firewall
             .preview(request, FirewallChange::apply(rule()))
@@ -1201,16 +1191,8 @@ mod tests {
     fn a_plan_is_bound_to_its_owner() {
         let fixture = fixture(FirewallBackendKind::Firewalld, Vec::new());
         let never = || false;
-        let first = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
-        let second = RequestContext::new(
-            owner(2),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let first = RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
+        let second = RequestContext::new(owner(2), Instant::now() + Duration::from_secs(5), &never);
         let plan = fixture
             .firewall
             .preview(first, FirewallChange::apply(rule()))
@@ -1232,11 +1214,8 @@ mod tests {
         let first = fixture(FirewallBackendKind::Firewalld, Vec::new());
         let second = fixture(FirewallBackendKind::Firewalld, Vec::new());
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let plan = first
             .firewall
             .preview(request, FirewallChange::apply(rule()))
@@ -1252,16 +1231,15 @@ mod tests {
     fn expired_plans_are_refused_without_running_commands() {
         let fixture = fixture(FirewallBackendKind::Firewalld, Vec::new());
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let plan = fixture
             .firewall
             .preview(request, FirewallChange::apply(rule()))
             .unwrap();
-        fixture.clock.advance(FIREWALL_PLAN_TTL + Duration::from_secs(1));
+        fixture
+            .clock
+            .advance(FIREWALL_PLAN_TTL + Duration::from_secs(1));
         assert!(plan.is_expired(fixture.clock.system_time()));
         assert!(matches!(
             fixture.firewall.apply(request, plan),
@@ -1275,11 +1253,8 @@ mod tests {
     fn firewalld_deny_is_unsupported_before_a_plan_exists() {
         let fixture = fixture(FirewallBackendKind::Firewalld, Vec::new());
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let deny = FirewallRule::port(FirewallAction::Deny, 8080, FirewallProtocol::Tcp).unwrap();
         assert!(matches!(
             fixture
@@ -1289,17 +1264,17 @@ mod tests {
         ));
         assert_eq!(fixture.firewall.pending_plans(), 0);
         assert!(fixture.runner.calls().is_empty());
-        assert_eq!(fixture.audit.entries(owner(1), 0)[0].outcome(), "unsupported");
+        assert_eq!(
+            fixture.audit.entries(owner(1), 0)[0].outcome(),
+            "unsupported"
+        );
     }
 
     #[test]
     fn ufw_commands_cover_allow_deny_and_delete() {
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         for (change, expected) in [
             (
                 FirewallChange::apply(rule()),
@@ -1307,8 +1282,7 @@ mod tests {
             ),
             (
                 FirewallChange::apply(
-                    FirewallRule::port(FirewallAction::Deny, 8080, FirewallProtocol::Tcp)
-                        .unwrap(),
+                    FirewallRule::port(FirewallAction::Deny, 8080, FirewallProtocol::Tcp).unwrap(),
                 ),
                 vec!["ufw", "deny", "8080/tcp"],
             ),
@@ -1321,10 +1295,12 @@ mod tests {
             let plan = fixture.firewall.preview(request, change).unwrap();
             assert_eq!(
                 plan.commands().to_vec(),
-                vec![expected
-                    .iter()
-                    .map(|value| (*value).to_string())
-                    .collect::<Vec<String>>()]
+                vec![
+                    expected
+                        .iter()
+                        .map(|value| (*value).to_string())
+                        .collect::<Vec<String>>()
+                ]
             );
             assert!(fixture.runner.calls().is_empty());
         }
@@ -1350,14 +1326,13 @@ mod tests {
     fn permission_and_partial_failures_are_reported_and_audited() {
         let denied = fixture(
             FirewallBackendKind::Firewalld,
-            vec![Ok(failed_output("ERROR: You must be root to run this command"))],
+            vec![Ok(failed_output(
+                "ERROR: You must be root to run this command",
+            ))],
         );
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let plan = denied
             .firewall
             .preview(request, FirewallChange::apply(rule()))
@@ -1373,10 +1348,7 @@ mod tests {
 
         let partial = fixture(
             FirewallBackendKind::Firewalld,
-            vec![
-                Ok(ok_output("")),
-                Ok(failed_output("ERROR: reload failed")),
-            ],
+            vec![Ok(ok_output("")), Ok(failed_output("ERROR: reload failed"))],
         );
         let plan = partial
             .firewall
@@ -1397,11 +1369,8 @@ mod tests {
     fn cancellation_before_apply_runs_nothing() {
         let fixture = fixture(FirewallBackendKind::Firewalld, Vec::new());
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let plan = fixture
             .firewall
             .preview(request, FirewallChange::apply(rule()))
@@ -1430,11 +1399,8 @@ mod tests {
             ],
         );
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let status = fixture.firewall.status(request).unwrap();
         assert!(status.enabled);
         assert_eq!(status.rules.len(), 4);
@@ -1465,11 +1431,8 @@ mod tests {
             })],
         );
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let status = fixture.firewall.status(request).unwrap();
         assert!(!status.enabled);
         assert!(status.rules.is_empty());
@@ -1496,11 +1459,8 @@ mod tests {
             vec![Ok(ok_output("Status: inactive\n"))],
         );
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let status = fixture.firewall.status(request).unwrap();
         assert!(!status.enabled);
         assert!(status.rules.is_empty());
@@ -1531,11 +1491,8 @@ mod tests {
     fn plans_are_bounded_and_expired_plans_are_purged() {
         let fixture = fixture(FirewallBackendKind::Firewalld, Vec::new());
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         for _ in 0..MAX_FIREWALL_PLANS {
             fixture
                 .firewall
@@ -1548,7 +1505,9 @@ mod tests {
                 .preview(request, FirewallChange::apply(rule())),
             Err(Error::ResourceExhausted)
         ));
-        fixture.clock.advance(FIREWALL_PLAN_TTL + Duration::from_secs(1));
+        fixture
+            .clock
+            .advance(FIREWALL_PLAN_TTL + Duration::from_secs(1));
         fixture
             .firewall
             .preview(request, FirewallChange::apply(rule()))
@@ -1578,11 +1537,8 @@ mod tests {
     fn plan_expiry_uses_the_manual_clock() {
         let fixture = fixture(FirewallBackendKind::Firewalld, Vec::new());
         let never = || false;
-        let request = RequestContext::new(
-            owner(1),
-            Instant::now() + Duration::from_secs(5),
-            &never,
-        );
+        let request =
+            RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &never);
         let plan = fixture
             .firewall
             .preview(request, FirewallChange::apply(rule()))
@@ -1591,5 +1547,4 @@ mod tests {
         fixture.clock.advance(FIREWALL_PLAN_TTL);
         assert!(plan.is_expired(fixture.clock.system_time()));
     }
-
 }

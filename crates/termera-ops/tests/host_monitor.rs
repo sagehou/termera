@@ -52,11 +52,18 @@ fn linux_samples_are_bounded_and_rate_limited() {
     assert!(!first.snapshot.processes.is_empty());
     assert!(first.snapshot.processes.len() <= 16);
     assert!(first.snapshot.ports.len() <= 16);
-    assert!(first
-        .snapshot
-        .notes
-        .contains(&MonitorNote::PortHoldersUnavailable));
-    assert!(first.snapshot.notes.contains(&MonitorNote::InterfaceAddressesUnavailable));
+    assert!(
+        first
+            .snapshot
+            .notes
+            .contains(&MonitorNote::PortHoldersUnavailable)
+    );
+    assert!(
+        first
+            .snapshot
+            .notes
+            .contains(&MonitorNote::InterfaceAddressesUnavailable)
+    );
 
     let second = watch.sample().unwrap();
     assert!(!second.fresh);

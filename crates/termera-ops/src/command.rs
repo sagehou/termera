@@ -119,8 +119,12 @@ impl CommandRunner for SystemRunner {
             }
         };
 
-        let stdout = stdout_receiver.recv_timeout(READER_WAIT).unwrap_or_default();
-        let stderr = stderr_receiver.recv_timeout(READER_WAIT).unwrap_or_default();
+        let stdout = stdout_receiver
+            .recv_timeout(READER_WAIT)
+            .unwrap_or_default();
+        let stderr = stderr_receiver
+            .recv_timeout(READER_WAIT)
+            .unwrap_or_default();
         let _ = stdout_reader.join();
         let _ = stderr_reader.join();
 
@@ -141,7 +145,11 @@ fn spawn_error(error: io::Error) -> Error {
     }
 }
 
-fn stop(child: &mut Child, stdout_reader: &thread::JoinHandle<()>, stderr_reader: &thread::JoinHandle<()>) {
+fn stop(
+    child: &mut Child,
+    stdout_reader: &thread::JoinHandle<()>,
+    stderr_reader: &thread::JoinHandle<()>,
+) {
     let _ = child.kill();
     let _ = child.wait();
     let _ = stdout_reader.join();
@@ -167,7 +175,9 @@ fn read_bounded(mut reader: impl Read) -> BoundedText {
                     continue;
                 }
                 let keep = read.min(remaining);
-                result.text.push_str(&String::from_utf8_lossy(&buffer[..keep]));
+                result
+                    .text
+                    .push_str(&String::from_utf8_lossy(&buffer[..keep]));
                 if keep < read {
                     result.truncated = true;
                 }
@@ -233,12 +243,7 @@ mod tests {
 
         let timed = || false;
         assert_eq!(
-            runner.run(
-                "sh",
-                &["-c", "sleep 5"],
-                Duration::from_millis(50),
-                &timed
-            ),
+            runner.run("sh", &["-c", "sleep 5"], Duration::from_millis(50), &timed),
             Err(Error::DeadlineExceeded)
         );
     }
