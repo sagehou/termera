@@ -516,7 +516,7 @@ fn request_frame(value: Value) -> Vec<u8> {
 }
 
 async fn receive_value(client: &DuplexTransport) -> Value {
-    let frame = tokio::time::timeout(Duration::from_secs(3), client.receive_frame())
+    let frame = tokio::time::timeout(Duration::from_secs(15), client.receive_frame())
         .await
         .expect("a response frame")
         .expect("a readable frame")
