@@ -18,12 +18,12 @@ use std::{
 
 use rustls::ClientConfig;
 use termera_domain::Error;
+#[cfg(unix)]
+use tokio::net::UnixStream;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::TcpStream,
 };
-#[cfg(unix)]
-use tokio::net::UnixStream;
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
 use termera_domain::RequestContext;
