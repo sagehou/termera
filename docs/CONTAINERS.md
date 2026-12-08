@@ -204,6 +204,12 @@ Dropping a `LogStream` or `ExecSession` abandons it: the producer observes the a
 
 The Containers workflow runs formatting, workspace-boundary checks, Clippy, and the full provider suite on every change. It also starts a real Docker daemon, a real Podman service, and a kind cluster, and runs the matching `--ignored` suite against each.
 
+Hosted evidence for this increment:
+
+- Container providers run [48009859944](https://github.com/sagehou/termera/actions/runs/48009859944): `contracts`, `docker`, `podman` and `kubernetes` jobs passed. The cluster job ran the full suite against kind v0.24.0 / Kubernetes v1.31.0, including logs, exec over `v5.channel.k8s.io`, and the confirmed restart/scale/delete actions.
+- Rust CI run [48009859871](https://github.com/sagehou/termera/actions/runs/48009859871): the Linux, Windows and macOS workspace jobs passed, including `cargo check`, Clippy, the full workspace tests and the Android ARM64 check.
+- Draft PR [#69](https://github.com/sagehou/termera/pull/69).
+
 ```sh
 cargo fmt --all -- --check
 cargo clippy --locked -p termera-containers --all-targets -- -D warnings
