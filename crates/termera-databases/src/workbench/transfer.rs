@@ -425,9 +425,9 @@ fn json_value(value: &Value) -> JsonValue {
         Value::Real(value) => serde_json::Number::from_f64(*value)
             .map_or_else(|| JsonValue::String(value.to_string()), JsonValue::Number),
         Value::Text(value) => JsonValue::String(value.clone()),
-        Value::Bytes(value) => JsonValue::String(
-            base64::engine::general_purpose::STANDARD.encode(value),
-        ),
+        Value::Bytes(value) => {
+            JsonValue::String(base64::engine::general_purpose::STANDARD.encode(value))
+        }
         Value::Bool(value) => JsonValue::Bool(*value),
     }
 }
@@ -446,9 +446,8 @@ fn write_csv_field(text: &str, formula_guard: bool, output: &mut String) {
     } else {
         text
     };
-    let quote = text.contains([',', '"', '\r', '\n'])
-        || text.starts_with(' ')
-        || text.ends_with(' ');
+    let quote =
+        text.contains([',', '"', '\r', '\n']) || text.starts_with(' ') || text.ends_with(' ');
     if quote {
         output.push('"');
         for character in text.chars() {
@@ -464,9 +463,7 @@ fn write_csv_field(text: &str, formula_guard: bool, output: &mut String) {
 }
 
 fn within_limit(bytes: u64, addition: usize, limit: Option<u64>) -> bool {
-    limit.is_none_or(|limit| {
-        bytes.saturating_add(byte_count(addition)) <= limit
-    })
+    limit.is_none_or(|limit| bytes.saturating_add(byte_count(addition)) <= limit)
 }
 
 fn byte_count(value: usize) -> u64 {
@@ -599,10 +596,7 @@ fn push_field(record: &mut Vec<String>, field: &mut String) -> Result<(), Error>
     Ok(())
 }
 
-fn end_record(
-    records: &mut Vec<Vec<String>>,
-    record: &mut Vec<String>,
-) -> Result<(), Error> {
+fn end_record(records: &mut Vec<Vec<String>>, record: &mut Vec<String>) -> Result<(), Error> {
     let row_bytes = record.iter().map(|field| field.len() + 8).sum::<usize>();
     if row_bytes > MAX_ROW_BYTES {
         return Err(Error::ResourceExhausted);
@@ -624,9 +618,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::{
-        Column, QueryActivity, QueryResult, RowPage, RowStream, Value,
-    };
+    use crate::{Column, QueryActivity, QueryResult, RowPage, RowStream, Value};
 
     fn row(values: Vec<Value>) -> Row {
         Row::new(values).unwrap()
@@ -651,8 +643,7 @@ mod tests {
 
     #[test]
     fn csv_parser_handles_quotes_embedded_newlines_and_crlf() {
-        let records = parse_csv("a,b\r\n\"x,y\",\"q\"\"z\"\r\n\"line\nbreak\",\r\n")
-            .unwrap();
+        let records = parse_csv("a,b\r\n\"x,y\",\"q\"\"z\"\r\n\"line\nbreak\",\r\n").unwrap();
         assert_eq!(records.len(), 3);
         assert_eq!(records[0], vec!["a", "b"]);
         assert_eq!(records[1], vec!["x,y", "q\"z"]);
@@ -672,10 +663,7 @@ mod tests {
         let too_wide = std::iter::repeat_n("x", MAX_TRANSFER_COLUMNS + 1)
             .collect::<Vec<_>>()
             .join(",");
-        assert_eq!(
-            parse_csv(&too_wide),
-            Err(Error::ResourceExhausted)
-        );
+        assert_eq!(parse_csv(&too_wide), Err(Error::ResourceExhausted));
         let too_large = format!("\"{}\"", "x".repeat(MAX_CELL_BYTES + 1));
         assert_eq!(parse_csv(&too_large), Err(Error::ResourceExhausted));
     }
@@ -709,10 +697,7 @@ mod tests {
 
         let rows = row_set(
             vec![Column::new("id", None).unwrap()],
-            vec![
-                row(vec![Value::Integer(1)]),
-                row(vec![Value::Integer(2)]),
-            ],
+            vec![row(vec![Value::Integer(1)]), row(vec![Value::Integer(2)])],
         );
         let options = CsvExportOptions {
             max_rows: Some(1),

@@ -526,10 +526,7 @@ fn tabulate(command: &[String], reply: Reply, activity: &QueryActivity) -> Resul
                 let Reply::Array(Some(keys)) = &items[1] else {
                     return Err(Error::Internal);
                 };
-                let columns = vec![
-                    Column::new("cursor", None)?,
-                    Column::new("key", None)?,
-                ];
+                let columns = vec![Column::new("cursor", None)?, Column::new("key", None)?];
                 if keys.is_empty() {
                     return Ok((columns, vec![Row::new(vec![cursor, Value::Null])?]));
                 }

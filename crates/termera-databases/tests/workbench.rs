@@ -146,9 +146,7 @@ async fn workbench_schema_navigation_lists_sqlite_objects() {
     assert_eq!(table.kind(), SchemaNodeKind::Table);
     assert!(table.has_children());
 
-    let table_path = database_path
-        .push(SchemaNodeKind::Table, "items")
-        .unwrap();
+    let table_path = database_path.push(SchemaNodeKind::Table, "items").unwrap();
     let children = navigator
         .list(request, &control, &table_path)
         .await
@@ -175,19 +173,19 @@ async fn workbench_schema_navigation_lists_sqlite_objects() {
             .is_some_and(|detail| detail.contains("primary key"))
     );
 
-    let wrong = database_path
-        .push(SchemaNodeKind::Schema, "items")
-        .unwrap();
+    let wrong = database_path.push(SchemaNodeKind::Schema, "items").unwrap();
     assert_eq!(
         navigator.list(request, &control, &wrong).await.unwrap_err(),
         Error::InvalidInput
     );
     let system_navigator = navigator.with_options(SchemaOptions::with_system_objects(true));
-    assert!(!system_navigator
-        .list(request, &control, &SchemaPath::root())
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        !system_navigator
+            .list(request, &control, &SchemaPath::root())
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -266,7 +264,13 @@ async fn workbench_safe_row_editing_uses_optimistic_concurrency() {
         .unwrap(),
     );
     let outcome = insert
-        .apply(&*connection, DatabaseEngine::Sqlite, false, request, &control)
+        .apply(
+            &*connection,
+            DatabaseEngine::Sqlite,
+            false,
+            request,
+            &control,
+        )
         .await
         .unwrap();
     assert_eq!(outcome.affected_rows(), 1);
@@ -286,7 +290,13 @@ async fn workbench_safe_row_editing_uses_optimistic_concurrency() {
         .unwrap(),
     );
     update
-        .apply(&*connection, DatabaseEngine::Sqlite, false, request, &control)
+        .apply(
+            &*connection,
+            DatabaseEngine::Sqlite,
+            false,
+            request,
+            &control,
+        )
         .await
         .unwrap();
     let result = execute_ok(
@@ -310,7 +320,13 @@ async fn workbench_safe_row_editing_uses_optimistic_concurrency() {
     );
     assert_eq!(
         stale
-            .apply(&*connection, DatabaseEngine::Sqlite, false, request, &control)
+            .apply(
+                &*connection,
+                DatabaseEngine::Sqlite,
+                false,
+                request,
+                &control
+            )
             .await
             .unwrap_err(),
         Error::SourceChanged
@@ -324,7 +340,13 @@ async fn workbench_safe_row_editing_uses_optimistic_concurrency() {
     );
     assert_eq!(
         stale_delete
-            .apply(&*connection, DatabaseEngine::Sqlite, false, request, &control)
+            .apply(
+                &*connection,
+                DatabaseEngine::Sqlite,
+                false,
+                request,
+                &control
+            )
             .await
             .unwrap_err(),
         Error::SourceChanged
@@ -336,7 +358,13 @@ async fn workbench_safe_row_editing_uses_optimistic_concurrency() {
             .unwrap(),
     );
     let outcome = delete
-        .apply(&*connection, DatabaseEngine::Sqlite, false, request, &control)
+        .apply(
+            &*connection,
+            DatabaseEngine::Sqlite,
+            false,
+            request,
+            &control,
+        )
         .await
         .unwrap();
     assert_eq!(outcome.affected_rows(), 1);
@@ -355,7 +383,13 @@ async fn workbench_safe_row_editing_uses_optimistic_concurrency() {
     );
     assert_eq!(
         read_only_insert
-            .apply(&*connection, DatabaseEngine::Sqlite, true, request, &control)
+            .apply(
+                &*connection,
+                DatabaseEngine::Sqlite,
+                true,
+                request,
+                &control
+            )
             .await
             .unwrap_err(),
         Error::PermissionDenied
@@ -398,7 +432,10 @@ async fn workbench_result_grid_and_transfer_are_bounded_and_round_trip() {
     assert_eq!(grid.loaded_rows(), 300);
     assert!(grid.is_done());
     assert!(!grid.is_truncated());
-    assert_eq!(grid.window(0, 2).unwrap().rows()[1].get(0), Some(&Value::Integer(1)));
+    assert_eq!(
+        grid.window(0, 2).unwrap().rows()[1].get(0),
+        Some(&Value::Integer(1))
+    );
     assert_eq!(
         grid.window(298, 5).unwrap().rows()[1].get(0),
         Some(&Value::Integer(299))
@@ -411,10 +448,14 @@ async fn workbench_result_grid_and_transfer_are_bounded_and_round_trip() {
     )
     .await;
     let mut csv = Vec::new();
-    let summary = export_csv(result.into_rows().unwrap(), &CsvExportOptions::default(), |chunk| {
-        csv.extend_from_slice(chunk);
-        Ok(())
-    })
+    let summary = export_csv(
+        result.into_rows().unwrap(),
+        &CsvExportOptions::default(),
+        |chunk| {
+            csv.extend_from_slice(chunk);
+            Ok(())
+        },
+    )
     .await
     .unwrap();
     assert_eq!(summary.rows(), 300);

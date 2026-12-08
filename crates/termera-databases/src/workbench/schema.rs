@@ -331,11 +331,7 @@ impl<'a> SchemaNavigator<'a> {
             }
             2 => {
                 let database = require_kind(path, 0, &[SchemaNodeKind::Database])?;
-                let table = require_kind(
-                    path,
-                    1,
-                    &[SchemaNodeKind::Table, SchemaNodeKind::View],
-                )?;
+                let table = require_kind(path, 1, &[SchemaNodeKind::Table, SchemaNodeKind::View])?;
                 self.list_sqlite_columns(request, control, Some(database), table)
                     .await
             }
@@ -414,12 +410,7 @@ impl<'a> SchemaNavigator<'a> {
             if integer(&row, 6)? != 0 {
                 detail.push("hidden".to_owned());
             }
-            let node = SchemaNode::new(
-                SchemaNodeKind::Column,
-                name,
-                join_detail(detail),
-                false,
-            )?;
+            let node = SchemaNode::new(SchemaNodeKind::Column, name, join_detail(detail), false)?;
             if !push_node(&mut nodes, node) {
                 truncated = true;
                 break;
@@ -442,12 +433,8 @@ impl<'a> SchemaNavigator<'a> {
                 if integer(&row, 4)? != 0 {
                     detail.push("partial".to_owned());
                 }
-                let node = SchemaNode::new(
-                    SchemaNodeKind::Index,
-                    name,
-                    join_detail(detail),
-                    false,
-                )?;
+                let node =
+                    SchemaNode::new(SchemaNodeKind::Index, name, join_detail(detail), false)?;
                 if !push_node(&mut nodes, node) {
                     truncated = true;
                     break;
@@ -502,9 +489,8 @@ impl<'a> SchemaNavigator<'a> {
                      WHERE table_schema = $1 ORDER BY table_name LIMIT {SCHEMA_QUERY_LIMIT}"
                 );
                 let parameters = Parameters::positional(vec![Value::Text(schema.to_owned())])?;
-                let (rows, mut truncated) = self
-                    .fetch_rows(request, control, &sql, parameters)
-                    .await?;
+                let (rows, mut truncated) =
+                    self.fetch_rows(request, control, &sql, parameters).await?;
                 let mut nodes = Vec::new();
                 for row in rows {
                     let kind = if text(&row, 1)?.ends_with("VIEW") {
@@ -531,11 +517,7 @@ impl<'a> SchemaNavigator<'a> {
             }
             2 => {
                 let schema = require_kind(path, 0, &[SchemaNodeKind::Schema])?;
-                let table = require_kind(
-                    path,
-                    1,
-                    &[SchemaNodeKind::Table, SchemaNodeKind::View],
-                )?;
+                let table = require_kind(path, 1, &[SchemaNodeKind::Table, SchemaNodeKind::View])?;
                 self.list_postgres_columns(request, control, schema, table)
                     .await
             }
@@ -679,9 +661,8 @@ impl<'a> SchemaNavigator<'a> {
                      WHERE table_schema = ? ORDER BY table_name LIMIT {SCHEMA_QUERY_LIMIT}"
                 );
                 let parameters = Parameters::positional(vec![Value::Text(database.to_owned())])?;
-                let (rows, mut truncated) = self
-                    .fetch_rows(request, control, &sql, parameters)
-                    .await?;
+                let (rows, mut truncated) =
+                    self.fetch_rows(request, control, &sql, parameters).await?;
                 let mut nodes = Vec::new();
                 for row in rows {
                     let kind = if text(&row, 1)?.ends_with("VIEW") {
@@ -708,11 +689,7 @@ impl<'a> SchemaNavigator<'a> {
             }
             2 => {
                 let database = require_kind(path, 0, &[SchemaNodeKind::Database])?;
-                let table = require_kind(
-                    path,
-                    1,
-                    &[SchemaNodeKind::Table, SchemaNodeKind::View],
-                )?;
+                let table = require_kind(path, 1, &[SchemaNodeKind::Table, SchemaNodeKind::View])?;
                 self.list_mysql_columns(request, control, database, table)
                     .await
             }
@@ -798,11 +775,7 @@ impl<'a> SchemaNavigator<'a> {
                         existing.2.push(column);
                     }
                 } else {
-                    indexes.push((
-                        name,
-                        unique,
-                        column.into_iter().collect::<Vec<String>>(),
-                    ));
+                    indexes.push((name, unique, column.into_iter().collect::<Vec<String>>()));
                 }
             }
             for (name, unique, columns) in indexes {
@@ -814,12 +787,8 @@ impl<'a> SchemaNavigator<'a> {
                 if !columns.is_empty() {
                     detail.push(format!("({})", columns.join(", ")));
                 }
-                let node = SchemaNode::new(
-                    SchemaNodeKind::Index,
-                    name,
-                    join_detail(detail),
-                    false,
-                )?;
+                let node =
+                    SchemaNode::new(SchemaNodeKind::Index, name, join_detail(detail), false)?;
                 if !push_node(&mut nodes, node) {
                     truncated = true;
                     break;
@@ -852,11 +821,7 @@ impl<'a> SchemaNavigator<'a> {
             }
             2 => {
                 require_kind(path, 0, &[SchemaNodeKind::Database])?;
-                let table = require_kind(
-                    path,
-                    1,
-                    &[SchemaNodeKind::Table, SchemaNodeKind::View],
-                )?;
+                let table = require_kind(path, 1, &[SchemaNodeKind::Table, SchemaNodeKind::View])?;
                 self.list_sqlite_columns(request, control, None, table)
                     .await
             }
@@ -874,12 +839,7 @@ impl<'a> SchemaNavigator<'a> {
             return Err(Error::InvalidInput);
         }
         let (rows, mut truncated) = self
-            .fetch_rows(
-                request,
-                control,
-                "SCAN 0 COUNT 512",
-                Parameters::None,
-            )
+            .fetch_rows(request, control, "SCAN 0 COUNT 512", Parameters::None)
             .await?;
         let mut cursor = "0".to_owned();
         let mut seen = std::collections::BTreeSet::new();
@@ -931,12 +891,7 @@ impl<'a> SchemaNavigator<'a> {
                         .and_then(JsonValue::as_str)
                         .unwrap_or("collection")
                         .to_owned();
-                    let node = SchemaNode::new(
-                        SchemaNodeKind::Collection,
-                        name,
-                        Some(kind),
-                        true,
-                    )?;
+                    let node = SchemaNode::new(SchemaNodeKind::Collection, name, Some(kind), true)?;
                     if !push_node(&mut nodes, node) {
                         truncated = true;
                         break;
@@ -1164,18 +1119,10 @@ mod tests {
         assert!(root.is_root());
         assert_eq!(root.depth(), 0);
         assert!(root.last().is_none());
-        let database = root
-            .push(SchemaNodeKind::Database, "main")
-            .unwrap();
-        let schema = database
-            .push(SchemaNodeKind::Schema, "public")
-            .unwrap();
-        let table = schema
-            .push(SchemaNodeKind::Table, "items")
-            .unwrap();
-        let column = table
-            .push(SchemaNodeKind::Column, "id")
-            .unwrap();
+        let database = root.push(SchemaNodeKind::Database, "main").unwrap();
+        let schema = database.push(SchemaNodeKind::Schema, "public").unwrap();
+        let table = schema.push(SchemaNodeKind::Table, "items").unwrap();
+        let column = table.push(SchemaNodeKind::Column, "id").unwrap();
         assert_eq!(column.depth(), MAX_SCHEMA_DEPTH);
         assert_eq!(
             column.push(SchemaNodeKind::Index, "items_id"),
@@ -1234,10 +1181,7 @@ mod tests {
     #[test]
     fn sqlite_schema_prefix_quotes_the_database() {
         assert_eq!(sqlite_schema_prefix(None).unwrap(), "");
-        assert_eq!(
-            sqlite_schema_prefix(Some("a\"b")).unwrap(),
-            "\"a\"\"b\"."
-        );
+        assert_eq!(sqlite_schema_prefix(Some("a\"b")).unwrap(), "\"a\"\"b\".");
         assert_eq!(
             sqlite_schema_prefix(Some("bad\nname")),
             Err(Error::InvalidInput)

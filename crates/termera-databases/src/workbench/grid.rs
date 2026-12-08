@@ -247,9 +247,7 @@ impl ResultGrid {
                 done: self.done,
             };
             self.next_page = self.next_page.saturating_add(1);
-            self.loaded_rows = self
-                .loaded_rows
-                .saturating_add(grid_page.rows.len() as u64);
+            self.loaded_rows = self.loaded_rows.saturating_add(grid_page.rows.len() as u64);
             self.cache.push_back(grid_page);
             while self.cache.len() > self.max_pages {
                 self.cache.pop_front();
@@ -345,9 +343,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::{
-        QueryActivity, QueryControl, QueryResult, RowPage, RowStream, Value,
-    };
+    use crate::{QueryActivity, QueryControl, QueryResult, RowPage, RowStream, Value};
 
     fn row(value: i64) -> Row {
         Row::new(vec![Value::Integer(value)]).unwrap()

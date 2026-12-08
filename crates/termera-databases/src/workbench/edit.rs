@@ -167,11 +167,7 @@ impl RowUpdate {
         })
     }
 
-    pub fn with_version(
-        mut self,
-        column: impl Into<String>,
-        value: Value,
-    ) -> Result<Self, Error> {
+    pub fn with_version(mut self, column: impl Into<String>, value: Value) -> Result<Self, Error> {
         let column = column.into();
         validate_version(&column, &value, &self.keys, &self.changes)?;
         self.version = Some((column, value));
@@ -229,11 +225,7 @@ impl RowDelete {
         })
     }
 
-    pub fn with_version(
-        mut self,
-        column: impl Into<String>,
-        value: Value,
-    ) -> Result<Self, Error> {
+    pub fn with_version(mut self, column: impl Into<String>, value: Value) -> Result<Self, Error> {
         let column = column.into();
         validate_version(&column, &value, &self.keys, &[])?;
         self.version = Some((column, value));
@@ -537,11 +529,7 @@ mod tests {
             Err(Error::InvalidInput)
         );
         assert_eq!(
-            RowUpdate::new(
-                table(),
-                vec![("id".to_owned(), Value::Null)],
-                values()
-            ),
+            RowUpdate::new(table(), vec![("id".to_owned(), Value::Null)], values()),
             Err(Error::InvalidInput)
         );
         assert_eq!(

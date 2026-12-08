@@ -131,11 +131,9 @@ impl SqlTable {
                     return Err(Error::InvalidInput);
                 }
                 match &self.database {
-                    Some(database) => Ok(format!(
-                        "{}.{}",
-                        quote_identifier(engine, database)?,
-                        table
-                    )),
+                    Some(database) => {
+                        Ok(format!("{}.{}", quote_identifier(engine, database)?, table))
+                    }
                     None => Ok(table),
                 }
             }
@@ -144,11 +142,7 @@ impl SqlTable {
                     return Err(Error::InvalidInput);
                 }
                 match &self.schema {
-                    Some(schema) => Ok(format!(
-                        "{}.{}",
-                        quote_identifier(engine, schema)?,
-                        table
-                    )),
+                    Some(schema) => Ok(format!("{}.{}", quote_identifier(engine, schema)?, table)),
                     None => Ok(table),
                 }
             }
@@ -157,11 +151,9 @@ impl SqlTable {
                     return Err(Error::InvalidInput);
                 }
                 match &self.database {
-                    Some(database) => Ok(format!(
-                        "{}.{}",
-                        quote_identifier(engine, database)?,
-                        table
-                    )),
+                    Some(database) => {
+                        Ok(format!("{}.{}", quote_identifier(engine, database)?, table))
+                    }
                     None => Ok(table),
                 }
             }
@@ -189,7 +181,10 @@ mod tests {
             Err(Error::InvalidInput)
         );
         assert_eq!(
-            quote_identifier(DatabaseEngine::Sqlite, &"x".repeat(MAX_IDENTIFIER_BYTES + 1)),
+            quote_identifier(
+                DatabaseEngine::Sqlite,
+                &"x".repeat(MAX_IDENTIFIER_BYTES + 1)
+            ),
             Err(Error::InvalidInput)
         );
         assert_eq!(
@@ -211,10 +206,7 @@ mod tests {
         assert_eq!(placeholder(DatabaseEngine::PostgreSql, 3), "$3");
         assert_eq!(placeholder(DatabaseEngine::CockroachDb, 2), "$2");
         assert_eq!(placeholder(DatabaseEngine::Sqlite, 3), "?");
-        assert_eq!(
-            placeholders(DatabaseEngine::PostgreSql, 3),
-            "$1, $2, $3"
-        );
+        assert_eq!(placeholders(DatabaseEngine::PostgreSql, 3), "$1, $2, $3");
         assert_eq!(placeholders(DatabaseEngine::MySql, 2), "?, ?");
         assert!(placeholders(DatabaseEngine::Sqlite, 0).is_empty());
     }
@@ -222,10 +214,7 @@ mod tests {
     #[test]
     fn table_rendering_enforces_engine_routing() {
         let table = SqlTable::new("items").unwrap();
-        assert_eq!(
-            table.render(DatabaseEngine::Sqlite).unwrap(),
-            "\"items\""
-        );
+        assert_eq!(table.render(DatabaseEngine::Sqlite).unwrap(), "\"items\"");
         assert_eq!(
             table
                 .clone()
@@ -277,9 +266,6 @@ mod tests {
                 .render(DatabaseEngine::Rqlite),
             Err(Error::InvalidInput)
         );
-        assert_eq!(
-            table.render(DatabaseEngine::Redis),
-            Err(Error::Unsupported)
-        );
+        assert_eq!(table.render(DatabaseEngine::Redis), Err(Error::Unsupported));
     }
 }

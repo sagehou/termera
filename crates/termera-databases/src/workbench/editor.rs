@@ -316,10 +316,7 @@ mod tests {
         assert!(!draft.is_empty());
         assert_eq!(draft.sql(), "SELECT 1");
         assert!(draft.prepare(Parameters::None).is_ok());
-        assert_eq!(
-            draft.set_sql("SELECT 1\0"),
-            Err(Error::InvalidInput)
-        );
+        assert_eq!(draft.set_sql("SELECT 1\0"), Err(Error::InvalidInput));
         assert_eq!(
             draft.set_sql("x".repeat(MAX_SQL_BYTES + 1)),
             Err(Error::ResourceExhausted)
@@ -362,7 +359,12 @@ mod tests {
         assert!(!history.is_empty(owner).unwrap());
         assert!(!format!("{history:?}").contains("SELECT"));
         assert!(!format!("{:?}", recent[0]).contains("SELECT"));
-        assert!(history.recent(owner(2), connection(), 10).unwrap().is_empty());
+        assert!(
+            history
+                .recent(owner(2), connection(), 10)
+                .unwrap()
+                .is_empty()
+        );
         assert!(history.is_empty(owner(2)).unwrap());
 
         history
