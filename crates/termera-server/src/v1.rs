@@ -99,9 +99,9 @@ pub struct AssistantConversation {
 pub struct NewAssistantRun<'a> {
     pub conversation: &'a str,
     pub text: &'a str,
-    #[serde(default)]
+    #[cfg_attr(feature = "web-transport", serde(default))]
     pub provider: Option<&'a str>,
-    #[serde(default)]
+    #[cfg_attr(feature = "web-transport", serde(default))]
     pub skill: Option<&'a str>,
 }
 
@@ -153,7 +153,7 @@ pub struct AssistantRunState {
 )]
 pub struct AssistantApproval<'a> {
     pub approve: bool,
-    #[serde(default)]
+    #[cfg_attr(feature = "web-transport", serde(default))]
     pub reason: Option<&'a str>,
 }
 
@@ -177,7 +177,7 @@ pub struct NewAssistantSkill<'a> {
     pub id: &'a str,
     pub name: &'a str,
     pub instructions: &'a str,
-    #[serde(default)]
+    #[cfg_attr(feature = "web-transport", serde(default))]
     pub tools: Vec<&'a str>,
 }
 
