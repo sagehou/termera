@@ -349,7 +349,11 @@ pub(super) fn protocol_of(target: &ConnectionTarget) -> Option<RemoteProtocol> {
         ConnectionTarget::Ftp { .. } => Some(RemoteProtocol::Ftp),
         ConnectionTarget::WebDav { .. } => Some(RemoteProtocol::WebDav),
         ConnectionTarget::S3 { .. } => Some(RemoteProtocol::S3),
-        ConnectionTarget::LocalShell | ConnectionTarget::Vnc { .. } => None,
+        ConnectionTarget::LocalShell
+        | ConnectionTarget::Vnc { .. }
+        | ConnectionTarget::Rdp { .. }
+        | ConnectionTarget::Spice { .. }
+        | ConnectionTarget::X11 { .. } => None,
     }
 }
 
@@ -380,7 +384,11 @@ pub(super) fn label(profile: &ConnectionProfile) -> String {
                 format!("{name} · {bucket}/{prefix}")
             }
         }
-        ConnectionTarget::LocalShell | ConnectionTarget::Vnc { .. } => name.to_owned(),
+        ConnectionTarget::LocalShell
+        | ConnectionTarget::Vnc { .. }
+        | ConnectionTarget::Rdp { .. }
+        | ConnectionTarget::Spice { .. }
+        | ConnectionTarget::X11 { .. } => name.to_owned(),
     }
 }
 
@@ -488,7 +496,11 @@ impl Login {
                     None,
                 )
             }
-            ConnectionTarget::LocalShell | ConnectionTarget::Vnc { .. } => {
+            ConnectionTarget::LocalShell
+            | ConnectionTarget::Vnc { .. }
+            | ConnectionTarget::Rdp { .. }
+            | ConnectionTarget::Spice { .. }
+            | ConnectionTarget::X11 { .. } => {
                 return Err(Error::Unsupported);
             }
         };
@@ -631,7 +643,11 @@ impl Login {
                     shutdown,
                 )?)))
             }
-            ConnectionTarget::LocalShell | ConnectionTarget::Vnc { .. } => Err(Error::Unsupported),
+            ConnectionTarget::LocalShell
+            | ConnectionTarget::Vnc { .. }
+            | ConnectionTarget::Rdp { .. }
+            | ConnectionTarget::Spice { .. }
+            | ConnectionTarget::X11 { .. } => Err(Error::Unsupported),
         }
     }
 

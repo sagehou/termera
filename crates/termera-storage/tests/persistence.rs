@@ -321,6 +321,21 @@ async fn remote_file_targets_survive_a_reopen_without_losing_fields() {
             url: "https://dav.example/remote.php/dav/files/me/".into(),
             username: "operator".into(),
         },
+        ConnectionTarget::Rdp {
+            host: "rdp.example".into(),
+            port: NonZeroU16::new(3389).unwrap(),
+            username: "operator".into(),
+            domain: "EXAMPLE".into(),
+        },
+        ConnectionTarget::Spice {
+            host: "spice.example".into(),
+            port: NonZeroU16::new(5930).unwrap(),
+        },
+        ConnectionTarget::X11 {
+            host: "ssh.example".into(),
+            port: NonZeroU16::new(2222).unwrap(),
+            username: Some("operator".into()),
+        },
         ConnectionTarget::S3 {
             endpoint: "https://s3.example:9000".into(),
             region: "eu-west-2".into(),

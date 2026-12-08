@@ -17,6 +17,7 @@ required-features = ["shell"]
 shell = ["dep:getrandom", "dep:jni", "dep:slint", "dep:slint-build", "dep:termera-files", "dep:termera-i18n", "dep:termera-protocols", "dep:termera-security", "dep:termera-storage", "dep:tokio", "dep:tokio-util"]
 shell-tests = ["shell", "dep:i-slint-backend-testing", "dep:i-slint-core", "dep:tempfile"]
 android-files-smoke = ["shell"]
+remote-desktop = ["shell", "dep:termera-remote"]
 terminal = ["shell", "dep:termera-session", "dep:termera-terminal", "dep:url", "tokio/rt-multi-thread", "tokio/time"]
 
 [dependencies]
@@ -25,6 +26,7 @@ i-slint-backend-testing = { version = "1.19.1", optional = true }
 i-slint-core = { version = "1.19.1", default-features = false, optional = true }
 termera-core.workspace = true
 termera-i18n = { workspace = true, optional = true }
+termera-remote = { path = "../termera-remote", optional = true }
 termera-session = { workspace = true, optional = true }
 termera-storage = { path = "../termera-storage", optional = true }
 termera-terminal = { path = "../termera-terminal", features = ["runtime"], optional = true }
