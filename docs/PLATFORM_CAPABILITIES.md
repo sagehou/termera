@@ -37,6 +37,8 @@ Use this matrix to decide which actions the client should offer. Enable a capabi
 | Global shortcuts / tray | Full target | Full target | Partial target, desktop-environment support | N/A | Unavailable |
 | Updates | Full target, signed installer | Full target, signed and notarized package | Partial target, distribution packaging | Partial target, store or system-managed package installation | Partial target, server image upgrade |
 
+P18 introduces the first host-operations increment. Host monitoring and firewalld/UFW command adapters are implemented and tested on Linux; macOS, Windows, and Android return `unsupported` until their native adapters land, and the Web client has no local host access. Packet capture remains a later increment with the documented privilege boundaries. [Host operations](OPERATIONS.md)
+
 ## Automated evidence
 
 | Proof | What passed | Product integration |
