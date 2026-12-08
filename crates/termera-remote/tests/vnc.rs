@@ -72,7 +72,7 @@ async fn serve(mut stream: TcpStream, authentication: bool, seen: Arc<Seen>) {
                 stream.read_exact(&mut format).await.unwrap();
             }
             2 => {
-                let mut padding = [0; 3];
+                let mut padding = [0; 1];
                 stream.read_exact(&mut padding).await.unwrap();
                 let count = read_u16(&mut stream).await;
                 for _ in 0..count {
