@@ -281,7 +281,10 @@ async fn wait_for_approval(assistant: &Assistant, run: u64, mut after: u64) -> (
                     return (plan.id(), after);
                 }
                 AssistantEventKind::Completed(_) | AssistantEventKind::Failed(_) => {
-                    panic!("the run finished before asking for approval: {:?}", event.kind());
+                    panic!(
+                        "the run finished before asking for approval: {:?}",
+                        event.kind()
+                    );
                 }
                 _ => {}
             }
@@ -424,11 +427,7 @@ async fn another_owner_cannot_reach_a_conversation_or_run() {
     assistant.set_grants(owner(), grants()).unwrap();
     assistant.set_policy(owner(), ApprovalPolicy::ask());
     assistant
-        .register_tool(
-            owner(),
-            send_definition(),
-            RecordingExecutor::new("sent"),
-        )
+        .register_tool(owner(), send_definition(), RecordingExecutor::new("sent"))
         .unwrap();
     let conversation = assistant.create_conversation(owner()).unwrap();
     let run = assistant
