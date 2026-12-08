@@ -132,13 +132,13 @@ P18 starts with the UI-independent host operations crate. The Linux monitor and 
 | Feature | Status |
 |---|---|
 | Connection groups, search, batch management | planned |
-| Import/export and migration from common SSH clients | in-progress | P09 implements versioned, encryptable metadata archives. External formats have a migration design. [Persistence contract](PERSISTENCE.md) |
-| Encrypted sync via Git, WebDAV, SFTP, S3, SMB | planned |
-| Themes, terminal themes, custom backgrounds | planned |
-| Custom keybindings | planned |
-| Internationalization: system/browser locale detection, explicit override, runtime switching, BCP 47/script-aware fallback, shared translation resources | in-progress | P10A covers shared English and Simplified Chinese catalogs, preference persistence and switching proofs. [Interface language](I18N.md) |
+| Import/export and migration from common SSH clients | in-progress | P09 implements versioned, encryptable metadata archives. P21 adds archive version 2 with settings, version 1 compatibility, deterministic merge and credential-preserving replacement. External formats have a migration design. [Persistence contract](PERSISTENCE.md) · [Settings contract](SETTINGS.md) |
+| Encrypted sync via Git, WebDAV, SFTP, S3, SMB | in-progress | UI-independent append-only revisions with age encryption, three-way merge, reported conflicts, resumable journal, and Git, WebDAV, SFTP and S3 transports. SMB is blocked by the released-crypto dependency in [#63](https://github.com/sagehou/termera/issues/63). Hosted checks exercise a local Git repository and loopback WebDAV, MinIO and OpenSSH servers. [Sync contract](SYNC.md) |
+| Themes, terminal themes, custom backgrounds | in-progress | Validated interface themes, built-in and custom ANSI terminal palettes with a 3:1 contrast floor, solid-colour and local image backgrounds, versioned migration, persistence and archive support. Native and Web theme editors and background rendering are pending. [Settings contract](SETTINGS.md) |
+| Custom keybindings | in-progress | Stable command ids, platform defaults, canonical chords, duplicate detection and versioned migration. The native and Web shortcut recorders are pending. [Settings contract](SETTINGS.md) |
+| Internationalization: system/browser locale detection, explicit override, runtime switching, BCP 47/script-aware fallback, shared translation resources | in-progress | P10A covers shared catalogs, preference persistence and switching proofs. P21 adds a manifest-driven pipeline, a configurable per-message fallback locale, complete English, Simplified Chinese, Traditional Chinese and Japanese catalogs, partial German, French, Spanish, Brazilian Portuguese, Russian and Korean catalogs, and a catalog validator. [Interface language](I18N.md) |
 | History, quick commands, notes, command send | planned |
-| Updater and signed releases | planned |
+| Updater and signed releases | planned | P21 records the update-channel requirements: signed manifest and payload, explicit channel and digest, staged verification, anti-rollback and recoverable failure. Implementation stays in #20. [Settings contract](SETTINGS.md#update-channel-requirements) |
 | Multi-tenant Web deployment | in-progress | Operator-provisioned SSH profiles, owner-scoped sessions and an encrypted server vault. [Web service](WEB_SERVICE.md) |
 
 A row is only `verified` when its acceptance tests run successfully on every platform claimed for that feature.

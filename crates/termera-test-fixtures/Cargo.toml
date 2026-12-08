@@ -25,6 +25,7 @@ termera-security = { path = "../termera-security" }
 termera-server.workspace = true
 termera-session.workspace = true
 termera-storage = { path = "../termera-storage" }
+termera-sync = { path = "../termera-sync" }
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util = "0.7.20"
 

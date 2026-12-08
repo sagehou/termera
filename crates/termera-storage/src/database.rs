@@ -14,9 +14,10 @@ use termera_domain::{Error, Owner, RequestContext};
 use tokio::{runtime::Handle, sync::Semaphore};
 
 const APPLICATION_ID: i32 = 0x5445_524d;
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const INITIAL_SCHEMA: &str = include_str!("schema_v1.sql");
 const SSH_SCHEMA: &str = include_str!("schema_v2.sql");
+const SETTINGS_SCHEMA: &str = include_str!("schema_v3.sql");
 const BUSY_LIMIT: Duration = Duration::from_millis(100);
 const MAX_PENDING: usize = 8;
 
@@ -37,7 +38,7 @@ impl SqliteStore {
         database
             .pragma_update(None, "trusted_schema", false)
             .map_err(database_error)?;
-        migrate(&mut database, INITIAL_SCHEMA, SSH_SCHEMA)?;
+        migrate(&mut database, INITIAL_SCHEMA, SSH_SCHEMA, SETTINGS_SCHEMA)?;
         Ok(Self {
             database: Arc::new(Mutex::new(database)),
             pending: Arc::new(Semaphore::new(MAX_PENDING)),
@@ -120,7 +121,12 @@ fn remaining_time(deadline: Instant, cancelled: &AtomicBool) -> Result<Duration,
         .ok_or(Error::DeadlineExceeded)
 }
 
-fn migrate(database: &mut Connection, initial_schema: &str, ssh_schema: &str) -> Result<(), Error> {
+fn migrate(
+    database: &mut Connection,
+    initial_schema: &str,
+    ssh_schema: &str,
+    settings_schema: &str,
+) -> Result<(), Error> {
     let tx = database
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(database_error)?;
@@ -131,8 +137,7 @@ fn migrate(database: &mut Connection, initial_schema: &str, ssh_schema: &str) ->
         .pragma_query_value(None, "application_id", |row| row.get(0))
         .map_err(database_error)?;
     match (app, version) {
-        (APPLICATION_ID, SCHEMA_VERSION) => {}
-        (APPLICATION_ID, 1) => {}
+        (APPLICATION_ID, version) if (1..=SCHEMA_VERSION).contains(&version) => {}
         (0, 0) => {
             let occupied: bool = tx
                 .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |row| {
@@ -149,8 +154,17 @@ fn migrate(database: &mut Connection, initial_schema: &str, ssh_schema: &str) ->
         (APPLICATION_ID, _) => return Err(Error::Unsupported),
         _ => return Err(Error::Conflict),
     }
-    if version < SCHEMA_VERSION {
+    let mut current = if version == 0 { 1 } else { version };
+    if current < 2 {
         tx.execute_batch(ssh_schema).map_err(database_error)?;
+        current = 2;
+    }
+    if current < 3 {
+        tx.execute_batch(settings_schema).map_err(database_error)?;
+        current = 3;
+    }
+    debug_assert_eq!(current, SCHEMA_VERSION);
+    if version < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)
             .map_err(database_error)?;
     }
@@ -188,6 +202,7 @@ mod tests {
                 &mut db,
                 "CREATE TABLE incomplete (id INTEGER); INVALID_SQL;",
                 SSH_SCHEMA,
+                SETTINGS_SCHEMA,
             ),
             Err(Error::Internal)
         );
@@ -202,12 +217,12 @@ mod tests {
                 .unwrap(),
             0
         );
-        migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA).unwrap();
-        migrate(&mut db, "INVALID_SQL;", "INVALID_SQL;").unwrap();
+        migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA, SETTINGS_SCHEMA).unwrap();
+        migrate(&mut db, "INVALID_SQL;", "INVALID_SQL;", "INVALID_SQL;").unwrap();
         db.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
             .unwrap();
         assert_eq!(
-            migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA),
+            migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA, SETTINGS_SCHEMA),
             Err(Error::Unsupported)
         );
         assert_eq!(
@@ -223,8 +238,41 @@ mod tests {
         db.execute_batch("CREATE TABLE other_app (id INTEGER);")
             .unwrap();
         assert_eq!(
-            migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA),
+            migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA, SETTINGS_SCHEMA),
             Err(Error::Conflict)
+        );
+    }
+
+    #[test]
+    fn adds_settings_table_when_upgrading_from_version_two() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(INITIAL_SCHEMA).unwrap();
+        db.execute_batch(SSH_SCHEMA).unwrap();
+        db.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        db.pragma_update(None, "user_version", 2).unwrap();
+        db.execute("INSERT INTO preferences VALUES ('t', 'u', 'de')", [])
+            .unwrap();
+        migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA, SETTINGS_SCHEMA).unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+        assert_eq!(
+            db.query_row("SELECT locale FROM preferences", [], |row| row
+                .get::<_, String>(0))
+                .unwrap(),
+            "de"
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name = 'settings'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
         );
     }
 
@@ -238,7 +286,7 @@ mod tests {
         db.execute("INSERT INTO preferences VALUES ('t', 'u', 'en')", [])
             .unwrap();
         assert_eq!(
-            migrate(&mut db, INITIAL_SCHEMA, "INVALID_SQL;"),
+            migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA, "INVALID_SQL;"),
             Err(Error::Internal)
         );
         assert_eq!(
@@ -246,11 +294,11 @@ mod tests {
                 .unwrap(),
             1
         );
-        migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA).unwrap();
+        migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA, SETTINGS_SCHEMA).unwrap();
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            2
+            3
         );
         assert_eq!(
             db.query_row("SELECT locale FROM preferences", [], |row| row

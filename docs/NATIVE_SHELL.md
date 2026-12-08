@@ -18,7 +18,7 @@ Build the Android ARM64 debug APK with `bash scripts/android/build-debug-apk.sh`
 - The navigation bar and tab strip scroll horizontally. At widths below 720 logical pixels the workspace shows the active pane and a pane selector.
 - The command palette opens with its button or `Ctrl+Shift+P` on Windows/Linux and `⌘⇧P` on macOS. Arrow keys select, Enter opens the result and Escape returns focus to Commands.
 - Split right or below opens the connection list for the new pane. Closing a pane or tab detaches it. Activity can focus or reattach a session and confirms its target before ending it.
-- Use the shared [English and Simplified Chinese catalog](I18N.md) for controls and messages. Profile names and addresses retain their saved text.
+- Use the shared [catalog manifest](I18N.md) for controls and messages. The language selector lists every manifest language with its native label; incomplete catalogs fall back per message to the configured fallback locale. Profile names and addresses retain their saved text.
 
 ## Files
 

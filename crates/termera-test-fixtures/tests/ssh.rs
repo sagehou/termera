@@ -27,6 +27,8 @@ use termera_protocols::ssh::{
 use termera_security::{SecretBytes, SecretStore};
 use termera_session::{SessionManager, SessionPolicy, StateStream};
 use termera_storage::SqliteStore;
+#[cfg(target_os = "linux")]
+use termera_sync::{DeviceId, RevisionId, RevisionStore, SftpRevisionStore};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -640,6 +642,35 @@ async fn interoperates_with_openssh_sftp_server() {
         &harness.stop,
     )
     .await;
+
+    // The sync adapter publishes revision files through the same create-only
+    // SFTP upload path used by the file workspace.
+    let sync_provider = SftpFiles::new(
+        harness.provider.clone(),
+        owner(1),
+        profile(server.address, Some(secret)),
+        SshOptions::default(),
+        &harness.stop,
+    )
+    .unwrap();
+    let sync =
+        SftpRevisionStore::new(sync_provider, FilePath::default(), harness.stop.clone());
+    let revision = RevisionId::new(
+        1,
+        DeviceId::from_hex("4444444444444444").unwrap(),
+    )
+    .unwrap();
+    sync.create(request(owner(1)), revision, b"sync revision".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(
+        sync.list(request(owner(1))).await.unwrap(),
+        vec![revision]
+    );
+    assert_eq!(
+        sync.read(request(owner(1)), &revision).await.unwrap(),
+        b"sync revision".to_vec()
+    );
 
     async fn exercise_resumable_openssh_transfers(
         sftp: Arc<SftpFiles>,

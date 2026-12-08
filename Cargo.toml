@@ -11,9 +11,11 @@ members = [
     "crates/termera-ops",
     "crates/termera-protocols",
     "crates/termera-security",
+    "crates/termera-settings",
     "crates/termera-server",
     "crates/termera-session",
     "crates/termera-storage",
+    "crates/termera-sync",
     "crates/termera-terminal",
     "crates/termera-test-fixtures",
 ]
@@ -31,4 +33,7 @@ termera-domain = { path = "crates/termera-domain" }
 termera-i18n = { path = "crates/termera-i18n" }
 termera-native = { path = "crates/termera-native" }
 termera-server = { path = "crates/termera-server" }
+termera-settings = { path = "crates/termera-settings" }
 termera-session = { path = "crates/termera-session" }
+termera-storage = { path = "crates/termera-storage" }
+termera-sync = { path = "crates/termera-sync" }

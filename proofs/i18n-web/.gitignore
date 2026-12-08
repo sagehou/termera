@@ -2,3 +2,4 @@
 /dist/
 /playwright-report/
 /test-results/
+src/catalog.generated.ts

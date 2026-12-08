@@ -14,14 +14,14 @@ use crate::{SqliteStore, database::database_error};
 pub(crate) const MAX_PROFILES: usize = 512;
 const MAX_METADATA_BYTES: usize = 4096;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProfileMetadata {
     name: String,
     target: Target,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "protocol", rename_all = "snake_case", deny_unknown_fields)]
 enum Target {
     LocalShell,

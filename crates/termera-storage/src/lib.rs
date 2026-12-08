@@ -7,8 +7,12 @@ mod archive;
 mod database;
 mod host_keys;
 mod profiles;
+mod settings;
 mod workspace;
 
-pub use archive::{decrypt_configuration, encrypt_configuration};
+pub use archive::{
+    ConfigurationConflict, MergedConfiguration, decrypt_configuration, encrypt_configuration,
+    merge_configuration,
+};
 pub use database::SqliteStore;
 pub use workspace::{RecentConnection, SavedWorkspace};

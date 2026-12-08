@@ -183,7 +183,7 @@ async fn archive_conflicts_and_invalid_versions_leave_existing_data_intact() {
     );
 
     let mut encoded: serde_json::Value = serde_json::from_slice(&data).unwrap();
-    encoded["version"] = serde_json::json!(2);
+    encoded["version"] = serde_json::json!(3);
     assert_eq!(
         destination
             .import_configuration(request(1, 1), serde_json::to_vec(&encoded).unwrap())

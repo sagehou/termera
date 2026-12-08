@@ -32,7 +32,9 @@ Desktop / Android (Slint)             Docker Web (Svelte)
 - `termera-containers`: container and orchestrator provider contracts, validated endpoint and kubeconfig profiles, a Docker-compatible Engine API adapter for Docker and Podman, a Kubernetes adapter with kubeconfig contexts, bounded log and exec streams, resource listings and metrics, and operator-confirmed mutations with an audit history.
 - `termera-ops`: bounded host monitoring with explicit consumer demand, authorized connectivity diagnostics, and firewalld/UFW confirmation plans with exact commands and an audit history.
 - `termera-terminal`: terminal state adapter, input encoding, rendering model, scrollback policies.
-- `termera-storage`: SQLite persistence, migrations, import/export.
+- `termera-storage`: SQLite persistence, migrations, import/export, the versioned configuration archive, and three-way configuration merge.
+- `termera-settings`: versioned appearance, terminal palette, background and keybinding settings with migration.
+- `termera-sync`: encrypted append-only configuration revisions, conflict resolution, a resumable journal and Git/WebDAV/SFTP/S3 transports.
 - `termera-security`: secret references, key management, encryption, secure defaults.
 - `termera-protocols`: protocol adapters grouped by capability.
 - `termera-ai`: model providers, tool policy, agent loop, Skills and MCP.
@@ -51,6 +53,8 @@ The workspace may begin with fewer crates, but these dependency boundaries must 
 - Database adapters implement the `termera-databases` provider and connection contracts without depending on a UI framework.
 - Container adapters implement the `termera-containers` provider and connection contracts. A mutation is only reachable through an `ActionPlan` and a matching `Consent`, and every attempt is recorded in a bounded audit log.
 - Host operations implement the `termera-ops` services. Monitoring is demand-gated and rate-limited, diagnostics accept only owner-authorized target IDs, and firewall mutations are previewed as exact commands and run at most once after confirmation.
+- Settings are validated and migrated by `termera-settings`; `termera-storage` persists the bounded document and includes it in configuration archives. Sync credentials and passphrases never enter the document.
+- `termera-sync` merges exported archives three ways, encrypts each revision with the owner's sync passphrase, and publishes only through an injected `RevisionStore`. It reuses the verified WebDAV, S3 and SFTP providers and a dedicated Git checkout; SMB stays capability-gated until #63.
 - Native and Web clients call application services.
 - UI state never owns protocol sockets or long-running tasks.
 - Persistence and secret storage are behind interfaces.
@@ -115,9 +119,9 @@ Platform APIs are abstracted behind explicit capabilities. The shared Rust core 
 - Matching is deterministic: exact locale, then language/script fallback, then English. For Chinese, distinguish Simplified (`zh-Hans`) and Traditional (`zh-Hant`) script variants; do not treat all `zh` variants as interchangeable.
 - Persist the user's explicit locale override in application preferences. `System default` is represented as no override and is re-evaluated on startup.
 - Runtime locale changes update all visible UI surfaces without restarting.
-- Use one canonical translation source and reproducible generated/runtime adapters for Rust/Slint and Svelte/TypeScript. Translation resources must not be duplicated manually.
+- Use one canonical translation source and reproducible generated/runtime adapters for Rust/Slint and Svelte/TypeScript. `locales/catalog.json` drives both the Rust build and the Web generation step. Translation resources must not be duplicated manually.
 - Translation messages support interpolation, pluralization, translator comments, and locale-aware date/number formatting.
-- Initial complete UI translations are English and Simplified Chinese. Additional locales can be added independently.
+- Complete UI translations are English, Simplified Chinese, Traditional Chinese and Japanese. German, French, Spanish, Brazilian Portuguese, Russian and Korean cover the main surfaces and fall back per message; additional locales are added as data only.
 - Protocol payloads, terminal output, remote errors, SQL content, paths, identifiers, and user-generated text are not translated.
 - Pseudo-localization and missing-key checks are part of localization validation.
 

@@ -17,11 +17,24 @@ use termera_domain::LocalePreference;
 
 pub use fluent_bundle::FluentArgs;
 
-const FALLBACK: &str = "en";
-const SOURCES: &[(&str, &str)] = &[
-    ("en", include_str!("../../../locales/en.ftl")),
-    ("zh-Hans", include_str!("../../../locales/zh-Hans.ftl")),
-];
+include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
+
+/// The product fallback used when a configured fallback is unavailable.
+pub fn default_fallback() -> &'static str {
+    DEFAULT_FALLBACK
+}
+
+pub fn complete_languages() -> impl Iterator<Item = &'static str> {
+    COMPLETE.iter().copied()
+}
+
+/// The native language name supplied by `locales/catalog.json`.
+pub fn language_label(tag: &str) -> Option<&'static str> {
+    LABELS
+        .iter()
+        .find(|(candidate, _)| *candidate == tag)
+        .map(|(_, label)| *label)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TranslationError {
@@ -56,7 +69,7 @@ pub fn resolve_language<'a>(
         Some(tag) => match_language(tag),
         None => environment.into_iter().find_map(match_language),
     }
-    .unwrap_or(FALLBACK)
+    .unwrap_or(DEFAULT_FALLBACK)
 }
 
 fn match_language(tag: &str) -> Option<&'static str> {
@@ -123,6 +136,7 @@ impl Catalog {
 pub struct Translations {
     catalogs: BTreeMap<&'static str, Catalog>,
     selected: &'static str,
+    fallback: &'static str,
     pseudo: bool,
 }
 
@@ -131,6 +145,16 @@ impl Translations {
         preference: &LocalePreference,
         environment: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, TranslationError> {
+        Self::new_with_fallback(preference, environment, None)
+    }
+
+    /// Build translations with a configured fallback for incomplete catalogs.
+    /// An unsupported fallback uses the product default.
+    pub fn new_with_fallback<'a>(
+        preference: &LocalePreference,
+        environment: impl IntoIterator<Item = &'a str>,
+        fallback: Option<&str>,
+    ) -> Result<Self, TranslationError> {
         let catalogs = SOURCES
             .iter()
             .map(|(tag, text)| Ok((*tag, Catalog::new(tag, text)?)))
@@ -138,6 +162,7 @@ impl Translations {
         Ok(Self {
             catalogs,
             selected: resolve_language(preference, environment),
+            fallback: fallback.and_then(match_language).unwrap_or(DEFAULT_FALLBACK),
             pseudo: false,
         })
     }
@@ -150,17 +175,29 @@ impl Translations {
         self.selected = resolve_language(preference, environment);
     }
 
+    pub fn set_fallback(&mut self, fallback: Option<&str>) {
+        self.fallback = fallback.and_then(match_language).unwrap_or(DEFAULT_FALLBACK);
+    }
+
     pub fn set_pseudo(&mut self, enabled: bool) {
         self.pseudo = enabled;
         self.catalogs
-            .get_mut(FALLBACK)
+            .get_mut(DEFAULT_FALLBACK)
             .expect("English catalog")
             .messages
             .set_transform(enabled.then_some(pseudo_text));
     }
 
     pub fn language(&self) -> &'static str {
-        if self.pseudo { FALLBACK } else { self.selected }
+        if self.pseudo {
+            DEFAULT_FALLBACK
+        } else {
+            self.selected
+        }
+    }
+
+    pub const fn fallback_language(&self) -> &'static str {
+        self.fallback
     }
 
     pub fn message(
@@ -168,28 +205,31 @@ impl Translations {
         id: &str,
         arguments: Option<&FluentArgs<'_>>,
     ) -> Result<String, TranslationError> {
-        let mut bundle = &self.active().messages;
-        let message = bundle.get_message(id).and_then(|message| message.value());
-        let pattern = match message {
-            Some(pattern) => pattern,
-            None => {
-                bundle = &self.catalogs[FALLBACK].messages;
-                bundle
-                    .get_message(id)
-                    .and_then(|message| message.value())
-                    .ok_or(TranslationError::UnknownMessage)?
-            }
-        };
-        let mut errors = Vec::new();
-        let text = bundle.format_pattern(pattern, arguments, &mut errors);
-        if !errors.is_empty() {
-            return Err(TranslationError::InvalidArguments);
-        }
-        if self.pseudo {
-            Ok(format!("［{text}］"))
+        let candidates: Vec<&'static str> = if self.pseudo {
+            vec![DEFAULT_FALLBACK]
         } else {
-            Ok(text.into_owned())
+            vec![self.selected, self.fallback, DEFAULT_FALLBACK]
+        };
+        for tag in candidates {
+            let catalog = &self.catalogs[tag];
+            if let Some(pattern) = catalog
+                .messages
+                .get_message(id)
+                .and_then(|message| message.value())
+            {
+                let mut errors = Vec::new();
+                let text = catalog.messages.format_pattern(pattern, arguments, &mut errors);
+                if !errors.is_empty() {
+                    return Err(TranslationError::InvalidArguments);
+                }
+                return Ok(if self.pseudo {
+                    format!("［{text}］")
+                } else {
+                    text.into_owned()
+                });
+            }
         }
+        Err(TranslationError::UnknownMessage)
     }
 
     pub fn number(&self, value: i64) -> String {
@@ -273,28 +313,100 @@ mod tests {
         }
     }
 
-    #[test]
-    fn catalogs_have_unique_matching_keys() {
-        let mut keys = None;
-        for &(tag, source) in SOURCES {
-            let catalog = Catalog::new(tag, source).unwrap();
-            let resource = FluentResource::try_new(source.into()).unwrap();
-            let mut found = BTreeSet::new();
-            for entry in resource.entries() {
-                if let Entry::Message(message) = entry {
-                    assert!(message.value.is_some());
-                    assert!(found.insert(message.id.name.to_owned()));
-                    assert!(catalog.messages.has_message(message.id.name));
-                }
+    fn catalog_keys(tag: &str, source: &str) -> BTreeSet<String> {
+        let _ = Catalog::new(tag, source).unwrap();
+        let resource = FluentResource::try_new(source.into()).unwrap();
+        let mut found = BTreeSet::new();
+        for entry in resource.entries() {
+            if let Entry::Message(message) = entry {
+                assert!(message.value.is_some());
+                assert!(found.insert(message.id.name.to_owned()));
             }
-            assert!(!found.is_empty());
-            let canonical = keys.get_or_insert(found.clone());
-            assert_eq!(*canonical, found, "keys for {tag}");
         }
+        assert!(!found.is_empty());
+        found
+    }
+
+    #[test]
+    fn catalogs_are_subsets_and_complete_ones_match_english() {
+        let english = catalog_keys("en", SOURCES[0].1);
+        let complete = complete_languages().collect::<BTreeSet<_>>();
+        for &(tag, source) in SOURCES {
+            let found = catalog_keys(tag, source);
+            assert!(
+                found.is_subset(&english),
+                "catalog {tag} has keys missing from English"
+            );
+            if complete.contains(tag) {
+                assert_eq!(found, english, "complete catalog {tag}");
+            }
+        }
+        assert!(complete.contains("en"));
+        assert!(complete.contains("zh-Hans"));
+        assert!(complete.contains("zh-Hant"));
+        assert!(complete.contains("ja"));
+        assert!(complete.contains("de"));
+        assert!(!complete.contains("fr"));
+        assert_eq!(language_label("ja"), Some("日本語"));
+        assert_eq!(language_label("unknown"), None);
     }
 
     fn plain(value: &str) -> String {
         value.replace(['\u{2068}', '\u{2069}'], "")
+    }
+
+    #[test]
+    fn the_configured_fallback_fills_missing_messages() {
+        let mut text = Translations::new_with_fallback(
+            &LocalePreference::default(),
+            ["fr-CA"],
+            Some("de"),
+        )
+        .unwrap();
+        assert_eq!(text.language(), "fr");
+        assert_eq!(text.fallback_language(), "de");
+        text.catalogs.insert(
+            "fr",
+            Catalog::new("fr", "settings-title = Réglages").unwrap(),
+        );
+        text.catalogs.insert(
+            "de",
+            Catalog::new("de", "settings-title = Einstellungen\nlanguage-label = Sprache")
+                .unwrap(),
+        );
+        assert_eq!(text.message("settings-title", None).unwrap(), "Réglages");
+        assert_eq!(text.message("language-label", None).unwrap(), "Sprache");
+        assert_eq!(text.message("language-english", None).unwrap(), "English");
+        assert_eq!(
+            text.message("unlisted-key", None),
+            Err(TranslationError::UnknownMessage)
+        );
+        text.set_fallback(Some("unknown"));
+        assert_eq!(text.fallback_language(), "en");
+        assert_eq!(text.message("language-label", None).unwrap(), "Language");
+    }
+
+    #[test]
+    fn script_and_language_fallbacks_use_the_new_catalogs() {
+        let resolve = |tag: &str| {
+            resolve_language(
+                &LocalePreference::explicit(tag).unwrap(),
+                std::iter::empty::<&str>(),
+            )
+        };
+        assert_eq!(resolve("zh-TW"), "zh-Hant");
+        assert_eq!(resolve("zh-HK"), "zh-Hant");
+        assert_eq!(resolve("zh-Hant-CN"), "zh-Hant");
+        assert_eq!(resolve("zh-CN"), "zh-Hans");
+        assert_eq!(resolve("ja-JP"), "ja");
+        assert_eq!(resolve("ko-KR"), "ko");
+        assert_eq!(resolve("de-DE"), "de");
+        assert_eq!(resolve("fr-CA"), "fr");
+        assert_eq!(resolve("es-MX"), "es");
+        assert_eq!(resolve("pt-BR"), "pt-BR");
+        assert_eq!(resolve("pt-PT"), "en");
+        assert_eq!(resolve("ru-RU"), "ru");
+        assert_eq!(resolve("nl-NL"), "en");
     }
 
     #[test]

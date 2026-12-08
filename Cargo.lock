@@ -7331,6 +7331,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "termera-settings"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "termera-domain",
+]
+
+[[package]]
 name = "termera-storage"
 version = "0.1.0"
 dependencies = [
@@ -7340,7 +7349,24 @@ dependencies = [
  "tempfile",
  "termera-domain",
  "termera-security",
+ "termera-settings",
  "tokio",
+]
+
+[[package]]
+name = "termera-sync"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "termera-domain",
+ "termera-protocols",
+ "termera-security",
+ "termera-storage",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -7372,6 +7398,7 @@ dependencies = [
  "termera-server",
  "termera-session",
  "termera-storage",
+ "termera-sync",
  "termera-terminal",
  "tokio",
  "tokio-util",
