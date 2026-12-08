@@ -214,7 +214,7 @@ fn classify_command_at(command: &str, depth: usize) -> Result<RiskAssessment, Er
         merge_reasons(&mut reasons, inner.reasons());
     }
     for segment in extraction.cleaned.split([';', '&', '|', '\n']) {
-        let (segment_risk, segment_reasons) = classify_segment(segment)?;
+        let (segment_risk, segment_reasons) = classify_segment(segment, depth)?;
         risk = risk.max(segment_risk);
         merge_reasons(&mut reasons, &segment_reasons);
     }
@@ -380,7 +380,10 @@ fn parse_pragma(rest: &str) -> (Option<String>, PragmaForm) {
     (name, form)
 }
 
-fn classify_segment(segment: &str) -> Result<(RiskClass, Vec<&'static str>), Error> {
+fn classify_segment(
+    segment: &str,
+    depth: usize,
+) -> Result<(RiskClass, Vec<&'static str>), Error> {
     let Some(tokens) = tokenize(segment) else {
         return Ok((RiskClass::Mutating, vec!["unparsed_command"]));
     };
@@ -866,11 +869,11 @@ fn apply_split_string(
 ) -> Result<(), Error> {
     push_reason(reasons, "split_string");
     if value.trim().is_empty() {
-        *risk = risk.max(RiskClass::Mutating);
+        *risk = (*risk).max(RiskClass::Mutating);
         return Ok(());
     }
     let inner = classify_command_at(value, depth.saturating_add(1))?;
-    *risk = risk.max(inner.risk());
+    *risk = (*risk).max(inner.risk());
     merge_reasons(reasons, inner.reasons());
     Ok(())
 }
