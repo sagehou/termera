@@ -158,7 +158,7 @@ async fn session_counts_and_output_bursts_stay_bounded() {
         }
         let expected = (BURSTS * CHUNK_BYTES) as u64;
         for id in &ids {
-            wait_output(&manager, id, expected).await;
+            wait_output(&manager, *id, expected).await;
         }
         for id in &ids {
             let metrics = manager.metrics(owner(), *id).unwrap();
@@ -282,7 +282,7 @@ async fn ten_sessions_soak_keeps_output_bounded() {
 
     let expected = seconds * line.len() as u64;
     for id in &ids {
-        wait_output(&manager, id, expected).await;
+        wait_output(&manager, *id, expected).await;
         let metrics = manager.metrics(owner(), *id).unwrap();
         assert_eq!(metrics.output_bytes, expected);
         assert!(metrics.output_high_water_chunks <= OUTPUT_CAPACITY as u64);
