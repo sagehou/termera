@@ -301,6 +301,11 @@ impl LogBatcher {
             start = end + 1;
         }
         self.pending.extend_from_slice(&bytes[start..]);
+        if !self.pending.is_empty() {
+            // A flush inside the loop clears the stream, so the trailing partial
+            // line must remember which stream it belongs to.
+            self.pending_stream = Some(stream);
+        }
         if self.pending.len() > MAX_LOG_LINE_BYTES {
             return Err(Error::ResourceExhausted);
         }
@@ -405,6 +410,21 @@ mod tests {
         assert_eq!(lines[1].stream, LogStreamKind::Stdout);
         assert_eq!(lines[2].text, "oops");
         assert_eq!(lines[2].stream, LogStreamKind::Stderr);
+    }
+
+    #[test]
+    fn a_partial_line_survives_a_line_boundary_in_the_same_chunk() {
+        let mut batcher = LogBatcher::new(true);
+        batcher
+            .push(LogStreamKind::Stdout, b"one\n2024-")
+            .unwrap();
+        let batches = batcher.push(LogStreamKind::Stdout, b"01-02T03:04:06Z two\n").unwrap();
+        assert!(batches.is_empty());
+        let mut finished = batcher.finish().unwrap();
+        let batch = finished.remove(0);
+        let texts: Vec<_> = batch.lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, vec!["one", "two"]);
+        assert_eq!(batch.lines[1].timestamp, Some(1704164646));
     }
 
     #[test]
