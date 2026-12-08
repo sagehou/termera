@@ -553,7 +553,9 @@ fn after_parameter(uri: &Uri) -> Result<u64, ApiError> {
     for pair in query.split('&') {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         if key == "after" {
-            if value.is_empty() || value.len() > 20 || !value.bytes().all(|byte| byte.is_ascii_digit())
+            if value.is_empty()
+                || value.len() > 20
+                || !value.bytes().all(|byte| byte.is_ascii_digit())
             {
                 return Err(Error::InvalidInput.into());
             }

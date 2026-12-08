@@ -89,6 +89,7 @@ impl ToolExecutor for TextExecutor {
 
 struct SlowExecutor {
     observed: Arc<AtomicBool>,
+    started: Arc<AtomicBool>,
 }
 
 impl ToolExecutor for SlowExecutor {
@@ -97,7 +98,8 @@ impl ToolExecutor for SlowExecutor {
         execution: &'a ToolExecution<'a>,
     ) -> CapabilityFuture<'a, ToolOutcome> {
         Box::pin(async move {
-            for _ in 0..200 {
+            self.started.store(true, Ordering::SeqCst);
+            for _ in 0..300 {
                 if execution.scope().cancellation().is_cancelled() {
                     self.observed.store(true, Ordering::SeqCst);
                     return Err(Error::Cancelled);
@@ -121,6 +123,13 @@ fn grants(allow_send: bool) -> ScopeGrant {
 }
 
 fn registry(slow: Option<Arc<AtomicBool>>) -> Arc<ToolRegistry> {
+    registry_with(slow, None)
+}
+
+fn registry_with(
+    slow: Option<Arc<AtomicBool>>,
+    started: Option<Arc<AtomicBool>>,
+) -> Arc<ToolRegistry> {
     let registry = Arc::new(ToolRegistry::new());
     registry
         .register(
@@ -155,6 +164,7 @@ fn registry(slow: Option<Arc<AtomicBool>>) -> Arc<ToolRegistry> {
             .unwrap(),
             Arc::new(SlowExecutor {
                 observed: slow.unwrap_or_default(),
+                started: started.unwrap_or_default(),
             }),
         )
         .unwrap();
@@ -414,7 +424,8 @@ async fn a_disabled_server_and_a_disallowed_tool_are_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancellation_reaches_the_server_and_interrupts_the_tool() {
     let observed = Arc::new(AtomicBool::new(false));
-    let tools = registry(Some(observed.clone()));
+    let started = Arc::new(AtomicBool::new(false));
+    let tools = registry_with(Some(observed.clone()), Some(started.clone()));
     let (transport, _server_task) = start(tools, grants(true), None);
     let client = make_client(transport, McpPolicy::enabled());
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(10));
@@ -422,8 +433,13 @@ async fn cancellation_reaches_the_server_and_interrupts_the_tool() {
     client.list_tools(&scope).await.unwrap();
 
     let cancellation = scope.cancellation().clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(150)).await;
+    let cancel = tokio::spawn(async move {
+        for _ in 0..200 {
+            if started.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         cancellation.cancel();
     });
     let result = client
@@ -434,8 +450,9 @@ async fn cancellation_reaches_the_server_and_interrupts_the_tool() {
         )
         .await;
     assert_eq!(result.unwrap_err(), Error::Cancelled);
+    cancel.await.unwrap();
 
-    for _ in 0..40 {
+    for _ in 0..80 {
         if observed.load(Ordering::SeqCst) {
             break;
         }
