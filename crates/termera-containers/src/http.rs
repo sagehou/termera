@@ -20,8 +20,10 @@ use rustls::ClientConfig;
 use termera_domain::Error;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
-    net::{TcpStream, UnixStream},
+    net::TcpStream,
 };
+#[cfg(unix)]
+use tokio::net::UnixStream;
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
 use termera_domain::RequestContext;
@@ -57,6 +59,9 @@ const MAX_HEADERS: usize = 64;
 /// async traits without pinning gymnastics.
 pub(crate) enum Stream {
     Tcp(TcpStream),
+    /// Named local sockets exist on Unix targets. On Windows the transport
+    /// reports `unsupported` rather than pretending a path is a socket.
+    #[cfg(unix)]
     Unix(UnixStream),
     Tls(Box<TlsStream<TcpStream>>),
 }
@@ -69,6 +74,7 @@ impl AsyncRead for Stream {
     ) -> Poll<io::Result<()>> {
         match self.get_mut() {
             Self::Tcp(stream) => Pin::new(stream).poll_read(context, buffer),
+            #[cfg(unix)]
             Self::Unix(stream) => Pin::new(stream).poll_read(context, buffer),
             Self::Tls(stream) => Pin::new(stream.as_mut()).poll_read(context, buffer),
         }
@@ -83,6 +89,7 @@ impl AsyncWrite for Stream {
     ) -> Poll<io::Result<usize>> {
         match self.get_mut() {
             Self::Tcp(stream) => Pin::new(stream).poll_write(context, bytes),
+            #[cfg(unix)]
             Self::Unix(stream) => Pin::new(stream).poll_write(context, bytes),
             Self::Tls(stream) => Pin::new(stream.as_mut()).poll_write(context, bytes),
         }
@@ -91,6 +98,7 @@ impl AsyncWrite for Stream {
     fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         match self.get_mut() {
             Self::Tcp(stream) => Pin::new(stream).poll_flush(context),
+            #[cfg(unix)]
             Self::Unix(stream) => Pin::new(stream).poll_flush(context),
             Self::Tls(stream) => Pin::new(stream.as_mut()).poll_flush(context),
         }
@@ -99,6 +107,7 @@ impl AsyncWrite for Stream {
     fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         match self.get_mut() {
             Self::Tcp(stream) => Pin::new(stream).poll_shutdown(context),
+            #[cfg(unix)]
             Self::Unix(stream) => Pin::new(stream).poll_shutdown(context),
             Self::Tls(stream) => Pin::new(stream.as_mut()).poll_shutdown(context),
         }
@@ -260,10 +269,18 @@ impl Client {
         let connecting = async {
             match &self.endpoint {
                 Endpoint::Unix { path } => {
-                    let stream = UnixStream::connect(path)
-                        .await
-                        .map_err(|_| Error::Unavailable)?;
-                    Ok(Stream::Unix(stream))
+                    #[cfg(unix)]
+                    {
+                        let stream = UnixStream::connect(path)
+                            .await
+                            .map_err(|_| Error::Unavailable)?;
+                        Ok(Stream::Unix(stream))
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        let _ = path;
+                        Err(Error::Unsupported)
+                    }
                 }
                 Endpoint::Tcp { host, port } => {
                     let stream = TcpStream::connect((host.as_str(), *port))
