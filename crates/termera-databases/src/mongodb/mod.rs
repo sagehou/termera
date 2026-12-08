@@ -940,9 +940,7 @@ fn check_reply(document: &Document) -> Result<(), Error> {
             .unwrap_or(0);
         return Err(mongo_error(code));
     }
-    if let Some((_, Bson::Array(errors))) = document
-        .iter()
-        .find(|(key, _)| key == "writeErrors")
+    if let Some((_, Bson::Array(errors))) = document.iter().find(|(key, _)| key == "writeErrors")
         && let Some(Bson::Document(error)) = errors.first()
     {
         let code = error
@@ -952,9 +950,8 @@ fn check_reply(document: &Document) -> Result<(), Error> {
             .unwrap_or(0);
         return Err(mongo_error(code));
     }
-    if let Some((_, Bson::Document(error))) = document
-        .iter()
-        .find(|(key, _)| key == "writeConcernError")
+    if let Some((_, Bson::Document(error))) =
+        document.iter().find(|(key, _)| key == "writeConcernError")
     {
         let code = error
             .iter()

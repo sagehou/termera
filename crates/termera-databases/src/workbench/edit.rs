@@ -490,11 +490,7 @@ fn validate_keys(keys: &[(String, Value)]) -> Result<(), Error> {
     Ok(())
 }
 
-fn validate_version(
-    column: &str,
-    value: &Value,
-    keys: &[(String, Value)],
-) -> Result<(), Error> {
+fn validate_version(column: &str, value: &Value, keys: &[(String, Value)]) -> Result<(), Error> {
     validate_identifier(column)?;
     if value.is_null() || keys.iter().any(|(key, _)| key == column) {
         return Err(Error::InvalidInput);
