@@ -63,10 +63,10 @@ impl Socket {
             DatabaseTls::Disabled => Transport::Plain(tcp),
             DatabaseTls::Required => {
                 let config = std::sync::Arc::new(crate::tls::client_config(root)?);
-                let name = ServerName::try_from(host.to_owned())
-                    .map_err(|_| Error::InvalidInput)?;
-                let connection = ClientConnection::new(config, name)
-                    .map_err(|_| Error::Unavailable)?;
+                let name =
+                    ServerName::try_from(host.to_owned()).map_err(|_| Error::InvalidInput)?;
+                let connection =
+                    ClientConnection::new(config, name).map_err(|_| Error::Unavailable)?;
                 Transport::Tls(Box::new(StreamOwned::new(connection, tcp)))
             }
         };
@@ -96,7 +96,9 @@ impl Socket {
     }
 
     pub(crate) fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.stream.write_all(bytes).map_err(|_| Error::Unavailable)?;
+        self.stream
+            .write_all(bytes)
+            .map_err(|_| Error::Unavailable)?;
         self.stream.flush().map_err(|_| Error::Unavailable)
     }
 

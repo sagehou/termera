@@ -290,7 +290,13 @@ impl ConnectionState {
         let worker_active = active.clone();
         let worker_pending = pending.clone();
         let canceller = std::thread::spawn(move || {
-            cancel_loop(admin, receiver, worker_active, worker_pending, connection_id);
+            cancel_loop(
+                admin,
+                receiver,
+                worker_active,
+                worker_pending,
+                connection_id,
+            );
         });
         Self {
             connection: Mutex::new(Some(connection)),

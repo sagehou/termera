@@ -41,9 +41,7 @@ use crate::{
     DatabaseProvider, MAX_CELL_BYTES, MAX_COLUMNS, Parameters, Query, QueryActivity, QueryControl,
     QueryResult, Row, RowPage, RowStream, Value,
     net::Socket,
-    stream::{
-        PageBuilder, QueryGuard, Started, send_page, send_started, wait_for_start,
-    },
+    stream::{PageBuilder, QueryGuard, Started, send_page, send_started, wait_for_start},
 };
 
 use bson::{Bson, Document};
@@ -269,7 +267,10 @@ impl DatabaseConnection for MongoConnection {
                 return Err(Error::InvalidInput);
             }
             ensure_command_policy(&command, self.state.read_only)?;
-            command.push(("$db".into(), Bson::String(self.state.config.database.clone())));
+            command.push((
+                "$db".into(),
+                Bson::String(self.state.config.database.clone()),
+            ));
             let permit = self.state.acquire()?;
             let activity = QueryActivity::new(control.clone(), request.deadline(), Arc::new(|| ()));
             self.state.begin(activity.clone())?;
@@ -279,13 +280,7 @@ impl DatabaseConnection for MongoConnection {
             let state = self.state.clone();
             let worker_activity = activity.clone();
             let job = self.runtime.spawn_blocking(move || {
-                run_query(
-                    &state,
-                    &command,
-                    &worker_activity,
-                    meta_tx,
-                    row_tx,
-                );
+                run_query(&state, &command, &worker_activity, meta_tx, row_tx);
                 state.finish();
                 drop(permit);
                 let _ = completion_tx.send(());
@@ -389,7 +384,10 @@ fn execute_with_client(
     meta: &mut Option<oneshot::Sender<Result<Started, Error>>>,
     rows: &mut Option<mpsc::Sender<Result<RowPage, Error>>>,
 ) -> Result<(), Error> {
-    let mut client = state.client.try_lock().map_err(|_| Error::ResourceExhausted)?;
+    let mut client = state
+        .client
+        .try_lock()
+        .map_err(|_| Error::ResourceExhausted)?;
     if client.is_none() {
         let opened = MongoClient::open(&state.config, activity.deadline())?;
         *client = Some(opened);
@@ -421,8 +419,12 @@ fn cursor_result(
     let Bson::Document(cursor) = cursor else {
         return Err(Error::Unavailable);
     };
-    let mut id = cursor_value(cursor, "id").and_then(Bson::as_i64).unwrap_or(0);
-    let namespace = cursor_value(cursor, "ns").and_then(Bson::as_str).unwrap_or_default();
+    let mut id = cursor_value(cursor, "id")
+        .and_then(Bson::as_i64)
+        .unwrap_or(0);
+    let namespace = cursor_value(cursor, "ns")
+        .and_then(Bson::as_str)
+        .unwrap_or_default();
     let collection = namespace
         .split_once('.')
         .map(|(_, collection)| collection)
@@ -486,7 +488,9 @@ fn cursor_result(
         let Bson::Document(cursor) = cursor else {
             return Err(Error::Unavailable);
         };
-        id = cursor_value(cursor, "id").and_then(Bson::as_i64).unwrap_or(0);
+        id = cursor_value(cursor, "id")
+            .and_then(Bson::as_i64)
+            .unwrap_or(0);
         batch = cursor_value(cursor, "nextBatch")
             .cloned()
             .unwrap_or(Bson::Array(Vec::new()));
@@ -552,10 +556,7 @@ fn scalar_result(
         .iter()
         .map(|(key, _)| Column::new(key.clone(), None))
         .collect::<Result<Vec<_>, _>>()?;
-    let values = fields
-        .iter()
-        .map(|(_, value)| bson_value(value))
-        .collect();
+    let values = fields.iter().map(|(_, value)| bson_value(value)).collect();
     send_materialized(meta, rows, columns, vec![Row::new(values)?], activity)
 }
 
@@ -658,14 +659,12 @@ fn object_id(bytes: &[u8; 12]) -> String {
 fn valid_database(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 63
-        && !name
-            .chars()
-            .any(|character| {
-                matches!(
-                    character,
-                    '/' | '\\' | '.' | '"' | '$' | '*' | '<' | '>' | ':' | '|' | '?' | '\0'
-                )
-            })
+        && !name.chars().any(|character| {
+            matches!(
+                character,
+                '/' | '\\' | '.' | '"' | '$' | '*' | '<' | '>' | ':' | '|' | '?' | '\0'
+            )
+        })
 }
 
 fn needs_reconnect(error: Error) -> bool {
@@ -734,9 +733,7 @@ fn ensure_command_policy(command: &Document, read_only: bool) -> Result<(), Erro
 }
 
 fn reject_writing_pipeline(command: &Document) -> Result<(), Error> {
-    let Some((_, Bson::Array(pipeline))) =
-        command.iter().find(|(key, _)| key == "pipeline")
-    else {
+    let Some((_, Bson::Array(pipeline))) = command.iter().find(|(key, _)| key == "pipeline") else {
         return Ok(());
     };
     for stage in pipeline {
@@ -987,12 +984,26 @@ mod tests {
 
     #[test]
     fn provider_reports_mongodb_capabilities() {
-        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         let provider = MongoProvider::new(runtime.handle().clone());
         assert_eq!(provider.engine(), DatabaseEngine::MongoDb);
-        assert!(provider.capabilities().contains(DatabaseCapabilities::STREAMING_RESULTS));
-        assert!(provider.capabilities().contains(DatabaseCapabilities::QUERY_CANCELLATION));
-        assert!(!provider.capabilities().contains(DatabaseCapabilities::TRANSACTIONS));
+        assert!(
+            provider
+                .capabilities()
+                .contains(DatabaseCapabilities::STREAMING_RESULTS)
+        );
+        assert!(
+            provider
+                .capabilities()
+                .contains(DatabaseCapabilities::QUERY_CANCELLATION)
+        );
+        assert!(
+            !provider
+                .capabilities()
+                .contains(DatabaseCapabilities::TRANSACTIONS)
+        );
     }
 
     #[test]

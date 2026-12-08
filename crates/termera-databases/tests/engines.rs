@@ -75,7 +75,9 @@ impl TestServer {
                 engine.name()
             )
         });
-        let username = env::var(variable("USER")).ok().filter(|value| !value.is_empty());
+        let username = env::var(variable("USER"))
+            .ok()
+            .filter(|value| !value.is_empty());
         let secret = env::var(variable("PASSWORD"))
             .ok()
             .filter(|value| !value.is_empty());
@@ -211,11 +213,7 @@ async fn recover(connection: &dyn DatabaseConnection, probe: &str) {
     }
 }
 
-async fn ownership_and_close(
-    provider: &dyn DatabaseProvider,
-    server: &TestServer,
-    probe: &str,
-) {
+async fn ownership_and_close(provider: &dyn DatabaseProvider, server: &TestServer, probe: &str) {
     let connection = connect(provider, server, false, DatabaseTls::Disabled).await;
     assert_eq!(
         execute(connection.as_ref(), owner(2), probe, Parameters::None)
@@ -323,11 +321,26 @@ async fn run_redis_suite(server: &TestServer, provider: Arc<dyn DatabaseProvider
     let rows = collect_rows(ping.into_rows().expect("PING rows")).await;
     assert_eq!(rows[0].get(0), Some(&Value::Text("PONG".into())));
 
-    execute_ok(connection.as_ref(), "SET termera:engine:key alpha", Parameters::None).await;
-    let get = execute_ok(connection.as_ref(), "GET termera:engine:key", Parameters::None).await;
+    execute_ok(
+        connection.as_ref(),
+        "SET termera:engine:key alpha",
+        Parameters::None,
+    )
+    .await;
+    let get = execute_ok(
+        connection.as_ref(),
+        "GET termera:engine:key",
+        Parameters::None,
+    )
+    .await;
     let rows = collect_rows(get.into_rows().expect("GET rows")).await;
     assert_eq!(rows[0].get(0), Some(&Value::Text("alpha".into())));
-    let deleted = execute_ok(connection.as_ref(), "DEL termera:engine:key", Parameters::None).await;
+    let deleted = execute_ok(
+        connection.as_ref(),
+        "DEL termera:engine:key",
+        Parameters::None,
+    )
+    .await;
     let rows = collect_rows(deleted.into_rows().expect("DEL rows")).await;
     assert_eq!(rows[0].get(0), Some(&Value::Integer(1)));
 
@@ -340,10 +353,7 @@ async fn run_redis_suite(server: &TestServer, provider: Arc<dyn DatabaseProvider
     let control = QueryControl::new();
     let request = RequestContext::new(owner(1), Instant::now() + WAIT, &never);
     assert_eq!(
-        connection
-            .execute(request, bound, &control)
-            .await
-            .err(),
+        connection.execute(request, bound, &control).await.err(),
         Some(Error::Unsupported)
     );
 
@@ -359,7 +369,12 @@ async fn run_redis_suite(server: &TestServer, provider: Arc<dyn DatabaseProvider
         .err(),
         Some(Error::PermissionDenied)
     );
-    let read = execute_ok(read_only.as_ref(), "GET termera:engine:missing", Parameters::None).await;
+    let read = execute_ok(
+        read_only.as_ref(),
+        "GET termera:engine:missing",
+        Parameters::None,
+    )
+    .await;
     let rows = collect_rows(read.into_rows().expect("GET rows")).await;
     assert_eq!(rows[0].get(0), Some(&Value::Null));
 
@@ -508,9 +523,7 @@ async fn run_mongodb_suite(server: &TestServer, provider: Arc<dyn DatabaseProvid
         .join(",");
     let inserted = execute_ok(
         connection.as_ref(),
-        &format!(
-            r#"{{"insert":"termera_engine_items","documents":[{documents}]}}"#
-        ),
+        &format!(r#"{{"insert":"termera_engine_items","documents":[{documents}]}}"#),
         Parameters::None,
     )
     .await;
@@ -627,9 +640,7 @@ async fn run_elasticsearch_suite(server: &TestServer, provider: Arc<dyn Database
     .await;
     let searched = execute_ok(
         connection.as_ref(),
-        &format!(
-            "POST /{index}/_search\n{{\"size\":601,\"query\":{{\"match_all\":{{}}}}}}"
-        ),
+        &format!("POST /{index}/_search\n{{\"size\":601,\"query\":{{\"match_all\":{{}}}}}}"),
         Parameters::None,
     )
     .await;
