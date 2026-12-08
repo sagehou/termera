@@ -15,6 +15,7 @@ Domain and core use the Rust standard library. The native client calls `termera-
 | `termera-ops` | Host monitoring with explicit consumer demand, owner-authorized connectivity diagnostics, and firewalld/UFW confirmation plans with exact commands and a bounded audit log. [Host operations](OPERATIONS.md) |
 | `termera-settings` | Validated, versioned appearance, terminal palette, background and keybinding settings with safe migration. [Settings contract](SETTINGS.md) |
 | `termera-sync` | Encrypted append-only configuration revisions, deterministic conflict reporting, a resumable journal and Git/WebDAV/SFTP/S3 transports. [Sync contract](SYNC.md) |
+| `termera-remote` | UI-independent VNC and RDP providers, a blocked SPICE provider boundary, bounded/coalescing frames, and input commands. X11 forwarding lives in the SSH transport. [Remote desktop](REMOTE_DESKTOP.md) |
 | `termera-native`, `termera-server` | In-process service API and the v1 transport mapping. |
 | `termera-test-fixtures` | In-memory store and protocol provider, with tests for both client paths. |
 | `termera-terminal`, `termera-storage`, `termera-security`, `termera-protocols`, `termera-ai` | Crate boundaries for the owners of the terminal, persistence, secret store, protocol and AI implementations. |
@@ -31,6 +32,7 @@ The dependency check inspects Cargo's declared and resolved graph. It rejects re
 - Container and cluster calls use the same request scope. `termera-containers` binds a connection to its request owner and reports the `ConnectionId` of the profile it was opened from. Every mutation needs an `ActionPlan` and a `Consent` for that exact plan on that connection, and every attempt is recorded in a bounded audit log. Logs and exec use a caller-owned `StreamControl` for cancellation. A read-only profile advertises only read operations and refuses exec. [Container providers](CONTAINERS.md)
 - Host operations use the request owner. A monitoring cache and sequence belong to one owner and are removed when the last watch drops; diagnostics only accept target IDs explicitly authorized for the owner; and a firewall `FirewallPlan` is bound to its owner, service instance, command signature, and expiry and is consumed before the first command runs. [Host operations](OPERATIONS.md)
 - Settings reads and writes use the request owner. The stored document is bounded to 64 KiB and validated before replacement. Sync exports and replaces the same owner-scoped archive; it encrypts every revision with the sync passphrase, never exports credential references, and reports a same-value conflict instead of silently overwriting it. A failed or interrupted sync resumes from the encrypted journal. [Settings contract](SETTINGS.md) · [Sync contract](SYNC.md)
+- Remote-desktop providers own their transport and frame decoding, publish one bounded pending frame, and require an explicit certificate policy for RDP. The view consumes owned RGB frames and maps input through the same provider-independent command type. X11 forwarding is an SSH session capability with a local-display bridge. [Remote desktop](REMOTE_DESKTOP.md)
 
 ## Web API v1 mapping
 

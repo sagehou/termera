@@ -34,6 +34,21 @@ enum Target {
         host: String,
         port: NonZeroU16,
     },
+    Rdp {
+        host: String,
+        port: NonZeroU16,
+        username: String,
+        domain: String,
+    },
+    Spice {
+        host: String,
+        port: NonZeroU16,
+    },
+    X11 {
+        host: String,
+        port: NonZeroU16,
+        username: Option<String>,
+    },
     #[serde(rename = "ftp")]
     Ftp {
         host: String,
@@ -72,6 +87,30 @@ impl ProfileMetadata {
             ConnectionTarget::Vnc { host, port } => Target::Vnc {
                 host: host.clone(),
                 port: *port,
+            },
+            ConnectionTarget::Rdp {
+                host,
+                port,
+                username,
+                domain,
+            } => Target::Rdp {
+                host: host.clone(),
+                port: *port,
+                username: username.clone(),
+                domain: domain.clone(),
+            },
+            ConnectionTarget::Spice { host, port } => Target::Spice {
+                host: host.clone(),
+                port: *port,
+            },
+            ConnectionTarget::X11 {
+                host,
+                port,
+                username,
+            } => Target::X11 {
+                host: host.clone(),
+                port: *port,
+                username: username.clone(),
             },
             ConnectionTarget::Ftp {
                 host,
@@ -125,6 +164,27 @@ impl ProfileMetadata {
                 username,
             },
             Target::Vnc { host, port } => ConnectionTarget::Vnc { host, port },
+            Target::Rdp {
+                host,
+                port,
+                username,
+                domain,
+            } => ConnectionTarget::Rdp {
+                host,
+                port,
+                username,
+                domain,
+            },
+            Target::Spice { host, port } => ConnectionTarget::Spice { host, port },
+            Target::X11 {
+                host,
+                port,
+                username,
+            } => ConnectionTarget::X11 {
+                host,
+                port,
+                username,
+            },
             Target::Ftp {
                 host,
                 port,

@@ -1,6 +1,6 @@
 # Remote desktop proof
 
-**Conditional GO for native frame and input integration.** A Slint window presents continuous synthetic frames and a real TigerVNC stream. Continue with a shared native pixel-buffer boundary in P19. [P06 / #22](https://github.com/sagehou/termera/issues/22) · [PR #32](https://github.com/sagehou/termera/pull/32) · [ADR-013](../../../DECISIONS.md#adr-013-native-remote-desktop-frames-in-slint)
+**Conditional GO for native frame and input integration.** A Slint window presents continuous synthetic frames and a real TigerVNC stream. P19 implements the production provider boundary, VNC/RDP adapters, and SSH X11 forwarding; SPICE remains blocked with its provider gap recorded. [P06 / #22](https://github.com/sagehou/termera/issues/22) · [PR #32](https://github.com/sagehou/termera/pull/32) · [P19 / #12](https://github.com/sagehou/termera/issues/12) · [Remote desktop](../../../REMOTE_DESKTOP.md) · [ADR-013](../../../DECISIONS.md#adr-013-native-remote-desktop-frames-in-slint)
 
 ## Run the proof
 

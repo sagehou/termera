@@ -10,7 +10,7 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -52,6 +52,7 @@ pub(super) struct Server {
     pub pin: SshFingerprint,
     pub authenticated_passwords: Arc<AtomicUsize>,
     pub forwarded_connections: Arc<AtomicUsize>,
+    pub x11_completed: Arc<AtomicBool>,
     cut: mpsc::UnboundedSender<oneshot::Sender<()>>,
     run: JoinHandle<()>,
 }
@@ -75,6 +76,10 @@ impl Server {
         Self::listen(None, None, Some(SftpBackend::Fixture)).await
     }
 
+    pub async fn start_with_x11(payload: Vec<u8>) -> Self {
+        Self::listen_with_x11(None, None, None, Some(payload)).await
+    }
+
     #[cfg(target_os = "linux")]
     pub async fn start_with_openssh(
         program: std::path::PathBuf,
@@ -93,6 +98,15 @@ impl Server {
         direct_target: Option<SocketAddr>,
         sftp: Option<SftpBackend>,
     ) -> Self {
+        Self::listen_with_x11(client_key, direct_target, sftp, None).await
+    }
+
+    async fn listen_with_x11(
+        client_key: Option<PublicKey>,
+        direct_target: Option<SocketAddr>,
+        sftp: Option<SftpBackend>,
+        x11_payload: Option<Vec<u8>>,
+    ) -> Self {
         let host_key = key();
         let pin = fingerprint(host_key.public_key());
         let config = Arc::new(server::Config {
@@ -105,8 +119,10 @@ impl Server {
         let address = listener.local_addr().unwrap();
         let authenticated_passwords = Arc::new(AtomicUsize::new(0));
         let forwarded_connections = Arc::new(AtomicUsize::new(0));
+        let x11_completed = Arc::new(AtomicBool::new(false));
         let auth_count = authenticated_passwords.clone();
         let channel_count = forwarded_connections.clone();
+        let x11_state = x11_completed.clone();
         let (cut, mut cuts) = mpsc::unbounded_channel::<oneshot::Sender<()>>();
         let run = tokio::spawn(async move {
             let mut sessions = JoinSet::new();
@@ -125,6 +141,8 @@ impl Server {
                             forwarded_connections: channel_count.clone(),
                             redirect: None, forwards: JoinSet::new(), echo_channel: None,
                             sftp: sftp.clone(), sftp_channel: None,
+                            x11_payload: x11_payload.clone(), x11_completed: x11_state.clone(),
+                            x11_channel: None,
                         };
                         sessions.spawn(async move {
                             let (mut relay, server_io) = io::duplex(64 * 1024);
@@ -144,6 +162,7 @@ impl Server {
             pin,
             authenticated_passwords,
             forwarded_connections,
+            x11_completed,
             cut,
             run,
         }
@@ -172,6 +191,9 @@ struct Handler {
     echo_channel: Option<ChannelId>,
     sftp: Option<SftpBackend>,
     sftp_channel: Option<Channel<server::Msg>>,
+    x11_payload: Option<Vec<u8>>,
+    x11_completed: Arc<AtomicBool>,
+    x11_channel: Option<ChannelId>,
 }
 
 impl Drop for Handler {
@@ -352,6 +374,50 @@ impl server::Handler for Handler {
     ) -> Result<(), Self::Error> {
         if self.echo_channel == Some(channel) {
             session.data(channel, data.to_vec())?;
+        }
+        if self.x11_channel == Some(channel) && self.x11_payload.as_deref() == Some(data) {
+            self.x11_completed.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    async fn x11_request(
+        &mut self,
+        id: ChannelId,
+        single_connection: bool,
+        protocol: &str,
+        cookie: &str,
+        screen: u32,
+        session: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        if self.x11_payload.is_none() {
+            return session.channel_failure(id);
+        }
+        if single_connection
+            || protocol != "MIT-MAGIC-COOKIE-1"
+            || screen != 0
+            || cookie.len() != 32
+            || !cookie.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return session.channel_failure(id);
+        }
+        session.channel_success(id)?;
+        let channel = session.channel_open_x11("127.0.0.1", 0)?;
+        self.x11_channel = Some(channel);
+        Ok(())
+    }
+
+    async fn channel_open_confirmation(
+        &mut self,
+        id: ChannelId,
+        _: u32,
+        _: u32,
+        session: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        if self.x11_channel == Some(id)
+            && let Some(payload) = self.x11_payload.clone()
+        {
+            session.data(id, payload)?;
         }
         Ok(())
     }

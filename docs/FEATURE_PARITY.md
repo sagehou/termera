@@ -68,10 +68,10 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Feature | Status | Notes |
 |---|---|---|
-| RDP | validating | IronRDP candidate for native frame and input integration |
-| VNC | validating | P06 verifies a local TigerVNC frame stream with pointer, keyboard, clipboard, resize and reconnect. [Proof results](evidence/m0/remote-desktop/README.md) |
-| SPICE | validating | Evaluate spice-gtk display and input channels and target packaging |
-| X11 forwarding | validating | Separate SSH channel and platform display integration |
+| RDP | in-progress | UI-independent TLS/NLA provider over `rdp-proto`: pinned certificate, bitmap frames, fast-path input, clipboard, Display Control resize and auto-reconnect. IronRDP 0.17 is rejected because it pins a pre-release `picky`; hosted xrdp interoperability remains pending. [Remote desktop](REMOTE_DESKTOP.md) |
+| VNC | in-progress | UI-independent RFB provider over `vnc-rs`: `None`/`VncAuth`, Raw/CopyRect/ZRLE/TRLE, Latin-1 clipboard, resize, bounded reconnect. A hosted TigerVNC fixture exercises a real authenticated server. [Remote desktop](REMOTE_DESKTOP.md) |
+| SPICE | blocked | Provider boundary records the missing approved native/pure-Rust provider, LGPL packaging, QEMU fixture and codec evidence. SPICE is not presented as usable. [Remote desktop](REMOTE_DESKTOP.md#spice) |
+| X11 forwarding | in-progress | SSH `x11-req` with a fresh fake MIT magic cookie and a bounded local-display bridge. X11 needs an external X server; Android and Web are unsupported. [Remote desktop](REMOTE_DESKTOP.md#x11-forwarding) |
 
 ## Databases
 

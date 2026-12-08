@@ -249,9 +249,11 @@ impl Shell {
         window.set_connections(model(self.profiles.iter().map(|item| {
             let endpoint = match item.profile.target() {
                 ConnectionTarget::LocalShell => message("shell-local-shell"),
-                ConnectionTarget::Ssh { host, .. } | ConnectionTarget::Vnc { host, .. } => {
-                    host.as_str().into()
-                }
+                ConnectionTarget::Ssh { host, .. }
+                | ConnectionTarget::Vnc { host, .. }
+                | ConnectionTarget::Rdp { host, .. }
+                | ConnectionTarget::Spice { host, .. }
+                | ConnectionTarget::X11 { host, .. } => host.as_str().into(),
                 ConnectionTarget::Ftp {
                     host,
                     port,
@@ -1102,7 +1104,10 @@ pub(super) fn preview_capabilities(target: &ConnectionTarget) -> &'static [Capab
     match target {
         ConnectionTarget::LocalShell => &[Capability::Terminal],
         ConnectionTarget::Ssh { .. } => &[Capability::Terminal],
-        ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
+        ConnectionTarget::Vnc { .. }
+        | ConnectionTarget::Rdp { .. }
+        | ConnectionTarget::Spice { .. }
+        | ConnectionTarget::X11 { .. } => &[Capability::RemoteDesktop],
         ConnectionTarget::Ftp { .. }
         | ConnectionTarget::WebDav { .. }
         | ConnectionTarget::S3 { .. } => &[Capability::FileTransfer],

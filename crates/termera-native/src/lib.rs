@@ -5,6 +5,8 @@
 #[cfg(all(test, not(target_os = "android")))]
 #[path = "android_files/model.rs"]
 mod android_file_model;
+#[cfg(all(feature = "remote-desktop", not(target_os = "android")))]
+pub mod remote_desktop;
 #[cfg(feature = "shell")]
 mod shell;
 #[cfg(feature = "terminal")]
