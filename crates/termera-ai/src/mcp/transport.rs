@@ -156,6 +156,8 @@ pub fn duplex_pair() -> (DuplexTransport, DuplexTransport) {
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::AsyncWriteExt;
+
     use super::*;
 
     #[tokio::test]

@@ -160,7 +160,6 @@ impl State {
         if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
             self.finish = Some(finish_reason(reason));
             self.flush_tools(pending)?;
-            self.emit_finish(pending);
         }
         Ok(())
     }
