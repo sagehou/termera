@@ -12,6 +12,7 @@ Domain and core use the Rust standard library. The native client calls `termera-
 | `termera-files` | Rooted file-provider adapters. [File provider contract](FILES.md) |
 | `termera-databases` | Database provider and connection contracts, checked parameter binding, bounded row streams, SQL adapters for SQLite, PostgreSQL/CockroachDB, MySQL/MariaDB/TiDB and rqlite, native-command adapters for Redis, MongoDB and Elasticsearch, and UI-independent workbench services. [Database providers](DATABASES.md) |
 | `termera-containers` | Container and orchestrator provider contracts, validated endpoint and kubeconfig profiles, bounded log and exec streams, container inspection, and plan/consent/audit mutations. [Container providers](CONTAINERS.md) |
+| `termera-ops` | Host monitoring with explicit consumer demand, owner-authorized connectivity diagnostics, and firewalld/UFW confirmation plans with exact commands and a bounded audit log. [Host operations](OPERATIONS.md) |
 | `termera-native`, `termera-server` | In-process service API and the v1 transport mapping. |
 | `termera-test-fixtures` | In-memory store and protocol provider, with tests for both client paths. |
 | `termera-terminal`, `termera-storage`, `termera-security`, `termera-protocols`, `termera-ai` | Crate boundaries for the owners of the terminal, persistence, secret store, protocol and AI implementations. |
@@ -26,6 +27,7 @@ The dependency check inspects Cargo's declared and resolved graph. It rejects re
 - An explicit locale override preserves the supplied language tag. The default preference carries no tag. P10A owns canonicalization, resolution and translation resources. [P10A / #24](https://github.com/sagehou/termera/issues/24)
 - Database queries use the same request scope. `termera-databases` binds a connection to its request owner, requires a `QueryControl` for in-flight cancellation, and delivers bounded `RowPage`s. Credentials are resolved only through the owner-scoped secret store. [Database providers](DATABASES.md)
 - Container and cluster calls use the same request scope. `termera-containers` binds a connection to its request owner and reports the `ConnectionId` of the profile it was opened from. Every mutation needs an `ActionPlan` and a `Consent` for that exact plan on that connection, and every attempt is recorded in a bounded audit log. Logs and exec use a caller-owned `StreamControl` for cancellation. A read-only profile advertises only read operations and refuses exec. [Container providers](CONTAINERS.md)
+- Host operations use the request owner. A monitoring cache and sequence belong to one owner and are removed when the last watch drops; diagnostics only accept target IDs explicitly authorized for the owner; and a firewall `FirewallPlan` is bound to its owner, service instance, command signature, and expiry and is consumed before the first command runs. [Host operations](OPERATIONS.md)
 
 ## Web API v1 mapping
 

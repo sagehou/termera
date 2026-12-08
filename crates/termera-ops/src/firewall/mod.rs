@@ -144,11 +144,11 @@ impl FirewallRule {
         })
     }
 
-    pub const fn action(&self) -> FirewallAction {
+    pub fn action(&self) -> FirewallAction {
         self.action
     }
 
-    pub const fn kind(&self) -> &FirewallRuleKind {
+    pub fn kind(&self) -> &FirewallRuleKind {
         &self.kind
     }
 
@@ -224,11 +224,11 @@ impl FirewallChange {
         }
     }
 
-    pub const fn kind(&self) -> FirewallChangeKind {
+    pub fn kind(&self) -> FirewallChangeKind {
         self.kind
     }
 
-    pub const fn rule(&self) -> &FirewallRule {
+    pub fn rule(&self) -> &FirewallRule {
         &self.rule
     }
 
@@ -373,7 +373,7 @@ impl Firewall {
         Self::build(kind, runner, audit, clock, plan_ttl)
     }
 
-    pub const fn backend(&self) -> FirewallBackendKind {
+    pub fn backend(&self) -> FirewallBackendKind {
         self.inner.kind
     }
 
@@ -381,7 +381,7 @@ impl Firewall {
         &self.inner.audit
     }
 
-    pub const fn capabilities(&self) -> FirewallCapabilities {
+    pub fn capabilities(&self) -> FirewallCapabilities {
         FirewallCapabilities {
             allow: true,
             deny: matches!(self.inner.kind, FirewallBackendKind::Ufw),
@@ -457,7 +457,6 @@ impl Firewall {
             effect,
             created_at: self.inner.clock.system_time(),
             expires_at: self.inner.clock.system_time() + self.inner.plan_ttl,
-            expires,
             signature,
         };
         self.inner.audit.record(
@@ -943,24 +942,23 @@ pub struct FirewallPlan {
     effect: String,
     created_at: SystemTime,
     expires_at: SystemTime,
-    expires: Instant,
     signature: u64,
 }
 
 impl FirewallPlan {
-    pub const fn id(&self) -> u64 {
+    pub fn id(&self) -> u64 {
         self.id
     }
 
-    pub const fn owner(&self) -> Owner {
+    pub fn owner(&self) -> Owner {
         self.owner
     }
 
-    pub const fn backend(&self) -> FirewallBackendKind {
+    pub fn backend(&self) -> FirewallBackendKind {
         self.backend
     }
 
-    pub const fn change(&self) -> &FirewallChange {
+    pub fn change(&self) -> &FirewallChange {
         &self.change
     }
 
@@ -972,11 +970,11 @@ impl FirewallPlan {
         &self.effect
     }
 
-    pub const fn created_at(&self) -> SystemTime {
+    pub fn created_at(&self) -> SystemTime {
         self.created_at
     }
 
-    pub const fn expires_at(&self) -> SystemTime {
+    pub fn expires_at(&self) -> SystemTime {
         self.expires_at
     }
 

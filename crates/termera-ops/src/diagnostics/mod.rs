@@ -83,7 +83,7 @@ impl DiagnosticTarget {
         })
     }
 
-    pub const fn id(&self) -> TargetId {
+    pub fn id(&self) -> TargetId {
         self.id
     }
 
@@ -95,7 +95,7 @@ impl DiagnosticTarget {
         &self.host
     }
 
-    pub const fn port(&self) -> u16 {
+    pub fn port(&self) -> u16 {
         self.port
     }
 

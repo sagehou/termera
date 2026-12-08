@@ -102,18 +102,18 @@ impl CommandRunner for SystemRunner {
         let started = Instant::now();
         let status = loop {
             if cancelled() {
-                stop(&mut child, &stdout_reader, &stderr_reader);
+                stop(&mut child, stdout_reader, stderr_reader);
                 return Err(Error::Cancelled);
             }
             if started.elapsed() >= timeout {
-                stop(&mut child, &stdout_reader, &stderr_reader);
+                stop(&mut child, stdout_reader, stderr_reader);
                 return Err(Error::DeadlineExceeded);
             }
             match child.try_wait() {
                 Ok(Some(status)) => break status,
                 Ok(None) => thread::sleep(POLL_INTERVAL),
                 Err(_) => {
-                    stop(&mut child, &stdout_reader, &stderr_reader);
+                    stop(&mut child, stdout_reader, stderr_reader);
                     return Err(Error::Unavailable);
                 }
             }
@@ -147,8 +147,8 @@ fn spawn_error(error: io::Error) -> Error {
 
 fn stop(
     child: &mut Child,
-    stdout_reader: &thread::JoinHandle<()>,
-    stderr_reader: &thread::JoinHandle<()>,
+    stdout_reader: thread::JoinHandle<()>,
+    stderr_reader: thread::JoinHandle<()>,
 ) {
     let _ = child.kill();
     let _ = child.wait();

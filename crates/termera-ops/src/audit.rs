@@ -41,23 +41,23 @@ pub struct AuditEntry {
 }
 
 impl AuditEntry {
-    pub const fn sequence(&self) -> u64 {
+    pub fn sequence(&self) -> u64 {
         self.sequence
     }
 
-    pub const fn owner(&self) -> Owner {
+    pub fn owner(&self) -> Owner {
         self.owner
     }
 
-    pub const fn category(&self) -> AuditCategory {
+    pub fn category(&self) -> AuditCategory {
         self.category
     }
 
-    pub const fn action(&self) -> &'static str {
+    pub fn action(&self) -> &'static str {
         self.action
     }
 
-    pub const fn outcome(&self) -> &'static str {
+    pub fn outcome(&self) -> &'static str {
         self.outcome
     }
 
@@ -65,7 +65,7 @@ impl AuditEntry {
         self.detail.as_deref()
     }
 
-    pub const fn recorded_at(&self) -> SystemTime {
+    pub fn recorded_at(&self) -> SystemTime {
         self.recorded_at
     }
 }

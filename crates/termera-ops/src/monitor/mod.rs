@@ -67,31 +67,31 @@ impl MonitorConfig {
         Self::default()
     }
 
-    pub const fn interval(&self) -> Duration {
+    pub fn interval(&self) -> Duration {
         self.interval
     }
 
-    pub const fn max_processes(&self) -> usize {
+    pub fn max_processes(&self) -> usize {
         self.max_processes
     }
 
-    pub const fn max_ports(&self) -> usize {
+    pub fn max_ports(&self) -> usize {
         self.max_ports
     }
 
-    pub const fn max_interfaces(&self) -> usize {
+    pub fn max_interfaces(&self) -> usize {
         self.max_interfaces
     }
 
-    pub const fn max_disks(&self) -> usize {
+    pub fn max_disks(&self) -> usize {
         self.max_disks
     }
 
-    pub const fn max_services(&self) -> usize {
+    pub fn max_services(&self) -> usize {
         self.max_services
     }
 
-    pub const fn max_cores(&self) -> usize {
+    pub fn max_cores(&self) -> usize {
         self.max_cores
     }
 
@@ -332,6 +332,7 @@ pub struct MonitorReading {
     pub next_sample_in: Duration,
 }
 
+#[derive(Default)]
 pub(crate) struct HostMetrics {
     pub(crate) cpu: CpuMetrics,
     pub(crate) memory: MemoryMetrics,
@@ -341,21 +342,6 @@ pub(crate) struct HostMetrics {
     pub(crate) ports: BoundedList<PortInfo>,
     pub(crate) services: BoundedList<ServiceInfo>,
     pub(crate) notes: Vec<MonitorNote>,
-}
-
-impl Default for HostMetrics {
-    fn default() -> Self {
-        Self {
-            cpu: CpuMetrics::default(),
-            memory: MemoryMetrics::default(),
-            disks: BoundedList::empty(),
-            interfaces: BoundedList::empty(),
-            processes: BoundedList::empty(),
-            ports: BoundedList::empty(),
-            services: BoundedList::empty(),
-            notes: Vec::new(),
-        }
-    }
 }
 
 pub(crate) trait HostSource: Send + Sync {
@@ -373,10 +359,12 @@ impl<T: HostSource + ?Sized> HostSource for Arc<T> {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 struct UnsupportedSource {
     platform: HostPlatform,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl HostSource for UnsupportedSource {
     fn platform(&self) -> HostPlatform {
         self.platform
@@ -674,11 +662,11 @@ pub struct MonitorWatch {
 }
 
 impl MonitorWatch {
-    pub const fn owner(&self) -> Owner {
+    pub fn owner(&self) -> Owner {
         self.owner
     }
 
-    pub const fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         self.active
     }
 

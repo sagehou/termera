@@ -51,7 +51,7 @@ impl LinuxSource {
         Self {
             proc_root: PathBuf::from("/proc"),
             sys_root: PathBuf::from("/sys"),
-            runner: Arc::new(SystemRunner),
+            runner: Arc::new(SystemRunner) as Arc<dyn CommandRunner>,
             cpu: Mutex::new(CpuTracker::default()),
         }
     }
@@ -335,11 +335,10 @@ fn parse_proc_stat(text: &str) -> Option<(CpuTimes, Vec<CpuTimes>)> {
         };
         if rest.starts_with(' ') || rest.starts_with('\t') {
             aggregate = parse_cpu_times(rest);
-        } else if let Some(label) = rest.split_whitespace().next() {
-            if label.chars().all(|character| character.is_ascii_digit()) {
-                if let Some(times) = parse_cpu_times(rest) {
-                    per_core.push(times);
-                }
+        } else {
+            let label = rest.split_whitespace().next().unwrap_or_default();
+            if !label.is_empty() && label.chars().all(|character| character.is_ascii_digit()) {
+                per_core.extend(parse_cpu_times(rest));
             }
         }
     }
@@ -529,7 +528,7 @@ fn parse_net_dev(text: &str) -> Vec<NetworkInterface> {
             mtu: None,
             speed_mbps: None,
             received_bytes: values[0],
-            received_dropped: values[3],
+            receive_dropped: values[3],
             receive_errors: values[2],
             transmitted_bytes: values[8],
             transmit_errors: values[10],
