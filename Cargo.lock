@@ -8153,6 +8153,7 @@ dependencies = [
  "tracing",
  "wasm-bindgen-futures",
 ]
+
 [[package]]
 name = "vtable"
 version = "0.5.1"
@@ -9604,4 +9605,3 @@ dependencies = [
  "syn 3.0.10",
  "winnow",
 ]
-
