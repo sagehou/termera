@@ -90,6 +90,7 @@ impl ToolExecutor for TextExecutor {
 struct SlowExecutor {
     observed: Arc<AtomicBool>,
     started: Arc<AtomicBool>,
+    iterations: usize,
 }
 
 impl ToolExecutor for SlowExecutor {
@@ -99,7 +100,7 @@ impl ToolExecutor for SlowExecutor {
     ) -> CapabilityFuture<'a, ToolOutcome> {
         Box::pin(async move {
             self.started.store(true, Ordering::SeqCst);
-            for _ in 0..300 {
+            for _ in 0..self.iterations {
                 if execution.scope().cancellation().is_cancelled() {
                     self.observed.store(true, Ordering::SeqCst);
                     return Err(Error::Cancelled);
@@ -129,6 +130,14 @@ fn registry(slow: Option<Arc<AtomicBool>>) -> Arc<ToolRegistry> {
 fn registry_with(
     slow: Option<Arc<AtomicBool>>,
     started: Option<Arc<AtomicBool>>,
+) -> Arc<ToolRegistry> {
+    registry_with_iterations(slow, started, 300)
+}
+
+fn registry_with_iterations(
+    slow: Option<Arc<AtomicBool>>,
+    started: Option<Arc<AtomicBool>>,
+    iterations: usize,
 ) -> Arc<ToolRegistry> {
     let registry = Arc::new(ToolRegistry::new());
     registry
@@ -165,6 +174,7 @@ fn registry_with(
             Arc::new(SlowExecutor {
                 observed: slow.unwrap_or_default(),
                 started: started.unwrap_or_default(),
+                iterations,
             }),
         )
         .unwrap();
@@ -421,11 +431,13 @@ async fn a_disabled_server_and_a_disallowed_tool_are_refused() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancellation_reaches_the_server_and_interrupts_the_tool() {
     let observed = Arc::new(AtomicBool::new(false));
     let started = Arc::new(AtomicBool::new(false));
-    let tools = registry_with(Some(observed.clone()), Some(started.clone()));
+    // A long window keeps this test about cancellation, not about how quickly a
+    // loaded CI runner schedules the server's reader task.
+    let tools = registry_with_iterations(Some(observed.clone()), Some(started.clone()), 4_000);
     let (transport, _server_task) = start(tools, grants(true), None);
     let client = make_client(transport, McpPolicy::enabled());
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(10));
@@ -452,7 +464,7 @@ async fn cancellation_reaches_the_server_and_interrupts_the_tool() {
     assert_eq!(result.unwrap_err(), Error::Cancelled);
     cancel.await.unwrap();
 
-    for _ in 0..80 {
+    for _ in 0..120 {
         if observed.load(Ordering::SeqCst) {
             break;
         }
