@@ -77,8 +77,9 @@ pub trait DatabaseConnection: Send + Sync {
 
     fn capabilities(&self) -> DatabaseCapabilities;
 
-    /// Execute one statement. Row-producing statements return a bounded stream;
-    /// the caller reads it to completion or drops it to release the query.
+    /// Execute one statement or engine-native command. Row-producing calls
+    /// return a bounded stream; the caller reads it to completion or drops it to
+    /// release the query.
     fn execute<'a>(
         &'a self,
         request: RequestContext<'a>,

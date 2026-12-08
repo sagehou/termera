@@ -1,6 +1,6 @@
 # Database providers
 
-`termera-databases` is the UI-independent database framework for P16 [#14](https://github.com/sagehou/termera/issues/14). It implements the provider contract, validated connection profiles with owner-scoped credential references, single-statement query execution, checked parameter binding, cancellation and timeouts, bounded result streaming, and SQL adapters for SQLite, PostgreSQL/CockroachDB, and MySQL/MariaDB/TiDB. The workbench UI, schema tree, typed transactions, row editing, and the remaining engines are later increments.
+`termera-databases` is the UI-independent database framework for P16 [#14](https://github.com/sagehou/termera/issues/14). It implements the provider contract, validated connection profiles with owner-scoped credential references, single-statement query execution, checked parameter binding, cancellation and timeouts, bounded result streaming, SQL adapters for SQLite, PostgreSQL/CockroachDB, MySQL/MariaDB/TiDB and rqlite, and native-command adapters for Redis, MongoDB and Elasticsearch. The workbench UI, schema tree, typed transactions, row editing, and the remaining reference engines are later increments.
 
 The crate depends on `termera-domain` for request scope and stable errors and on `termera-security` for opaque credential references. It does not depend on Slint, Svelte, or a terminal engine.
 
@@ -9,7 +9,7 @@ The crate depends on `termera-domain` for request scope and stable errors and on
 | Type | Responsibility |
 |---|---|
 | `DatabaseProvider` | Reports an engine and capabilities, then opens a `DatabaseConnection` for one `DatabaseProfile`. |
-| `DatabaseConnection` | Executes one statement at a time and owns the engine session, including an open SQL transaction. `close` cancels active work and releases the session. |
+| `DatabaseConnection` | Executes one SQL statement or native command at a time and owns the engine session, including an open SQL transaction where supported. `close` cancels active work and releases the session. |
 | `DatabaseProviders` | Explicit engine-to-provider registry for a workbench build. A duplicate engine is a conflict; an unregistered engine is unsupported. |
 | `DatabaseProfile` | Validated routing metadata: identifier, display name, engine, endpoint, database, optional username, optional `SecretRef`, optional TLS root, and access policy. |
 | `Query` | One SQL statement with checked positional or named parameters. |
@@ -21,7 +21,7 @@ Every call receives `RequestContext` (owner, monotonic deadline, cancellation pr
 
 The provider registry is explicit rather than automatic. A build only exposes adapters it links, and the workbench can show the engines returned by `DatabaseProviders::engines`.
 
-`PostgresProvider::new` reports PostgreSQL; `PostgresProvider::cockroach` reports CockroachDB; `PostgresProvider::for_engine` refuses other engines. `MysqlProvider::new`, `::mariadb`, `::tidb`, and `::for_engine` do the same for the MySQL family. Several provider instances can be registered together because each reports a distinct engine.
+`PostgresProvider::new` reports PostgreSQL; `PostgresProvider::cockroach` reports CockroachDB; `PostgresProvider::for_engine` refuses other engines. `MysqlProvider::new`, `::mariadb`, `::tidb`, and `::for_engine` do the same for the MySQL family. `RedisProvider::new` and `MongoProvider::new` take the runtime handle used for their blocking worker; `RqliteProvider::new` and `ElasticsearchProvider::new` are stateless. Several provider instances can be registered together because each reports a distinct engine.
 
 ## Connection profiles and credentials
 
@@ -43,25 +43,28 @@ A profile stores only routing metadata and an opaque credential reference. It ne
 | MySQL | in-progress | Provider, connection, positional parameter binding, text/prepared execution, streaming, cancellation through a second `KILL QUERY` session, transactions through SQL, read-only session mode, TLS with public roots or a profile CA. Schema navigation, typed transactions and row editing are pending. |
 | MariaDB | in-progress | Same adapter as MySQL. The provider does not advertise `ROW_RETURNING` because the guarantee does not hold across MySQL, MariaDB releases and TiDB. |
 | TiDB | in-progress | MySQL wire protocol; the hosted suite covers connect, queries, parameters, streaming, transactions, read-only mode and cancellation against a standalone TiDB server. |
+| rqlite | in-progress | Provider over the rqlite HTTP API. One SQL statement per request, positional parameters, bounded pages, local cancellation and a read-only query endpoint. No interactive transactions, named parameters or `ROW_RETURNING`. |
+| Redis | in-progress | Provider over RESP. One command line per query, typed scalar/array results, bounded reply parsing, a read-only command allowlist and local cancellation by closing the socket. No SQL parameters or transactions. |
+| MongoDB | in-progress | Provider over OP_MSG with BSON and SCRAM-SHA-256. One JSON command per query, cursor streaming through `getMore`, write-affecting counts, a read-only command policy and local cancellation by closing the socket. No SQL parameters or transactions. |
+| Elasticsearch | in-progress | Provider over the HTTP API. JSON search body or `METHOD /path` request line, hit and scalar results, bounded HTTP bodies, a read-only method/path policy and request cancellation. No SQL parameters. |
 
 Advertised `DatabaseCapabilities` flags mean the provider implements a usable behavior, not merely that the engine theoretically supports it:
 
-| Flag | SQLite | PostgreSQL / CockroachDB | MySQL / MariaDB / TiDB |
-|---|:---:|:---:|:---:|
-| `POSITIONAL_PARAMETERS` | yes | yes (`$1`, `$2`, ...) | yes (`?`) |
-| `NAMED_PARAMETERS` | yes | no | no |
-| `STREAMING_RESULTS` | yes | yes | yes |
-| `QUERY_CANCELLATION` | yes | yes | yes |
-| `TRANSACTIONS` | yes | yes | yes |
-| `ROW_RETURNING` | yes | yes | no |
-| `READ_ONLY_MODE` | yes | yes | yes |
-| `SCHEMA_NAVIGATION` | no | no | no |
+| Flag | SQLite | PostgreSQL / CockroachDB | MySQL / MariaDB / TiDB | rqlite | Redis | MongoDB | Elasticsearch |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| `POSITIONAL_PARAMETERS` | yes | yes (`$1`, `$2`, ...) | yes (`?`) | yes (`?`) | no | no | no |
+| `NAMED_PARAMETERS` | yes | no | no | no | no | no | no |
+| `STREAMING_RESULTS` | yes | yes | yes | yes | yes | yes | yes |
+| `QUERY_CANCELLATION` | yes | yes | yes | local | local | local | yes |
+| `TRANSACTIONS` | yes | yes | yes | no | no | no | no |
+| `ROW_RETURNING` | yes | yes | no | no | no | no | no |
+| `READ_ONLY_MODE` | yes | yes | yes | yes | yes | yes | yes |
 
-The PostgreSQL and MySQL-family read-only connections remove `TRANSACTIONS` and `ROW_RETURNING` from their advertised capabilities because their statement policy rejects transaction control and data-changing returning statements. `READ_ONLY_MODE` remains set. SQLite keeps its existing capability flags and enforces read-only profiles with `PRAGMA query_only` plus `sqlite3_stmt_readonly`.
+"Local" cancellation means the adapter stops waiting and closes the client transport; the server may continue a statement that has already been accepted. The Redis and MongoDB capabilities therefore describe a usable caller-facing cancel, not a server-side interrupt. The PostgreSQL and MySQL-family read-only connections remove `TRANSACTIONS` and `ROW_RETURNING` from their advertised capabilities because their statement policy rejects transaction control and data-changing returning statements. `READ_ONLY_MODE` remains set. SQLite keeps its existing capability flags and enforces read-only profiles with `PRAGMA query_only` plus `sqlite3_stmt_readonly`.
 
-## Shared statement rules
+## Shared SQL statement rules
 
-All adapters accept exactly one statement. The network adapters use a conservative lexical scanner before dispatch:
+The SQL adapters accept exactly one statement. The network SQL adapters use a conservative lexical scanner before dispatch:
 
 - Multi-statement text returns `unsupported`; the SQL driver is never asked to execute a script.
 - MySQL executable comments (`/*! ... */`) return `unsupported` because they can hide additional statements. Ordinary block comments are skipped.
@@ -170,6 +173,69 @@ TiDB's common transaction and availability codes (`9004`, `9001`, `9002`, `9005`
 - PostgreSQL TLS follows the same public-roots-plus-profile-CA rule. PostgreSQL client certificates and `sslmode=verify-full` custom policies are later profile work.
 - The MySQL driver retains the connection options, including the password, for the lifetime of the session and its administrative connection. The adapter does not copy the secret into Debug output or logs; the runtime copy is a documented driver boundary.
 
+## rqlite behavior
+
+`RqliteProvider` sends one SQL statement to the rqlite HTTP API. The profile's database label is accepted as routing metadata but rqlite itself has no database or schema name; the endpoint decides the node and the server has one SQLite database per cluster.
+
+- Reads go to `POST /db/query`; writes go to `POST /db/execute`. The adapter leaves consistency and timing options at the server defaults.
+- Positional `?` parameters are sent as the rqlite statement array. Named parameters and binary parameters are not supported in this increment and return `unsupported`.
+- The adapter uses the SQLite lexical scanner, so a script or a second statement is rejected before the request. A read-only profile uses the query endpoint and the `SELECT`/`EXPLAIN`/`VALUES`/`TABLE`/`WITH` allowlist.
+- `INTEGER`, `REAL`, `TEXT`, `BOOLEAN`, `BLOB`, `NULL` and rqlite time values map to the framework's scalar values. A blob is decoded from rqlite's base64 representation. Column names and declared types are preserved when the response supplies them.
+- rqlite commits one request at a time. Interactive `BEGIN`/`COMMIT` transactions, `ROW_RETURNING`, schema navigation and last-insert guarantees are outside this increment.
+- Cancellation stops the local HTTP wait and closes the request; it cannot interrupt a statement already accepted by the server. The adapter therefore labels cancellation as local in the capability matrix.
+- SQL errors are mapped from rqlite's error text without exposing that text to callers: missing relations become `not_found`, unique/constraint/lock failures become `conflict`, syntax and type errors become `invalid_input`, and authorization failures become `permission_denied`. A per-statement `error` in an HTTP 200 response is mapped through the same rules and is never treated as an empty or successful result; a top-level `error` keeps its existing status/error handling.
+
+## Redis behavior
+
+`RedisProvider` speaks RESP over TCP or rustls. A query is one command line:
+
+```text
+GET termera:session
+HSET termera:session owner sage
+HGETALL termera:session
+```
+
+- Arguments are split on whitespace. Single quotes are literal, double quotes accept backslash escapes, and a backslash escapes the next character outside quotes. Empty quoted arguments are preserved.
+- SQL parameter sets are refused with `unsupported`; Redis values are part of the command text.
+- Scalars become one `value` row. A flat array becomes one `value` row per element. `HGETALL` becomes `field`/`value` rows and `ZRANGE ... WITHSCORES` becomes `member`/`score` rows. An array of arrays becomes `value.0`, `value.1`, ... columns; mixed nested replies are rendered as a readable text value.
+- A read-only profile allows read and diagnostic commands such as `GET`, `MGET`, `SCAN`, `HGETALL`, `LRANGE`, `SMEMBERS`, `ZRANGE`, `PING` and `DBSIZE`. Commands that change data, session state or server administration are rejected with `permission_denied`; administrative commands such as `SHUTDOWN`, `FLUSHALL`, `CONFIG`, `ACL`, `MONITOR`, `CLUSTER` and `REPLICAOF` are also rejected on writable profiles.
+- A cancelled command closes the socket. The next call reconnects and authenticates again. The `SELECT` index is parsed from the profile database label.
+- Authentication uses `AUTH` with a password or an ACL user name and password. TLS requires public roots plus an optional profile CA; `Disabled` is explicit and never a fallback.
+- Reply parsing is bounded by a 16 MiB total reply budget, a 1 MiB bulk/argument budget and the framework's row/page budgets. An oversized reply returns `resource_exhausted` rather than being truncated.
+
+## MongoDB behavior
+
+`MongoProvider` speaks OP_MSG and a bounded BSON subset. A query is one command document, for example:
+
+```text
+{"find":"items","filter":{"active":true},"batchSize":256}
+{"insert":"items","documents":[{"_id":1,"name":"alpha"}]}
+{"aggregate":"items","pipeline":[{"$match":{"active":true}}]}
+```
+
+- Top-level key order is preserved, because MongoDB selects the command by the first key. The adapter appends `$db` from the profile and rejects a caller-supplied `$db`.
+- Extended JSON values are accepted for ObjectId, `Int32`, `Int64`, double, date, binary, timestamp, MinKey and MaxKey. Other BSON types are rejected as `unsupported` rather than silently stringified.
+- Cursor replies (`find`, `aggregate`, `listCollections`, `listIndexes`) stream through `getMore`. Each row has an `_id` value and a `document` JSON text cell. Write commands (`insert`, `update`, `delete`) report `n`/`nModified` as affected rows. `count` returns an `n` row and `distinct` returns `value` rows.
+- A read-only profile allows `find`, `aggregate`, `count`, `distinct`, `explain`, `getMore`, listing, stats, `hello`/`isMaster` and `ping`. It rejects `$out` and `$merge` aggregation stages and nested writes in an `explain`. Administrative commands such as `shutdown`, `replSet*`, `setParameter`, `configureFailPoint` and `applyOps` are rejected on writable profiles as well.
+- SCRAM-SHA-256 authentication is implemented for ASCII user names and passwords and authenticates against the `admin` database. TLS uses public roots plus an optional profile CA. Client certificates are not part of this increment.
+- Cancellation closes the socket and reconnects for the next query; the server may finish the command or drop its cursor. Cursor ids are never exposed as caller state.
+
+## Elasticsearch behavior
+
+`ElasticsearchProvider` uses the Elasticsearch HTTP API. A query is either a JSON body sent to `POST /<database>/_search`, or a request line followed by an optional body:
+
+```text
+GET /_cluster/health
+PUT /termera-items
+{"settings":{"number_of_shards":1,"number_of_replicas":0}}
+```
+
+- The default index comes from the profile database label. A request line accepts `GET`, `POST`, `PUT`, `DELETE`, `HEAD` and `PATCH`; the path must start with `/`. The adapter never follows redirects and never uses a proxy.
+- `_search` responses become rows with `_index`, `_id`, `_score` and `_source`; `_source` is compact JSON text. `_count` becomes a `count` row. `_cat` text becomes one `value` row per line. Other JSON objects use sorted top-level keys, and arrays of scalars use a `value` column.
+- A read-only profile allows `GET`/`HEAD` and safe `POST` search, count, field-capability, explain and template paths. It rejects writes, bulk requests, update/delete-by-query and index-maintenance paths with `permission_denied`.
+- Authentication uses HTTP Basic authentication. TLS uses public roots plus an optional profile CA. Request and response bodies are capped at 16 MiB and every body read observes cancellation and the request deadline.
+- A cancellation drops the request future. Elasticsearch may continue a search that the server has already accepted, so cancellation is treated as a local stop. The cancellation regression test uses a local hanging HTTP fixture: it waits until the request headers arrive, then cancels before any response is written, so the assertion does not depend on cluster health or a fixed race.
+
 ## Result bounds
 
 | Resource | Bound and behavior |
@@ -185,15 +251,17 @@ TiDB's common transaction and availability codes (`9004`, `9001`, `9002`, `9005`
 
 The network producers decode rows on the blocking worker and send only bounded pages. A page is sent when the row or byte budget is reached or the statement ends. The final page carries `done`; a caller can stop at any page and drop the stream. The final page is delivered only after the blocking producer has released the connection slot, so a caller can issue the next statement immediately after the stream ends. A dropped stream abandons the query and triggers the driver cancellation path.
 
+The native adapters share the cell, row, page and cancellation budgets and add their own transport caps: Redis replies and rqlite/Elasticsearch HTTP bodies are capped at 16 MiB, MongoDB OP_MSG replies at 16 MiB, and MongoDB documents are further limited by the 1 MiB cell budget. A materialized Redis, rqlite or Elasticsearch result is delivered through the same four-page channel, so a slow consumer still applies backpressure.
+
 ## Security boundaries
 
-SQL text is supplied by the database operator and is executed as requested. The adapters are not SQL sandboxes. Read-only profiles and engine permissions are the write boundary; the local filesystem permission of a SQLite path is the file boundary. MySQL `SELECT ... INTO OUTFILE`, server-side routines, and PostgreSQL functions that write through the engine remain governed by the database account's privileges and the server configuration, not by the profile flag alone.
+SQL text and native command text are supplied by the database operator and are executed as requested. The adapters are not SQL or command sandboxes. Read-only profiles and engine permissions are the write boundary; the local filesystem permission of a SQLite path is the file boundary. MySQL `SELECT ... INTO OUTFILE`, server-side routines, PostgreSQL functions that write through the engine, Redis administrative commands, MongoDB administrative commands, and Elasticsearch maintenance paths remain governed by the database account's privileges and the server configuration, not by the profile flag alone.
 
-Do not log SQL, parameter values, row values, or credentials. The Debug implementations in this crate redact those payloads, and errors carry only stable domain codes. Network secrets are resolved only for the owner and released after authentication except where the selected driver retains its own connection options. TLS roots are metadata; the file is read at connect and is not copied into the profile.
+Do not log SQL, command text, parameter values, row values, or credentials. The Debug implementations in this crate redact those payloads, and errors carry only stable domain codes. Network secrets are resolved only for the owner and released after authentication except where the selected driver retains its own connection options or the adapter must reconnect a native session. TLS roots are metadata; the file is read at connect and is not copied into the profile.
 
 ## Verification
 
-The database workflow runs formatting, workspace-boundary checks, Clippy and the SQLite suite on every change. It also starts each network engine in a separate hosted job and runs the matching `network` suite with `--ignored`.
+The database workflow runs formatting, workspace-boundary checks, Clippy and the SQLite suite on every change. It also starts each network engine in a separate hosted job and runs the matching suite with `--ignored`: the SQL `network` suite for PostgreSQL, CockroachDB, MySQL, MariaDB and TiDB, and the `engines` suite for Redis, MongoDB, Elasticsearch and rqlite. This increment provides the jobs and fixtures; the hosted results are still pending and must be recorded on the draft PR before merge.
 
 ```sh
 cargo fmt --all -- --check
@@ -214,17 +282,22 @@ TERMERA_TEST_POSTGRES_PASSWORD=termera \
 cargo test --locked -p termera-databases --test network -- --ignored --test-threads=1 postgres_suite
 ```
 
-The same environment convention applies to `TERMERA_TEST_COCKROACH_*`, `TERMERA_TEST_MYSQL_*`, `TERMERA_TEST_MARIADB_*`, and `TERMERA_TEST_TIDB_*`. `TLS_ROOT` is optional and points at the profile CA.
+The same environment convention applies to `TERMERA_TEST_COCKROACH_*`, `TERMERA_TEST_MYSQL_*`, `TERMERA_TEST_MARIADB_*`, `TERMERA_TEST_TIDB_*`, `TERMERA_TEST_REDIS_*`, `TERMERA_TEST_MONGODB_*`, `TERMERA_TEST_ELASTICSEARCH_*` and `TERMERA_TEST_RQLITE_*`. `TLS_ROOT` is optional and points at the profile CA. Redis uses a numeric database index; rqlite accepts the database label as routing metadata only.
 
 | Acceptance area | Tests |
 |---|---|
 | Parameter binding | `parameters_enforce_names_counts_and_byte_budgets`, `binds_positional_named_and_missing_parameters`, `sqlite_executes_parameterized_statements_end_to_end`, `sqlite_rejects_cross_owner_and_invalid_bindings`, `parameter_round_trip` in the network suite |
-| Cancellation and timeouts | `sqlite_cancels_running_statements_and_recovers`, `sqlite_honors_request_cancellation_and_deadlines`, `sqlite_cancels_streaming_results_and_rejects_concurrent_queries`, `streams_deliver_pages_and_observe_cancellation_and_deadlines`, `cancellation` and `deadline` in the network suite |
+| Cancellation and timeouts | `sqlite_cancels_running_statements_and_recovers`, `sqlite_honors_request_cancellation_and_deadlines`, `sqlite_cancels_streaming_results_and_rejects_concurrent_queries`, `streams_deliver_pages_and_observe_cancellation_and_deadlines`, `cancellation` and `deadline` in the network suite, `elasticsearch_cancels_an_inflight_request` |
 | Bounded result streaming | `rows_and_pages_enforce_bounded_budgets`, `sqlite_streams_large_results_in_bounded_pages`, `bounded_streaming` in the network suite |
 | SQLite end-to-end | `sqlite_executes_parameterized_statements_end_to_end`, `sqlite_keeps_transaction_state_on_one_connection`, `sqlite_file_lifecycle_read_only_and_reopen` |
 | Network end-to-end | `create_items`, `parameter_round_trip`, `metadata_and_errors`, `transactions`, `read_only`, `ownership_and_close`, `tls_root_validation` in the network suite |
 | Ownership and lifecycle | `sqlite_rejects_cross_owner_and_invalid_bindings`, `sqlite_file_lifecycle_read_only_and_reopen`, `dropping_a_stream_abandons_the_query`, `ownership_and_close` in the network suite |
 | Read-only policy | `access_policy_rejects_implicit_creation_and_read_only_creation`, `ensure_read_only` scanner tests, `read_only` in the network suite |
+| Native command results | `command_parser_handles_quotes_and_escapes`, `hgetall_is_presented_as_field_value_pairs`, `maps_hits_to_bounded_rows`, `documents_round_trip`, `commands_keep_top_level_order` |
+| Native read-only policy | `read_only_policy_allows_reads_and_rejects_writes`, `read_only_policy_accepts_reads_and_rejects_writes`, `read_only_profiles_allow_search_and_reject_writes` |
+| Native integration | `run_redis_suite`, `run_mongodb_suite`, `run_elasticsearch_suite`, `run_rqlite_suite` in the `engines` suite |
+| MongoDB cleanup | `run_mongodb_suite` drops a missing and an existing collection, `namespace_not_found_is_the_only_not_found_code` |
+| rqlite statement errors | `http_success_with_statement_error_is_not_a_success` |
 
 The hosted matrix is:
 
@@ -236,6 +309,10 @@ The hosted matrix is:
 | `mysql` | `mysql:8.4` service; full network suite. |
 | `mariadb` | `mariadb:11.4` service; full network suite. |
 | `tidb` | `pingcap/tidb:v8.5.0` standalone unistore; full network suite. |
+| `redis` | `redis:7.4-alpine` service; command, read-only, streaming, cancellation and lifecycle checks. |
+| `mongodb` | `mongo:7.0` service; command, cursor streaming, write counts, clean/repeat cleanup, read-only, cancellation, SCRAM/TLS boundary and lifecycle checks. |
+| `elasticsearch` | `elasticsearch:8.15.3` service plus a local hanging HTTP fixture; request DSL, hits/count, bulk streaming, read-only, deterministic cancellation and lifecycle checks. |
+| `rqlite` | `rqlite/rqlite:8.36.0` service; SQL, positional parameters, read-only, streaming, result-level error mapping and lifecycle checks. |
 
 A hosted result is the acceptance evidence for an engine. The draft PR must show the matching hosted job before merge; a local run without a server proves only compilation and the SQLite path.
 
@@ -257,6 +334,12 @@ The network adapters add reviewed crates; all are compatible with GPL-3.0-only d
 | `uuid` | 1.29.x | Apache-2.0 / MIT | PostgreSQL UUID decoding |
 | `serde_json` | 1.0.x | MIT / Apache-2.0 | PostgreSQL JSON decoding |
 | `bytes` | 1.12.x | MIT | PostgreSQL parameter buffers |
+| `reqwest` | 0.13.5 | MIT / Apache-2.0 | rqlite and Elasticsearch HTTP transport; already locked for protocol adapters |
+| `base64` | 0.22.1 | MIT / Apache-2.0 | rqlite blob and MongoDB SCRAM payload encoding |
+| `hmac` | 0.12.1 | MIT / Apache-2.0 | MongoDB SCRAM-SHA-256 client proof |
+| `sha2` | 0.10.9 | MIT / Apache-2.0 | MongoDB SCRAM-SHA-256 digest |
+| `getrandom` | 0.4.3 | MIT / Apache-2.0 | MongoDB SCRAM client nonce |
+| `serde` | 1.0.229 | MIT / Apache-2.0 | Ordered MongoDB command JSON decoding |
 
 `webpki-roots` remains the public trust bundle used elsewhere in the workspace; the MPL-2.0 notice obligations are already tracked by the P02 dependency review. No system C library is added: MySQL uses the pure-Rust flate2 backend, and both drivers use rustls rather than OpenSSL or native-tls.
 
@@ -270,9 +353,27 @@ The network adapters add reviewed crates; all are compatible with GPL-3.0-only d
 | MariaDB | MySQL wire protocol; `ed25519` and client certificates are not enabled. `SET SESSION TRANSACTION READ ONLY` falls back to `tx_read_only`. |
 | TiDB | MySQL wire protocol; standalone unistore fixture in CI; TiDB-specific error codes are mapped where they reach the driver. |
 | TLS | Public roots plus one optional profile CA. No custom cipher policy, SNI override, or client certificate yet. |
-| Types | Network results are scalar; complex types return `unsupported` rather than being silently stringified. |
-| Parameters | Network adapters are positional only. |
-| SQL | One statement per `Query`; MySQL executable comments are rejected. |
+| Types | SQL network results are scalar; complex SQL types return `unsupported` rather than being silently stringified. Native adapters render documents and objects as JSON text. |
+| Parameters | SQL network adapters are positional only; Redis, MongoDB and Elasticsearch do not accept SQL parameter sets. |
+| SQL | One SQL statement per `Query`; MySQL executable comments are rejected. rqlite requests are one statement each. |
+| Redis | RESP2 scalar/array replies; cluster redirection and RESP3 maps are not supported yet. |
+| rqlite | HTTP API; redirects are not followed, so the endpoint should be the reachable node. One statement per request; no interactive transactions. |
+| MongoDB | OP_MSG and the documented BSON subset; no client certificates, compression, sessions or change streams. SCRAM passwords are ASCII. |
+| Elasticsearch | HTTP JSON API; no redirects, proxies or compressed bodies. API keys and client certificates are not part of this increment. |
+
+## Independent verification engines
+
+Issue [#14](https://github.com/sagehou/termera/issues/14) also lists engines that require their own driver, host and vendor validation rather than a compatible wire adapter. They remain `validating` and have no provider in this increment:
+
+| Engine | State | Required independent evidence |
+|---|---|---|
+| Oracle | validating | Oracle client/OCI or a reviewed wire implementation on each supported OS and architecture; vendor license terms, client libraries and a reachable fixture; TLS and authentication matrix; `ROWID`/`NUMBER`/`DATE`/large-object boundaries. |
+| SQL Server | validating | TDS client or reviewed driver, TLS negotiation, Windows and Linux fixtures, SQL Server authentication and Azure AD boundary, `IDENTITY`/`MONEY`/`DATETIME2` mappings. |
+| ClickHouse | validating | HTTP or native protocol fixture, compression and TLS policy, distributed/cluster behavior, type and mutation semantics, cancellation and query limits. |
+| DM (Dameng) | validating | The exact ODBC/vendor driver ABI, OS/architecture matrix, license and redistribution terms, TLS and authentication, and a supported fixture. |
+| GBase 8s | validating | Informix-compatible driver ABI, OS/architecture matrix, vendor redistribution terms, authentication and a reachable fixture. |
+
+These engines must not be advertised as supported until the evidence is recorded and the provider is implemented behind the same owner, cancellation, timeout and bounded-stream contract. Profiles for them are not registered in `DatabaseProviders`.
 
 ## Next increments
 
@@ -280,5 +381,5 @@ The network adapters add reviewed crates; all are compatible with GPL-3.0-only d
 2. Add schema navigation and the native result grid with virtualized pages.
 3. Add safe row editing with transactions and optimistic concurrency where the engine supports it.
 4. Add custom CA and client-certificate profile fields, then positive TLS fixtures for every network engine.
-5. Add the remaining engines (`Oracle`, `SQL Server`, `ClickHouse`, `DM`, `GBase 8s`, `rqlite`, Redis, MongoDB, Elasticsearch) with their own capability matrices and fixtures.
+5. Add the independently validated engines (`Oracle`, `SQL Server`, `ClickHouse`, `DM`, `GBase 8s`) with their own capability matrices and fixtures.
 6. Add query history, import/export, and typed transaction APIs.

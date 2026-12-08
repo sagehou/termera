@@ -16,8 +16,9 @@ pub const MAX_LABEL_BYTES: usize = 256;
 pub const MAX_HOST_BYTES: usize = 253;
 pub const MAX_PATH_BYTES: usize = 4096;
 
-/// The SQL engines and stores this framework can address. Only SQLite has an
-/// adapter in this increment; the remaining names reserve stable profile values.
+/// The SQL engines and native stores this framework can address. SQLite uses a
+/// file endpoint; every other engine uses a network endpoint. The remaining
+/// names reserve stable profile values until their independent validation.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[non_exhaustive]
 pub enum DatabaseEngine {

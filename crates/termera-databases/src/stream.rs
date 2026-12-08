@@ -8,8 +8,8 @@ use termera_domain::{Error, RequestContext};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
-    CANCEL_POLL_INTERVAL, Column, MAX_BATCH_BYTES, MAX_BATCH_ROWS, QueryActivity, Row, RowPage,
-    UpdateResult,
+    CANCEL_POLL_INTERVAL, Column, MAX_BATCH_BYTES, MAX_BATCH_ROWS, QueryActivity, QueryResult, Row,
+    RowPage, RowStream, UpdateResult,
 };
 
 pub(crate) enum Started {
@@ -83,6 +83,72 @@ pub(crate) fn send_page(
             Err(mpsc::error::TrySendError::Full(returned)) => {
                 item = returned;
                 std::thread::sleep(CANCEL_POLL_INTERVAL);
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => return Err(Error::Cancelled),
+        }
+    }
+}
+
+/// Deliver rows that an adapter already materialized in memory. The producer
+/// remains bounded by [`RowPage`] and stops promptly when the caller cancels or
+/// drops the stream.
+pub(crate) fn materialized_rows(
+    columns: Vec<Column>,
+    rows: Vec<Row>,
+    activity: QueryActivity,
+) -> Result<QueryResult, Error> {
+    let (sender, receiver) = mpsc::channel(4);
+    let worker = activity.clone();
+    tokio::spawn(async move {
+        let mut pages = PageBuilder::new();
+        for row in rows {
+            if let Err(error) = worker.check() {
+                let _ = sender.try_send(Err(error));
+                worker.complete();
+                return;
+            }
+            match pages.push(row) {
+                Ok(Some(page)) => {
+                    if let Err(error) = send_materialized_page(&sender, page, &worker).await {
+                        let _ = sender.try_send(Err(error));
+                        worker.complete();
+                        return;
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = sender.try_send(Err(error));
+                    worker.complete();
+                    return;
+                }
+            }
+        }
+        match pages.finish() {
+            Ok(page) => {
+                let _ = send_materialized_page(&sender, page, &worker).await;
+            }
+            Err(error) => {
+                let _ = sender.try_send(Err(error));
+            }
+        }
+        worker.complete();
+    });
+    QueryResult::rows(columns, RowStream::new(receiver, activity))
+}
+
+async fn send_materialized_page(
+    sender: &mpsc::Sender<Result<RowPage, Error>>,
+    page: RowPage,
+    activity: &QueryActivity,
+) -> Result<(), Error> {
+    let mut item = Ok(page);
+    loop {
+        activity.check()?;
+        match sender.try_send(item) {
+            Ok(()) => return Ok(()),
+            Err(mpsc::error::TrySendError::Full(returned)) => {
+                item = returned;
+                tokio::time::sleep(CANCEL_POLL_INTERVAL).await;
             }
             Err(mpsc::error::TrySendError::Closed(_)) => return Err(Error::Cancelled),
         }

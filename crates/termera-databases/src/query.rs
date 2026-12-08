@@ -176,8 +176,11 @@ fn valid_parameter_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-/// One statement with a validated parameter set. Multi-statement scripts are not
-/// part of this contract; send each statement separately.
+/// One SQL statement or engine-native command with a validated parameter set.
+/// Multi-statement scripts are not part of this contract; send each statement
+/// separately. SQL adapters interpret the text as SQL; the Redis, MongoDB and
+/// Elasticsearch adapters interpret one command, command document or HTTP
+/// request.
 #[derive(Clone, PartialEq)]
 pub struct Query {
     sql: String,

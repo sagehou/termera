@@ -14,6 +14,7 @@ use crate::Error;
 pub(crate) enum SqlDialect {
     MySql,
     PostgreSql,
+    Sqlite,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -175,7 +176,7 @@ impl<'a> Scanner<'a> {
                 }
                 b'\'' => self.skip_quoted(b'\'', self.single_quote_uses_backslash()),
                 b'"' => self.skip_quoted(b'"', false),
-                b'`' if self.dialect == SqlDialect::MySql => {
+                b'`' if matches!(self.dialect, SqlDialect::MySql | SqlDialect::Sqlite) => {
                     self.skip_quoted(b'`', false);
                 }
                 b'$' if self.dialect == SqlDialect::PostgreSql => {
@@ -315,6 +316,21 @@ mod tests {
         assert!(ensure_single_statement("SELECT E'it\\';s'", SqlDialect::PostgreSql).is_ok());
         assert!(
             ensure_single_statement("SELECT 'it\\'; SELECT 2", SqlDialect::PostgreSql).is_err()
+        );
+    }
+
+    #[test]
+    fn sqlite_dialect_handles_its_own_quoting_rules() {
+        assert!(ensure_single_statement("SELECT 'a;b'", SqlDialect::Sqlite).is_ok());
+        assert!(ensure_single_statement("SELECT `a;b`", SqlDialect::Sqlite).is_ok());
+        assert_eq!(
+            ensure_single_statement("SELECT 1; SELECT 2", SqlDialect::Sqlite),
+            Err(Error::Unsupported)
+        );
+        assert!(ensure_read_only("SELECT 1", SqlDialect::Sqlite).is_ok());
+        assert_eq!(
+            ensure_read_only("INSERT INTO t VALUES (1)", SqlDialect::Sqlite),
+            Err(Error::PermissionDenied)
         );
     }
 

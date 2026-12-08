@@ -75,22 +75,22 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 ## Databases
 
-| Database | Status |
-|---|---|
+| Database | Status | Notes |
+|---|---|---|
 | MySQL / MariaDB / TiDB | in-progress | MySQL-wire adapters implement validated profiles, positional binding, bounded streaming, cancellation through a second KILL QUERY session, transactions through SQL, read-only session mode and TLS. Schema tree, row editing and the workbench UI are pending. [Database providers](DATABASES.md) |
 | PostgreSQL / CockroachDB | in-progress | PostgreSQL-wire adapters implement validated profiles, positional binding, prepared streaming, cancellation, transactions, `RETURNING`, read-only session mode and TLS. Schema tree, complex types, row editing and the workbench UI are pending. [Database providers](DATABASES.md) |
-| Oracle | validating |
-| SQL Server | validating |
+| Oracle | validating | Independent OCI/driver, OS/architecture, license and fixture validation is required before a provider is registered. |
+| SQL Server | validating | Independent TDS/driver, TLS, platform and fixture validation is required before a provider is registered. |
 | SQLite | in-progress | Provider contract, validated profiles, checked parameter binding, bounded streaming, cancellation/timeouts, transactions through SQL and read-only mode are implemented. Workbench UI, schema tree and row editing are pending. [Database providers](DATABASES.md) |
-| ClickHouse | validating |
-| rqlite | planned |
-| DM (Dameng) | validating |
-| GBase 8s | validating |
-| Redis | planned |
-| MongoDB | planned |
-| Elasticsearch | planned |
+| ClickHouse | validating | Independent HTTP/native protocol, compression/TLS, cluster and type validation is required before a provider is registered. |
+| rqlite | in-progress | HTTP SQL adapter implements positional parameters, bounded streaming, local cancellation, read-only query policy and error mapping. Hosted CI fixture is defined; the result is pending. [Database providers](DATABASES.md) |
+| DM (Dameng) | validating | Vendor ODBC/driver ABI, OS/architecture, license and fixture validation is required. |
+| GBase 8s | validating | Informix-compatible driver ABI, OS/architecture, vendor terms and fixture validation is required. |
+| Redis | in-progress | RESP adapter implements one-command queries, typed results, bounded replies, read-only command policy, local cancellation and TLS. Hosted CI fixture is defined; the result is pending. [Database providers](DATABASES.md) |
+| MongoDB | in-progress | OP_MSG/BSON adapter implements one-command queries, cursor streaming, write counts, read-only policy, SCRAM-SHA-256, local cancellation and TLS. Hosted CI fixture is defined; the result is pending. [Database providers](DATABASES.md) |
+| Elasticsearch | in-progress | HTTP adapter implements request-body/request-line queries, hit and scalar results, bounded bodies, read-only policy, cancellation and TLS. Hosted CI fixture is defined; the result is pending. [Database providers](DATABASES.md) |
 
-Database scope includes connection profiles, schema/tree navigation, query editor, result grid, pagination, safe row editing, transactions where supported, import/export, query history, and AI-assisted query generation. The provider framework, SQLite adapter and the PostgreSQL/CockroachDB and MySQL/MariaDB/TiDB network adapters are in progress; schema navigation, the result grid, safe row editing and the remaining engines are planned.
+Database scope includes connection profiles, schema/tree navigation, query editor, result grid, pagination, safe row editing, transactions where supported, import/export, query history, and AI-assisted query generation. The provider framework, SQLite and network SQL adapters, and the Redis, MongoDB, Elasticsearch and rqlite native-command adapters are in progress; schema navigation, the result grid, safe row editing and independently validated engines are planned. Hosted results for the four new engines must be attached to the draft PR before merge.
 
 ## Containers and infrastructure
 
