@@ -161,6 +161,7 @@ VNC is the first proven frame source. Evaluate IronRDP's decoded output against 
 - X11 forwarding is an SSH transport capability. It sends `x11-req` on a kept-open session channel with a fresh fake MIT magic cookie and bridges server-opened X11 channels to a local display. It never parses or logs X11 payloads.
 - Frames cross the provider/view boundary as one bounded pending RGB image; input uses one bounded command queue. A full queue cancels the session rather than dropping a key or button release. [Remote desktop](REMOTE_DESKTOP.md)
 
+
 ## ADR-016: Injected AI transport and framed MCP
 
 **Status:** Accepted; implemented in `termera-ai`.
@@ -170,4 +171,3 @@ Model providers are adapted behind `ModelTransport`. The crate ships one product
 MCP uses newline-delimited JSON-RPC 2.0 over an `McpTransport`. Framing, bounds, authentication and cancellation live in the crate so a stdio or authenticated HTTP adapter only supplies the byte channel. The server reuses the same tool dispatch path as the in-process agent, which keeps permissions, confirmation and audit identical on both entry points.
 
 A tool is described by a JSON Schema subset rather than free-form text, and a destructive classification always requires consent unless the profile explicitly disables destructive operations. This keeps the model, the policy and the executor from disagreeing about what a tool will do.
-

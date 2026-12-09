@@ -1,0 +1,94 @@
+name: Regression soak and sampling
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/regression.yml'
+      - 'crates/termera-session/tests/regression.rs'
+      - 'scripts/benchmarks/**'
+  schedule:
+    - cron: '0 5 * * 6'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  session-soak:
+    name: Bounded session soak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TERMERA_SOAK_SECONDS: 30
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Load pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Cache Cargo dependencies and builds
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - name: Run the bounded session soak
+        run: cargo test --locked -p termera-session --test regression -- --nocapture --test-threads=1
+
+  sampler-contracts:
+    name: Benchmark sampler contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Test the platform samplers
+        run: python3 -B -m unittest discover -s scripts/benchmarks -p 'test_*.py'
+
+  macos-sampler:
+    name: macOS process tree sampler
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Sample a synthetic process tree
+        shell: bash
+        run: |
+          python3 - <<'PY' &
+          import time
+          time.sleep(30)
+          PY
+          root=$!
+          sleep 0.2
+          python3 scripts/benchmarks/sample_macos.py --root "$root" --samples 2 \
+            --interval 0.5 --footprint --output sample.csv
+          cat sample.csv
+          kill "$root" || true
+          wait "$root" || true
+
+  windows-sampler:
+    name: Windows process tree sampler
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Sample a synthetic process tree
+        shell: pwsh
+        run: |
+          $child = Start-Process -FilePath pwsh -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30' -PassThru
+          Start-Sleep -Milliseconds 200
+          ./scripts/benchmarks/sample_windows.ps1 -RootProcessId $child.Id -Samples 2 `
+            -IntervalSeconds 0.5 -Output sample.csv
+          Get-Content sample.csv
+          Stop-Process -Id $child.Id -Force

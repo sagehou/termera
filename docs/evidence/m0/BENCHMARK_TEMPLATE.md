@@ -42,6 +42,8 @@
 
 Describe all included processes, helpers, GPU allocations, and platform-specific memory counters. Do not compare a single process against another application's full process tree.
 
+Attach the raw sampler CSV. Linux uses `rss_kib`/`pss_kib`, macOS reports `rss_kib` and optional `footprint_kib`, Windows reports `private_bytes` and `working_set_bytes`, and Android reports `pss_kib` and `thermal_status`. Leave GPU fields blank when the platform cannot attribute memory to the application; never estimate them.
+
 ## Result and interpretation
 
 Separate raw observations from interpretation. Explain variance, warm-up, caches, and limitations.

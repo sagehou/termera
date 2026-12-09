@@ -17,6 +17,8 @@ Domain and core use the Rust standard library. The native client calls `termera-
 | `termera-settings` | Validated, versioned appearance, terminal palette, background and keybinding settings with safe migration. [Settings contract](SETTINGS.md) |
 | `termera-sync` | Encrypted append-only configuration revisions, deterministic conflict reporting, a resumable journal and Git/WebDAV/SFTP/S3 transports. [Sync contract](SYNC.md) |
 | `termera-remote` | UI-independent VNC and RDP providers, a blocked SPICE provider boundary, bounded/coalescing frames, and input commands. X11 forwarding lives in the SSH transport. [Remote desktop](REMOTE_DESKTOP.md) |
+| `termera-settings` | Validated, versioned appearance, terminal palette, background and keybinding settings with safe migration. [Settings contract](SETTINGS.md) |
+| `termera-sync` | Encrypted append-only configuration revisions, deterministic conflict reporting, a resumable journal and Git/WebDAV/SFTP/S3 transports. [Sync contract](SYNC.md) |
 | `termera-native`, `termera-server` | In-process service API, the v1 transport mapping, and the owner-scoped assistant composition (`termera-server::assistant::Assistant`). |
 | `termera-test-fixtures` | In-memory store and protocol provider, with tests for both client paths. |
 | `termera-terminal`, `termera-storage`, `termera-security`, `termera-protocols` | Crate boundaries for the terminal, persistence, secret store and protocol implementations. |
