@@ -78,6 +78,58 @@ An unsigned artifact must not be presented as a release download. If the owner
 decides to publish an unsigned build for testing, it is labelled as such, with
 the verification steps a user must skip.
 
+## Test builds
+
+[The test-build workflow](../.github/workflows/test-build.yml) produces unsigned
+archives for evaluation. It is manual (`workflow_dispatch`) or runs when its own
+files change, and it is **not** the release pipeline. It tags nothing, publishes
+nothing under a release, signs nothing and uploads nothing to a registry.
+
+```sh
+gh workflow run test-build.yml --ref main
+```
+
+Each job builds one advertised target from the checked-out commit and packages
+the output with [`scripts/test-build/package.py`](../scripts/test-build/package.py),
+which writes `termera-test-<version>-<platform>-<commit>.tar.gz` or `.zip`
+beside a `.sha256` file:
+
+| Artifact | Built with | Signature |
+|---|---|---|
+| `linux-x64` | `cargo build --release --locked -p termera-native --features shell` | unsigned |
+| `windows-x64` | the same build on `windows-2025` | unsigned, no Authenticode timestamp |
+| `macos-x64` | the same build on `macos-15-intel` | unsigned and not notarised |
+| `macos-arm64` | the same build on `macos-15` | unsigned and not notarised |
+| `android-arm64` | `scripts/android/build-debug-apk.sh aarch64-linux-android` | debug keystore |
+| `web-container` | `docker build --target service` from `proofs/web/Dockerfile`, exported with `docker save` | unsigned image digest |
+
+Every archive carries `LICENSE`, `THIRD_PARTY_NOTICES.md` and a
+`TEST-BUILD-README.txt` that names the commit, the exact build command, the
+runtime requirements and the missing signature. A final job downloads all six
+archives, checks every `.sha256` file again and writes the digests into the run
+summary; each desktop job starts the built shell once with `--smoke` before
+packaging.
+
+To download a build, open the run in the Actions tab, take the archives from its
+artifacts, keep each archive beside its `.sha256` file and check it with
+`sha256sum -c`, `shasum -a 256 -c` or `Get-FileHash`. Artifacts expire with the
+retention setting; there is no permanent download page.
+
+A test build is not a release, and it does not shorten the list above:
+
+- Nothing is tagged, so it is not reproducible from a release revision and it is
+  not the Corresponding Source publication that `LEGAL-1` requires, even though
+  its notice names the commit it was built from.
+- Nothing is signed or notarised, so the platform checks under
+  [Packaging and signing](#packaging-and-signing) do not apply to it and it must
+  not be installed on a user's machine as a supported application.
+- It runs on hosted runners only. No `DEV-*` device item, no `PERF-REF` sampling
+  and no `DOC-UPGRADE` rehearsal is satisfied by a green test build.
+- `AI-CANCEL-1`, `LEGAL-2`, `SUPPORT-1` and the remaining open items in
+  [the P23 evidence](evidence/p23/README.md#open-items) keep their state.
+- The README's “Not production-ready” status and the support policy's
+  “development builds are not supported” line stand unchanged.
+
 ## Corresponding Source
 
 GPLv3 §6 requires the Corresponding Source for every conveyed binary, APK,
