@@ -3520,7 +3520,11 @@ mod tests {
         window.set_tab_labels(model(["Fixture".into()]));
         window.set_active_tab(0);
         window.set_page(WINDOW_WORKSPACE);
-        window.invoke_show_commands();
+        ElementHandle::find_by_accessible_label(&window, "Commands")
+            .next()
+            .expect("workspace commands button")
+            .invoke_accessible_default_action();
+        assert!(window.get_commands_open());
         window.invoke_close_commands();
         assert!(window.get_commands_focused());
 
