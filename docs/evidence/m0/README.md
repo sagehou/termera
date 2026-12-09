@@ -12,7 +12,7 @@ Do not place screenshots or claims here without recording the exact source commi
 | Licensing and dependencies | [Dependency inventory](dependencies.md), SPDX identifiers, license texts/notices, GPLv3 decision record, distribution checks |
 | Slint | [Native proof and platform checks](slint/README.md) |
 | Ghostty VT | [Pinned adapter, protocol fixtures and platform evidence](ghostty/README.md) |
-| Performance | Reference benchmark harness, virtual rehearsal and Termera proof measurements. Matched hardware comparison follows in P22. |
+| Performance | Reference benchmark harness, virtual rehearsal and Termera proof measurements. The deterministic P22 bounds and missing physical-device matrix are in [P22 evidence](../p22/README.md). |
 | Remote desktop | [Native Slint presentation, TigerVNC input, performance and provider decisions](remote-desktop/README.md) |
 | Web | Rust service + Svelte proof, Docker image/run details, API/event contract, auth/tenant test results |
 

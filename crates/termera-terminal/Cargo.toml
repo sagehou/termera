@@ -21,3 +21,7 @@ cc = { version = "1.13.0", optional = true }
 [[test]]
 name = "runtime"
 required-features = ["runtime"]
+
+[[test]]
+name = "regression"
+required-features = ["ghostty"]
