@@ -93,19 +93,22 @@ The 60 MB idle and 30% reduction hypotheses in [QUALITY.md](../../QUALITY.md) re
 
 The checks below ran on the implementing pull request. This environment did not install dependencies, compile or run tests locally; hosted CI is the acceptance path.
 
+Implementation commit: `170acf4` on [PR #74](https://github.com/sagehou/termera/pull/74). Every workflow run for that commit completed successfully. The report-only follow-up commit does not change code, so the pull request re-runs the same workflow set.
+
 | Check | Run | Result |
 |---|---|---|
-| Rust workspace, Linux |  |  |
-| Rust workspace, Windows and macOS |  |  |
-| Terminal runtime and regression |  |  |
-| AI integration |  |  |
-| Database workbench |  |  |
-| Files and local transfer |  |  |
-| Regression soak / samplers |  |  |
+| Rust workspace, Linux (format, check, Clippy, tests, Android ARM64, short soak) | [48195850028](https://github.com/sagehou/termera/actions/runs/48195850028) | success |
+| Rust workspace, Windows and macOS | [48195850028](https://github.com/sagehou/termera/actions/runs/48195850028) | success |
+| Terminal runtime, 8 MiB output/scrollback/resize regression | [48195850222](https://github.com/sagehou/termera/actions/runs/48195850222) | success |
+| AI integration, context/approval/secret regression | [48195850216](https://github.com/sagehou/termera/actions/runs/48195850216) | success |
+| Database providers, 100k-row grid regression | [48195850044](https://github.com/sagehou/termera/actions/runs/48195850044) | success |
+| Files large directory and local transfer fixtures | [48195850342](https://github.com/sagehou/termera/actions/runs/48195850342) | success |
+| Regression soak and platform samplers (30-second soak, macOS/Windows process trees) | [48195850069](https://github.com/sagehou/termera/actions/runs/48195850069) | success |
+| Native shell Linux, Windows, macOS and Android ARM64 | [48195850463](https://github.com/sagehou/termera/actions/runs/48195850463) | success |
 
 ## Review steps
 
 1. Review the deterministic tests and the new sampler scripts.
-2. Run `.github/workflows/regression.yml` once on the branch or after merge for the bounded soak and sampler smoke jobs.
+2. The path-filtered regression workflow has already run on this branch; keep its scheduled trigger for post-merge runs.
 3. When physical reference devices are available, run the matched scenarios above, attach the CSV files and completed [report template](../m0/BENCHMARK_TEMPLATE.md), then accept or revise the target hypotheses.
 4. Merging, issue closure and release decisions remain with the repository owner.
