@@ -170,4 +170,3 @@ Model providers are adapted behind `ModelTransport`. The crate ships one product
 MCP uses newline-delimited JSON-RPC 2.0 over an `McpTransport`. Framing, bounds, authentication and cancellation live in the crate so a stdio or authenticated HTTP adapter only supplies the byte channel. The server reuses the same tool dispatch path as the in-process agent, which keeps permissions, confirmation and audit identical on both entry points.
 
 A tool is described by a JSON Schema subset rather than free-form text, and a destructive classification always requires consent unless the profile explicitly disables destructive operations. This keeps the model, the policy and the executor from disagreeing about what a tool will do.
-
