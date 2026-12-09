@@ -65,13 +65,15 @@ jobs:
         run: |
           python3 - <<'PY' &
           import time
-          time.sleep(4)
+          time.sleep(30)
           PY
           root=$!
+          sleep 0.2
           python3 scripts/benchmarks/sample_macos.py --root "$root" --samples 2 \
             --interval 0.5 --footprint --output sample.csv
           cat sample.csv
-          wait "$root"
+          kill "$root" || true
+          wait "$root" || true
 
   windows-sampler:
     name: Windows process tree sampler
@@ -84,8 +86,9 @@ jobs:
       - name: Sample a synthetic process tree
         shell: pwsh
         run: |
-          $child = Start-Process -FilePath pwsh -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 4' -PassThru
+          $child = Start-Process -FilePath pwsh -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30' -PassThru
+          Start-Sleep -Milliseconds 200
           ./scripts/benchmarks/sample_windows.ps1 -RootProcessId $child.Id -Samples 2 `
             -IntervalSeconds 0.5 -Output sample.csv
           Get-Content sample.csv
-          Wait-Process -Id $child.Id -Timeout 5
+          Stop-Process -Id $child.Id -Force
