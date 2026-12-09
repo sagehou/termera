@@ -2,6 +2,8 @@
 
 <script lang="ts">
   import type { FluentVariable } from '@fluent/bundle';
+  import { catalogs, languages } from './catalog.generated.ts';
+  import type { Language } from './catalog.generated.ts';
   import { resolveLanguage } from './matching';
   import { translator } from './messages';
   import {
@@ -106,7 +108,8 @@
 
   function readPreference(): string | null {
     try {
-      return localStorage.getItem(preferenceKey);
+      const stored = localStorage.getItem(preferenceKey);
+      return stored !== null && languages.includes(stored as Language) ? stored : null;
     } catch {
       return null;
     }
@@ -658,8 +661,9 @@
           <label for="workspace-language">{msg('language-label')}</label>
           <select id="workspace-language" name="language" value={choice ?? ''} onchange={changeLanguage}>
             <option value="">{msg('language-system-default')}</option>
-            <option value="en" lang="en">{msg('language-english')}</option>
-            <option value="zh-Hans" lang="zh-Hans">{msg('language-simplified-chinese')}</option>
+            {#each catalogs as catalog (catalog.tag)}
+              <option value={catalog.tag} lang={catalog.tag}>{catalog.label}</option>
+            {/each}
           </select>
         </div>
 

@@ -37,11 +37,17 @@ impl SavedWorkspace {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WorkspaceRecord {
     name: String,
     profiles: Vec<String>,
+}
+
+impl WorkspaceRecord {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
 }
 
 impl From<SavedWorkspace> for WorkspaceRecord {

@@ -280,3 +280,53 @@ files-multi-select = Multi-select
 files-select-all = Select all
 files-clear-selection = Clear selection
 files-selected = { $count } selected
+
+# Language names in their own script for the settings selector.
+language-traditional-chinese = Traditional Chinese
+language-japanese = Japanese
+language-korean = Korean
+language-german = German
+language-french = French
+language-spanish = Spanish
+language-portuguese-brazil = Portuguese (Brazil)
+language-russian = Russian
+
+# Appearance and keyboard settings.
+settings-appearance = Appearance
+settings-theme = Interface theme
+theme-system = Follow system
+theme-light = Light
+theme-dark = Dark
+theme-high-contrast = High contrast
+settings-terminal-theme = Terminal theme
+settings-terminal-theme-custom = { $name } (custom)
+settings-background = Background
+background-default = Default
+background-color = Solid color
+background-image = Image
+settings-keybindings = Keyboard shortcuts
+settings-keybinding-conflict = That shortcut is already assigned.
+settings-fallback-language = Fallback language
+settings-migrated = Some older settings were reset to safe defaults.
+
+# Encrypted configuration sync.
+sync-title = Sync
+sync-status = Sync status
+sync-status-unchanged = Everything is up to date.
+sync-status-adopted = Received changes from another device.
+sync-status-published = Published changes from this device.
+sync-status-failed = Sync failed. Try again.
+# Count of conflicting items that kept this device's version.
+sync-conflict-count =
+    { $count ->
+        [one] { $count } conflicting item kept this device's version.
+       *[other] { $count } conflicting items kept this device's version.
+    }
+sync-encrypted = Configuration is encrypted before it leaves this device.
+sync-transport-unsupported = This transport is not available yet.
+sync-transport-git = Git
+sync-transport-webdav = WebDAV
+sync-transport-sftp = SFTP
+sync-transport-s3 = S3
+sync-transport-smb = SMB
+sync-smb-unavailable = SMB sync is unavailable until the upstream dependency is released.

@@ -48,10 +48,11 @@ jobs:
       - name: Check compilation
         run: cargo check --workspace --locked
 
-      - name: Verify workspace dependency boundaries
+      - name: Verify workspace dependency boundaries and locale catalogs
         run: |
           python3 -B -m unittest discover -s tools -p 'test_*.py'
           python3 -B tools/check_workspace.py
+          python3 -B tools/check_locales.py
 
       - name: Lint all targets
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

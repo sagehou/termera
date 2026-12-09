@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 
 
-ADAPTERS = {"ai", "containers", "databases", "files", "i18n", "ops", "protocols", "remote", "security", "session", "storage", "terminal"}
+ADAPTERS = {"ai", "containers", "databases", "files", "i18n", "ops", "protocols", "remote", "security", "session", "settings", "storage", "sync", "terminal"}
 BOUNDARIES = {
     "ai": {"domain"},
     "containers": {"domain", "security"},
@@ -23,7 +23,9 @@ BOUNDARIES = {
     "security": {"domain"},
     "server": {"core", "domain"} | ADAPTERS,
     "session": {"domain"},
-    "storage": {"domain", "security"},
+    "settings": {"domain"},
+    "storage": {"domain", "security", "settings"},
+    "sync": {"domain", "protocols", "security", "storage"},
     "terminal": {"domain", "session"},
     "test-fixtures": {"domain", "terminal"},
 }

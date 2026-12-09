@@ -5,9 +5,9 @@
 ## SQLite
 
 - Open and migrate during application startup on a blocking worker. The store uses the application's Tokio handle for subsequent calls. Each database admits eight pending calls and serializes transactions on its connection.
-- Schema 1 creates the profile, preference, workspace and recent-connection tables. Schema 2 adds trusted SSH fingerprints scoped by owner, hostname and port. Migrations run in one transaction with the application and schema identifiers. A failed statement rolls back the migration. Unknown versions and foreign databases return an error. Back up the database before applying a future migration. Restore that backup to return to an earlier schema.
+- Schema 1 creates the profile, preference, workspace and recent-connection tables. Schema 2 adds trusted SSH fingerprints scoped by owner, hostname and port. Schema 3 adds the owner-scoped settings document. Migrations run in one transaction with the application and schema identifiers. A failed statement rolls back the migration. Unknown versions and foreign databases return an error. Back up the database before applying a future migration. Restore that backup to return to an earlier schema.
 - Reads use a consistent snapshot. Writes wait for at most 100 ms on SQLite lock contention, limited by the request deadline. A deadline or a dropped request observed before commit rolls back the transaction. A caller that loses the response during commit can read the latest state before retrying.
-- Each owner can store 512 profiles with up to 4 KiB of metadata per profile, 64 workspaces with up to 64 profiles each, and 256 recent connections. History contains profile IDs and timestamps. A profile's credential column is an opaque reference. The secure store owns the credential bytes.
+- Each owner can store 512 profiles with up to 4 KiB of metadata per profile, 64 workspaces with up to 64 profiles each, 256 recent connections, and one settings document of up to 64 KiB. History contains profile IDs and timestamps. A profile's credential column is an opaque reference. The secure store owns the credential bytes. [Settings contract](SETTINGS.md)
 
 ## Secure stores
 
@@ -24,9 +24,11 @@ The encrypted vault lives in an application-private directory. It verifies a pas
 
 ## Configuration archives
 
-Version 1 is a JSON archive of profile metadata, workspace profile order and the optional locale override. Its maximum decoded size is 4 MiB. The same archive can be wrapped in an authenticated age envelope. Imported profiles require credential selection in the destination vault. History belongs to the source installation.
+Version 2 is a JSON archive of profile metadata, workspace profile order, the optional locale override and the optional settings document. Version 1 remains readable and contains the first three fields only. The maximum decoded size is 4 MiB; the settings document inside it is limited to 64 KiB. The same archive can be wrapped in an authenticated age envelope. Imported profiles require credential selection in the destination vault. History belongs to the source installation.
 
-An import runs in one transaction under the destination owner. An existing profile ID, duplicate workspace name, incompatible locale override, unsupported version or malformed field aborts the transaction. The imported IDs remain stable. Workspaces resolve references within the destination owner. A missing locale override leaves the destination preference in effect.
+An import runs in one transaction under the destination owner. An existing profile ID, duplicate workspace name, incompatible locale override, different destination settings, unsupported version or malformed field aborts the transaction. The imported IDs remain stable. Workspaces resolve references within the destination owner. A missing locale override or settings object leaves the destination value in effect. Version 1 archives therefore keep the destination settings unchanged.
+
+`merge_configuration` merges a base, local and remote archive for sync: profiles by ID, workspaces by name, locale as one value and settings recursively. `replace_configuration` applies an already merged archive atomically, removes stale profiles and workspaces, preserves credential references for retained profile IDs, and does not take secret material from the archive. [Sync contract](SYNC.md)
 
 ### External configuration mapping
 
@@ -39,4 +41,4 @@ An import runs in one transaction under the destination owner. An existing profi
 
 `age` 0.13.0 supplies the authenticated archive and vault format with its default features disabled. Its `basic-toml` dependency is flagged as unmaintained. It runs during compilation in the translation proc macros and reads package metadata. [age](https://crates.io/crates/age/0.13.0) · [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0374.html)
 
-Run `cargo test --workspace --locked`. Tests cover migration rollback, reopening, owner isolation, cancellation before admission, conflict rollback, encrypted archive round trips, vault key verification and credential binding. The shared application opens an in-memory test session using a profile read from the SQLite adapter. The hosted checks exercise the desktop builds and compile the Android target.
+Run `cargo test --workspace --locked`. Tests cover migration rollback and the schema 3 upgrade, reopening, owner isolation, cancellation before admission, conflict rollback, settings persistence, version 1 and 2 archive compatibility, deterministic merges, credential-preserving replacement, encrypted archive round trips, vault key verification and credential binding. The shared application opens an in-memory test session using a profile read from the SQLite adapter. The hosted checks exercise the desktop builds and compile the Android target.

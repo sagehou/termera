@@ -1,11 +1,19 @@
 [
-  {"override":null,"environment":["de-DE","zh-SG","en-GB"],"expected":"zh-Hans"},
-  {"override":null,"environment":["zh-TW","zh-HK","zh-MO","en-GB"],"expected":"en"},
-  {"override":null,"environment":["zh-Hant-CN","zh-Hans-TW"],"expected":"zh-Hans"},
+  {"override":null,"environment":["de-DE","zh-SG","en-GB"],"expected":"de"},
+  {"override":null,"environment":["zh-TW","zh-HK","zh-MO","en-GB"],"expected":"zh-Hant"},
+  {"override":null,"environment":["zh-Hant-CN","zh-Hans-TW"],"expected":"zh-Hant"},
   {"override":"en-US-u-ca-iso8601","environment":["zh-CN"],"expected":"en"},
-  {"override":"zh-TW","environment":["zh-CN"],"expected":"en"},
+  {"override":"zh-TW","environment":["zh-CN"],"expected":"zh-Hant"},
   {"override":"ZH-hANS-hk","environment":["en-GB"],"expected":"zh-Hans"},
   {"override":null,"environment":["garbage@locale","en_US","zh"],"expected":"zh-Hans"},
-  {"override":null,"environment":["pt-BR","ja-JP"],"expected":"en"},
-  {"override":null,"environment":[],"expected":"en"}
+  {"override":null,"environment":["pt-BR","ja-JP"],"expected":"pt-BR"},
+  {"override":null,"environment":[],"expected":"en"},
+  {"override":null,"environment":["ja-JP","ko-KR"],"expected":"ja"},
+  {"override":null,"environment":["ko-KR"],"expected":"ko"},
+  {"override":null,"environment":["fr-CA","de-DE"],"expected":"fr"},
+  {"override":null,"environment":["es-MX"],"expected":"es"},
+  {"override":null,"environment":["ru-RU"],"expected":"ru"},
+  {"override":null,"environment":["pt-PT"],"expected":"en"},
+  {"override":null,"environment":["zh-SG"],"expected":"zh-Hans"},
+  {"override":"de-DE","environment":["en-US"],"expected":"de"}
 ]

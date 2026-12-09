@@ -10,6 +10,7 @@ Use this matrix to decide which actions the client should offer. Enable a capabi
 | Capability | Windows | macOS | Linux | Android | Web |
 |---|---|---|---|---|---|
 | Workspace and language settings | Full target | Full target | Full target | Partial target, one pane at phone widths | Full target, server-owned sessions |
+| Encrypted configuration sync | Full target, Git/WebDAV/SFTP/S3 | Full target, Git/WebDAV/SFTP/S3 | Full target, Git/WebDAV/SFTP/S3 | Partial target, remote transports over the network | Partial target, server-managed transport and passphrase |
 | SSH | Full target | Full target | Full target | Full target | Full target via server |
 | Telnet / Raw TCP | Full target | Full target | Full target | Partial target, subject to app network and lifecycle policy | Full target via server |
 | Mosh | Partial target, UDP provider validation | Partial target, UDP provider validation | Partial target, UDP provider validation | Partial target, foreground and roaming validation | Partial target, UDP runs on server |
@@ -40,6 +41,8 @@ Use this matrix to decide which actions the client should offer. Enable a capabi
 P18 introduces the first host-operations increment. Host monitoring and firewalld/UFW command adapters are implemented and tested on Linux; macOS, Windows, and Android return `unsupported` until their native adapters land, and the Web client has no local host access. Packet capture remains a later increment with the documented privilege boundaries. [Host operations](OPERATIONS.md)
 
 P20 introduces the first AI increment. Provider streaming, the tool policy, the agent loop, Skills, prompts and the MCP client and server are platform-neutral Rust and are hosted-tested on Linux, Windows and macOS. An Android deployment is bounded by app process lifetime, and a Web deployment terminates MCP in the server rather than the browser. The server entry, v1 contract and Web routes for conversations, runs, approvals and Skills are implemented; the native and Web views, and the host-side executors, are not yet implemented. [AI integration](AI.md)
+
+P21 adds encrypted configuration sync. The Git, WebDAV, SFTP and S3 transports are portable Rust code and are exercised on hosted Linux; desktop builds compile them on Windows and macOS. SMB remains unavailable until issue #63 unblocks its dependency. Background image bytes stay on the local device; only the opaque asset identifier is synchronized. [Sync contract](SYNC.md)
 
 ## Automated evidence
 

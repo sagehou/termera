@@ -43,5 +43,5 @@ async fn saved_language_overrides_the_next_startup_and_system_default_uses_the_e
             .unwrap();
     }
     let saved = make_app().locale_preference(request).await.unwrap();
-    assert_eq!(resolve_language(&saved, environment), "zh-Hans");
+    assert_eq!(resolve_language(&saved, environment), "ja");
 }
