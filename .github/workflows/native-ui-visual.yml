@@ -38,6 +38,11 @@ jobs:
           sudo apt-get install -y \
             libfontconfig1-dev libdbus-1-dev libxkbcommon-x11-0 \
             libxcursor1 libxi6 libxrandr2 xvfb xauth fonts-noto-cjk
+      - name: Prepare the pinned Ghostty VT library
+        run: |
+          ghostty_prefix="$RUNNER_TEMP/termera-ghostty"
+          python3 proofs/ghostty-vt/install-pinned.py "$ghostty_prefix"
+          echo "GHOSTTY_VT_DIR=$ghostty_prefix" >> "$GITHUB_ENV"
       - name: Check native targets
         run: cargo clippy --locked -p termera-native --features shell-tests,terminal --all-targets -- -D warnings
       - name: Run native tests
