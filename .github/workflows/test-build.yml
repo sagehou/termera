@@ -224,7 +224,7 @@ jobs:
           docker run --detach --name "$container" --network host --read-only \
             --tmpfs /state:mode=1777 \
             --tmpfs /tmp:mode=1777 \
-            --volume "$PWD/config:/config:readonly" \
+            --volume "$PWD/config:/config:ro" \
             --env TERMERA_WEB_BIND=127.0.0.1:8080 \
             --env TERMERA_WEB_ORIGIN=http://127.0.0.1:8080 \
             --env TERMERA_WEB_PRINCIPALS_FILE=/config/principals.json \
