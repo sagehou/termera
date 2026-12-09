@@ -93,18 +93,18 @@ The 60 MB idle and 30% reduction hypotheses in [QUALITY.md](../../QUALITY.md) re
 
 The checks below ran on the implementing pull request. This environment did not install dependencies, compile or run tests locally; hosted CI is the acceptance path.
 
-Implementation commit: `170acf4` on [PR #74](https://github.com/sagehou/termera/pull/74). Every workflow run for that commit completed successfully. The report-only follow-up commit does not change code, so the pull request re-runs the same workflow set.
+Implementation commit: `0f9a57f` on [PR #74](https://github.com/sagehou/termera/pull/74). Every workflow run for that commit completed successfully. The report-only follow-up commit does not change code, so the pull request re-runs the same workflow set.
 
 | Check | Run | Result |
 |---|---|---|
-| Rust workspace, Linux (format, check, Clippy, tests, Android ARM64, short soak) | [48195850028](https://github.com/sagehou/termera/actions/runs/48195850028) | success |
-| Rust workspace, Windows and macOS | [48195850028](https://github.com/sagehou/termera/actions/runs/48195850028) | success |
-| Terminal runtime, 8 MiB output/scrollback/resize regression | [48195850222](https://github.com/sagehou/termera/actions/runs/48195850222) | success |
-| AI integration, context/approval/secret regression | [48195850216](https://github.com/sagehou/termera/actions/runs/48195850216) | success |
-| Database providers, 100k-row grid regression | [48195850044](https://github.com/sagehou/termera/actions/runs/48195850044) | success |
-| Files large directory and local transfer fixtures | [48195850342](https://github.com/sagehou/termera/actions/runs/48195850342) | success |
-| Regression soak and platform samplers (30-second soak, macOS/Windows process trees) | [48195850069](https://github.com/sagehou/termera/actions/runs/48195850069) | success |
-| Native shell Linux, Windows, macOS and Android ARM64 | [48195850463](https://github.com/sagehou/termera/actions/runs/48195850463) | success |
+| Rust workspace, Linux (format, check, Clippy, tests, Android ARM64, short soak) | [48199684640](https://github.com/sagehou/termera/actions/runs/48199684640) | success |
+| Rust workspace, Windows and macOS | [48199684640](https://github.com/sagehou/termera/actions/runs/48199684640) | success |
+| Terminal runtime, 8 MiB output/scrollback/resize regression | [48199684447](https://github.com/sagehou/termera/actions/runs/48199684447) | success |
+| AI integration, context/approval/secret regression | [48199684756](https://github.com/sagehou/termera/actions/runs/48199684756) | success |
+| Database providers, 100k-row grid regression | [48199684339](https://github.com/sagehou/termera/actions/runs/48199684339) | success |
+| Files large directory and local transfer fixtures | [48199684430](https://github.com/sagehou/termera/actions/runs/48199684430) | success |
+| Regression soak and platform samplers (30-second soak, macOS/Windows process trees) | [48199684865](https://github.com/sagehou/termera/actions/runs/48199684865) | success |
+| Native shell Linux, Windows, macOS and Android ARM64 | [48199684410](https://github.com/sagehou/termera/actions/runs/48199684410) | success |
 
 ## Review steps
 
