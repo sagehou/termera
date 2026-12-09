@@ -1,0 +1,311 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+# Unsigned test builds: downloadable, explicitly not a release.
+#
+# This pipeline produces evaluation artifacts for the targets listed in
+# docs/RELEASE.md. It tags nothing, publishes nothing, signs nothing and
+# closes no open item in docs/evidence/p23/README.md. Run it from the Actions
+# tab ("Run workflow") or, once it is on the default branch, with:
+#
+#   gh workflow run test-build.yml --ref main
+#
+# The packaging step is scripts/test-build/package.py; its tests run in
+# .github/workflows/ci.yml.
+
+name: Test build
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/test-build.yml'
+      - 'scripts/test-build/**'
+
+permissions:
+  contents: read
+
+env:
+  # Build one reachable commit. On a pull request GitHub would otherwise check
+  # out the merge commit, whose tree disappears when the pull request closes;
+  # the head commit stays reachable and is the Corresponding Source for the
+  # archive's notice.
+  TEST_BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  desktop:
+    name: Desktop test build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+          - platform: windows-x64
+            runner: windows-2025
+          - platform: macos-x64
+            runner: macos-15-intel
+          - platform: macos-arm64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.TEST_BUILD_COMMIT }}
+          persist-credentials: false
+
+      - name: Confirm the checked-out commit
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$TEST_BUILD_COMMIT"
+
+      - name: Install Linux native prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libdbus-1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 xvfb xauth
+
+      - name: Build the release shell
+        run: cargo build --release --locked -p termera-native --features shell
+
+      - name: Start the built shell once
+        shell: bash
+        env:
+          SLINT_BACKEND: winit-software
+        run: |
+          binary=target/release/termera
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          test -f "$binary"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a -s '-screen 0 1280x900x24' "$binary" --smoke
+          else
+            "$binary" --smoke
+          fi
+
+      - name: Package the artifact and its checksum
+        shell: bash
+        run: |
+          binary=target/release/termera
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          python=""
+          for candidate in python3 python; do
+            if command -v "$candidate" >/dev/null &&
+              "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+              python="$candidate"
+              break
+            fi
+          done
+          test -n "$python"
+          "$python" scripts/test-build/package.py \
+            --platform "${{ matrix.platform }}" \
+            --commit "$TEST_BUILD_COMMIT" \
+            --output-dir dist \
+            "$binary"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-build-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android test build (android-arm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.TEST_BUILD_COMMIT }}
+          persist-credentials: false
+
+      - name: Confirm the checked-out commit
+        run: test "$(git rev-parse HEAD)" = "$TEST_BUILD_COMMIT"
+
+      - name: Install shell build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev
+          rustup target add aarch64-linux-android
+
+      - name: Set up the pinned Android SDK and NDK
+        run: |
+          proof_sdk="$RUNNER_TEMP/termera-test-sdk"
+          downloads="$RUNNER_TEMP/termera-test-downloads"
+          mkdir -p "$proof_sdk/build-tools" "$proof_sdk/platforms" "$downloads"
+          fetch_sdk() {
+            local file="$1" checksum="$2"
+            curl --fail --silent --show-error --location --retry 3 --max-time 900 \
+              "https://dl.google.com/android/repository/$file" -o "$downloads/$file"
+            printf '%s  %s\n' "$checksum" "$downloads/$file" | sha1sum -c
+          }
+          # Checksums published in the Google Android SDK repository index.
+          fetch_sdk platform-35_r02.zip 0bb560a90a7a2cbd0dd8348224d518b638fe7949
+          fetch_sdk build-tools_r36_linux.zip b0b6376977657e8ad9b969bacf4093601da2c6fb
+          fetch_sdk android-ndk-r30-linux.zip 5107f898313790e449e87eee2183d9a20602dee9
+          unzip -q "$downloads/platform-35_r02.zip" -d "$downloads/platform"
+          unzip -q "$downloads/build-tools_r36_linux.zip" -d "$downloads/build-tools"
+          unzip -q "$downloads/android-ndk-r30-linux.zip" -d "$proof_sdk"
+          mv "$downloads/platform/"* "$proof_sdk/platforms/android-35"
+          mv "$downloads/build-tools/"* "$proof_sdk/build-tools/36.0.0"
+          test -f "$proof_sdk/platforms/android-35/android.jar"
+          test -x "$proof_sdk/build-tools/36.0.0/aapt2"
+          {
+            echo "ANDROID_HOME=$proof_sdk"
+            echo "ANDROID_SDK_ROOT=$proof_sdk"
+            echo "ANDROID_NDK_ROOT=$proof_sdk/android-ndk-r30"
+            echo "ANDROID_NDK=$proof_sdk/android-ndk-r30"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the ARM64 debug APK
+        run: |
+          ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
+          cargo install cargo-apk --version 0.10.0 --locked
+          scripts/android/build-debug-apk.sh aarch64-linux-android
+          git diff --exit-code -- Cargo.lock
+
+      - name: Verify the APK and record its signing certificate
+        run: |
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=target/debug/apk/termera-native.apk
+          "$build_tools/apksigner" verify --verbose "$apk"
+          "$build_tools/zipalign" -c -P 16 4 "$apk"
+          certificate="$("$build_tools/apksigner" verify --print-certs "$apk" |
+            grep -m1 'certificate SHA-256 digest')"
+          printf 'Android debug certificate: %s\n' "${certificate##*: }" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package the artifact and its checksum
+        run: |
+          python3 scripts/test-build/package.py \
+            --platform android-arm64 \
+            --commit "$TEST_BUILD_COMMIT" \
+            --output-dir dist \
+            target/debug/apk/termera-native.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-build-android-arm64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  web:
+    name: Web test build (web-container)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.TEST_BUILD_COMMIT }}
+          persist-credentials: false
+
+      - name: Confirm the checked-out commit
+        run: test "$(git rev-parse HEAD)" = "$TEST_BUILD_COMMIT"
+
+      - name: Build the service image
+        run: |
+          docker build --file proofs/web/Dockerfile --target service \
+            --tag "termera-test-web:${TEST_BUILD_COMMIT:0:7}" .
+
+      - name: Check that the image serves its health route
+        run: |
+          image="termera-test-web:${TEST_BUILD_COMMIT:0:7}"
+          container="termera-test-web-$RANDOM"
+          mkdir -p config
+          openssl rand -hex 32 > config/passphrase
+          printf '[{"tenant_id":"%032d","user_id":"%032d","token_sha256":"%s"}]\n' \
+            1 1 "$(openssl rand -hex 32 | sha256sum | cut -d ' ' -f 1)" > config/principals.json
+          chmod 0644 config/passphrase config/principals.json
+          trap 'docker rm --force "$container" >/dev/null 2>&1 || true' EXIT
+          docker run --detach --name "$container" --network host --read-only \
+            --tmpfs /state:mode=1777 \
+            --tmpfs /tmp:mode=1777 \
+            --volume "$PWD/config:/config:readonly" \
+            --env TERMERA_WEB_BIND=127.0.0.1:8080 \
+            --env TERMERA_WEB_ORIGIN=http://127.0.0.1:8080 \
+            --env TERMERA_WEB_PRINCIPALS_FILE=/config/principals.json \
+            --env TERMERA_WEB_VAULT_PASSPHRASE_FILE=/config/passphrase \
+            --env TERMERA_WEB_DATA_DIR=/state/data \
+            "$image"
+          for _ in $(seq 1 60); do
+            if curl --fail --silent --show-error --max-time 2 http://127.0.0.1:8080/healthz; then
+              test "$(docker image inspect --format '{{.Config.User}}' "$image")" = 65532:65532
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          exit 1
+
+      - name: Export the image and package it
+        run: |
+          docker save "termera-test-web:${TEST_BUILD_COMMIT:0:7}" \
+            --output "$RUNNER_TEMP/termera-web-service.tar"
+          python3 scripts/test-build/package.py \
+            --platform web-container \
+            --commit "$TEST_BUILD_COMMIT" \
+            --output-dir dist \
+            "$RUNNER_TEMP/termera-web-service.tar"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-build-web-container
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  summary:
+    name: Verify and summarise the test build
+    needs: [desktop, android, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-build-*
+          path: artifacts
+
+      - name: Re-verify every checksum and write the summary
+        env:
+          REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          failed=0
+          {
+            # The quoted heredocs are Markdown, so their backticks are literal.
+            cat <<'PROSE'
+          ## Termera unsigned test build
+
+          **Not a release.** These archives are unsigned, are not published under a
+          tag, and close no open item in `docs/evidence/p23/README.md`. The
+          README's "Not production-ready" status stands; see `docs/RELEASE.md`.
+
+          PROSE
+            printf -- '- Commit: %s\n' "\`$TEST_BUILD_COMMIT\`"
+            printf -- '- Source: https://github.com/%s/commit/%s\n' "$REPOSITORY" "$TEST_BUILD_COMMIT"
+            printf -- '- Run: %s\n\n' "$RUN_URL"
+            printf '| Archive | SHA-256 |\n|---|---|\n'
+            while IFS= read -r checksum; do
+              read -r digest archive < "$checksum"
+              if (cd "$(dirname "$checksum")" && sha256sum --check --quiet "$(basename "$checksum")"); then
+                printf '| %s | %s |\n' "\`$archive\`" "\`$digest\`"
+              else
+                printf '| %s | checksum mismatch |\n' "\`$archive\`"
+                failed=1
+              fi
+            done < <(find artifacts -name '*.sha256' | sort)
+            cat <<'PROSE'
+
+          Download an archive from this run's artifacts and verify it beside its
+          `.sha256` file with `sha256sum -c`, `shasum -a 256 -c` or `Get-FileHash`.
+          Each archive carries its own build notice, LICENSE and
+          THIRD_PARTY_NOTICES.md.
+          PROSE
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$(find artifacts -name '*.sha256' | wc -l)" -eq 6
+          test "$failed" -eq 0
