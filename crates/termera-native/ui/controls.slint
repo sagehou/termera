@@ -157,6 +157,9 @@ export component SettingComboRow inherits Rectangle {
     in property <bool> compact: false;
     callback selected(int);
 
+    vertical-stretch: 0;
+    min-height: root.compact ? 78px : 64px;
+
     background: Theme.panel;
     border-color: Theme.line;
     border-width: 1px;
@@ -364,7 +367,7 @@ export component ConnectionCard inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
         VerticalLayout {
-            width: root.compact ? 100% : 30%;
+            width: root.compact ? 0px : 30%;
             horizontal-stretch: root.compact ? 1 : 0;
             min-width: 0px;
             alignment: center;

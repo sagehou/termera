@@ -1283,7 +1283,7 @@ export component ShellWindow inherits Window {
                                 spacing: 8px;
                                 Text {
                                     horizontal-stretch: 1;
-                                    text: root.tab-labels[root.active-tab];
+                                    text: root.pane-labels.length > 0 && root.active-pane >= 0 ? root.pane-labels[root.active-pane] : root.tab-labels[root.active-tab];
                                     color: Theme.subtle;
                                     font-family: "monospace";
                                     font-size: 10px;
@@ -1406,10 +1406,12 @@ export component ShellWindow inherits Window {
                         vertical-stretch: 1;
                         VerticalLayout {
                             width: settings-scroll.visible-width;
+                            vertical-stretch: 0;
                         alignment: start;
                         spacing: Theme.space-6;
                         Label {
                             text: root.text.appearance;
+                            vertical-stretch: 0;
                             color: Theme.faint;
                             font-size: 11px;
                             font-weight: 650;
@@ -1427,6 +1429,7 @@ export component ShellWindow inherits Window {
                         }
                         Label {
                             text: root.text.general;
+                            vertical-stretch: 0;
                             color: Theme.faint;
                             font-size: Theme.font-body-small;
                             font-weight: 650;
@@ -1441,6 +1444,7 @@ export component ShellWindow inherits Window {
                         }
                         Rectangle {
                             width: 100%;
+                            vertical-stretch: 0;
                             background: Theme.panel;
                             border-color: Theme.line;
                             border-width: 1px;
@@ -1448,6 +1452,7 @@ export component ShellWindow inherits Window {
                             VerticalLayout {
                                 padding: 18px;
                                 spacing: 12px;
+                                vertical-stretch: 0;
                                 alignment: start;
                                 HorizontalLayout {
                                     spacing: 12px;
@@ -1470,8 +1475,11 @@ export component ShellWindow inherits Window {
                                     spacing: Theme.small-gap;
                                     Label { text: root.text.about-copyright; color: Theme.subtle; }
                                     Label { text: root.text.license-text; color: Theme.subtle; }
+                                    Label { text: root.text.about-warranty; color: Theme.subtle; }
                                     TextEdit {
                                         read-only: true;
+                                        vertical-stretch: 0;
+                                        height: root.compact ? 180px : 240px;
                                         accessible-label: root.text.license-text;
                                         text: root.license;
                                         preferred-height: 240px;
@@ -1899,11 +1907,6 @@ export component ShellWindow inherits Window {
                 }
             }
 
-            }
-
-            if root.page == 3 && root.legal-open: Label {
-                text: root.text.about-warranty;
-                color: Theme.subtle;
             }
 
             if root.status != "" || root.busy: Rectangle {
