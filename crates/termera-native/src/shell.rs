@@ -3132,7 +3132,13 @@ mod tests {
             let bottom = origin.y + size.height;
             assert!(size.width > 0.0 && size.height > 0.0, "{label}");
             assert!(origin.x >= 0.0 && right <= 320.0, "{label}");
-            assert!(origin.y >= 0.0 && bottom <= 660.0, "{label}");
+            assert!(
+                origin.y >= 0.0 && bottom <= 660.0,
+                "{label}: top={} bottom={} height={}",
+                origin.y,
+                bottom,
+                size.height
+            );
         };
         let press = |key: Key| {
             window
