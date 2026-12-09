@@ -14,6 +14,8 @@ Domain and core use the Rust standard library. The native client calls `termera-
 | `termera-containers` | Container and orchestrator provider contracts, validated endpoint and kubeconfig profiles, bounded log and exec streams, container inspection, and plan/consent/audit mutations. [Container providers](CONTAINERS.md) |
 | `termera-ops` | Host monitoring with explicit consumer demand, owner-authorized connectivity diagnostics, and firewalld/UFW confirmation plans with exact commands and a bounded audit log. [Host operations](OPERATIONS.md) |
 | `termera-ai` | OpenAI-compatible and Anthropic-compatible streaming providers, a schema-validated tool registry, command and SQL risk classification, approval modes with single-use consent, the bounded agent loop, Skills, prompts, and an MCP client and server. [AI integration](AI.md) |
+| `termera-settings` | Validated, versioned appearance, terminal palette, background and keybinding settings with safe migration. [Settings contract](SETTINGS.md) |
+| `termera-sync` | Encrypted append-only configuration revisions, deterministic conflict reporting, a resumable journal and Git/WebDAV/SFTP/S3 transports. [Sync contract](SYNC.md) |
 | `termera-remote` | UI-independent VNC and RDP providers, a blocked SPICE provider boundary, bounded/coalescing frames, and input commands. X11 forwarding lives in the SSH transport. [Remote desktop](REMOTE_DESKTOP.md) |
 | `termera-settings` | Validated, versioned appearance, terminal palette, background and keybinding settings with safe migration. [Settings contract](SETTINGS.md) |
 | `termera-sync` | Encrypted append-only configuration revisions, deterministic conflict reporting, a resumable journal and Git/WebDAV/SFTP/S3 transports. [Sync contract](SYNC.md) |
