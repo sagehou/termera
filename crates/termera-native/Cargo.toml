@@ -22,7 +22,7 @@ terminal = ["shell", "dep:termera-session", "dep:termera-terminal", "dep:url", "
 
 [dependencies]
 getrandom = { version = "0.4.3", optional = true }
-i-slint-backend-testing = { version = "1.19.1", optional = true }
+i-slint-backend-testing = { version = "1.19.1", features = ["renderer-software"], optional = true }
 i-slint-core = { version = "1.19.1", default-features = false, optional = true }
 termera-core.workspace = true
 termera-i18n = { workspace = true, optional = true }

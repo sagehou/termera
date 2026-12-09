@@ -333,7 +333,7 @@ fn assert_output(window: &ShellWindow, needle: &str) -> Result<(), Box<dyn StdEr
             frame.rows.iter().any(|row| {
                 row.glyphs
                     .iter()
-                    .map(|glyph| glyph.content)
+                    .map(|glyph| glyph.content.to_string())
                     .collect::<String>()
                     .contains(needle)
             })
