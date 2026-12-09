@@ -54,6 +54,9 @@ jobs:
           python3 -B tools/check_workspace.py
           python3 -B tools/check_locales.py
 
+      - name: Verify the third-party notices match the locked graph
+        run: python3 -B tools/check_notices.py
+
       - name: Lint all targets
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
