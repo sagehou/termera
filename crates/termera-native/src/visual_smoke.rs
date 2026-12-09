@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Hosted visual acceptance using the real native shell and preview sessions.
+//! The fixture uses an in-memory database and never opens a network connection.
+
+use std::{
+    cell::RefCell,
+    error::Error as StdError,
+    fs::File,
+    io::BufWriter,
+    num::NonZeroU16,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
+
+use slint::ComponentHandle;
+
+use super::{
+    Capability, ConnectionId, ConnectionProfile, ConnectionTarget, Error, Gui, SessionId, Shell,
+    ShellWindow, SplitDirection, save_language, save_theme, wait_for_terminal,
+};
+
+pub(super) fn run(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>> {
+    let output = std::env::var_os("TERMERA_SCREENSHOT_DIR")
+        .map(PathBuf::from)
+        .ok_or("TERMERA_SCREENSHOT_DIR is required for visual smoke")?;
+    std::fs::create_dir_all(&output)?;
+    window.show()?;
+    let outcome = Rc::new(RefCell::new(None));
+    let completed = outcome.clone();
+    let weak = window.as_weak();
+    let gui = state.clone();
+    slint::spawn_local(async move {
+        if let Some(window) = weak.upgrade() {
+            let result = capture(&window, &gui, &output).await;
+            let close = window.hide().map_err(Into::into);
+            *completed.borrow_mut() = Some(result.and(close));
+        }
+    })?;
+    slint::run_event_loop()?;
+    outcome
+        .borrow_mut()
+        .take()
+        .ok_or("window closed before visual acceptance finished")?
+}
+
+async fn settle() -> Result<(), Box<dyn StdError>> {
+    let (elapsed, deadline) = tokio::sync::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_millis(100), move || {
+        let _ = elapsed.send(());
+    });
+    deadline.await?;
+    Ok(())
+}
+
+fn resize(window: &ShellWindow, state: &Gui, width: f32, height: f32) {
+    let size = slint::LogicalSize::new(width, height);
+    window.window().set_size(size);
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::Resized { size });
+    state.borrow().render_workspace(window);
+}
+
+fn snapshot(
+    window: &ShellWindow,
+    output: &Path,
+    name: &str,
+    require_terminal: bool,
+) -> Result<(), Box<dyn StdError>> {
+    let pixels = window.window().take_snapshot()?;
+    if pixels.width() == 0 || pixels.height() == 0 {
+        return Err(format!("{name}: empty native framebuffer").into());
+    }
+    if require_terminal {
+        let terminal_pixels = pixels
+            .as_slice()
+            .iter()
+            .filter(|pixel| [pixel.r, pixel.g, pixel.b] == [8, 14, 19])
+            .count();
+        if terminal_pixels < 200 {
+            return Err(format!("{name}: terminal surface did not reach the framebuffer").into());
+        }
+    }
+    let file = File::create(output.join(format!("{name}.png")))?;
+    let writer = BufWriter::new(file);
+    let mut encoder = png::Encoder::new(writer, pixels.width(), pixels.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(pixels.as_bytes())?;
+    writer.finish()?;
+    eprintln!(
+        "visual {name}: {}x{} scale={}",
+        pixels.width(),
+        pixels.height(),
+        window.window().scale_factor()
+    );
+    Ok(())
+}
+
+async fn capture(
+    window: &ShellWindow,
+    state: &Gui,
+    output: &Path,
+) -> Result<(), Box<dyn StdError>> {
+    save_language(window, state, 1)
+        .ok_or("unable to select English for visual acceptance")?
+        .await;
+    window.invoke_apply_theme(2);
+    save_theme(window, state, 2)
+        .ok_or("unable to select the dark theme for visual acceptance")?
+        .await;
+    prepare_profiles(window, state).await?;
+    resize(window, state, 1280.0, 800.0);
+    window.set_page(0);
+    state.borrow().render(window);
+    settle().await?;
+    snapshot(window, output, "01-connections-en-dark", false)?;
+
+    window.set_name_input("prod-web-02".into());
+    window.set_address_input("10.12.21.23:22".into());
+    window.set_username_input("deploy".into());
+    window.set_creating(true);
+    settle().await?;
+    snapshot(window, output, "02-connection-form-en-dark", false)?;
+    window.set_creating(false);
+
+    window.set_page(1);
+    state.borrow().render_workspace(window);
+    let local = state
+        .borrow()
+        .workspace
+        .tabs()
+        .next()
+        .ok_or("missing initial visual session")?;
+    wait_for_terminal(state, local).await?;
+    send(
+        state,
+        local,
+        b"deploy@local-shell:/srv/app$ git status --short\r\n M src/server.rs\r\n?? deploy/release-notes.md\r\n\r\ndeploy@local-shell:/srv/app$ ./deploy/check.sh production\r\n[14:32:08] INFO Health check https://127.0.0.1:8080/health\r\n[14:32:09] OK api ready 18ms\r\n[14:32:10] OK Database migrations: 0 pending\r\n\r\nAll deployment checks passed\r\n",
+    )?;
+    settle().await?;
+    snapshot(window, output, "03-workspace-single-en-dark", true)?;
+
+    let primary = open(window, state, 101, None).await?;
+    let _secondary = open(window, state, 102, None).await?;
+    let _staging = open(window, state, 103, None).await?;
+    let _runner = open(window, state, 105, None).await?;
+    state.borrow_mut().workspace.select_tab(1)?;
+    let database = open(window, state, 104, Some(SplitDirection::Right)).await?;
+    state.borrow().render_workspace(window);
+    for session in visible_sessions(window, state) {
+        wait_for_terminal(state, session).await?;
+    }
+    send(
+        state,
+        primary,
+        b"deploy@prod-web-01:/srv/app$ systemctl status termera-api\r\n  termera-api.service - Termera API\r\n   Active: active (running)\r\n\r\n[14:32:12] OK All deployment checks passed\r\n",
+    )?;
+    send(
+        state,
+        database,
+        b"postgres@db-primary:~$ psql -c 'select pid, state from pg_stat_activity;'\r\n  pid  | state\r\n-------+--------\r\n 18421 | active\r\n 18422 | idle\r\n",
+    )?;
+    settle().await?;
+    snapshot(window, output, "04-workspace-tabs-split-en-dark", true)?;
+
+    window.invoke_apply_theme(1);
+    save_theme(window, state, 1)
+        .ok_or("unable to select the light theme for visual acceptance")?
+        .await;
+    settle().await?;
+    snapshot(window, output, "05-workspace-en-light", true)?;
+
+    save_language(window, state, 2)
+        .ok_or("unable to select Simplified Chinese for visual acceptance")?
+        .await;
+    resize(window, state, 390.0, 844.0);
+    window.set_page(1);
+    state.borrow().render(window);
+    for session in visible_sessions(window, state) {
+        wait_for_terminal(state, session).await?;
+    }
+    settle().await?;
+    snapshot(window, output, "06-workspace-zh-light-compact", true)?;
+
+    window.set_page(3);
+    settle().await?;
+    snapshot(window, output, "07-settings-zh-light-compact", false)?;
+    window.set_legal_open(true);
+    settle().await?;
+    snapshot(window, output, "08-settings-legal-zh-light-compact", false)?;
+    window.set_legal_open(false);
+
+    window.set_page(0);
+    state.borrow().render(window);
+    settle().await?;
+    snapshot(window, output, "09-connections-zh-light-compact", false)?;
+
+    window.invoke_apply_theme(2);
+    save_theme(window, state, 2)
+        .ok_or("unable to restore the dark theme for visual acceptance")?
+        .await;
+    resize(window, state, 1280.0, 800.0);
+    window.set_page(1);
+    state.borrow().render(window);
+    for session in visible_sessions(window, state) {
+        wait_for_terminal(state, session).await?;
+    }
+    settle().await?;
+    snapshot(window, output, "10-workspace-zh-dark", true)?;
+
+    let revision = std::env::var("GITHUB_SHA").unwrap_or_else(|_| "local".into());
+    std::fs::write(
+        output.join("manifest.txt"),
+        format!(
+            "Termera native ShellWindow visual acceptance\nrevision={revision}\nscale={}\nrenderer=Slint winit-software\ntransport=in-memory preview fixture; no network connections\n",
+            window.window().scale_factor()
+        ),
+    )?;
+    Ok(())
+}
+
+async fn prepare_profiles(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>> {
+    let (app, owner) = {
+        let shell = state.borrow();
+        (shell.app.clone(), shell.owner)
+    };
+    let profiles = [
+        ConnectionProfile::new(
+            ConnectionId::new(1)?,
+            "Local shell".into(),
+            ConnectionTarget::LocalShell,
+            None,
+        )?,
+        ssh(101, "prod-web-01", "10.12.21.22", 22, "deploy")?,
+        ssh(102, "prod-web-02", "10.12.21.23", 22, "deploy")?,
+        ssh(103, "staging-web", "10.12.22.10", 2222, "ops")?,
+        ssh(104, "db-primary", "10.12.20.11", 22, "postgres")?,
+        ssh(
+            105,
+            "build-runner-with-a-long-profile-name",
+            "10.12.30.41",
+            22,
+            "ci",
+        )?,
+    ];
+    for profile in profiles {
+        app.save_connection(Shell::request(owner), profile).await?;
+    }
+    let profiles = app.list_connections(Shell::request(owner)).await?;
+    state.borrow_mut().profiles = profiles;
+    state.borrow().render(window);
+    Ok(())
+}
+
+fn ssh(
+    id: u128,
+    name: &str,
+    host: &str,
+    port: u16,
+    username: &str,
+) -> Result<ConnectionProfile, Error> {
+    ConnectionProfile::new(
+        ConnectionId::new(id)?,
+        name.into(),
+        ConnectionTarget::Ssh {
+            host: host.into(),
+            port: NonZeroU16::new(port).ok_or(Error::InvalidInput)?,
+            username: Some(username.into()),
+        },
+        None,
+    )
+}
+
+async fn open(
+    window: &ShellWindow,
+    state: &Gui,
+    profile: u128,
+    split: Option<SplitDirection>,
+) -> Result<SessionId, Box<dyn StdError>> {
+    let (app, owner) = {
+        let shell = state.borrow();
+        (shell.app.clone(), shell.owner)
+    };
+    let session = app
+        .open_session(
+            Shell::request(owner),
+            ConnectionId::new(profile)?,
+            Capability::Terminal,
+        )
+        .await?;
+    let id = session.id;
+    let mut shell = state.borrow_mut();
+    shell.workspace.open_session(session, split)?;
+    shell.render_workspace(window);
+    Ok(id)
+}
+
+fn visible_sessions(window: &ShellWindow, state: &Gui) -> Vec<SessionId> {
+    state
+        .borrow()
+        .workspace
+        .pane_layout(window.get_compact())
+        .into_iter()
+        .map(|pane| pane.pane.session)
+        .collect()
+}
+
+fn send(state: &Gui, session: SessionId, text: &[u8]) -> Result<(), Error> {
+    let shell = state.borrow();
+    shell
+        .terminals
+        .manager()
+        .send_input(shell.owner, session, text)
+}

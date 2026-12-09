@@ -1,17 +1,66 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+// Interface tokens only. Terminal colours belong to the independent terminal
+// palette; changing the interface theme must not rewrite ANSI colours.
 export global Theme {
-    out property <color> canvas: #111a22;
-    out property <color> panel: #18242f;
-    out property <color> surface: #202f3d;
-    out property <color> line: #3b5264;
-    out property <color> foreground: #f4f7f9;
-    out property <color> subtle: #bcccd8;
-    out property <color> accent: #95e0ce;
-    out property <color> danger: #ffc5b8;
-    out property <length> small-gap: 8px;
-    out property <length> gap: 16px;
+    // 0 = system, 1 = light, 2 = dark. Kept as an int at the Slint boundary so
+    // Rust can map the persisted UiTheme without duplicating colour values.
+    in-out property <int> preference: 0;
+    out property <bool> dark: preference == 2 || (preference == 0 && Palette.color-scheme == ColorScheme.dark);
+
+    out property <color> canvas: dark ? #0c1219 : #f4f6f8;
+    out property <color> sidebar: dark ? #101720 : #edf1f4;
+    out property <color> panel: dark ? #141d27 : #ffffff;
+    out property <color> panel-hover: dark ? #182430 : #e9eef2;
+    out property <color> surface: dark ? #1c2935 : #e8edf1;
+    out property <color> surface-hover: dark ? #243440 : #dce5ea;
+    out property <color> line: dark ? #293945 : #cbd5dc;
+    out property <color> line-active: dark ? #496576 : #8aa1ad;
+    out property <color> foreground: dark ? #e8eff4 : #17232b;
+    out property <color> subtle: dark ? #98aab8 : #4f626f;
+    out property <color> faint: dark ? #8296a5 : #5b6f7b;
+    out property <color> accent: dark ? #70d7c0 : #087f6c;
+    out property <color> accent-pressed: dark ? #91e4d2 : #066b5b;
+    out property <color> accent-muted: dark ? #173a36 : #d9eee8;
+    out property <color> accent-foreground: dark ? #081714 : #ffffff;
+    out property <color> danger: dark ? #ffaaa0 : #b42318;
+    out property <color> danger-muted: dark ? #3b2325 : #f8e4e1;
+    out property <color> info: dark ? #8dbdf2 : #246a9f;
+    out property <color> info-muted: dark ? #1c3246 : #dcebf5;
+    out property <color> warning: dark ? #e8c57d : #825600;
+    out property <color> warning-muted: dark ? #3a3222 : #f4ead2;
+    out property <color> scrim: #05090dcc;
+
+    // Stable built-in terminal defaults until the terminal palette editor is
+    // connected. These are intentionally not conditional on `dark` above.
+    out property <color> terminal: #080e13;
+    out property <color> terminal-foreground: #e8eff4;
+    out property <color> terminal-cursor: #70d7c0;
+
+    out property <length> space-1: 2px;
+    out property <length> space-2: 4px;
+    out property <length> space-3: 6px;
+    out property <length> space-4: 8px;
+    out property <length> space-5: 12px;
+    out property <length> space-6: 16px;
+    out property <length> space-7: 24px;
+    out property <length> small-gap: space-3;
+    out property <length> gap: space-5;
+    out property <length> page-gap: space-5;
     out property <length> touch-height: 48px;
-    out property <length> heading-size: 24px;
-    out property <length> radius: 8px;
+    out property <length> control-height: 30px;
+    out property <length> dense-control-height: 26px;
+    out property <length> header-height: 42px;
+    out property <length> tab-height: 32px;
+    out property <length> status-height: 22px;
+    out property <length> font-caption: 10px;
+    out property <length> font-body-small: 11px;
+    out property <length> font-body: 12px;
+    out property <length> font-label: 13px;
+    out property <length> heading-size: 16px;
+    out property <length> icon-small: 14px;
+    out property <length> icon-medium: 16px;
+    out property <length> icon-large: 20px;
+    out property <length> radius: 6px;
+    out property <length> small-radius: 4px;
 }

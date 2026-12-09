@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+import { AppButton } from "controls.slint";
+import { Theme } from "tokens.slint";
 
 export struct TerminalBackground {
     column: int,
@@ -60,7 +62,7 @@ export component TerminalViewport inherits Rectangle {
     in property <length> cell-height: 18px;
     in property <length> glyph-size: 14px;
     clip: true;
-    background: #111a22;
+    background: Theme.terminal;
 
     for picture in root.frame.below-background: PlacedImage {
         placement: picture;
@@ -119,13 +121,14 @@ export component TerminalViewport inherits Rectangle {
         y: (root.frame.cursor-row + 1) * root.cell-height - 2px;
         width: root.cell-width;
         height: 2px;
-        background: #95e0ce;
+        background: Theme.terminal-cursor;
     }
 }
 
 export component TerminalPaneInput inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <bool> can-capture: true;
+    in property <bool> compact: false;
     in property <string> capture-label;
     in property <string> release-label;
     in property <string> input-label;
@@ -145,7 +148,7 @@ export component TerminalPaneInput inherits VerticalLayout {
     callback scroll-page(int, bool);
     callback commands-requested();
 
-    spacing: 4px;
+    spacing: 0px;
     accessible-role: groupbox;
     accessible-description: root.input-label + " · Ctrl+Alt+Home";
     changed captured => { root.focus-changed(root.captured); }
@@ -161,8 +164,11 @@ export component TerminalPaneInput inherits VerticalLayout {
     HorizontalLayout {
         spacing: 4px;
         alignment: start;
-        capture := Button {
+        capture := AppButton {
             text: root.captured ? root.release-label : root.capture-label;
+            ghost: true;
+            dense: true;
+            compact: root.compact;
             enabled: root.enabled && root.can-capture;
             clicked => {
                 if root.captured { capture.focus(); }
@@ -175,12 +181,15 @@ export component TerminalPaneInput inherits VerticalLayout {
                 }
             }
         }
-        select := Button {
+        select := AppButton {
             text: root.select-label;
+            ghost: true;
+            dense: true;
+            compact: root.compact;
+            selected: root.selecting;
             enabled: root.enabled && root.can-capture;
-            checkable: true;
-            checked <=> root.selecting;
             clicked => {
+                root.selecting = !root.selecting;
                 root.selected-text = root.selecting ? root.select-text() : "";
                 if root.selecting {
                     if root.finding { root.find(""); }
@@ -190,12 +199,15 @@ export component TerminalPaneInput inherits VerticalLayout {
                 else { select.focus(); }
             }
         }
-        find := Button {
+        find := AppButton {
             text: root.find-label;
+            ghost: true;
+            dense: true;
+            compact: root.compact;
+            selected: root.finding;
             enabled: root.enabled && root.can-capture;
-            checkable: true;
-            checked <=> root.finding;
             clicked => {
+                root.finding = !root.finding;
                 if root.finding {
                     root.selecting = false;
                     root.selected-text = "";
@@ -222,7 +234,7 @@ export component TerminalPaneInput inherits VerticalLayout {
     query := LineEdit {
         visible: root.finding;
         enabled: root.enabled && root.finding && root.can-capture;
-        height: root.finding ? 32px : 0px;
+        height: root.finding ? 28px : 0px;
         min-width: 0px;
         placeholder-text: root.find-label;
         accessible-label: root.find-label;
@@ -230,7 +242,7 @@ export component TerminalPaneInput inherits VerticalLayout {
         accepted => { if !self.text.is-empty { root.find(self.text); } }
     }
 
-    if root.finding && !root.find-result.is-empty: Text { color: #f4f7f9; text: root.find-result; }
+    if root.finding && !root.find-result.is-empty: Text { color: Theme.terminal-foreground; text: root.find-result; }
 
     source := TextInput {
         enabled: root.enabled && root.can-capture;
@@ -239,9 +251,9 @@ export component TerminalPaneInput inherits VerticalLayout {
         accessible-action-set-value(value) => {
             if root.captured { root.committed(value); }
         }
-        color: #f4f7f9;
+        color: transparent;
         single-line: true;
-        height: root.captured ? 24px : 0px;
+        height: root.captured ? 1px : 0px;
         horizontal-stretch: 1;
         wrap: no-wrap;
 

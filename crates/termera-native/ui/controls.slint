@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { ComboBox } from "std-widgets.slint";
+import { Theme } from "tokens.slint";
+
+// Original 24×24 line icons. No platform emoji or font glyph is used as a
+// product icon, so appearance stays stable across desktop and Android.
+export component AppIcon inherits Rectangle {
+    in property <string> name;
+    in property <color> color: Theme.subtle;
+    background: transparent;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.color;
+        stroke-width: 1.6px;
+        commands: root.name == "connections" ? "M 4 4 H 20 V 10 H 4 Z M 4 14 H 20 V 20 H 4 Z M 7 7 H 8 M 7 17 H 8 M 12 7 H 17 M 12 17 H 17" :
+            root.name == "workspace" ? "M 4 4 H 20 V 20 H 4 Z M 11 4 V 20" :
+            root.name == "files" ? "M 3 6 H 9 L 11 8 H 21 V 19 H 3 Z" :
+            root.name == "activity" ? "M 3 12 H 7 L 9 6 L 13 18 L 16 12 H 21" :
+            root.name == "settings" ? "M 4 6 H 20 M 4 12 H 20 M 4 18 H 20 M 8 3 V 9 M 16 9 V 15 M 10 15 V 21" :
+            root.name == "commands" ? "M 7 4 L 4 7 L 7 10 M 17 14 L 20 17 L 17 20 M 14 4 H 20 V 10 M 10 20 H 4 V 14 M 9 15 L 15 9" :
+            root.name == "terminal" ? "M 5 6 L 10 11 L 5 16 M 12 17 H 20" :
+            root.name == "plus" ? "M 12 5 V 19 M 5 12 H 19" :
+            root.name == "close" ? "M 6 6 L 18 18 M 18 6 L 6 18" :
+            root.name == "close-pane" ? "M 4 5 H 20 V 19 H 4 Z M 9 9 L 15 15 M 15 9 L 9 15" :
+            root.name == "split-right" ? "M 4 5 H 20 V 19 H 4 Z M 13 5 V 19" :
+            root.name == "split-below" ? "M 4 5 H 20 V 19 H 4 Z M 4 13 H 20" :
+            root.name == "desktop" ? "M 4 4 H 20 V 16 H 4 Z M 8 20 H 16 M 12 16 V 20" :
+            root.name == "search" ? "M 10 4 A 6 6 0 1 0 10 16 A 6 6 0 1 0 10 4 M 14.5 14.5 L 20 20" :
+            root.name == "chevron-right" ? "M 9 5 L 16 12 L 9 19" : "";
+    }
+}
+
+export component AppButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon: "";
+    in property <bool> primary: false;
+    in property <bool> selected: false;
+    in property <bool> ghost: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    in property <bool> dense: false;
+    in property <bool> fill: false;
+    in property <bool> centered: true;
+    in property <string> accessible-name: root.text;
+    out property <bool> has-focus <=> scope.has-focus;
+    callback clicked();
+    forward-focus: scope;
+
+    min-width: layout.min-width;
+    preferred-width: layout.preferred-width;
+    min-height: root.compact ? Theme.touch-height : root.dense ? Theme.dense-control-height : Theme.control-height;
+    horizontal-stretch: root.fill ? 1 : 0;
+    vertical-stretch: 0;
+    border-radius: Theme.small-radius;
+    border-width: root.ghost ? 0 : 1px;
+    border-color: !root.enabled ? Theme.line :
+        (scope.has-focus || root.selected) ? Theme.accent :
+        root.danger ? Theme.danger :
+        root.primary ? Theme.accent : Theme.line;
+    background: !root.enabled ? Theme.panel :
+        root.primary ? (touch.pressed ? Theme.accent-pressed : Theme.accent) :
+        (root.selected || touch.pressed) ? (root.danger ? Theme.danger-muted : Theme.accent-muted) :
+        touch.has-hover ? Theme.surface-hover :
+        root.ghost ? transparent : Theme.surface;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.selected;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    scope := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    layout := HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        padding-left: root.icon.is-empty ? 10px : 8px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: root.centered ? center : start;
+
+        if !root.icon.is-empty: AppIcon {
+            width: Theme.icon-small;
+            height: Theme.icon-small;
+            name: root.icon;
+            color: root.primary ? Theme.accent-foreground :
+                (root.selected || scope.has-focus) ? Theme.accent :
+                root.danger ? Theme.danger : Theme.subtle;
+        }
+        Text {
+            text: root.text;
+            color: root.primary ? Theme.accent-foreground :
+                root.danger ? Theme.danger :
+                (root.selected || scope.has-focus) ? Theme.accent : Theme.foreground;
+            font-size: 12px;
+            font-weight: root.primary || root.selected ? 650 : 500;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component SettingComboRow inherits Rectangle {
+    in property <string> label;
+    in property <[string]> model;
+    in-out property <int> current-index;
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    callback selected(int);
+
+    background: Theme.panel;
+    border-color: Theme.line;
+    border-width: 1px;
+    border-radius: Theme.radius;
+
+    if !root.compact: HorizontalLayout {
+        padding: Theme.space-6;
+        spacing: Theme.space-6;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.label;
+            color: Theme.foreground;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        ComboBox {
+            width: 240px;
+            accessible-label: root.label;
+            model: root.model;
+            current-index <=> root.current-index;
+            enabled: root.enabled;
+            selected => { root.selected(self.current-index); }
+        }
+    }
+
+    if root.compact: VerticalLayout {
+        padding: Theme.space-5;
+        spacing: Theme.space-3;
+        Text {
+            text: root.label;
+            color: Theme.foreground;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+        }
+        ComboBox {
+            width: 100%;
+            accessible-label: root.label;
+            model: root.model;
+            current-index <=> root.current-index;
+            enabled: root.enabled;
+            selected => { root.selected(self.current-index); }
+        }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> selected: false;
+    in property <bool> compact: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: root.compact ? Theme.touch-height : 34px;
+    border-radius: Theme.small-radius;
+    background: root.selected ? Theme.accent-muted : touch.has-hover ? Theme.surface : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    if root.selected: Rectangle {
+        x: 0;
+        y: root.compact ? 12px : 8px;
+        width: 2px;
+        height: root.compact ? 20px : 18px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+
+    scope := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        padding-left: root.compact ? 0 : 10px;
+        padding-right: root.compact ? 0 : 10px;
+        spacing: 9px;
+        alignment: root.compact ? center : start;
+
+        AppIcon {
+            width: Theme.icon-medium;
+            height: Theme.icon-medium;
+            name: root.icon;
+            color: root.selected || scope.has-focus ? Theme.accent : Theme.subtle;
+        }
+        if !root.compact: Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.selected || scope.has-focus ? Theme.foreground : Theme.subtle;
+            font-size: 12px;
+            font-weight: root.selected ? 650 : 500;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+    }
+
+    if scope.has-focus: Rectangle {
+        border-width: 1px;
+        border-color: Theme.accent;
+        border-radius: Theme.small-radius;
+    }
+
+    touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component ProtocolBadge inherits Rectangle {
+    in property <string> protocol;
+    in property <bool> large: false;
+
+    width: root.large ? 54px : 46px;
+    height: root.large ? 20px : 18px;
+    border-radius: Theme.small-radius;
+    background: root.protocol == "SSH" ? Theme.accent-muted :
+        root.protocol == "FTP" || root.protocol == "FTPS" ? Theme.info-muted :
+        root.protocol == "S3" ? Theme.warning-muted : Theme.surface;
+
+    Text {
+        text: root.protocol;
+        color: root.protocol == "SSH" ? Theme.accent :
+            root.protocol == "FTP" || root.protocol == "FTPS" ? Theme.info :
+            root.protocol == "S3" ? Theme.warning : Theme.subtle;
+        font-size: root.large ? 11px : 9px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component ConnectionCard inherits Rectangle {
+    in property <string> title;
+    in property <string> endpoint;
+    in property <string> account;
+    in property <string> protocol;
+    in property <string> active-label;
+    in property <bool> active: false;
+    in property <bool> selected: false;
+    in property <bool> compact: false;
+    callback clicked();
+    callback activated();
+
+    height: root.compact ? 52px : 38px;
+    border-radius: Theme.small-radius;
+    border-width: 1px;
+    border-color: scope.has-focus ? Theme.accent : transparent;
+    background: root.selected ? Theme.surface : touch.has-hover ? Theme.panel-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.title + " · " + root.endpoint;
+    accessible-action-default => { root.clicked(); }
+
+    scope := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if event.text == Key.Return {
+                root.activated();
+                return accept;
+            }
+            if event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+
+        ProtocolBadge {
+            protocol: root.protocol;
+            y: (parent.height - self.height) / 2;
+        }
+        VerticalLayout {
+            width: root.compact ? 100% : 30%;
+            horizontal-stretch: root.compact ? 1 : 0;
+            min-width: 0px;
+            alignment: center;
+            Text {
+                text: root.title;
+                color: Theme.foreground;
+                font-size: 12px;
+                font-weight: 600;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+            if !root.compact: Text {
+                text: root.account;
+                color: Theme.faint;
+                font-size: 10px;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+        }
+        if !root.compact: Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.endpoint;
+            color: Theme.subtle;
+            font-family: "monospace";
+            font-size: 11px;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+        Rectangle {
+            width: root.compact ? 22px : 76px;
+            HorizontalLayout {
+                spacing: 5px;
+                alignment: root.compact ? center : end;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 3px;
+                    background: root.active ? Theme.accent : Theme.faint;
+                }
+                if !root.compact: Text {
+                    text: root.active ? root.active-label : "—";
+                    color: root.active ? Theme.accent : Theme.faint;
+                    font-size: Theme.font-caption;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+        }
+        AppIcon {
+            width: Theme.icon-small;
+            height: Theme.icon-small;
+            name: "chevron-right";
+            color: root.selected ? Theme.accent : Theme.faint;
+        }
+    }
+
+    touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+        double-clicked => { root.activated(); }
+    }
+}
+
+export component EmptyState inherits Rectangle {
+    in property <string> message;
+    in property <string> action-label;
+    in property <string> icon: "plus";
+    in property <bool> compact: false;
+    callback action();
+
+    background: Theme.panel;
+    border-color: Theme.line;
+    border-width: 1px;
+    border-radius: Theme.radius;
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 14px;
+        alignment: center;
+
+        HorizontalLayout {
+            alignment: center;
+            AppIcon {
+                width: 28px;
+                height: 28px;
+                name: root.icon;
+                color: Theme.accent;
+            }
+        }
+        Text {
+            text: root.message;
+            color: Theme.subtle;
+            font-size: 14px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: center;
+            AppButton {
+                text: root.action-label;
+                icon: "plus";
+                primary: true;
+                compact: root.compact;
+                clicked => { root.action(); }
+            }
+        }
+    }
+}

@@ -15,6 +15,12 @@ pub mod workspace;
 
 #[cfg(all(feature = "shell", not(target_os = "android")))]
 pub use shell::run_desktop;
+#[cfg(all(
+    feature = "shell-tests",
+    feature = "terminal",
+    not(target_os = "android")
+))]
+pub use shell::run_visual_smoke;
 #[cfg(all(feature = "terminal", not(target_os = "android")))]
 pub use terminal::run_terminal_smoke;
 

@@ -19,6 +19,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use termera_i18n::{
     FluentArgs, Translations, language_label, resolve_language, supported_languages,
 };
+use termera_settings::{AppearanceSettings, SettingsDocument, UiTheme};
 use termera_storage::SqliteStore;
 
 #[cfg(not(feature = "terminal"))]
@@ -67,15 +68,32 @@ use termera_terminal::{
 ))]
 use tokio_util::sync::CancellationToken;
 
+#[cfg(all(
+    feature = "shell-tests",
+    feature = "terminal",
+    not(target_os = "android")
+))]
+#[path = "visual_smoke.rs"]
+mod visual_smoke;
+
 slint::include_modules!();
 
 const WINDOW_WORKSPACE: i32 = 1;
 const WINDOW_FILES: i32 = 4;
 type Gui = Rc<RefCell<Shell>>;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum RunMode {
+    Normal,
+    Smoke,
+    Visual,
+}
+
 struct Shell {
     app: Application,
+    store: Arc<SqliteStore>,
     owner: Owner,
+    settings: SettingsDocument,
     preferred_languages: Box<dyn Fn() -> Vec<String>>,
     preference: LocalePreference,
     text: Translations,
@@ -190,6 +208,13 @@ impl Shell {
             workspace: message("shell-workspace"),
             activity: message("shell-activity"),
             settings: message("settings-title"),
+            active: message("shell-active"),
+            saved_connections: message("shell-saved-connections"),
+            search_connections: message("shell-search-connections"),
+            protocol: message("shell-protocol"),
+            general: message("shell-general"),
+            appearance: message("shell-appearance"),
+            theme: message("shell-theme"),
             no_connections: message("shell-no-connections"),
             no_panes: message("shell-no-panes"),
             no_activity: message("shell-no-activity"),
@@ -246,38 +271,13 @@ impl Shell {
         };
         window.set_language_labels(model(choices));
         window.set_selected_language(language_index);
-        window.set_connections(model(self.profiles.iter().map(|item| {
-            let endpoint = match item.profile.target() {
-                ConnectionTarget::LocalShell => message("shell-local-shell"),
-                ConnectionTarget::Ssh { host, .. }
-                | ConnectionTarget::Vnc { host, .. }
-                | ConnectionTarget::Rdp { host, .. }
-                | ConnectionTarget::Spice { host, .. }
-                | ConnectionTarget::X11 { host, .. } => host.as_str().into(),
-                ConnectionTarget::Ftp {
-                    host,
-                    port,
-                    explicit_tls,
-                    ..
-                } => {
-                    let scheme = if *explicit_tls { "ftps" } else { "ftp" };
-                    format!("{scheme}://{host}:{port}").into()
-                }
-                ConnectionTarget::WebDav { url, .. } => url.as_str().into(),
-                ConnectionTarget::S3 { region, bucket, .. } => {
-                    format!("s3://{bucket} · {region}").into()
-                }
-            };
-            ConnectionRow {
-                title: item.profile.name().into(),
-                endpoint,
-                terminal: item.capabilities.contains(&Capability::Terminal),
-                files: window.get_files_supported()
-                    && !window.get_files_system_picker()
-                    && item.profile.target().supports_files(),
-                desktop: item.capabilities.contains(&Capability::RemoteDesktop),
-            }
-        })));
+        window.set_theme_labels(model([
+            message("shell-theme-system"),
+            message("shell-theme-light"),
+            message("shell-theme-dark"),
+        ]));
+        window
+            .set_connections(self.connection_model(window, window.get_connection_query().as_str()));
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         files_view::render(window, self);
         #[cfg(target_os = "android")]
@@ -285,7 +285,105 @@ impl Shell {
         self.render_workspace(window);
     }
 
+    fn connection_model(&self, window: &ShellWindow, query: &str) -> ModelRc<ConnectionRow> {
+        let query = query.trim().to_lowercase();
+        model(
+            self.profiles
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| {
+                    let (endpoint, protocol): (SharedString, SharedString) = match item
+                        .profile
+                        .target()
+                    {
+                        ConnectionTarget::LocalShell => {
+                            (self.message("shell-local-shell"), "LOCAL".into())
+                        }
+                        ConnectionTarget::Ssh { host, port, .. } => {
+                            let endpoint = if port.get() == 22 {
+                                host.clone()
+                            } else if host.contains(':') {
+                                format!("[{host}]:{port}")
+                            } else {
+                                format!("{host}:{port}")
+                            };
+                            (endpoint.into(), "SSH".into())
+                        }
+                        ConnectionTarget::Vnc { host, .. } => (host.as_str().into(), "VNC".into()),
+                        ConnectionTarget::Rdp { host, .. } => (host.as_str().into(), "RDP".into()),
+                        ConnectionTarget::Spice { host, .. } => {
+                            (host.as_str().into(), "SPICE".into())
+                        }
+                        ConnectionTarget::X11 { host, .. } => (host.as_str().into(), "X11".into()),
+                        ConnectionTarget::Ftp {
+                            host,
+                            port,
+                            explicit_tls,
+                            ..
+                        } => {
+                            let scheme = if *explicit_tls { "ftps" } else { "ftp" };
+                            let protocol = if *explicit_tls { "FTPS" } else { "FTP" };
+                            (format!("{scheme}://{host}:{port}").into(), protocol.into())
+                        }
+                        ConnectionTarget::WebDav { url, .. } => {
+                            (url.as_str().into(), "WebDAV".into())
+                        }
+                        ConnectionTarget::S3 { region, bucket, .. } => {
+                            (format!("s3://{bucket} · {region}").into(), "S3".into())
+                        }
+                    };
+                    let account: SharedString = match item.profile.target() {
+                        ConnectionTarget::Ssh { username, .. } => {
+                            username.as_deref().unwrap_or("—").into()
+                        }
+                        ConnectionTarget::Ftp { username, .. }
+                        | ConnectionTarget::WebDav { username, .. } => {
+                            if username.is_empty() {
+                                "—".into()
+                            } else {
+                                username.as_str().into()
+                            }
+                        }
+                        ConnectionTarget::S3 { access_key, .. } => {
+                            if access_key.is_empty() {
+                                "—".into()
+                            } else {
+                                access_key.as_str().into()
+                            }
+                        }
+                        _ => "—".into(),
+                    };
+                    if !query.is_empty()
+                        && !item.profile.name().to_lowercase().contains(&query)
+                        && !endpoint.to_lowercase().contains(&query)
+                        && !protocol.to_lowercase().contains(&query)
+                        && !account.to_lowercase().contains(&query)
+                    {
+                        return None;
+                    }
+                    Some(ConnectionRow {
+                        source_index: index as i32,
+                        title: item.profile.name().into(),
+                        endpoint,
+                        protocol,
+                        account,
+                        active: self
+                            .workspace
+                            .sessions()
+                            .any(|(session, _)| session.connection_id == item.profile.id()),
+                        terminal: item.capabilities.contains(&Capability::Terminal),
+                        files: window.get_files_supported()
+                            && !window.get_files_system_picker()
+                            && item.profile.target().supports_files(),
+                        desktop: item.capabilities.contains(&Capability::RemoteDesktop),
+                    })
+                }),
+        )
+    }
+
     fn render_workspace(&self, window: &ShellWindow) {
+        window
+            .set_connections(self.connection_model(window, window.get_connection_query().as_str()));
         window.set_tab_labels(model(self.workspace.tabs().map(|id| self.session_name(id))));
         window.set_active_tab(self.workspace.selected_tab().map_or(-1, |tab| tab as i32));
         let panes = self.workspace.pane_layout(false);
@@ -355,6 +453,15 @@ impl Shell {
             }
         })));
         window.set_split_pending(self.split.is_some());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    fn active_connection(&self) -> Option<ConnectionId> {
+        let session = self.workspace.pane_layout(true).first()?.pane.session;
+        self.workspace
+            .sessions()
+            .find(|(candidate, _)| candidate.id == session)
+            .map(|(candidate, _)| candidate.connection_id)
     }
 
     fn filter_commands(&mut self, window: &ShellWindow, query: &str) {
@@ -536,7 +643,11 @@ fn connection_target(draft: &ConnectionDraft) -> Result<ConnectionTarget, Error>
             Ok(ConnectionTarget::Ssh {
                 host,
                 port,
-                username: None,
+                username: if username.is_empty() {
+                    None
+                } else {
+                    Some(username.into())
+                },
             })
         }
         1 => {
@@ -672,6 +783,71 @@ fn save_language(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint:
         let state = state.borrow();
         state.render(window);
         window.set_status(state.message("locale-save-error"));
+    }
+    task.ok()
+}
+
+fn theme_index(theme: UiTheme) -> i32 {
+    match theme {
+        UiTheme::System => 0,
+        UiTheme::Light => 1,
+        UiTheme::Dark | UiTheme::HighContrast => 2,
+    }
+}
+
+fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::JoinHandle<()>> {
+    if window.get_busy() {
+        return None;
+    }
+    let theme = match index {
+        0 => UiTheme::System,
+        1 => UiTheme::Light,
+        2 => UiTheme::Dark,
+        _ => return None,
+    };
+    let (store, owner, settings, previous) = {
+        let state = state.borrow();
+        (
+            state.store.clone(),
+            state.owner,
+            state.settings.clone(),
+            theme_index(state.settings.appearance().theme()),
+        )
+    };
+    let appearance = AppearanceSettings::new(
+        theme,
+        settings.appearance().terminal_theme().clone(),
+        settings.appearance().background().clone(),
+    )
+    .ok()?;
+    let updated = SettingsDocument::new(
+        appearance,
+        settings.keybindings().clone(),
+        settings.locale_fallback().to_owned(),
+    )
+    .ok()?;
+
+    window.set_busy(true);
+    let weak = window.as_weak();
+    let gui = state.clone();
+    let task = slint::spawn_local(async move {
+        let result = store.save_settings(Shell::request(owner), &updated).await;
+        let Some(window) = weak.upgrade() else { return };
+        window.set_busy(false);
+        let mut state = gui.borrow_mut();
+        if result.is_ok() {
+            state.settings = updated;
+            window.set_status(SharedString::default());
+        } else {
+            window.invoke_apply_theme(previous);
+            window.set_status(state.message("shell-theme-save-error"));
+        }
+    });
+    if task.is_err() {
+        window.set_busy(false);
+        window.invoke_apply_theme(previous);
+        let state = state.borrow();
+        window.set_status(state.message("shell-theme-save-error"));
     }
     task.ok()
 }
@@ -971,8 +1147,43 @@ fn bind(window: &ShellWindow, state: &Gui) {
     bind!(on_create_connection, |window, state, draft| {
         create(&window, state, draft);
     });
+    bind!(on_filter_connections, |window, state, query| {
+        window.set_connections(state.borrow().connection_model(&window, query.as_str()));
+    });
+    bind!(on_active_files_requested, |window, state| {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        {
+            let connection = state.borrow().active_connection();
+            let remote = connection.and_then(|id| {
+                state
+                    .borrow()
+                    .profiles
+                    .iter()
+                    .find(|item| item.profile.id() == id)
+                    .map(|item| {
+                        matches!(
+                            item.profile.target(),
+                            ConnectionTarget::Ssh { .. }
+                                | ConnectionTarget::Ftp { .. }
+                                | ConnectionTarget::WebDav { .. }
+                                | ConnectionTarget::S3 { .. }
+                        )
+                    })
+            });
+            if remote == Some(true) {
+                if let Some(id) = connection {
+                    files_view::select_remote(&window, state, id);
+                    return;
+                }
+            }
+        }
+        window.set_page(WINDOW_FILES);
+    });
     bind!(on_language_selected, |window, state, index| {
         let _ = save_language(&window, state, index);
+    });
+    bind!(on_theme_selected, |window, state, index| {
+        let _ = save_theme(&window, state, index);
     });
     bind!(on_filter_commands, |window, state, query| {
         state.borrow_mut().filter_commands(&window, query.as_str());
@@ -1150,7 +1361,7 @@ impl SessionProvider for PreviewSessions {
 fn launch(
     database: &Path,
     languages: impl Fn() -> Vec<String> + 'static,
-    smoke: bool,
+    mode: RunMode,
     #[cfg(target_os = "android")] activity: slint::android::AndroidApp,
 ) -> Result<(), Box<dyn StdError>> {
     #[cfg(any(
@@ -1183,6 +1394,7 @@ fn launch(
         user_id: UserId::new(1)?,
     };
     let initial = runtime.block_on(app.locale_preference(Shell::request(owner)))?;
+    let initial_settings = runtime.block_on(store.settings(Shell::request(owner)))?;
     let environment = languages();
     let mut text = Translations::new(&initial, environment.iter().map(String::as_str))?;
     text.set_pseudo(std::env::var_os("TERMERA_PSEUDO_LOCALE").is_some());
@@ -1197,9 +1409,12 @@ fn launch(
     window.set_files_system_picker(cfg!(target_os = "android"));
     window.set_terminal_links_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
     window.set_license(include_str!("../../../LICENSE").into());
+    window.invoke_apply_theme(theme_index(initial_settings.appearance().theme()));
     let mut shell = Shell {
         app,
+        store: store.clone(),
         owner,
+        settings: initial_settings,
         text,
         profiles,
         preference: initial,
@@ -1209,7 +1424,7 @@ fn launch(
         confirmation: None,
         commands: Vec::new(),
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        files: files_view::Browser::new(runtime.handle().clone(), store),
+        files: files_view::Browser::new(runtime.handle().clone(), store.clone()),
         #[cfg(target_os = "android")]
         files: android_files::Browser::new(&activity, runtime.handle().clone())?,
         #[cfg(feature = "terminal")]
@@ -1220,7 +1435,7 @@ fn launch(
         ))]
         zmodem: None,
     };
-    if smoke {
+    if mode != RunMode::Normal {
         let session = runtime.block_on(async {
             let id = ConnectionId::new(1)?;
             let profile =
@@ -1244,10 +1459,27 @@ fn launch(
     bind(&window, &state);
     #[cfg(all(target_os = "android", feature = "android-files-smoke"))]
     android_files::start_smoke(&window, &state)?;
-    let result = if smoke {
-        run_smoke(&window, &state)
-    } else {
-        window.run().map_err(Into::into)
+    let result = match mode {
+        RunMode::Smoke => run_smoke(&window, &state),
+        RunMode::Visual => {
+            #[cfg(all(
+                feature = "shell-tests",
+                feature = "terminal",
+                not(target_os = "android")
+            ))]
+            {
+                run_visual_window(&window, &state)
+            }
+            #[cfg(not(all(
+                feature = "shell-tests",
+                feature = "terminal",
+                not(target_os = "android")
+            )))]
+            {
+                Err("visual smoke requires shell-tests and terminal on desktop".into())
+            }
+        }
+        RunMode::Normal => window.run().map_err(Into::into),
     };
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     state.borrow_mut().files.shutdown();
@@ -1271,14 +1503,32 @@ fn launch(
 
 #[cfg(not(target_os = "android"))]
 pub fn run_desktop(smoke: bool) -> Result<(), Box<dyn StdError>> {
-    let path = if smoke {
+    let mode = if smoke {
+        RunMode::Smoke
+    } else {
+        RunMode::Normal
+    };
+    let path = if mode == RunMode::Smoke {
         PathBuf::from(":memory:")
     } else {
         let directory = desktop_data_directory()?;
         std::fs::create_dir_all(&directory)?;
         directory.join("config.sqlite3")
     };
-    launch(&path, crate::preferred_languages, smoke)
+    launch(&path, crate::preferred_languages, mode)
+}
+
+#[cfg(all(
+    feature = "shell-tests",
+    feature = "terminal",
+    not(target_os = "android")
+))]
+pub fn run_visual_smoke() -> Result<(), Box<dyn StdError>> {
+    launch(
+        &Path::new(":memory:"),
+        crate::preferred_languages,
+        RunMode::Visual,
+    )
 }
 
 #[cfg(not(target_os = "android"))]
@@ -1323,6 +1573,15 @@ fn run_smoke(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>>
         .borrow_mut()
         .take()
         .ok_or("window closed before the smoke finished")?
+}
+
+#[cfg(all(
+    feature = "shell-tests",
+    feature = "terminal",
+    not(target_os = "android")
+))]
+fn run_visual_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>> {
+    visual_smoke::run(window, state)
 }
 
 async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>> {
@@ -1374,9 +1633,9 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
         .ok_or("unable to change the language")?
         .await;
     assert_eq!(window.get_text().workspace, "工作区");
-    let (app, owner) = {
+    let (app, store, owner) = {
         let shell = state.borrow();
-        (shell.app.clone(), shell.owner)
+        (shell.app.clone(), shell.store.clone(), shell.owner)
     };
     assert_eq!(
         app.locale_preference(Shell::request(owner)).await?.tag(),
@@ -1389,6 +1648,31 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
     assert_eq!(
         app.locale_preference(Shell::request(owner)).await?.tag(),
         None
+    );
+    let terminal_theme = state
+        .borrow()
+        .settings
+        .appearance()
+        .terminal_theme()
+        .clone();
+    window.invoke_apply_theme(1);
+    save_theme(window, state, 1)
+        .ok_or("unable to change the interface theme")?
+        .await;
+    let stored = store.settings(Shell::request(owner)).await?;
+    assert_eq!(stored.appearance().theme(), UiTheme::Light);
+    assert_eq!(stored.appearance().terminal_theme(), &terminal_theme);
+    window.invoke_apply_theme(0);
+    save_theme(window, state, 0)
+        .ok_or("unable to restore the system interface theme")?
+        .await;
+    assert_eq!(
+        store
+            .settings(Shell::request(owner))
+            .await?
+            .appearance()
+            .theme(),
+        UiTheme::System
     );
     #[cfg(feature = "terminal")]
     check_broadcast(window, state, terminal_id).await?;
@@ -1634,7 +1918,7 @@ fn android_main(app: slint::android::AndroidApp) {
         launch(
             &directory.join("config.sqlite3"),
             android_languages,
-            false,
+            RunMode::Normal,
             app,
         )
     })();
@@ -2043,6 +2327,17 @@ mod tests {
                 })
             );
         }
+        assert_eq!(
+            connection_target(&ConnectionDraft {
+                username: "operator".into(),
+                ..draft(0, "server.example:2222")
+            }),
+            Ok(ConnectionTarget::Ssh {
+                host: "server.example".into(),
+                port: NonZeroU16::new(2222).unwrap(),
+                username: Some("operator".into()),
+            })
+        );
         for address in [
             "server.example:0",
             "server.example:",
@@ -3111,6 +3406,87 @@ mod tests {
     }
 
     #[test]
+    fn native_theme_choices_preserve_the_system_light_dark_contract() {
+        assert_eq!(theme_index(UiTheme::System), 0);
+        assert_eq!(theme_index(UiTheme::Light), 1);
+        assert_eq!(theme_index(UiTheme::Dark), 2);
+        // The existing persisted high-contrast value remains valid. The native
+        // editor currently presents it as dark until its dedicated UI lands.
+        assert_eq!(theme_index(UiTheme::HighContrast), 2);
+    }
+
+    #[test]
+    fn filtered_connection_actions_keep_the_original_profile_index() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            open_terminal: "Open terminal".into(),
+            ..Default::default()
+        });
+        window.set_connections(model([ConnectionRow {
+            source_index: 7,
+            title: "Second profile".into(),
+            endpoint: "second.example".into(),
+            protocol: "SSH".into(),
+            terminal: true,
+            ..Default::default()
+        }]));
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+        ElementHandle::find_by_accessible_label(&window, "Second profile · second.example")
+            .next()
+            .expect("connection card")
+            .invoke_accessible_default_action();
+        let requested = Rc::new(std::cell::Cell::new(None));
+        let recorded = requested.clone();
+        window.on_connection_requested(move |index, capability| {
+            recorded.set(Some((index, capability)));
+        });
+        ElementHandle::find_by_accessible_label(&window, "Open terminal")
+            .next()
+            .expect("open terminal action")
+            .invoke_accessible_default_action();
+        assert_eq!(requested.get(), Some((7, 0)));
+
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(320.0, 660.0));
+        assert!(window.get_compact());
+        ElementHandle::find_by_accessible_label(&window, "Open terminal")
+            .next()
+            .expect("compact terminal action")
+            .invoke_accessible_default_action();
+        assert_eq!(requested.get(), Some((7, 0)));
+    }
+
+    #[test]
+    fn workspace_file_action_targets_the_active_connection() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            open_files: "Open files".into(),
+            ..Default::default()
+        });
+        window.set_tab_labels(model(["Production".into()]));
+        window.set_active_tab(0);
+        window.set_page(WINDOW_WORKSPACE);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+        let requested = Rc::new(std::cell::Cell::new(false));
+        let recorded = requested.clone();
+        window.on_active_files_requested(move || recorded.set(true));
+        ElementHandle::find_by_accessible_label(&window, "Open files")
+            .next()
+            .expect("workspace file action")
+            .invoke_accessible_default_action();
+        assert!(requested.get());
+    }
+
+    #[test]
     fn accessible_navigation_and_command_palette_focus() {
         i_slint_backend_testing::init_no_event_loop();
         let window = ShellWindow::new().unwrap();
@@ -3119,6 +3495,7 @@ mod tests {
             search_commands: "Search commands".into(),
             cancel: "Cancel".into(),
             settings: "Settings".into(),
+            theme: "Interface theme".into(),
             legal: "About and legal".into(),
             ..Default::default()
         });
@@ -3140,11 +3517,27 @@ mod tests {
         assert!(!window.get_commands_open());
         assert!(window.get_commands_focused());
 
+        window.set_tab_labels(model(["Fixture".into()]));
+        window.set_active_tab(0);
+        window.set_page(WINDOW_WORKSPACE);
+        window.invoke_show_commands();
+        window.invoke_close_commands();
+        assert!(window.get_commands_focused());
+
         ElementHandle::find_by_accessible_label(&window, "Settings")
             .next()
             .expect("accessible settings navigation")
             .invoke_accessible_default_action();
         assert_eq!(window.get_page(), 3);
+        window.set_theme_labels(model(["System".into(), "Light".into(), "Dark".into()]));
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(320.0, 660.0));
+        ElementHandle::find_by_accessible_label(&window, "Interface theme")
+            .next()
+            .expect("compact interface theme selector");
+        window.invoke_apply_theme(1);
+        assert_eq!(window.get_selected_theme(), 1);
         ElementHandle::find_by_accessible_label(&window, "About and legal")
             .next()
             .expect("accessible legal notice button")
