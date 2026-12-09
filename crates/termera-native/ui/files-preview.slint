@@ -350,6 +350,7 @@ export component FilesPreview inherits Rectangle {
                 editor-read-only: !root.editing || root.busy;
                 interactive: root.interactive;
                 focus-revision: root.content-focus-revision;
+                compact: root.compact;
                 content <=> root.content;
             }
 

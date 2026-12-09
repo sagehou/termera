@@ -3539,7 +3539,12 @@ mod tests {
             .expect("workspace commands button")
             .invoke_accessible_default_action();
         assert!(window.get_commands_open());
-        window.invoke_close_commands();
+        window
+            .window()
+            .dispatch_event_with_result(WindowEvent::KeyPressed {
+                text: Key::Escape.into(),
+            })
+            .unwrap();
         assert!(window.get_commands_focused());
 
         ElementHandle::find_by_accessible_label(&window, "Settings")

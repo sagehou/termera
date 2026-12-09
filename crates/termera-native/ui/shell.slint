@@ -630,7 +630,7 @@ export component ShellWindow inherits Window {
                         padding-left: root.compact ? 10px : Theme.page-gap;
                         padding-right: root.compact ? 56px : 48px;
                         spacing: 6px;
-                        alignment: start;
+                        alignment: space-between;
 
                         Text {
                             horizontal-stretch: 1;
@@ -1138,7 +1138,7 @@ export component ShellWindow inherits Window {
                                 VerticalLayout {
                                     padding: 0px;
                                     spacing: 0px;
-                                    alignment: start;
+                                    alignment: stretch;
                                     if root.panes.length > 1: Rectangle {
                                         height: root.compact ? Theme.touch-height : Theme.dense-control-height;
                                         background: Theme.panel;

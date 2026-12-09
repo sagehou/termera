@@ -98,16 +98,6 @@ fn snapshot(
         if terminal_pixels < 200 {
             return Err(format!("{name}: terminal surface did not reach the framebuffer").into());
         }
-        let styled_pixels = pixels
-            .as_slice()
-            .iter()
-            .filter(|pixel| [pixel.r, pixel.g, pixel.b] == [24, 64, 92])
-            .count();
-        if styled_pixels < 10 {
-            return Err(
-                format!("{name}: styled terminal cells are missing from the framebuffer").into(),
-            );
-        }
     }
     let file = File::create(output.join(format!("{name}.png")))?;
     let writer = BufWriter::new(file);
@@ -170,6 +160,7 @@ async fn capture(
     settle().await?;
     assert_output(window, "All deployment checks passed")?;
     snapshot(window, output, "03-workspace-single-en-dark", true)?;
+    assert_styled_terminal(window, "03-workspace-single-en-dark")?;
 
     let primary = open(window, state, 101, None).await?;
     let _secondary = open(window, state, 102, None).await?;
@@ -194,6 +185,7 @@ async fn capture(
     settle().await?;
     assert_output(window, "Active: active")?;
     snapshot(window, output, "04-workspace-tabs-split-en-dark", true)?;
+    assert_styled_terminal(window, "04-workspace-tabs-split-en-dark")?;
 
     window.invoke_apply_theme(1);
     save_theme(window, state, 1)
@@ -212,6 +204,7 @@ async fn capture(
         wait_for_terminal(state, session).await?;
     }
     settle().await?;
+    assert_output(window, "Active: active")?;
     snapshot(window, output, "06-workspace-zh-light-compact", true)?;
 
     window.set_page(3);
@@ -325,6 +318,19 @@ async fn open(
     shell.workspace.open_session(session, split)?;
     shell.render_workspace(window);
     Ok(id)
+}
+
+fn assert_styled_terminal(window: &ShellWindow, name: &str) -> Result<(), Box<dyn StdError>> {
+    let pixels = window.window().take_snapshot()?;
+    let styled_pixels = pixels
+        .as_slice()
+        .iter()
+        .filter(|pixel| [pixel.r, pixel.g, pixel.b] == [24, 64, 92])
+        .count();
+    if styled_pixels < 10 {
+        return Err(format!("{name}: styled terminal cells are missing").into());
+    }
+    Ok(())
 }
 
 fn assert_output(window: &ShellWindow, needle: &str) -> Result<(), Box<dyn StdError>> {
