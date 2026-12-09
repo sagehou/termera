@@ -1893,21 +1893,6 @@ export component ShellWindow inherits Window {
                 }
             }
 
-            commands-button := AppButton {
-                x: parent.width - (root.compact ? 52px : 38px);
-                y: root.compact ? 0px : (root.page == 1 && root.tab-labels.length > 0 ? 1px : 6px);
-                width: root.compact ? 48px : 32px;
-                height: root.compact ? Theme.touch-height : Theme.control-height;
-                text: "";
-                accessible-name: root.text.commands;
-                icon: "commands";
-                focus-request: root.command-focus-revision;
-                ghost: true;
-                compact: root.compact;
-                enabled: !root.commands-open;
-                clicked => { root.show-commands(); }
-            }
-
             }
 
             if root.page == 3 && root.legal-open: Label {
@@ -1925,6 +1910,21 @@ export component ShellWindow inherits Window {
                     }
                 }
             }
+        }
+
+        commands-button := AppButton {
+            x: parent.width - (root.compact ? 52px : 38px);
+            y: root.compact ? 0px : (root.page == 1 && root.tab-labels.length > 0 ? 1px : 6px);
+            width: root.compact ? 48px : 32px;
+            height: root.compact ? Theme.touch-height : Theme.control-height;
+            text: "";
+            accessible-name: root.text.commands;
+            icon: "commands";
+            focus-request: root.command-focus-revision;
+            ghost: true;
+            compact: root.compact;
+            enabled: !root.commands-open;
+            clicked => { root.show-commands(); }
         }
 
         command-backdrop := Rectangle {
