@@ -2,6 +2,8 @@
 
 Use this matrix to decide which actions the client should offer. Enable a capability once its provider reports availability for the current platform, host and permissions. Release claims require implementation evidence for each target.
 
+These are intended workflows, not release claims. Which target actually builds, runs on hosted hardware, or has device evidence is recorded in [the P23 evidence](evidence/p23/README.md#platform-build-coverage); a capability stays a target until that evidence exists.
+
 - **Full target** describes the intended workflow.
 - **Partial target** describes an intended workflow with a named platform limit.
 - **Unavailable** marks a capability outside the current product scope on that platform.
@@ -64,17 +66,17 @@ P06 exercises remote desktop presentation with synthetic frames on desktop and a
 P15 adds the rooted desktop adapter and SFTP v3 transfer support. Local no-overwrite rename uses the Linux and macOS filesystem APIs. Guarded original-file saves use the Linux, macOS and Windows filesystem APIs and the SFTP server's OpenSSH atomic rename extension. The SFTP adapter gates uploads on the server's OpenSSH hard-link extension. The Rust SCP adapter transfers individual files with a verified SSH profile and requires server-side hard links for new destinations. The read-only FTP provider supports explicit FTPS and `MLSD` listings. GitHub Actions verifies both TLS channels against ProFTPD on Linux. [File provider checks](FILES.md)
 
 ### Windows
-- Support Windows x64 first; ARM64 is a target but must be validated for all native dependencies.
+- Support Windows x64 first; ARM64 is a target but must be validated for all native dependencies. No Windows ARM64 build or device result exists yet.
 - WSL and Windows-specific credential, PTY, serial, firewall, and system integration use dedicated adapters.
 - Do not assume every protocol dependency ships an ARM64 binary.
 
 ### macOS
-- Support Apple Silicon first; Intel support is a compatibility target.
+- Support Apple Silicon first; Intel support is a compatibility target. The proof builds run on Apple Silicon, while the shipping shell is tested on the Intel runner and only cross-checked for Apple Silicon.
 - Account for signing, notarization, Keychain, sandboxing, and system permission prompts.
 - X11 forwarding may require an external X server and should be labeled accordingly.
 
 ### Linux
-- Support common x64 desktop environments first; ARM64 is a target.
+- Support common x64 desktop environments first; ARM64 is a target. The proof builds run on `ubuntu-24.04-arm`; the shipping shell is not built for that target yet.
 - Document X11/Wayland and GPU backend differences.
 - Native libraries must be packaged or built reproducibly; do not assume distribution-independent ABI compatibility.
 

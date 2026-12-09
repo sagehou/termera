@@ -71,3 +71,5 @@ P01 engineering bootstrap and P10B product UX specification start in parallel. M
 - Performance, memory, reliability, accessibility and security regression.
 
 **Exit:** supported platform builds and feature matrix are verified; release checklist is complete.
+
+P23 prepares the release without shipping one. The operator procedure, the signing and Corresponding Source obligations, the upgrade, rollback, import and recovery steps, the diagnostics limits and the support policy are in [RELEASE.md](RELEASE.md). The hosted coverage per target and the open device, signing and legal items are in [the P23 evidence](evidence/p23/README.md). The gate stays open until those items are closed.

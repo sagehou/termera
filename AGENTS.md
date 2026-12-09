@@ -38,12 +38,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-With Python 3, check the dependency graph and its policy tests.
+With Python 3, check the dependency graph, the locale catalogs and the third-party notices, with their policy tests.
 
 ```sh
 python3 -B tools/check_workspace.py
+python3 -B tools/check_locales.py
+python3 -B tools/check_notices.py
 python3 -B -m unittest discover -s tools -p 'test_*.py'
 ```
+
+`check_notices.py` resolves the release targets from `Cargo.lock` through `cargo metadata`, so it reads the registry cache but never builds. After changing a dependency, regenerate the inventory with `python3 -B tools/check_notices.py --write` and review the diff; an unreviewed license expression fails the check on purpose.
 
 ## UI and performance
 
