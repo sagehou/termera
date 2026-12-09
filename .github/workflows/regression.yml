@@ -84,7 +84,7 @@ jobs:
       - name: Sample a synthetic process tree
         shell: pwsh
         run: |
-          $child = Start-Process -FilePath python -ArgumentList '-c','import time; time.sleep(4)' -PassThru
+          $child = Start-Process -FilePath pwsh -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 4' -PassThru
           ./scripts/benchmarks/sample_windows.ps1 -RootProcessId $child.Id -Samples 2 `
             -IntervalSeconds 0.5 -Output sample.csv
           Get-Content sample.csv
