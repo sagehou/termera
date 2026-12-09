@@ -25,7 +25,7 @@ component PreviewContentEditor inherits VerticalLayout {
     vertical-stretch: 1;
     horizontal-stretch: 1;
     min-width: 0px;
-    min-height: 72px;
+    min-height: root.compact ? 48px : 72px;
 
     changed focus-revision => {
         if root.focus-revision > 0 && root.interactive && !root.editor-read-only {
@@ -37,7 +37,7 @@ component PreviewContentEditor inherits VerticalLayout {
         vertical-stretch: 1;
         horizontal-stretch: 1;
         min-width: 0px;
-        min-height: 72px;
+        min-height: root.compact ? 48px : 72px;
         read-only: root.editor-read-only;
         enabled: root.interactive;
         text <=> root.content;

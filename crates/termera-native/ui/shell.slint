@@ -1827,7 +1827,7 @@ export component ShellWindow inherits Window {
                             vertical-stretch: 1;
                             horizontal-stretch: 1;
                             min-width: 0px;
-                            min-height: root.files-preview-open ? 180px : 240px;
+                            min-height: root.files-preview-open ? (root.compact ? 0px : 180px) : 240px;
 
                             if root.files-mounted: FileWorkspace {
                                 width: parent.width;
