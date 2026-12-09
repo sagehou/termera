@@ -1524,6 +1524,14 @@ pub fn run_desktop(smoke: bool) -> Result<(), Box<dyn StdError>> {
     not(target_os = "android")
 ))]
 pub fn run_visual_smoke() -> Result<(), Box<dyn StdError>> {
+    let backend = i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            threading: true,
+            renderer_name: Some("software".into()),
+            ..Default::default()
+        },
+    );
+    i_slint_core::platform::set_platform(Box::new(backend))?;
     launch(
         Path::new(":memory:"),
         crate::preferred_languages,

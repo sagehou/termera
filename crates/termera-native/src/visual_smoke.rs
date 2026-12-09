@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 use super::{
     Capability, ConnectionId, ConnectionProfile, ConnectionTarget, Error, Gui, SessionId, Shell,
@@ -26,6 +26,18 @@ pub(super) fn run(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdEr
         .map(PathBuf::from)
         .ok_or("TERMERA_SCREENSHOT_DIR is required for visual smoke")?;
     std::fs::create_dir_all(&output)?;
+    let scale = std::env::var("SLINT_SCALE_FACTOR")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
+        .unwrap_or(1.0);
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("SLINT_SCALE_FACTOR must be positive".into());
+    }
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+            scale_factor: scale,
+        });
     window.show()?;
     let outcome = Rc::new(RefCell::new(None));
     let completed = outcome.clone();
@@ -55,8 +67,12 @@ async fn settle() -> Result<(), Box<dyn StdError>> {
 }
 
 fn resize(window: &ShellWindow, state: &Gui, width: f32, height: f32) {
+    let scale = window.window().scale_factor();
+    window.window().set_size(slint::PhysicalSize::new(
+        (width * scale) as u32,
+        (height * scale) as u32,
+    ));
     let size = slint::LogicalSize::new(width, height);
-    window.window().set_size(size);
     window
         .window()
         .dispatch_event(slint::platform::WindowEvent::Resized { size });
@@ -81,6 +97,16 @@ fn snapshot(
             .count();
         if terminal_pixels < 200 {
             return Err(format!("{name}: terminal surface did not reach the framebuffer").into());
+        }
+        let styled_pixels = pixels
+            .as_slice()
+            .iter()
+            .filter(|pixel| [pixel.r, pixel.g, pixel.b] == [24, 64, 92])
+            .count();
+        if styled_pixels < 10 {
+            return Err(
+                format!("{name}: styled terminal cells are missing from the framebuffer").into(),
+            );
         }
     }
     let file = File::create(output.join(format!("{name}.png")))?;
@@ -142,6 +168,7 @@ async fn capture(
         b"deploy@local-shell:/srv/app$ git status --short\r\n M src/server.rs\r\n?? deploy/release-notes.md\r\n\r\ndeploy@local-shell:/srv/app$ ./deploy/check.sh production\r\n[14:32:08] INFO Health check https://127.0.0.1:8080/health\r\n[14:32:09] OK api ready 18ms\r\n[14:32:10] OK Database migrations: 0 pending\r\n\r\nAll deployment checks passed\r\n",
     )?;
     settle().await?;
+    assert_output(window, "All deployment checks passed")?;
     snapshot(window, output, "03-workspace-single-en-dark", true)?;
 
     let primary = open(window, state, 101, None).await?;
@@ -165,6 +192,7 @@ async fn capture(
         b"postgres@db-primary:~$ psql -c 'select pid, state from pg_stat_activity;'\r\n  pid  | state\r\n-------+--------\r\n 18421 | active\r\n 18422 | idle\r\n",
     )?;
     settle().await?;
+    assert_output(window, "Active: active")?;
     snapshot(window, output, "04-workspace-tabs-split-en-dark", true)?;
 
     window.invoke_apply_theme(1);
@@ -216,7 +244,7 @@ async fn capture(
     std::fs::write(
         output.join("manifest.txt"),
         format!(
-            "Termera native ShellWindow visual acceptance\nrevision={revision}\nscale={}\nrenderer=Slint winit-software\ntransport=in-memory preview fixture; no network connections\n",
+            "Termera native ShellWindow visual acceptance\nrevision={revision}\nscale={}\nrenderer=Slint testing backend with software framebuffer\ntransport=in-memory preview fixture; no network connections\n",
             window.window().scale_factor()
         ),
     )?;
@@ -297,6 +325,25 @@ async fn open(
     shell.workspace.open_session(session, split)?;
     shell.render_workspace(window);
     Ok(id)
+}
+
+fn assert_output(window: &ShellWindow, needle: &str) -> Result<(), Box<dyn StdError>> {
+    let found = window.get_panes().iter().any(|pane| {
+        pane.terminal_frames.iter().any(|frame| {
+            frame.rows.iter().any(|row| {
+                row.glyphs
+                    .iter()
+                    .map(|glyph| glyph.content)
+                    .collect::<String>()
+                    .contains(needle)
+            })
+        })
+    });
+    if found {
+        Ok(())
+    } else {
+        Err(format!("visible terminal model does not contain {needle}").into())
+    }
 }
 
 fn visible_sessions(window: &ShellWindow, state: &Gui) -> Vec<SessionId> {

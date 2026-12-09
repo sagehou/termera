@@ -125,7 +125,7 @@ export component TerminalViewport inherits Rectangle {
     }
 }
 
-export component TerminalPaneInput inherits VerticalLayout {
+component TerminalPaneInputContent inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <bool> can-capture: true;
     in property <bool> compact: false;
@@ -324,6 +324,54 @@ export component TerminalPaneInput inherits VerticalLayout {
         height: 0px;
         visible: false;
         single-line: false;
+    }
+}
+
+export component TerminalPaneInput inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> can-capture: true;
+    in property <bool> compact: false;
+    in property <string> capture-label;
+    in property <string> release-label;
+    in property <string> input-label;
+    in property <string> select-label;
+    in property <string> find-label;
+    in property <string> find-result;
+    out property <bool> captured <=> content.captured;
+    callback committed(string);
+    callback pasted(string);
+    callback special-key(string);
+    callback focus-changed(bool);
+    callback select-text() -> string;
+    callback find(string);
+    callback scroll-page(int, bool);
+    callback commands-requested();
+
+    background: Theme.panel;
+    forward-focus: content;
+    min-height: content.min-height;
+    preferred-height: content.preferred-height;
+    horizontal-stretch: 1;
+    content := TerminalPaneInputContent {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.enabled;
+        can-capture: root.can-capture;
+        compact: root.compact;
+        capture-label: root.capture-label;
+        release-label: root.release-label;
+        input-label: root.input-label;
+        select-label: root.select-label;
+        find-label: root.find-label;
+        find-result: root.find-result;
+        committed(text) => { root.committed(text); }
+        pasted(text) => { root.pasted(text); }
+        special-key(key) => { root.special-key(key); }
+        focus-changed(active) => { root.focus-changed(active); }
+        select-text => { return root.select-text(); }
+        find(query) => { root.find(query); }
+        scroll-page(delta, prompts) => { root.scroll-page(delta, prompts); }
+        commands-requested => { root.commands-requested(); }
     }
 }
 

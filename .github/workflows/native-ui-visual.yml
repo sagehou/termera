@@ -56,15 +56,13 @@ jobs:
         if: always()
         run: |
           export TERMERA_SCREENSHOT_DIR="$GITHUB_WORKSPACE/artifacts/ui-1x"
-          xvfb-run -a -s '-screen 0 1440x1000x24' \
-            cargo run --locked -p termera-native --features shell-tests,terminal -- --visual-smoke
+          cargo run --locked -p termera-native --features shell-tests,terminal -- --visual-smoke
       - name: Capture real application windows at 2x DPI
         if: always()
         run: |
           export TERMERA_SCREENSHOT_DIR="$GITHUB_WORKSPACE/artifacts/ui-2x"
           export SLINT_SCALE_FACTOR=2
-          xvfb-run -a -s '-screen 0 2880x2000x24' \
-            cargo run --locked -p termera-native --features shell-tests,terminal -- --visual-smoke
+          cargo run --locked -p termera-native --features shell-tests,terminal -- --visual-smoke
       - name: Verify screenshot inventory
         if: always()
         run: |
