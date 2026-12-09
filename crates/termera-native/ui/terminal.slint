@@ -137,6 +137,9 @@ export component TerminalPaneInput inherits VerticalLayout {
     in property <string> find-result;
     private property <bool> selecting;
     private property <bool> finding;
+    private property <int> capture-focus-request: 0;
+    private property <int> select-focus-request: 0;
+    private property <int> find-focus-request: 0;
     private property <string> selected-text;
     out property <bool> captured: source.has-focus;
     callback committed(string);
@@ -166,12 +169,13 @@ export component TerminalPaneInput inherits VerticalLayout {
         alignment: start;
         capture := AppButton {
             text: root.captured ? root.release-label : root.capture-label;
+            focus-request: root.capture-focus-request;
             ghost: true;
             dense: true;
             compact: root.compact;
             enabled: root.enabled && root.can-capture;
             clicked => {
-                if root.captured { capture.focus(); }
+                if root.captured { root.capture-focus-request += 1; }
                 else {
                     root.selecting = false;
                     root.selected-text = "";
@@ -183,6 +187,7 @@ export component TerminalPaneInput inherits VerticalLayout {
         }
         select := AppButton {
             text: root.select-label;
+            focus-request: root.select-focus-request;
             ghost: true;
             dense: true;
             compact: root.compact;
@@ -196,11 +201,12 @@ export component TerminalPaneInput inherits VerticalLayout {
                     root.finding = false;
                     selection.focus();
                 }
-                else { select.focus(); }
+                else { root.select-focus-request += 1; }
             }
         }
         find := AppButton {
             text: root.find-label;
+            focus-request: root.find-focus-request;
             ghost: true;
             dense: true;
             compact: root.compact;
@@ -215,7 +221,7 @@ export component TerminalPaneInput inherits VerticalLayout {
                 }
                 else {
                     root.find("");
-                    find.focus();
+                    root.find-focus-request += 1;
                 }
             }
         }
@@ -266,7 +272,7 @@ export component TerminalPaneInput inherits VerticalLayout {
 
         key-pressed(event) => {
             if event.text == Key.Home && event.modifiers.control && event.modifiers.alt {
-                capture.focus();
+                root.capture-focus-request += 1;
                 return accept;
             }
             if event.modifiers.shift && (event.modifiers.control || event.modifiers.meta)

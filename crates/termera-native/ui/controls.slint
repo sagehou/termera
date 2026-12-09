@@ -48,10 +48,20 @@ export component AppButton inherits Rectangle {
     in property <bool> dense: false;
     in property <bool> fill: false;
     in property <bool> centered: true;
+    in property <int> focus-request: 0;
+    in property <bool> focus-selected: true;
     in property <string> accessible-name: root.text;
     out property <bool> has-focus <=> scope.has-focus;
     callback clicked();
+    callback focus-changed(bool);
     forward-focus: scope;
+
+    changed focus-request => {
+        if root.focus-selected && root.enabled {
+            scope.focus();
+        }
+    }
+    changed has-focus => { root.focus-changed(root.has-focus); }
 
     min-width: layout.min-width;
     preferred-width: layout.preferred-width;

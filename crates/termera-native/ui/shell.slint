@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, TextEdit } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
 import { AppButton, ConnectionCard, EmptyState, NavItem, SettingComboRow } from "controls.slint";
 import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
@@ -240,8 +240,11 @@ export component ShellWindow inherits Window {
     in-out property <bool> legal-open;
     in-out property <bool> commands-open;
     in-out property <int> command-index: 0;
+    private property <int> command-focus-target: 0;
+    private property <int> command-focus-revision: 0;
+    private property <bool> workspace-command-has-focus: false;
     in-out property <int> confirming: -1;
-    out property <bool> commands-focused: commands-button.has-focus || workspace-commands-button.has-focus;
+    out property <bool> commands-focused: commands-button.has-focus || root.workspace-command-has-focus;
     out property <bool> search-focused: command-input.has-focus;
     in-out property <string> name-input;
     in-out property <string> address-input;
@@ -414,11 +417,8 @@ export component ShellWindow inherits Window {
 
     public function close-commands() {
         root.commands-open = false;
-        if root.page == 1 && root.tab-labels.length > 0 {
-            workspace-commands-button.focus();
-        } else {
-            commands-button.focus();
-        }
+        root.command-focus-target = root.page == 1 && root.tab-labels.length > 0 ? 1 : 0;
+        root.command-focus-revision += 1;
     }
 
     function open-local-folder-form() {
@@ -665,6 +665,8 @@ export component ShellWindow inherits Window {
                             text: root.compact ? "" : root.text.commands;
                             accessible-name: root.text.commands;
                             icon: "commands";
+                            focus-request: root.command-focus-revision;
+                            focus-selected: root.command-focus-target == 0;
                             ghost: true;
                             compact: root.compact;
                             clicked => { root.show-commands(); }
@@ -1077,6 +1079,9 @@ export component ShellWindow inherits Window {
                                             text: "";
                                             accessible-name: root.text.commands;
                                             icon: "commands";
+                                            focus-request: root.command-focus-revision;
+                                            focus-selected: root.command-focus-target == 1;
+                                            focus-changed(active) => { root.workspace-command-has-focus = active; }
                                             ghost: true;
                                             dense: true;
                                             compact: root.compact;
