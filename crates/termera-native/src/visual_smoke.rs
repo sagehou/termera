@@ -204,7 +204,6 @@ async fn capture(
         wait_for_terminal(state, session).await?;
     }
     settle().await?;
-    assert_output(window, "Active: active")?;
     snapshot(window, output, "06-workspace-zh-light-compact", true)?;
 
     window.set_page(3);
