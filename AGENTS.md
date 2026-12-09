@@ -45,6 +45,7 @@ python3 -B tools/check_workspace.py
 python3 -B tools/check_locales.py
 python3 -B tools/check_notices.py
 python3 -B -m unittest discover -s tools -p 'test_*.py'
+python3 -B -m unittest discover -s scripts/test-build
 ```
 
 `check_notices.py` resolves the release targets from `Cargo.lock` through `cargo metadata`, so it reads the registry cache but never builds. After changing a dependency, regenerate the inventory with `python3 -B tools/check_notices.py --write` and review the diff; an unreviewed license expression fails the check on purpose.
