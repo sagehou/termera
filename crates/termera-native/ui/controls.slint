@@ -7,7 +7,7 @@ import { Theme } from "tokens.slint";
 // product icon, so appearance stays stable across desktop and Android.
 export component AppIcon inherits Rectangle {
     in property <string> name;
-    in property <color> color: Theme.subtle;
+    in property <color> icon-color: Theme.subtle;
     background: transparent;
 
     Path {
@@ -16,7 +16,7 @@ export component AppIcon inherits Rectangle {
         viewbox-width: 24;
         viewbox-height: 24;
         fill: transparent;
-        stroke: root.color;
+        stroke: root.icon-color;
         stroke-width: 1.6px;
         commands: root.name == "connections" ? "M 4 4 H 20 V 10 H 4 Z M 4 14 H 20 V 20 H 4 Z M 7 7 H 8 M 7 17 H 8 M 12 7 H 17 M 12 17 H 17" :
             root.name == "workspace" ? "M 4 4 H 20 V 20 H 4 Z M 11 4 V 20" :
@@ -118,7 +118,7 @@ export component AppButton inherits Rectangle {
             width: Theme.icon-small;
             height: Theme.icon-small;
             name: root.icon;
-            color: root.primary ? Theme.accent-foreground :
+            icon-color: root.primary ? Theme.accent-foreground :
                 (root.selected || scope.has-focus) ? Theme.accent :
                 root.danger ? Theme.danger : Theme.subtle;
         }
@@ -260,7 +260,7 @@ export component NavItem inherits Rectangle {
             width: Theme.icon-medium;
             height: Theme.icon-medium;
             name: root.icon;
-            color: root.selected || scope.has-focus ? Theme.accent : Theme.subtle;
+            icon-color: root.selected || scope.has-focus ? Theme.accent : Theme.subtle;
         }
         if !root.compact: Text {
             horizontal-stretch: 1;
@@ -419,7 +419,7 @@ export component ConnectionCard inherits Rectangle {
             width: Theme.icon-small;
             height: Theme.icon-small;
             name: "chevron-right";
-            color: root.selected ? Theme.accent : Theme.faint;
+            icon-color: root.selected ? Theme.accent : Theme.faint;
         }
     }
 
@@ -458,7 +458,7 @@ export component EmptyState inherits Rectangle {
                 width: 28px;
                 height: 28px;
                 name: root.icon;
-                color: Theme.accent;
+                icon-color: Theme.accent;
             }
         }
         Text {
