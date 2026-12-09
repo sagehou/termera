@@ -52,7 +52,7 @@ Never compare one app's main process against another app's full process tree. Do
 
 ## Automated regression suite
 
-The deterministic bounds run in ordinary CI; noisy soak and physical-device sampling run manually or on the [regression schedule](../.github/workflows/regression.yml).
+The deterministic bounds run in ordinary CI; the longer soak and physical-device sampling run on the [regression schedule](../.github/workflows/regression.yml), by manual dispatch, or when regression-suite and sampler files change.
 
 | Bound | Executable check |
 |---|---|

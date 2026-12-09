@@ -1,6 +1,11 @@
 name: Regression soak and sampling
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/regression.yml'
+      - 'crates/termera-session/tests/regression.rs'
+      - 'scripts/benchmarks/**'
   schedule:
     - cron: '0 5 * * 6'
   workflow_dispatch:

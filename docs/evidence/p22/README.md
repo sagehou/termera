@@ -59,7 +59,7 @@ TERMERA_SOAK_SECONDS=30 \
     -- --nocapture --test-threads=1
 ```
 
-The `.github/workflows/regression.yml` workflow runs the longer soak, the sampler tests and synthetic macOS/Windows process-tree samples on a schedule or by manual dispatch. It is intentionally not a pull-request trigger.
+The `.github/workflows/regression.yml` workflow runs the longer soak, the sampler tests and synthetic macOS/Windows process-tree samples on a schedule, by manual dispatch, or for a path-filtered pull request that changes the regression suite or samplers. It does not run for ordinary feature pull requests.
 
 ## Process-tree and GPU accounting
 
