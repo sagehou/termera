@@ -34,7 +34,7 @@ jobs:
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
 
       - name: Run the bounded session soak
-        run: cargo test --locked -p termera-session --test regression -- --ignored --nocapture --test-threads=1
+        run: cargo test --locked -p termera-session --test regression -- --nocapture --test-threads=1
 
   sampler-contracts:
     name: Benchmark sampler contracts

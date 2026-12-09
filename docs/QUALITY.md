@@ -64,7 +64,7 @@ The deterministic bounds run in ordinary CI; noisy soak and physical-device samp
 | Path traversal and foreign-owner local access | `cargo test -p termera-files --test security` |
 | Monitoring demand and cache release | `cargo test -p termera-ops` |
 | Sampler parsing and process-tree contracts | `python3 -B -m unittest discover -s scripts/benchmarks -p 'test_*.py'` |
-| 30-second ten-session soak | `TERMERA_SOAK_SECONDS=30 cargo test -p termera-session --test regression -- --ignored --test-threads=1` |
+| Ten-session bounded soak and clean shutdown | `cargo test -p termera-session --test regression` (5 seconds in CI; the schedule sets `TERMERA_SOAK_SECONDS=30`) |
 
 Do not turn unstable wall-clock measurements into blocking thresholds. Bounded queue sizes, row limits, cache sizes, retained history, ownership checks and clean shutdown are stable enough to block; physical device latency, memory and GPU results are report evidence until the reference run is reproducible.
 

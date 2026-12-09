@@ -4,7 +4,7 @@ This is the review summary for [#19](https://github.com/sagehou/termera/issues/1
 
 ## Increment status
 
-The deterministic component regression suite is implemented. It covers bounded session counts, high-volume terminal output and scrollback, a 100k-row result grid, monitoring demand/cache limits, AI context and approval bounds, path traversal, tenant isolation and secret handling. The noisy soak and platform process-tree samplers are executable but are not part of ordinary pull-request CI.
+The deterministic component regression suite is implemented. It covers bounded session counts, high-volume terminal output and scrollback, a 100k-row result grid, monitoring demand/cache limits, AI context and approval bounds, path traversal, tenant isolation and secret handling. A short bounded session soak runs with the regression suite in ordinary CI. The longer soak and platform process-tree samplers are executable but run only on the regression schedule.
 
 Matched physical reference-device sampling was not run in this environment. There is no physical Windows, macOS, Linux desktop or Android device, no GPU measurement surface, and no matched uniTerm installation in this headless container. The P03 / P05 follow-up therefore remains with the reference hardware owner; the exact missing devices and review steps are below.
 
@@ -12,7 +12,7 @@ Matched physical reference-device sampling was not run in this environment. Ther
 
 | Area | Test | What it demonstrates |
 |---|---|---|
-| Sessions | `termera-session/tests/regression.rs::session_counts_and_output_bursts_stay_bounded` | 1, 10 and 30 sessions accept high-volume output; the broadcast high-water mark stays at or below `OUTPUT_CAPACITY`; a slow subscriber sees a lag discontinuity; every transport closes cleanly and the stopped manager refuses a new session. |
+| Sessions | `termera-session/tests/regression.rs::session_counts_and_output_bursts_stay_bounded`, `ten_sessions_soak_keeps_output_bounded` | 1, 10 and 30 sessions accept high-volume output; the broadcast high-water mark stays at or below `OUTPUT_CAPACITY`; a slow subscriber sees a lag discontinuity; a ten-session short soak stays bounded; every transport closes cleanly and the stopped manager refuses a new session. |
 | Reliability | `termera-session/tests/regression.rs::reconnect_storm_stays_within_the_retry_budget` | Thirty sessions lose their transport repeatedly; each stops after `max_retries`, records exactly the bounded reconnect count, and releases the worker. |
 | Terminal | `termera-terminal/tests/regression.rs::high_volume_output_and_resize_stay_inside_the_scrollback_budget` | An 8 MiB, 100,000-line stream and 40 resize/reflow steps stay within the 500-line scrollback budget, leave a bounded viewport, and keep native grid memory below the configured hard limit. |
 | Database grid | `termera-databases/tests/regression.rs::a_hundred_thousand_row_grid_stays_bounded_and_stops_at_its_limit` | A 100,000-row synthetic stream stops at the 65,536-row cap, keeps at most 16 cached pages, evicts old pages, reports truncation, and finishes deterministically. |
@@ -51,15 +51,15 @@ cargo test --locked -p termera-files --test security
 cargo test --locked -p termera-terminal --features runtime --test regression
 ```
 
-The bounded soak is opt-in. It runs ten sessions with a fixed once-per-second line for at least 30 seconds and asserts the queue high-water mark on every sample:
+The session suite includes a five-second bounded soak by default. The scheduled workflow raises it to 30 seconds and asserts the queue high-water mark on every sample:
 
 ```sh
 TERMERA_SOAK_SECONDS=30 \
   cargo test --locked -p termera-session --test regression \
-    -- --ignored --nocapture --test-threads=1
+    -- --nocapture --test-threads=1
 ```
 
-The `.github/workflows/regression.yml` workflow runs that soak, the sampler tests and synthetic macOS/Windows process-tree samples on a schedule or by manual dispatch. It is intentionally not a pull-request trigger.
+The `.github/workflows/regression.yml` workflow runs the longer soak, the sampler tests and synthetic macOS/Windows process-tree samples on a schedule or by manual dispatch. It is intentionally not a pull-request trigger.
 
 ## Process-tree and GPU accounting
 

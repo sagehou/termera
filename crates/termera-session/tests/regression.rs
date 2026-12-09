@@ -238,12 +238,11 @@ async fn reconnect_storm_stays_within_the_retry_budget() {
 }
 
 #[tokio::test]
-#[ignore = "bounded session soak; run on the regression schedule"]
 async fn ten_sessions_soak_keeps_output_bounded() {
     let seconds = std::env::var("TERMERA_SOAK_SECONDS")
         .ok()
         .and_then(|value| value.parse().ok())
-        .unwrap_or(60_u64);
+        .unwrap_or(5_u64);
     const SESSIONS: usize = 10;
     let line = b"0123456789".repeat(8);
 
