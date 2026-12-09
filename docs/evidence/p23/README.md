@@ -19,6 +19,11 @@ The findings here are honest about scope: **a hosted build proves compilation, u
 documentation and notice changes. The two `docs/` clean-ups in PR #75 removed
 leftover merge text; they do not change behaviour.
 
+The unsigned archives the [test-build workflow](../../RELEASE.md#test-builds)
+uploads to a workflow run are evaluation downloads, not conveyed artifacts: they
+are untagged, unsigned and unpublished, and they leave every open item below
+open.
+
 ## Hosted CI matrix on the baseline
 
 Each workflow below ran to completion on the commit shown. Where a workflow is
