@@ -2,7 +2,7 @@
 
 This document is the authoritative order for the 25 implementation issues.
 
-Early milestones can close with reproducible automated tests, hosted runner results or documented technical findings. P22 owns performance comparisons on reference hardware. P23 owns device-specific input, accessibility, rendering and release validation. [P22 / #19](https://github.com/sagehou/termera/issues/19) · [P23 / #20](https://github.com/sagehou/termera/issues/20)
+Early milestones can close with reproducible automated tests, hosted runner results or documented technical findings. P22 owns performance comparisons on reference hardware. P23 owns device-specific input, accessibility, rendering and release validation. [P22 / #19](https://github.com/sagehou/termera/issues/19) · [P23 / #20](https://github.com/sagehou/termera/issues/20) · [release procedure](RELEASE.md) · [P23 evidence](evidence/p23/README.md)
 
 ## How numbering works
 

@@ -59,6 +59,8 @@ iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
 - [Roadmap](docs/ROADMAP.md)
 - [Execution order and dependencies](docs/EXECUTION_ORDER.md)
 - [Performance and quality gates](docs/QUALITY.md)
+- [Release procedure](docs/RELEASE.md)
+- [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Agent and contributor guidance](AGENTS.md)
 
 ## Development status
@@ -69,6 +71,6 @@ Start with the [local contributor checks](AGENTS.md#local-checks). The [executio
 
 ## License
 
-Termera is licensed under the **GNU General Public License v3.0 only** (`GPL-3.0-only`). See the [LICENSE](LICENSE) file.
+Termera is licensed under the **GNU General Public License v3.0 only** (`GPL-3.0-only`). See the [LICENSE](LICENSE) file and the generated [third-party notices](THIRD_PARTY_NOTICES.md).
 
-Slint is used under its GPLv3 licensing option. Third-party dependencies, fonts, icons, and other assets retain their own licenses and notices; compatibility and attribution are reviewed in [LICENSE_STRATEGY.md](docs/LICENSE_STRATEGY.md) and issue [#2](https://github.com/sagehou/termera/issues/2).
+Slint is used under its GPLv3 licensing option. Third-party dependencies, fonts, icons, and other assets retain their own licenses and notices; compatibility and attribution are reviewed in [LICENSE_STRATEGY.md](docs/LICENSE_STRATEGY.md) and issue [#2](https://github.com/sagehou/termera/issues/2). No release has been published; [RELEASE.md](docs/RELEASE.md) records what a distribution must carry.

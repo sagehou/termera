@@ -1,0 +1,254 @@
+# Release procedure
+
+This is the operator procedure for a Termera release and the record of what is
+still missing. It implements the release scope of [#20](https://github.com/sagehou/termera/issues/20)
+and the obligations in [LICENSE_STRATEGY.md](LICENSE_STRATEGY.md). The current
+status, with the hosted run for each claim, is in
+[the P23 evidence](evidence/p23/README.md).
+
+> **No release has been made.** No tag, GitHub release, installer, published
+> image or store listing exists. Until the blocking items in
+> [the evidence](evidence/p23/README.md#open-items) are closed, the only
+> supported way to run Termera is from source, and the README's
+> “Not production-ready” status stands.
+
+## Scope of a release
+
+| Artifact | Target | Build source |
+|---|---|---|
+| Desktop archive and installer | Windows x64 | `cargo build --release --locked -p termera-native --features shell` |
+| Desktop app bundle and installer | macOS Intel and Apple Silicon | the same build, then the platform packaging step below |
+| Desktop archive, package | Linux x64 | the same build, then the distribution package |
+| Android APK / AAB | Android ARM64 | `scripts/android/build-debug-apk.sh` today; a release keystore replaces the debug key |
+| Container image | `linux/amd64`, and `linux/arm64` once validated | `proofs/web/Dockerfile`, target `service` |
+| Corresponding Source | every artifact above | the tagged commit, plus the interface definitions that build it |
+
+Windows ARM64 and Linux ARM64 are not release targets yet: neither has a build
+or a device result. Do not add them to a download page.
+
+## Version and tag
+
+1. Set `[workspace.package] version` in `Cargo.toml` and refresh `Cargo.lock`
+   with `cargo update --workspace --offline`. Commit both together.
+2. Update the Svelte client's release date in
+   `proofs/i18n-web/src/WorkspaceApp.svelte`, which the legal footer displays.
+3. Tag `v<version>` on the commit that `main` was validated at, and push the
+   tag. A tag is the only revision a release may be built from.
+4. Record the tag, the commit, and the digest of every artifact in the release
+   notes, in the same table shape the evidence uses.
+
+## Pre-release checks
+
+Run these on the tag commit. They are the same commands CI runs; the hosted
+result, not a local run, is the acceptance evidence.
+
+```sh
+cargo fmt --all -- --check
+cargo check --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+python3 -B -m unittest discover -s tools -p 'test_*.py'
+python3 -B tools/check_workspace.py
+python3 -B tools/check_locales.py
+python3 -B tools/check_notices.py
+```
+
+`check_notices.py` resolves all six release targets from `Cargo.lock` and fails
+if a crate carries unreviewed terms or if `THIRD_PARTY_NOTICES.md` has drifted.
+Regenerate the file with `python3 -B tools/check_notices.py --write` after a
+dependency change, then read the diff before committing it.
+
+The hosted workflows that must be green on the tag on every advertised target
+are listed in [the P23 evidence matrix](evidence/p23/README.md#hosted-ci-matrix-on-the-baseline).
+A red job on an advertised target blocks the release for that target only; it
+does not block the others, and the release notes must say which target is
+withheld.
+
+## Packaging and signing
+
+| Platform | Requirement | State |
+|---|---|---|
+| Windows x64 | Code-sign the installer and every executable with an EV or OV certificate; timestamp the signature; verify the result with `signtool verify /pa`. | **Not done.** No signing identity is available. |
+| macOS | Sign with a Developer ID Application certificate, build a `.dmg` or `.pkg`, notarize with `notarytool` and staple the ticket (`xcrun stapler staple`). Verify with `spctl --assess` on a clean account. | **Not done.** No Developer ID or notarization credentials are available. |
+| Linux x64 | Publish an archive, an AppImage, or a distribution package. Sign the checksum file with a project key. Document the runtime library requirements: Fontconfig, the D-Bus development library for Secret Service, and an X11 or Wayland session. | **Not done.** No packaging format is chosen yet. |
+| Android ARM64 | Build with a release keystore, not the debug key. Verify with `apksigner verify`. | **Not done.** No release keystore is available. |
+| Container image | Pin the base image by digest, run as uid 65532, mount the state directory, and publish the image digest next to the source link. | The image builds and passes its deployment check; it is not published under a tag. |
+
+An unsigned artifact must not be presented as a release download. If the owner
+decides to publish an unsigned build for testing, it is labelled as such, with
+the verification steps a user must skip.
+
+## Corresponding Source
+
+GPLv3 §6 requires the Corresponding Source for every conveyed binary, APK,
+image and served client module, as [LICENSE_STRATEGY.md](LICENSE_STRATEGY.md#release-verification)
+sets out. For a Termera release that means:
+
+1. Publish the tagged source archive, and link it next to each artifact and its
+   digest, including the image reference.
+2. Include the interface definitions and the scripts that control compilation
+   and installation, which for Termera are the workspace `Cargo.toml`,
+   `Cargo.lock`, `rust-toolchain.toml`, `build.rs` files and `scripts/`.
+3. Include the native inputs that a build links: the pinned libghostty-vt
+   revision and its build inputs (see
+   [the dependency review](evidence/m0/dependencies.md)) and the pinned Android
+   SDK, NDK and Build Tools versions that `native-shell.yml` downloads.
+4. Ship `THIRD_PARTY_NOTICES.md` beside the source and make it reachable from
+   the application's Legal surface. The native shell already shows the full
+   license; the notices file is not yet surfaced there, and the Web service
+   serves `/LICENSE` but not the notices.
+5. For a binary the user can install in a User Product, check §6 installation
+   information: do not lock down the installation in a way that denies the
+   recipient the ability to run a modified version.
+
+A clean checkout of the tagged source, with the pinned toolchain and the
+dependency files recorded in the notices, must reproduce the release inputs.
+
+## Upgrade
+
+In-place upgrade is only defined for the Web service today:
+
+1. Stop the container.
+2. Back up the state directory, including `termera.sqlite3` and the `vault/`.
+3. Start the new image against the same state directory and the same passphrase
+   file. Schema migrations run on startup in one transaction.
+4. Verify the health route and one restored session before returning traffic.
+
+Desktop and Android have no updater; see [Update channel](#update-channel). An
+upgrade is a manual replacement of the installed application, and the
+configuration archive is the supported way to carry profiles across it.
+
+## Rollback
+
+| Case | Procedure |
+|---|---|
+| Web service, new image is faulty | Stop the container, start the previous image digest against the restored state backup. Schema migrations are forward-only, so a rollback across a schema version needs the backup taken before the upgrade. |
+| Web service, no backup | The previous image runs only if its schema version matches. Check the recorded schema version before deciding. |
+| Desktop or Android | Reinstall the previous package. The database is forward-migrated: keep the backup taken before the upgrade and restore it, which [PERSISTENCE.md](PERSISTENCE.md#sqlite) documents. |
+| Configuration mistake | Restore the archive taken before the change, or the database backup. Credential references survive an archive import, but the secret material must be re-entered because archives never carry it. |
+
+## Import and migration
+
+The supported import path is the versioned configuration archive, plus a preview
+for external clients:
+
+1. Export from the source installation with the configuration archive
+   (version 2) and keep it outside the application directory.
+2. Import into the destination owner. The import is one transaction: a profile
+   ID, workspace name or incompatible locale aborts it, and nothing is applied.
+3. Re-enter credentials. An imported profile has a credential reference but no
+   secret, by design.
+4. For OpenSSH, PuTTY or the reference application, follow the field mapping and
+   preview rules in [PERSISTENCE.md](PERSISTENCE.md#external-configuration-mapping).
+   Unsupported directives are reported, not silently dropped.
+
+Database schema versions are forward-only. A downgrade requires the backup taken
+before the migration; there is no downgrade path in the application.
+
+## Recovery
+
+| Failure | Recovery |
+|---|---|
+| A migration fails | The migration runs in one transaction and rolls back. The application reports the schema version; restore the pre-upgrade backup if the failure persists. |
+| The Web vault passphrase is lost | Credentials in that vault are unrecoverable. Recreate the vault and re-enter credentials; stored profile metadata remains. |
+| Sync reports a conflict | Termera keeps the local revision and reports the conflict. Resolve it on one device, then sync again. |
+| A transfer is interrupted | Retained partials can be resumed where the provider supports it: local copies and SFTP downloads. Otherwise restart the transfer; published files are never overwritten. |
+| The application is killed during a tool call | An approval consent is single-use and a tool call is not replayed. Start it again explicitly. |
+| A crash or a hang | Follow [Diagnostics](#crash-diagnostics-and-diagnostics). |
+
+## Crash diagnostics and diagnostics
+
+Termera has **no automatic crash reporting.** Nothing is uploaded, and no
+telemetry is collected; [OPERATIONS.md](OPERATIONS.md) and
+[WEB_SERVICE.md](WEB_SERVICE.md) define the audit trail that stays local or
+server-side under the deployment's control.
+
+Until a capture path exists, the manual procedure is:
+
+1. Reproduce with an explicit data directory (`TERMERA_DATA_DIR`) so the state is
+   known, and note the application version, the platform, and the pinned
+   dependency versions from `Cargo.lock`.
+2. For the Web service, collect the container logs and the health route output.
+   Do not include the passphrase, the principals file or any session content.
+3. For a native crash, collect the platform crash report
+   (`%LOCALAPPDATA%\CrashDumps` on Windows, `~/Library/Logs/DiagnosticReports`
+   on macOS, the `coredumpctl` entry on Linux) and attach it to the issue
+   together with the steps.
+4. Redact before sharing: no credentials, no private keys, no terminal content,
+   no connection strings. The rule in [QUALITY.md](QUALITY.md#security) is that
+   secrets never appear in logs or crash reports; a user-supplied report must
+   follow the same rule.
+
+An opt-in diagnostic bundle, and a crash-capture path that redacts by default,
+are open items rather than implemented features.
+
+## Update channel
+
+The update channel is **specified and not implemented**. The requirements in
+[SETTINGS.md](SETTINGS.md#update-channel-requirements) are the contract any
+implementation must satisfy:
+
+- A manifest and the payload each carry a signature; both are verified before
+  installation.
+- The manifest names the version, channel, platform, architecture and digest. A
+  downgrade is refused without an explicit operator decision.
+- A download is staged outside the installed application and verified after
+  transfer.
+- The previous verified artifact stays available until the new version starts.
+- Update state is owner- or administrator-scoped, is never synchronized as a
+  user preference, and contains no credentials.
+- A failure reports a stable code and leaves the installed version runnable.
+
+Until then, an update is a manual download from the release page with the
+package replacement described under [Upgrade](#upgrade).
+
+## Support policy
+
+**Draft, pending owner confirmation.** The following is the policy a release
+would ship with; the owner must confirm the response targets and the security
+contact before the first public release.
+
+| Item | Policy |
+|---|---|
+| Supported versions | The latest minor release, plus the previous minor for security fixes. Pre-release and nightly builds are unsupported. |
+| Supported platforms | The targets listed as verified in [FEATURE_PARITY.md](FEATURE_PARITY.md). A feature that is `deferred` or `blocked` there is not a supported configuration. |
+| Security reports | Privately, to the address the owner names before publication. Do not open a public issue for a vulnerability. Acknowledgement within two business days, and a coordinated disclosure date. |
+| Bug reports | Through the repository issue tracker with the template fields: version, platform, steps, expected and actual result, redacted logs. |
+| Response targets | Best effort, no contractual response time. A paid support offering, if any, would be a separate agreement. |
+| End of life | At least one release cycle of notice before a platform is dropped from the supported list. |
+| Data and privacy | No telemetry, no automatic crash upload, no remote logging. Everything the application stores stays in the data directory the operator chose. |
+| Not supported | Development builds, self-patched binaries, unsupported platforms, and deployments that expose the Web service without a TLS proxy. |
+
+## Documentation a release must carry
+
+- This procedure and [the evidence](evidence/p23/README.md).
+- [Feature parity](FEATURE_PARITY.md) and [platform capabilities](PLATFORM_CAPABILITIES.md),
+  with `verified` used only where the acceptance tests passed on that platform.
+- [Web service deployment](WEB_SERVICE.md), including the TLS proxy, principal
+  provisioning and backup rules.
+- [Persistence and recovery](PERSISTENCE.md) for the archive format and schema
+  versioning.
+- [License strategy](LICENSE_STRATEGY.md), `LICENSE` and `THIRD_PARTY_NOTICES.md`.
+- The build instructions in [AGENTS.md](../AGENTS.md#local-checks) and
+  [NATIVE_SHELL.md](NATIVE_SHELL.md), so the Corresponding Source is buildable.
+
+## Release checklist
+
+Copy this into the release issue and tick each line with a link to its evidence.
+
+- [ ] Every hard prerequisite issue is closed.
+- [ ] No open `blocking` item in [the P23 evidence](evidence/p23/README.md#open-items).
+- [ ] The pre-release checks are green on the tag for every advertised target.
+- [ ] Windows, macOS, Linux and Android artifacts are built from the tag.
+- [ ] Each artifact is signed, and the signature is verified on a clean machine.
+- [ ] The container image is pinned by digest and passes its deployment check.
+- [ ] `python3 -B tools/check_notices.py` passes on the tag, and the notices are
+      shipped with the source and reachable from the app.
+- [ ] The Corresponding Source is published and linked next to every download.
+- [ ] Upgrade, rollback, import and recovery were rehearsed on a release build.
+- [ ] The support policy is confirmed and names a security contact.
+- [ ] The feature matrix uses `verified` only for platforms with released device
+      evidence, and every other row explains its limit.
+- [ ] Performance gates are met, or a documented exception is approved.
+- [ ] The release notes list the version, tag, artifact digests, the withheld
+      targets, and the known limitations.

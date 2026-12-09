@@ -38,18 +38,18 @@ Slint's repository contains multiple license categories. The framework, document
 
 - `LICENSE`: full GNU GPL version 3 text (present).
 - Source files: use SPDX identifier `GPL-3.0-only`.
-- `THIRD_PARTY_NOTICES.md`: add before the first distributable build, listing bundled dependencies/assets and their original licenses.
+- `THIRD_PARTY_NOTICES.md`: present and generated from `Cargo.lock` by `tools/check_notices.py`, which CI runs. Regenerate with `--write` after a dependency change. It lists every crate reachable on a release target, the reviewed terms and the review note.
 - Application About / Legal screen: display copyright, warranty disclaimer, GPL rights notice, and a direct way to view the full license, satisfying GPLv3 section 5(d).
 - Release artifacts: publish matching source revision and build instructions alongside binaries.
 
 ## Review checklist before first distribution
 
 - Use the [P02 dependency inventory](evidence/m0/dependencies.md) as the starting point for the actual release's dependency and asset list.
-- [ ] Complete the dependency and asset inventory in #2.
-- [ ] Confirm all bundled dependencies are GPLv3-compatible.
-- [ ] Add third-party notices and preserve upstream notices.
-- [ ] Implement the GPL legal-notice screen in native and Web interfaces.
-- [ ] Ensure each binary release has a corresponding source revision and build instructions.
+- [x] Complete the dependency and asset inventory in #2.
+- [x] Confirm all bundled dependencies are GPLv3-compatible. Every expression a release target reaches has a recorded decision in `THIRD_PARTY_NOTICES.md`.
+- [ ] Add third-party notices and preserve upstream notices. `THIRD_PARTY_NOTICES.md` exists and is checked; it still has to be shipped with an artifact and reachable from the Legal surface.
+- [ ] Implement the GPL legal-notice screen in native and Web interfaces. The native Settings page shows the copyright, warranty and full license text, and the Web footer shows the notice and links to the `/LICENSE` route; the third-party notices are not yet linked from either surface.
+- [ ] Ensure each binary release has a corresponding source revision and build instructions. Nothing has been conveyed yet; [RELEASE.md](RELEASE.md#corresponding-source) records the procedure.
 - [ ] Review platform-specific installation information obligations, including GPLv3 section 6 where applicable.
 
 ## Release verification
@@ -57,7 +57,7 @@ Slint's repository contains multiple license categories. The framework, document
 1. Identify the source commit, artifact digest, locked dependency versions, features and target. Check the final desktop archives/installers, Android package and Docker layers for compiled or bundled libraries, browser code, tools, fonts and icons. Record external system libraries and independently installed providers separately.
 2. For source copies, preserve copyright, applicable license and warranty notices under §4. For modified source, record the changes and dates and apply the §5 terms to the combined covered work. Keep each third-party component's terms in its preserved notice and list the original notices in `THIRD_PARTY_NOTICES.md`.
 3. For binaries, APKs, images and served client object code, publish the matching Corresponding Source through a §6-compliant method. Use an accessible source link alongside each download or image reference, tied to its digest. Include the source for the covered artifact, needed interface definitions and scripts controlling build and installation. Check applicable installation information for User Products and whether the distribution channel permits the recipient's GPL rights. A clean checkout of that source should reproduce the release inputs.
-4. Native shell (#7) and Web client (#11) acceptance includes a keyboard- and touch-accessible **About / Legal** entry. Show the copyright and GPL rights, a way to view the full license and third-party notices, and one no-warranty notice in the Legal page footer. Check desktop and Android with network access disabled, and Web after initial load, in each supported language. Include this in the release evidence for #20.
+4. Native shell (#7) and Web client (#11) acceptance includes a keyboard- and touch-accessible **About / Legal** entry. Show the copyright and GPL rights, a way to view the full license and third-party notices, and one no-warranty notice in the Legal page footer. Check desktop and Android with network access disabled, and Web after initial load, in each supported language. Include this in the release evidence for #20. [RELEASE.md](RELEASE.md) and [the P23 evidence](evidence/p23/README.md#license-and-notice-evidence) track the open parts: the notices are not yet reachable from the Legal surfaces, and no artifact has been conveyed.
 
 ## Official references
 

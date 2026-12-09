@@ -16,10 +16,13 @@ The [workspace and interaction specification](PRODUCT_UX.md) defines how clients
 
 | Capability | Target | Status |
 |---|---|---|
-| Windows x64 / ARM64 | Desktop | planned |
-| macOS Apple Silicon / Intel | Desktop | planned |
-| Linux x64 / ARM64 | Desktop | planned |
-| Android | Mobile | planned |
+| Windows x64 | Desktop | in-progress. The shell, workspace suite and window smoke pass on `windows-2025`; no installed-application or device check exists. [P23 evidence](evidence/p23/README.md#platform-build-coverage) |
+| Windows ARM64 | Desktop | planned. No build or device result. |
+| macOS Apple Silicon | Desktop | in-progress. Proof builds run on Apple Silicon; the shipping shell is only cross-checked from the Intel host. |
+| macOS Intel | Desktop | in-progress. Shell tests and window smoke pass on `macos-15-intel`; no installed-application check. |
+| Linux x64 | Desktop | in-progress. Shell tests and window smoke pass under Xvfb; no installed-application check. |
+| Linux ARM64 | Desktop | planned. The proof builds run on `ubuntu-24.04-arm`; the shipping shell is not built for this target. |
+| Android | Mobile | in-progress. ARM64 APK is built, debug-signed and verified, and an emulator Files smoke passes; no physical-device run. |
 | Docker Web | Server + browser | in-progress. [Shared-core proof](evidence/m0/web/README.md) · [Web service](WEB_SERVICE.md) |
 | iOS / HarmonyOS | Future evaluation | deferred |
 
@@ -141,7 +144,8 @@ P20 starts with the UI-independent AI layer. Both provider protocols stream into
 | Custom keybindings | in-progress | Stable command ids, platform defaults, canonical chords, duplicate detection and versioned migration. The native and Web shortcut recorders are pending. [Settings contract](SETTINGS.md) |
 | Internationalization: system/browser locale detection, explicit override, runtime switching, BCP 47/script-aware fallback, shared translation resources | in-progress | P10A covers shared catalogs, preference persistence and switching proofs. P21 adds a manifest-driven pipeline, a configurable per-message fallback locale, complete English, Simplified Chinese, Traditional Chinese and Japanese catalogs, partial German, French, Spanish, Brazilian Portuguese, Russian and Korean catalogs, and a catalog validator. [Interface language](I18N.md) |
 | History, quick commands, notes, command send | planned |
-| Updater and signed releases | planned | P21 records the update-channel requirements: signed manifest and payload, explicit channel and digest, staged verification, anti-rollback and recoverable failure. Implementation stays in #20. [Settings contract](SETTINGS.md#update-channel-requirements) |
+| Updater and signed releases | planned | P21 records the update-channel requirements: signed manifest and payload, explicit channel and digest, staged verification, anti-rollback and recoverable failure. Implementation stays in #20. P23 adds the operator procedure and records the missing signing identities. [Settings contract](SETTINGS.md#update-channel-requirements) · [Release procedure](RELEASE.md) |
+| Third-party notices and Corresponding Source | in-progress | `THIRD_PARTY_NOTICES.md` is generated from `Cargo.lock` for all six release targets, and `tools/check_notices.py` fails in CI on unreviewed terms or a drifted file. The notices are not yet shipped with a binary and no build has been conveyed, so §4/§6 distribution obligations are still open. [License strategy](LICENSE_STRATEGY.md) · [P23 evidence](evidence/p23/README.md) |
 | Multi-tenant Web deployment | in-progress | Operator-provisioned SSH profiles, owner-scoped sessions and an encrypted server vault. [Web service](WEB_SERVICE.md) |
 
-A row is only `verified` when its acceptance tests run successfully on every platform claimed for that feature.
+A row is only `verified` when its acceptance tests run successfully on every platform claimed for that feature. The current per-platform hosted coverage, and the missing device evidence, is recorded in [the P23 evidence](evidence/p23/README.md#platform-build-coverage).
