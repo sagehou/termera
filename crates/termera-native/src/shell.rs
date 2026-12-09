@@ -1170,11 +1170,11 @@ fn bind(window: &ShellWindow, state: &Gui) {
                         )
                     })
             });
-            if remote == Some(true) {
-                if let Some(id) = connection {
-                    files_view::select_remote(&window, state, id);
-                    return;
-                }
+            if remote == Some(true)
+                && let Some(id) = connection
+            {
+                files_view::select_remote(&window, state, id);
+                return;
             }
         }
         window.set_page(WINDOW_FILES);
@@ -1525,7 +1525,7 @@ pub fn run_desktop(smoke: bool) -> Result<(), Box<dyn StdError>> {
 ))]
 pub fn run_visual_smoke() -> Result<(), Box<dyn StdError>> {
     launch(
-        &Path::new(":memory:"),
+        Path::new(":memory:"),
         crate::preferred_languages,
         RunMode::Visual,
     )
