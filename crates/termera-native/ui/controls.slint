@@ -53,7 +53,6 @@ export component AppButton inherits Rectangle {
     in property <string> accessible-name: root.text;
     out property <bool> has-focus <=> scope.has-focus;
     callback clicked();
-    callback focus-changed(bool);
     forward-focus: scope;
 
     changed focus-request => {
@@ -93,7 +92,6 @@ export component AppButton inherits Rectangle {
         width: parent.width;
         height: parent.height;
         enabled: root.enabled;
-        focus-changed-event => { root.focus-changed(self.has-focus); }
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return {
                 root.clicked();

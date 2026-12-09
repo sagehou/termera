@@ -240,11 +240,9 @@ export component ShellWindow inherits Window {
     in-out property <bool> legal-open;
     in-out property <bool> commands-open;
     in-out property <int> command-index: 0;
-    private property <int> command-focus-target: 0;
     private property <int> command-focus-revision: 0;
-    private property <bool> workspace-command-has-focus: false;
     in-out property <int> confirming: -1;
-    out property <bool> commands-focused: commands-button.has-focus || root.workspace-command-has-focus;
+    out property <bool> commands-focused: commands-button.has-focus;
     out property <bool> search-focused: command-input.has-focus;
     in-out property <string> name-input;
     in-out property <string> address-input;
@@ -417,7 +415,6 @@ export component ShellWindow inherits Window {
 
     public function close-commands() {
         root.commands-open = false;
-        root.command-focus-target = root.page == 1 && root.tab-labels.length > 0 ? 1 : 0;
         root.command-focus-revision += 1;
     }
 
@@ -623,7 +620,7 @@ export component ShellWindow inherits Window {
 
                 Rectangle {
                     visible: root.page != 1 || root.tab-labels.length == 0;
-                    height: root.page == 1 && root.tab-labels.length > 0 ? 0px : Theme.header-height;
+                    height: root.page == 1 && root.tab-labels.length > 0 ? 0px : (root.compact ? Theme.touch-height : Theme.header-height);
                     background: Theme.canvas;
                     HorizontalLayout {
                         x: 0;
@@ -631,7 +628,7 @@ export component ShellWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         padding-left: root.compact ? 10px : Theme.page-gap;
-                        padding-right: root.compact ? 8px : Theme.page-gap;
+                        padding-right: root.compact ? 56px : 48px;
                         spacing: 6px;
                         alignment: start;
 
@@ -660,16 +657,6 @@ export component ShellWindow inherits Window {
                             clicked => {
                                 root.creating = true;
                             }
-                        }
-                        commands-button := AppButton {
-                            text: root.compact ? "" : root.text.commands;
-                            accessible-name: root.text.commands;
-                            icon: "commands";
-                            focus-request: root.command-focus-revision;
-                            focus-selected: root.command-focus-target == 0;
-                            ghost: true;
-                            compact: root.compact;
-                            clicked => { root.show-commands(); }
                         }
                     }
                     Rectangle {
@@ -1072,21 +1059,9 @@ export component ShellWindow inherits Window {
                                 }
                                 Rectangle { width: 1px; background: Theme.line; }
                                 ScrollView {
-                                    width: root.compact ? 144px : 188px;
+                                    width: root.compact ? 144px : 156px;
                                     HorizontalLayout {
                                         spacing: 3px;
-                                        workspace-commands-button := AppButton {
-                                            text: "";
-                                            accessible-name: root.text.commands;
-                                            icon: "commands";
-                                            focus-request: root.command-focus-revision;
-                                            focus-selected: root.command-focus-target == 1;
-                                            focus-changed(active) => { root.workspace-command-has-focus = active; }
-                                            ghost: true;
-                                            dense: true;
-                                            compact: root.compact;
-                                            clicked => { root.show-commands(); }
-                                        }
                                         AppButton {
                                             text: "";
                                             accessible-name: root.text.open-files;
@@ -1140,6 +1115,7 @@ export component ShellWindow inherits Window {
                                         }
                                     }
                                 }
+                                Rectangle { width: root.compact ? 52px : 38px; }
                             }
                         }
                         if root.compact && root.pane-labels.length > 1: ComboBox {
@@ -1827,7 +1803,7 @@ export component ShellWindow inherits Window {
                             vertical-stretch: 1;
                             horizontal-stretch: 1;
                             min-width: 0px;
-                            min-height: root.files-preview-open ? (root.compact ? 0px : 180px) : 240px;
+                            min-height: root.files-preview-open ? 180px : 240px;
 
                             if root.files-mounted: FileWorkspace {
                                 width: parent.width;
@@ -1915,6 +1891,21 @@ export component ShellWindow inherits Window {
                         }
                     }
                 }
+            }
+
+            commands-button := AppButton {
+                x: parent.width - (root.compact ? 52px : 38px);
+                y: root.compact ? 0px : (root.page == 1 && root.tab-labels.length > 0 ? 1px : 6px);
+                width: root.compact ? 48px : 32px;
+                height: root.compact ? Theme.touch-height : Theme.control-height;
+                text: "";
+                accessible-name: root.text.commands;
+                icon: "commands";
+                focus-request: root.command-focus-revision;
+                ghost: true;
+                compact: root.compact;
+                enabled: !root.commands-open;
+                clicked => { root.show-commands(); }
             }
 
             }
