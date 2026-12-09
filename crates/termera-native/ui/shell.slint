@@ -1179,9 +1179,10 @@ export component ShellWindow inherits Window {
                                             width: 100%;
                                             height: 100%;
                                             text: root.text.terminal-broadcast;
-                                        checked: item.broadcast;
-                                        enabled: !root.commands-open;
-                                        toggled => { root.terminal-broadcast(item.id, self.checked); }
+                                            checked: item.broadcast;
+                                            enabled: !root.commands-open;
+                                            toggled => { root.terminal-broadcast(item.id, self.checked); }
+                                        }
                                     }
                                     for terminal-frame in item.terminal-frames: ScrollView {
                                         vertical-stretch: 1;
