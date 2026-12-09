@@ -117,9 +117,9 @@ retention setting; there is no permanent download page.
 
 A test build is not a release, and it does not shorten the list above:
 
-- Nothing is tagged, so it is not reproducible from a release revision and it is
-  not the Corresponding Source publication that `LEGAL-1` requires, even though
-  its notice names the commit it was built from.
+- Nothing is tagged, so no release revision exists for it and it is not the
+  Corresponding Source publication that `LEGAL-1` requires, even though its
+  notice names the commit it was built from.
 - Nothing is signed or notarised, so the platform checks under
   [Packaging and signing](#packaging-and-signing) do not apply to it and it must
   not be installed on a user's machine as a supported application.
