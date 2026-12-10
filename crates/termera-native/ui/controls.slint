@@ -411,10 +411,10 @@ export component ConnectionCard inherits Rectangle {
             wrap: no-wrap;
         }
         Rectangle {
-            width: root.compact ? 22px : 76px;
+            width: root.compact ? 44px : 76px;
             HorizontalLayout {
                 spacing: 5px;
-                alignment: root.compact ? center : end;
+                alignment: root.compact ? end : end;
                 Rectangle {
                     width: 6px;
                     height: 6px;
@@ -422,9 +422,9 @@ export component ConnectionCard inherits Rectangle {
                     border-radius: 3px;
                     background: root.active ? Theme.accent : Theme.faint;
                 }
-                if !root.compact: Text {
-                    text: root.active ? root.active-label : "—";
-                    color: root.active ? Theme.accent : Theme.faint;
+                if root.active: Text {
+                    text: root.active-label;
+                    color: Theme.accent;
                     font-size: Theme.font-caption;
                     vertical-alignment: center;
                     wrap: no-wrap;
