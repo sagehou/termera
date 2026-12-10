@@ -2257,32 +2257,34 @@ export component ShellWindow inherits Window {
                 }
             }
             if root.connection-menu-open: Rectangle {
-                x: min(parent.width - 236px, max(8px, root.sidebar-width + 24px));
-                y: 120px;
-                width: 228px;
+                x: min(parent.width - 232px, max(8px, root.sidebar-width + 24px));
+                y: min(112px, parent.height - 306px);
+                height: 300px;
+                width: 224px;
                 background: Theme.panel;
                 border-color: Theme.line;
                 border-width: 1px;
                 border-radius: Theme.small-radius;
                 clip: true;
                 VerticalLayout {
-                    padding: 4px;
+                    padding: 5px;
                     spacing: 1px;
                     Text {
-                        height: 28px;
+                        height: 22px;
                         width: parent.width - 8px;
-                        x: 8px;
+                        x: 6px;
                         text: root.connection-menu-title;
                         color: Theme.faint;
                         font-size: Theme.font-caption;
                         vertical-alignment: center;
                         overflow: elide;
+                        wrap: no-wrap;
                     }
                     AppButton {
                         text: root.connection-menu-terminal ? root.text.open-terminal : root.text.connection-menu-unavailable;
                         icon: "terminal";
+                        dense: true;
                         centered: false;
-                        compact: false;
                         enabled: root.connection-menu-terminal;
                         clicked => {
                             root.connection-menu-open = false;
@@ -2292,6 +2294,7 @@ export component ShellWindow inherits Window {
                     AppButton {
                         text: root.connection-menu-files ? root.text.open-files : root.text.connection-menu-unavailable;
                         icon: "files";
+                        dense: true;
                         centered: false;
                         enabled: root.connection-menu-files;
                         clicked => {
@@ -2302,6 +2305,7 @@ export component ShellWindow inherits Window {
                     AppButton {
                         text: root.connection-menu-favorite ? root.text.unfavorite : root.text.favorite;
                         icon: root.connection-menu-favorite ? "star-filled" : "star";
+                        dense: true;
                         centered: false;
                         clicked => {
                             root.connection-menu-open = false;
@@ -2311,6 +2315,7 @@ export component ShellWindow inherits Window {
                     AppButton {
                         text: root.text.copy-address;
                         icon: "copy";
+                        dense: true;
                         centered: false;
                         clicked => {
                             root.connection-menu-open = false;
@@ -2320,6 +2325,7 @@ export component ShellWindow inherits Window {
                     AppButton {
                         text: root.text.edit-connection;
                         icon: "settings";
+                        dense: true;
                         centered: false;
                         clicked => {
                             root.connection-menu-open = false;
@@ -2331,6 +2337,7 @@ export component ShellWindow inherits Window {
                         text: root.text.delete-connection;
                         icon: "close";
                         danger: true;
+                        dense: true;
                         centered: false;
                         clicked => {
                             root.connection-menu-open = false;

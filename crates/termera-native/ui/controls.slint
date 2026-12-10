@@ -456,7 +456,7 @@ export component ConnectionCard inherits Rectangle {
                 }
             }
         }
-        AppButton {
+        if root.favorite || touch.has-hover: AppButton {
             width: 18px;
             height: 18px;
             y: (parent.height - self.height) / 2;
