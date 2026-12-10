@@ -1456,7 +1456,7 @@ fn bind(window: &ShellWindow, state: &Gui) {
             }
         });
         if let Some(endpoint) = endpoint {
-            window.invoke_copy_text(endpoint.into());
+            window.invoke_copy_text(endpoint);
             window.set_status(state.borrow().message("shell-address-copied"));
         }
     });
