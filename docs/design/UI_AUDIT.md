@@ -27,7 +27,7 @@ Audit baseline: repository state on 2026-12-09, including the pre-existing uncom
 | Groups, favourites, tags, editing and context menus absent | Large-inventory workflow incomplete | Kept visible in follow-ups; no fake controls added |
 | No attached session SFTP dock | Terminal/file parallel workflow requires page switch | Existing active-target Files entry retained; dock requires a focused follow-up |
 | Production SSH terminal trust/auth UI absent | Cannot claim core production connection acceptance | Explicitly open; provider code was not rewritten |
-| No runtime screenshot/performance result for the dirty tree | Visual and regression acceptance incomplete | Blocked by the no-local-build constraint; see VALIDATION.md |
+| No runtime screenshot/performance result for the dirty tree | Visual and regression acceptance incomplete | Hosted builds, tests and screenshots now pass; performance comparison remains open. See VALIDATION.md |
 
 ## Phase record
 
@@ -43,13 +43,13 @@ The original single-workbench direction, action ownership, responsive states, to
 
 Changed surfaces: navigation, connections, empty states, workspace tabs/actions, pane headers, terminal input/find/select, status colours and Settings. No SSH, VT, file-protocol or session state machine was rewritten. No external dependency was introduced; `termera-native` now directly uses the existing workspace `termera-settings` crate.
 
-### 5. Real application screenshots — blocked
+### 5. Real application screenshots — completed on Linux CI
 
-There was no existing Termera binary. A local build was explicitly prohibited after an initial compile attempt was stopped and its `target/` directory removed. Consequently no honest runtime screenshot of this source state can be attached. Concept or competitor images are not substitutes.
+No local build was permitted. The hosted [Native UI visual validation workflow](../.github/workflows/native-ui-visual.yml) now builds the shell, runs Clippy and 38 native tests, and captures the real `ShellWindow` at 1×/2× DPI. The passing run and its reviewed findings are recorded in [VALIDATION.md](VALIDATION.md). The screenshots are build artifacts, not committed concept images.
 
-### 6. Fix and validate — partially completed
+### 6. Fix and validate — completed for the Linux desktop scope
 
-Lightweight formatting, delimiter, catalog, contrast and Python policy checks are recorded in [VALIDATION.md](VALIDATION.md). Rust compilation/tests, actual window screenshots, interactive multi-session checks and performance comparisons remain required before acceptance.
+Formatting, catalogs, dependencies, Clippy, native tests and the 1×/2× visual matrix pass in the hosted workflow. Visual review found and drove fixes for terminal sizing, light-theme controls, compact settings, connection elision and pane status. Files/Activity visual variants, non-Linux captures, device accessibility and performance comparisons remain listed in [VALIDATION.md](VALIDATION.md).
 
 ## Next controlled increments
 

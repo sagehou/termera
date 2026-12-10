@@ -57,6 +57,10 @@ cargo test --locked -p termera-native --features shell-tests
 cargo run --locked -p termera-native --features shell-tests -- --smoke
 ```
 
+### Hosted visual validation
+
+The [Native UI visual validation workflow](../.github/workflows/native-ui-visual.yml) builds the native shell, runs Clippy and the 38 native tests, then captures the real `ShellWindow` at 1× and 2× DPI in English and Simplified Chinese. It uploads ten PNGs per scale with a manifest recording the revision, renderer and in-memory transport. The passing run for the current branch is recorded in [the validation record](design/VALIDATION.md). Screenshots use Slint's software framebuffer with explicit window geometry, not a mock layout or a concept image.
+
 The tests cover nested split placement, compact view, detachment and reattachment, owner scope, accessible navigation and keyboard focus, connection filtering and stable profile actions at wide and compact sizes, and the native theme-index contract. The smoke shows a native window, switches between Simplified Chinese and the system language, switches between light and system interface themes, and reads both saved preferences back from SQLite while checking that the terminal palette is unchanged. It opens a disposable file root, pages through a directory, fills and clears the copy queue, verifies that queued copies finish after switching pages, and exercises retry and overwrite conflicts. It checks filename validation, selection across pages, atomic admission to the copy queue, dual-pane refresh, rename conflicts, delete confirmation and partial batch deletion that preserves non-empty folders. It opens the SFTP form from a saved SSH profile and verifies that invalid or missing trust leaves the connection closed.
 
 The preview smoke checks UTF-8, the byte limit, cancelling an active read, and saving a copy after a name conflict. It also checks successful original saves and verifies that a stale snapshot or hard-linked file keeps the draft available. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
