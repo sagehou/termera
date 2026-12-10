@@ -872,7 +872,7 @@ fn browse_request(owner: Owner) -> RequestContext<'static> {
     RequestContext::new(owner, Instant::now() + BROWSE_TIMEOUT, &|| false)
 }
 
-fn mount(window: &ShellWindow, gui: &Gui, path: PathBuf) {
+pub(super) fn mount(window: &ShellWindow, gui: &Gui, path: PathBuf) {
     let (owner, runtime, remote) = {
         let shell = gui.borrow();
         if shell.files.browsing_blocked() {

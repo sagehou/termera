@@ -186,9 +186,15 @@ async fn capture(
     assert_output(window, "Active: active")?;
     snapshot(window, output, "04-workspace-tabs-split-en-dark", true)?;
     assert_styled_terminal(window, "04-workspace-tabs-split-en-dark")?;
+    let fixture = tempfile::tempdir()?;
+    std::fs::write(fixture.path().join("deploy.sh"), b"#!/bin/sh\n")?;
+    std::fs::write(fixture.path().join("VERSION"), b"1.18.2\n")?;
+    std::fs::create_dir(fixture.path().join("scripts"))?;
+    super::files_view::mount(window, state, fixture.path().to_path_buf());
+    settle().await?;
     window.set_files_dock_open(true);
     settle().await?;
-    snapshot(window, output, "04a-workspace-files-dock-en-dark", true)?;
+    snapshot(window, output, "04a-workspace-files-dock-en-dark", false)?;
     window.set_files_dock_open(false);
 
     window.set_page(0);
