@@ -313,10 +313,8 @@ fn ssh(
         104 => "Data",
         _ => "Build",
     };
-    let organization = termera_domain::ConnectionOrganization::new(
-        Some(group.to_owned()),
-        vec!["ssh".to_owned()],
-    )?;
+    let organization =
+        crate::domain::ConnectionOrganization::new(Some(group.to_owned()), vec!["ssh".to_owned()])?;
     ConnectionProfile::new_with_organization(
         ConnectionId::new(id)?,
         name.into(),
