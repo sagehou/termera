@@ -360,6 +360,7 @@ impl Shell {
             ssh_fingerprint_observed: message("shell-ssh-fingerprint-observed"),
             ssh_fingerprint_changed: message("shell-ssh-fingerprint-changed"),
             ssh_host_unknown: message("shell-ssh-host-unknown"),
+            ssh_login_unknown_title: message("shell-ssh-login-unknown-title"),
             ssh_auth_failed: message("shell-ssh-auth-failed"),
             ssh_connect_cancelled: message("shell-ssh-connect-cancelled"),
         });

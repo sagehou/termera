@@ -112,6 +112,7 @@ shell-terminal-open-link = Open link
 shell-terminal-link-open-error = Could not open the link.
 
 shell-ssh-account = SSH account
+shell-ssh-login-unknown-title = New host key
 shell-ssh-login = SSH sign-in
 shell-ssh-password = Password
 shell-ssh-connect = Connect

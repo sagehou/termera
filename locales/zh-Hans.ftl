@@ -104,6 +104,7 @@ shell-terminal-open-link = 打开链接
 shell-terminal-link-open-error = 无法打开链接。
 
 shell-ssh-account = SSH 账户
+shell-ssh-login-unknown-title = 新的主机密钥
 shell-ssh-login = SSH 登录
 shell-ssh-password = 密码
 shell-ssh-connect = 连接

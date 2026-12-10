@@ -98,6 +98,7 @@ export struct ShellStrings {
     ssh-fingerprint-observed: string,
     ssh-fingerprint-changed: string,
     ssh-host-unknown: string,
+    ssh-login-unknown-title: string,
     ssh-auth-failed: string,
     ssh-connect-cancelled: string,
 }
@@ -2372,8 +2373,15 @@ export component ShellWindow inherits Window {
                             padding: Theme.small-gap;
                             spacing: 4px;
                             Text {
-                                text: root.ssh-login-unknown ? root.text.ssh-host-unknown : root.text.ssh-fingerprint;
+                                text: root.ssh-login-unknown ? root.text.ssh-login-unknown-title : root.text.ssh-fingerprint;
                                 color: root.ssh-login-unknown ? Theme.danger : Theme.subtle;
+                                font-size: Theme.font-caption;
+                                font-weight: 650;
+                                wrap: word-wrap;
+                            }
+                            if !root.ssh-login-fingerprint.is-empty: Text {
+                                text: root.text.ssh-fingerprint-observed;
+                                color: Theme.faint;
                                 font-size: Theme.font-caption;
                             }
                             if !root.ssh-login-fingerprint.is-empty: Text {
