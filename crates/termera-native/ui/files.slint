@@ -2090,6 +2090,8 @@ export component FileWorkspace inherits Rectangle {
     in property <FilesRemoteStrings> remote-strings;
     in property <bool> left-mounted: true;
     in property <bool> single-pane: false;
+    // Which pane fills a single-pane surface. 0 = left, 1 = right.
+    in property <int> single-side: 0;
     in property <bool> read-only: false;
     in property <bool> left-can-modify: true;
     in property <bool> right-can-modify: true;
@@ -2254,7 +2256,7 @@ export component FileWorkspace inherits Rectangle {
 
     public function switch-side(side: int) {
         if root.single-pane {
-            root.active-side = 0;
+            root.active-side = root.single-side;
         } else if !root.left-mounted {
             root.active-side = 1;
         } else {
@@ -2321,7 +2323,7 @@ export component FileWorkspace inherits Rectangle {
                 vertical-stretch: 1;
                 spacing: Theme.gap;
 
-                if root.left-mounted && (root.single-pane || !root.compact || root.active-side == 0): FilePane {
+                if root.left-mounted && !root.single-pane && (!root.compact || root.active-side == 0): FilePane {
                     horizontal-stretch: 1;
                     pane-label: root.file-strings.left-pane;
                     strings: root.file-strings;
@@ -2363,7 +2365,7 @@ export component FileWorkspace inherits Rectangle {
                     preview-request => { root.preview-request(0); }
                 }
 
-                if !root.single-pane && (!root.left-mounted || !root.compact || root.active-side == 1): FilePane {
+                if !root.left-mounted || (root.single-pane ? root.single-side == 1 : (!root.compact || root.active-side == 1)): FilePane {
                     horizontal-stretch: 1;
                     pane-label: root.file-strings.right-pane;
                     strings: root.file-strings;
