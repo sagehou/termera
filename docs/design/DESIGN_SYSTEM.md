@@ -19,7 +19,7 @@ Status: implemented foundation plus explicit next increments. The authoritative 
 | Connection inventory | Search, grouping when available, profile selection and supported capabilities | Live transport ownership |
 | Workspace tab | One session/resource and its split tree | Other tabs' actions |
 | Pane | Focus, terminal input/find/selection, target-specific status | Global settings |
-| Context panel | Current-target files and, in later service-backed increments, other tools | Permanent terminal space |
+| Context panel | Current-target files in a collapsible 340px dock; other tools only when service-backed | Permanent terminal space |
 | Activity | Detached/live sessions and supported operations | Duplicated profile editor |
 
 ### Required work states
@@ -28,7 +28,7 @@ Status: implemented foundation plus explicit next increments. The authoritative 
 - **One session:** one tab and the terminal; no redundant pane header.
 - **Multiple sessions:** scrollable tab overflow, stable active tab, session actions in the same strip.
 - **Splits:** visible focus border and titled panes; compact widths show one pane and a selector instead of illegibly small terminal grids.
-- **Terminal + files:** current target is explicit. The current implementation opens the existing Files workspace; a docked, collapsible session panel is a later increment, not a simulated toggle.
+- **Terminal + files:** current target is explicit. **Open files** opens a 340px dock beside the terminal once a file root/remote is mounted; credentials and full management stay in the Files surface. The dock hides pane chrome below 720px and is not a simulated toggle.
 - **Failure/reconnect:** retain the target and offer a supported recovery action. Production terminal SSH state still depends on the authenticated transport integration tracked in the parity matrix.
 
 ## Layout
@@ -94,6 +94,7 @@ Measured normal-text contrast for foreground/subtle/faint/accent/danger against 
 | `AppIcon` | Original line paths only; accessible meaning supplied by the owning control |
 | Standard `LineEdit`, `ComboBox`, `CheckBox`, `ScrollView`, `TextEdit` | Fluent light/system/dark palette, accessible labels, focus and platform editing behaviour |
 | `SettingComboRow` | Shared label + selector; horizontal on desktop, stacked in compact layouts so Fluent's 160 px minimum cannot force overflow |
+| `Files dock` | Reuses `FileWorkspace` single-pane, right side, docked chrome; icon-only actions with accessible names; collapses rather than shrinking the terminal below its minimum |
 | Dialog/notice | Existing confirmation and inline error surfaces; target and recovery action required. A general dialog manager is not introduced until another workflow needs it |
 
 Every interactive component supports keyboard focus. Hit targets may be visually dense on desktop but compact/touch mode uses 48 dp. Menus, tree rows and transfer-task rows should be extracted only when the corresponding functional workflow is implemented.

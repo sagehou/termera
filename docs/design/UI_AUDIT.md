@@ -25,7 +25,7 @@ Audit baseline: repository state on 2026-12-09, including the pre-existing uncom
 | Settings could overflow when legal text opened or height was small | Hidden actions/content | Scrollable settings content and narrower compact selectors |
 | Concept design permanently allocated left and right panels | Terminal area reduced even when tools unused | Rejected as implementation direction; context tools must be on demand |
 | Groups, favourites, tags, editing and context menus absent | Large-inventory workflow incomplete | Kept visible in follow-ups; no fake controls added |
-| No attached session SFTP dock | Terminal/file parallel workflow requires page switch | Existing active-target Files entry retained; dock requires a focused follow-up |
+| No attached session SFTP dock | Terminal/file parallel workflow required a page switch | Collapsible 340px dock now reuses the file browser; session-authenticated SFTP remains a follow-up |
 | Production SSH terminal trust/auth UI absent | Cannot claim core production connection acceptance | Explicitly open; provider code was not rewritten |
 | No runtime screenshot/performance result for the dirty tree | Visual and regression acceptance incomplete | Hosted builds, tests and screenshots now pass; performance comparison remains open. See VALIDATION.md |
 
@@ -53,9 +53,10 @@ Formatting, catalogs, dependencies, Clippy, native tests and the 1×/2× visual 
 
 ## Next controlled increments
 
-1. **Verification first:** run the standard native tests and window smoke in CI or an approved build environment; capture English/Chinese, light/dark, 320/720/1120 widths and 2× DPI. Fix layout defects before adding more UI.
+1. **Verification first:** the hosted workflow now builds, tests and captures 1×/2× English and Chinese, light/dark and compact states. Review findings are folded back each increment.
 2. **Authenticated terminal workflow:** connect the existing SSH provider and host trust/cancellation state to native terminal tabs. This is the prerequisite for claiming the core SSH journey complete.
-3. **Current-target context panel:** add a collapsible/resizable file dock backed by the existing file browser and queue; keep Activity independent of view lifetime.
-4. **Inventory scale:** persist and expose groups, tags, favourites/recents, profile editing and context menus with keyboard equivalents and virtualized tree/rows.
+3. **Current-target context panel:** the collapsible file dock now reuses the existing browser and queue. Next: resizing, session-authenticated SFTP instead of a separate credential prompt, and transfer summary in the dock.
+4. **Inventory scale:** persist groups/tags/favourites in the profile metadata, then add the grouped host tree and filter chips Motty demonstrates. Do not fake groups in the view.
+5. **Inventory editing:** profile editing and context menus with keyboard equivalents and virtualized rows.
 5. **Appearance and platform finish:** terminal ANSI editor, configurable keybindings, Android phone navigation/modifier bar, safe areas, IME and device accessibility evidence.
 6. **Release comparison:** measure startup, whole-process idle memory/CPU and high-volume output against the unchanged baseline on reference targets. Do not infer performance from code inspection.

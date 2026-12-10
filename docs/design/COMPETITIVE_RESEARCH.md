@@ -77,8 +77,8 @@ Termera uses a **single workbench with an on-demand context panel**, not a perma
 1. Global navigation owns Connections, Workspace, Files, Activity and Settings.
 2. The terminal owns the remaining area. Its tab strip carries session actions; there is no duplicate Workspace page heading during active terminal work.
 3. Hosts use searchable rows now and a grouped tree when group data is implemented. Selection is distinct from activation; Enter or double-click opens the default terminal.
-4. Files open for the active target and can be dismissed. Transfers continue independently of view lifetime.
-5. Global commands are searchable. Pane actions remain in the pane/workspace strip. Destructive actions name their target.
+4. Files open for the active target in a collapsible 340px dock beside the terminal, with icon actions and no redundant pane chrome. Credentials still open the full Files surface; transfers continue independently of view lifetime.
+5. Global commands are searchable. Pane actions remain in the pane/workspace strip. Destructive actions name their target. Connection filters cover protocol and recents until groups/tags are modelled.
 6. Neutral slate surfaces and a restrained teal focus/accent colour form Termera's own visual identity. Interface themes never rewrite terminal ANSI colours.
 
 See [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) for binding layout and token rules and [UI_AUDIT.md](UI_AUDIT.md) for the implementation boundary.
