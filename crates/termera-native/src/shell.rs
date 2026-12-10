@@ -30,7 +30,7 @@ use crate::{
     Application, AvailableConnection,
     domain::{
         Capability, ConnectionId, ConnectionOrganization, ConnectionProfile, ConnectionTarget,
-        Error, LocalePreference, Owner, RequestContext, SessionId, TenantId, UserId,
+        Error, LocalePreference, Owner, RequestContext, SessionId, Store, TenantId, UserId,
     },
     workspace::{SplitDirection, Workspace},
 };
@@ -1441,22 +1441,26 @@ fn bind(window: &ShellWindow, state: &Gui) {
         );
     });
     bind!(on_copy_address, |window, state, index| {
-        let endpoint = state.borrow().profiles.get(usize_index(index)).map(|item| {
-            match item.profile.target() {
-                ConnectionTarget::Ssh { host, port, .. } => format!("{host}:{port}"),
-                ConnectionTarget::Ftp { host, port, .. } => format!("ftp://{host}:{port}"),
-                ConnectionTarget::WebDav { url, .. } => url.clone(),
-                ConnectionTarget::S3 { bucket, region, .. } => format!("s3://{bucket} ({region})"),
-                ConnectionTarget::Rdp { host, port, .. } | ConnectionTarget::Vnc { host, port } => {
-                    format!("{host}:{port}")
+        let endpoint = state
+            .borrow()
+            .profiles
+            .get(usize_index(index))
+            .and_then(|item| match item.profile.target() {
+                ConnectionTarget::Ssh { host, port, .. } => Some(format!("{host}:{port}")),
+                ConnectionTarget::Ftp { host, port, .. } => Some(format!("ftp://{host}:{port}")),
+                ConnectionTarget::WebDav { url, .. } => Some(url.clone()),
+                ConnectionTarget::S3 { bucket, region, .. } => {
+                    Some(format!("s3://{bucket} ({region})"))
                 }
-                ConnectionTarget::Spice { host, port } => format!("{host}:{port}"),
-                ConnectionTarget::X11 { host, port, .. } => format!("{host}:{port}"),
-                ConnectionTarget::LocalShell => return None,
-            }
-        });
+                ConnectionTarget::Rdp { host, port, .. } | ConnectionTarget::Vnc { host, port } => {
+                    Some(format!("{host}:{port}"))
+                }
+                ConnectionTarget::Spice { host, port } => Some(format!("{host}:{port}")),
+                ConnectionTarget::X11 { host, port, .. } => Some(format!("{host}:{port}")),
+                ConnectionTarget::LocalShell => None,
+            });
         if let Some(endpoint) = endpoint {
-            window.invoke_copy_text(endpoint);
+            window.invoke_copy_text(endpoint.into());
             window.set_status(state.borrow().message("shell-address-copied"));
         }
     });
