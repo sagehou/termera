@@ -142,6 +142,7 @@ impl ConnectionTarget {
 pub struct ConnectionOrganization {
     group: Option<String>,
     tags: Vec<String>,
+    favorite: bool,
 }
 
 impl ConnectionOrganization {
@@ -153,6 +154,14 @@ impl ConnectionOrganization {
     pub const MAX_TAG_CHARS: usize = 32;
 
     pub fn new(group: Option<String>, tags: Vec<String>) -> Result<Self, Error> {
+        Self::with_favorite(group, tags, false)
+    }
+
+    pub fn with_favorite(
+        group: Option<String>,
+        tags: Vec<String>,
+        favorite: bool,
+    ) -> Result<Self, Error> {
         let group = group
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
@@ -181,6 +190,7 @@ impl ConnectionOrganization {
         Ok(Self {
             group,
             tags: cleaned,
+            favorite,
         })
     }
 
@@ -190,6 +200,15 @@ impl ConnectionOrganization {
 
     pub fn tags(&self) -> &[String] {
         &self.tags
+    }
+
+    pub const fn favorite(&self) -> bool {
+        self.favorite
+    }
+
+    pub const fn with_favorite_flag(mut self, favorite: bool) -> Self {
+        self.favorite = favorite;
+        self
     }
 }
 

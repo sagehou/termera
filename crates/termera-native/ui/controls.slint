@@ -37,7 +37,11 @@ export component AppIcon inherits Rectangle {
             root.name == "preview" ? "M 2 12 C 5 6 19 6 22 12 C 19 18 5 18 2 12 Z M 12 9 A 3 3 0 1 0 12 15 A 3 3 0 1 0 12 9" :
             root.name == "folder-open" ? "M 3 7 H 10 L 12 9 H 21 L 18 19 H 5 Z" :
             root.name == "refresh" ? "M 20 12 A 8 8 0 1 1 17 6 M 17 3 V 7 H 21" :
-            root.name == "copy" ? "M 8 3 H 18 V 15 H 8 Z M 4 7 V 21 H 16" : "";
+            root.name == "copy" ? "M 8 3 H 18 V 15 H 8 Z M 4 7 V 21 H 16" :
+            root.name == "star" ? "M 12 3 L 14.7 9.1 L 21 9.8 L 16.3 14.1 L 17.6 20.5 L 12 17.2 L 6.4 20.5 L 7.7 14.1 L 3 9.8 L 9.3 9.1 Z" :
+            root.name == "star-filled" ? "M 12 3 L 14.7 9.1 L 21 9.8 L 16.3 14.1 L 17.6 20.5 L 12 17.2 L 6.4 20.5 L 7.7 14.1 L 3 9.8 L 9.3 9.1 Z" : "";
+        fill: root.name == "star-filled" ? root.icon-color : transparent;
+        stroke: root.name == "star-filled" ? transparent : root.icon-color;
     }
 }
 
@@ -332,6 +336,7 @@ export component ConnectionCard inherits Rectangle {
     in property <string> protocol;
     in property <string> group;
     in property <string> tags;
+    in property <bool> favorite: false;
     in property <string> active-label;
     in property <string> inactive-label;
     in property <bool> active: false;
@@ -339,6 +344,8 @@ export component ConnectionCard inherits Rectangle {
     in property <bool> compact: false;
     callback clicked();
     callback activated();
+    callback context-requested();
+    callback favorite-requested();
 
     height: root.compact ? 52px : 38px;
     border-radius: Theme.small-radius;
@@ -370,6 +377,18 @@ export component ConnectionCard inherits Rectangle {
         padding-right: 8px;
         spacing: root.compact ? 6px : 10px;
 
+        AppButton {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            text: "";
+            accessible-name: root.favorite ? "Unfavorite" : "Favorite";
+            icon: root.favorite ? "star-filled" : "star";
+            ghost: true;
+            compact: false;
+            visible: root.favorite || touch.has-hover;
+            clicked => { root.favorite-requested(); }
+        }
         ProtocolBadge {
             protocol: root.protocol;
             y: (parent.height - self.height) / 2;
@@ -466,6 +485,12 @@ export component ConnectionCard inherits Rectangle {
             root.clicked();
         }
         double-clicked => { root.activated(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.right {
+                root.clicked();
+                root.context-requested();
+            }
+        }
     }
 }
 

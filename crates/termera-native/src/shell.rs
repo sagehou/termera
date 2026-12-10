@@ -173,6 +173,10 @@ impl Shell {
             .into()
     }
 
+    fn profile(&self, id: ConnectionId) -> Option<&AvailableConnection> {
+        self.profiles.iter().find(|item| item.profile.id() == id)
+    }
+
     fn profile_name(&self, id: ConnectionId) -> SharedString {
         self.profiles
             .iter()
@@ -221,6 +225,17 @@ impl Shell {
             un_grouped_placeholder: message("shell-group-placeholder"),
             tags_hint: message("shell-tags-hint"),
             files_open_full: message("shell-files-open-full"),
+            favorite: message("shell-favorite"),
+            unfavorite: message("shell-unfavorite"),
+            copy_address: message("shell-copy-address"),
+            edit_connection: message("shell-edit-connection"),
+            delete_connection: message("shell-delete-connection"),
+            connection_menu_unavailable: message("shell-connection-menu-unavailable"),
+            required_field: message("shell-required-field"),
+            connection_saved: message("shell-connection-saved"),
+            connection_deleted: message("shell-connection-deleted"),
+            favorite_saved: message("shell-favorite-saved"),
+            address_copied: message("shell-address-copied"),
             search_connections: message("shell-search-connections"),
             protocol: message("shell-protocol"),
             general: message("shell-general"),
@@ -418,6 +433,7 @@ impl Shell {
                         account,
                         group: item.profile.organization().group().unwrap_or("").into(),
                         tags: item.profile.organization().tags().join(" · ").into(),
+                        favorite: item.profile.organization().favorite(),
                         active: self
                             .workspace
                             .sessions()
@@ -761,8 +777,18 @@ fn create(window: &ShellWindow, state: &Gui, draft: ConnectionDraft) {
         state.borrow().report(window, Error::Internal);
         return;
     }
+    let editing_id = window.get_editing_id();
     let profile = connection_target(&draft).and_then(|target| {
-        let id = ConnectionId::new(u128::from_le_bytes(bytes))?;
+        let id = if editing_id >= 0 {
+            state
+                .borrow()
+                .profiles
+                .get(usize_index(editing_id))
+                .map(|item| item.profile.id())
+                .ok_or(Error::NotFound)?
+        } else {
+            ConnectionId::new(u128::from_le_bytes(bytes))?
+        };
         let organization = ConnectionOrganization::new(
             if draft.group.trim().is_empty() {
                 None
@@ -777,11 +803,17 @@ fn create(window: &ShellWindow, state: &Gui, draft: ConnectionDraft) {
                 .map(str::to_owned)
                 .collect(),
         )?;
+        let credential = state
+            .borrow()
+            .profiles
+            .get(usize_index(editing_id))
+            .filter(|_| editing_id >= 0)
+            .and_then(|item| item.profile.credential());
         ConnectionProfile::new_with_organization(
             id,
             draft.name.trim().into(),
             target,
-            None,
+            credential,
             organization,
         )
     });
@@ -821,7 +853,9 @@ fn create(window: &ShellWindow, state: &Gui, draft: ConnectionDraft) {
                 window.set_form_protocol(0);
                 window.set_form_tls(true);
                 window.set_creating(false);
-                window.set_status(SharedString::default());
+                window.set_editing(false);
+                window.set_editing_id(-1);
+                window.set_status(state.message("shell-connection-saved"));
                 state.render(&window);
             }
             Err(error) => state.report(&window, error),
@@ -944,6 +978,146 @@ fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::Jo
         window.set_status(state.message("shell-theme-save-error"));
     }
     task.ok()
+}
+
+fn edit_fields(
+    profile: &ConnectionProfile,
+) -> (i32, String, String, String, String, String, String, bool) {
+    match profile.target() {
+        ConnectionTarget::Ssh {
+            host,
+            port,
+            username,
+        } => (
+            0,
+            format!("{host}:{port}"),
+            String::new(),
+            username.clone().unwrap_or_default(),
+            String::new(),
+            String::new(),
+            String::new(),
+            true,
+        ),
+        ConnectionTarget::Ftp {
+            host,
+            port,
+            username,
+            explicit_tls,
+        } => (
+            1,
+            host.clone(),
+            port.to_string(),
+            username.clone(),
+            String::new(),
+            String::new(),
+            String::new(),
+            *explicit_tls,
+        ),
+        ConnectionTarget::WebDav { url, username } => (
+            2,
+            url.clone(),
+            String::new(),
+            username.clone(),
+            String::new(),
+            String::new(),
+            String::new(),
+            true,
+        ),
+        ConnectionTarget::S3 {
+            endpoint,
+            region,
+            bucket,
+            prefix,
+            access_key,
+        } => (
+            3,
+            endpoint.clone(),
+            String::new(),
+            access_key.clone(),
+            region.clone(),
+            bucket.clone(),
+            prefix.clone(),
+            true,
+        ),
+        _ => (
+            0,
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            true,
+        ),
+    }
+}
+
+fn save_profile(window: &ShellWindow, state: &Gui, profile: ConnectionProfile, success: &str) {
+    let (app, owner) = {
+        let shell = state.borrow();
+        (shell.app.clone(), shell.owner)
+    };
+    window.set_busy(true);
+    let weak = window.as_weak();
+    let gui = state.clone();
+    let success = success.to_owned();
+    if slint::spawn_local(async move {
+        let result = async {
+            app.save_connection(Shell::request(owner), profile).await?;
+            app.list_connections(Shell::request(owner)).await
+        }
+        .await;
+        let Some(window) = weak.upgrade() else { return };
+        window.set_busy(false);
+        let mut state = gui.borrow_mut();
+        match result {
+            Ok(profiles) => {
+                state.profiles = profiles;
+                window.set_status(state.message(&success));
+                state.render(&window);
+            }
+            Err(error) => state.report(&window, error),
+        }
+    })
+    .is_err()
+    {
+        window.set_busy(false);
+        state.borrow().report(window, Error::Unavailable);
+    }
+}
+
+fn remove_profile(window: &ShellWindow, state: &Gui, id: ConnectionId) {
+    let store = state.borrow().store.clone();
+    let owner = state.borrow().owner;
+    window.set_busy(true);
+    let weak = window.as_weak();
+    let gui = state.clone();
+    if slint::spawn_local(async move {
+        let result = async {
+            store.delete_connection(Shell::request(owner), id).await?;
+            gui.borrow()
+                .app
+                .list_connections(Shell::request(owner))
+                .await
+        }
+        .await;
+        let Some(window) = weak.upgrade() else { return };
+        window.set_busy(false);
+        let mut state = gui.borrow_mut();
+        match result {
+            Ok(profiles) => {
+                state.profiles = profiles;
+                window.set_status(state.message("shell-connection-deleted"));
+                state.render(&window);
+            }
+            Err(error) => state.report(&window, error),
+        }
+    })
+    .is_err()
+    {
+        window.set_busy(false);
+        state.borrow().report(window, Error::Unavailable);
+    }
 }
 
 fn usize_index(index: i32) -> usize {
@@ -1243,6 +1417,90 @@ fn bind(window: &ShellWindow, state: &Gui) {
     });
     bind!(on_filter_connections, |window, state, query| {
         window.set_connections(state.borrow().connection_model(&window, query.as_str()));
+    });
+    bind!(on_favorite_requested, |window, state, index, favorite| {
+        let profile = state
+            .borrow()
+            .profiles
+            .get(usize_index(index))
+            .map(|item| item.profile.clone());
+        let Some(profile) = profile else { return };
+        let organization = ConnectionOrganization::with_favorite(
+            profile.organization().group().map(str::to_owned),
+            profile.organization().tags().to_vec(),
+            favorite,
+        );
+        let Ok(organization) = organization else {
+            return;
+        };
+        save_profile(
+            &window,
+            state,
+            profile.with_organization(organization),
+            "shell-favorite-saved",
+        );
+    });
+    bind!(on_copy_address, |window, state, index| {
+        let endpoint = state.borrow().profiles.get(usize_index(index)).map(|item| {
+            match item.profile.target() {
+                ConnectionTarget::Ssh { host, port, .. } => format!("{host}:{port}"),
+                ConnectionTarget::Ftp { host, port, .. } => format!("ftp://{host}:{port}"),
+                ConnectionTarget::WebDav { url, .. } => url.clone(),
+                ConnectionTarget::S3 { bucket, region, .. } => format!("s3://{bucket} ({region})"),
+                ConnectionTarget::Rdp { host, port, .. } | ConnectionTarget::Vnc { host, port } => {
+                    format!("{host}:{port}")
+                }
+                ConnectionTarget::Spice { host, port } => format!("{host}:{port}"),
+                ConnectionTarget::X11 { host, port, .. } => format!("{host}:{port}"),
+                ConnectionTarget::LocalShell => return None,
+            }
+        });
+        if let Some(endpoint) = endpoint {
+            window.invoke_copy_text(endpoint.into());
+            window.set_status(state.borrow().message("shell-address-copied"));
+        }
+    });
+    bind!(on_edit_connection, |window, state, index| {
+        let profile = state
+            .borrow()
+            .profiles
+            .get(usize_index(index))
+            .map(|item| item.profile.clone());
+        let Some(profile) = profile else { return };
+        let (protocol, address, port, username, region, bucket, prefix, tls) =
+            edit_fields(&profile);
+        window.set_form_protocol(protocol);
+        window.set_name_input(profile.name().into());
+        window.set_address_input(address.into());
+        window.set_port_input(port.into());
+        window.set_username_input(username.into());
+        window.set_region_input(region.into());
+        window.set_bucket_input(bucket.into());
+        window.set_prefix_input(prefix.into());
+        window.set_group_input(profile.organization().group().unwrap_or("").into());
+        window.set_tags_input(profile.organization().tags().join(", ").into());
+        window.set_form_tls(tls);
+        window.set_editing(true);
+        window.set_editing_id(index);
+        window.set_creating(true);
+    });
+    bind!(on_delete_connection, |window, state, index| {
+        let profile = state
+            .borrow()
+            .profiles
+            .get(usize_index(index))
+            .map(|item| item.profile.clone());
+        let Some(profile) = profile else { return };
+        if state
+            .borrow()
+            .workspace
+            .sessions()
+            .any(|(session, _)| session.connection_id == profile.id())
+        {
+            window.set_status(state.borrow().message("shell-delete-connection-active"));
+            return;
+        }
+        remove_profile(&window, state, profile.id());
     });
     bind!(on_group_filter_selected, |window, state, group| {
         window.set_connections(

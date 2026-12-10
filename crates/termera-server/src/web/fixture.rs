@@ -134,6 +134,14 @@ impl Store for Profiles {
         Box::pin(async { Err(Error::Unsupported) })
     }
 
+    fn delete_connection<'a>(
+        &'a self,
+        _: RequestContext<'a>,
+        _: ConnectionId,
+    ) -> CapabilityFuture<'a, ()> {
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
     fn locale_preference<'a>(
         &'a self,
         request: RequestContext<'a>,

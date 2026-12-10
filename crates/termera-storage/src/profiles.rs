@@ -31,11 +31,17 @@ pub(crate) struct Organization {
     group: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    favorite: bool,
+}
+
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Organization {
     pub(crate) fn is_empty(&self) -> bool {
-        self.group.is_none() && self.tags.is_empty()
+        self.group.is_none() && self.tags.is_empty() && !self.favorite
     }
 }
 
@@ -165,6 +171,7 @@ impl ProfileMetadata {
             organization: Organization {
                 group: profile.organization().group().map(str::to_owned),
                 tags: profile.organization().tags().to_vec(),
+                favorite: profile.organization().favorite(),
             },
         }
     }
@@ -233,9 +240,10 @@ impl ProfileMetadata {
                 access_key,
             },
         };
-        let organization = termera_domain::ConnectionOrganization::new(
+        let organization = termera_domain::ConnectionOrganization::with_favorite(
             self.organization.group,
             self.organization.tags,
+            self.organization.favorite,
         )
         .map_err(|_| Error::Internal)?;
         ConnectionProfile::new_with_organization(id, self.name, target, credential, organization)
@@ -266,6 +274,29 @@ impl Store for SqliteStore {
     ) -> CapabilityFuture<'a, ()> {
         Box::pin(self.write(request, move |db, owner| {
             save_connection(db, owner, &profile)
+        }))
+    }
+
+    fn delete_connection<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        id: ConnectionId,
+    ) -> CapabilityFuture<'a, ()> {
+        Box::pin(self.write(request, move |db, owner| {
+            let changed = db
+                .execute(
+                    "DELETE FROM connection_profiles WHERE tenant = ?1 AND user = ?2 AND id = ?3",
+                    params![
+                        owner.tenant_id.to_string(),
+                        owner.user_id.to_string(),
+                        id.to_string()
+                    ],
+                )
+                .map_err(database_error)?;
+            if changed == 0 {
+                return Err(Error::NotFound);
+            }
+            Ok(())
         }))
     }
 
@@ -457,6 +488,7 @@ mod tests {
         let restored = decoded.into_profile(profile.id(), None).unwrap();
         assert_eq!(restored.organization().group(), Some("Production"));
         assert_eq!(restored.organization().tags(), ["web", "eu"]);
+        assert!(!restored.organization().favorite());
         assert!(json.contains("Production"));
     }
 
@@ -470,6 +502,7 @@ mod tests {
             .unwrap();
         assert_eq!(profile.organization().group(), None);
         assert!(profile.organization().tags().is_empty());
+        assert!(!profile.organization().favorite());
     }
 
     #[test]

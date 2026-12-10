@@ -71,6 +71,13 @@ pub trait Store: Send + Sync {
         profile: ConnectionProfile,
     ) -> CapabilityFuture<'a, ()>;
 
+    /// Remove a saved profile. Live sessions keep their original target.
+    fn delete_connection<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        id: ConnectionId,
+    ) -> CapabilityFuture<'a, ()>;
+
     fn locale_preference<'a>(
         &'a self,
         request: RequestContext<'a>,
