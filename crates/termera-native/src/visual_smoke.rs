@@ -193,6 +193,7 @@ async fn capture(
     super::files_view::mount(window, state, fixture.path().to_path_buf());
     settle().await?;
     window.set_files_dock_open(true);
+    state.borrow().render(window);
     settle().await?;
     snapshot(window, output, "04a-workspace-files-dock-en-dark", false)?;
     window.set_files_dock_open(false);

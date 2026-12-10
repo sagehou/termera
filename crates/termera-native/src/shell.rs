@@ -403,6 +403,10 @@ impl Shell {
     }
 
     fn render_workspace(&self, window: &ShellWindow) {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        if window.get_page() != WINDOW_FILES && window.get_files_dock_open() {
+            files_view::render(window, self);
+        }
         window
             .set_connections(self.connection_model(window, window.get_connection_query().as_str()));
         window.set_tab_labels(model(self.workspace.tabs().map(|id| self.session_name(id))));
@@ -1238,8 +1242,12 @@ fn bind(window: &ShellWindow, state: &Gui) {
         }
         window.set_page(WINDOW_FILES);
     });
-    bind!(on_files_dock_toggle, |window, _state| {
+    bind!(on_files_dock_toggle, |window, state| {
         window.set_files_dock_open(!window.get_files_dock_open());
+        if window.get_files_dock_open() {
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            state.borrow().render_workspace(&window);
+        }
     });
     bind!(on_files_dock_open_full, |window, _state| {
         window.set_page(WINDOW_FILES);
