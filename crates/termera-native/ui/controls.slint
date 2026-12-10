@@ -301,7 +301,7 @@ export component ProtocolBadge inherits Rectangle {
     in property <string> protocol;
     in property <bool> large: false;
 
-    width: root.large ? 54px : root.compact ? 40px : 46px;
+    width: root.large ? 54px : 46px;
     height: root.large ? 20px : 18px;
     border-radius: Theme.small-radius;
     background: root.protocol == "SSH" ? Theme.accent-muted :
