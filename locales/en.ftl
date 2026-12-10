@@ -73,6 +73,7 @@ shell-inactive = Inactive
 shell-all-connections = All
 shell-recent-connections = Recent
 shell-new-tab = Open a connection
+shell-files-open-full = Open full Files view
 shell-preview-session = Preview session
 shell-working = Working…
 shell-failed = The action could not be completed.

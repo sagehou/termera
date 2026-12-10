@@ -65,6 +65,7 @@ shell-inactive = 未接続
 shell-all-connections = すべて
 shell-recent-connections = 最近
 shell-new-tab = 接続を開く
+shell-files-open-full = ファイル画面を開く
 shell-preview-session = プレビューセッション
 shell-working = 処理中…
 shell-failed = 操作を完了できませんでした。

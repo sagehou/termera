@@ -71,6 +71,7 @@ export struct ShellStrings {
     terminal-find: string,
     terminal-broadcast: string,
     terminal-open-link: string,
+    files-open-full: string,
 }
 
 export struct ConnectionDraft {
@@ -238,6 +239,7 @@ export component ShellWindow inherits Window {
     in-out property <int> selected-connection: 0;
     in-out property <string> connection-query;
     in-out property <int> connection-filter: 0;
+    in-out property <bool> files-dock-open: false;
     in-out property <bool> busy;
     out property <bool> compact: self.width < 720px;
     in-out property <bool> creating;
@@ -273,6 +275,8 @@ export component ShellWindow inherits Window {
     callback filter-connections(string);
     callback connection-filter-selected(int);
     callback new-tab-requested();
+    callback files-dock-toggle();
+    callback files-dock-open-full();
     callback active-files-requested();
     callback language-selected(int);
     callback theme-selected(int);
@@ -1112,6 +1116,7 @@ export component ShellWindow inherits Window {
                                             dense: true;
                                             compact: root.compact;
                                             enabled: !root.busy && !root.commands-open;
+                                            selected: root.files-dock-open;
                                             clicked => { root.active-files-requested(); }
                                         }
                                         AppButton {
@@ -1313,6 +1318,106 @@ export component ShellWindow inherits Window {
                                             root.terminal-focus(item.id, active);
                                         }
                                     }
+                                }
+                            }
+                        }
+                        if root.files-dock-open && root.files-mounted: Rectangle {
+                            width: root.compact ? parent.width : 340px;
+                            background: Theme.panel;
+                            border-color: Theme.line;
+                            border-width: 1px;
+                            clip: true;
+                            VerticalLayout {
+                                spacing: 0px;
+                                Rectangle {
+                                    height: root.compact ? Theme.touch-height : Theme.dense-control-height;
+                                    background: Theme.panel;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 4px;
+                                        spacing: 4px;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            text: root.files-remote-peer.is-empty ? root.text.files-title : root.files-remote-peer;
+                                            color: Theme.foreground;
+                                            font-size: Theme.font-body-small;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            wrap: no-wrap;
+                                        }
+                                        AppButton {
+                                            text: "";
+                                            accessible-name: root.text.files-open-full;
+                                            icon: "files";
+                                            ghost: true;
+                                            dense: true;
+                                            compact: root.compact;
+                                            enabled: !root.commands-open;
+                                            clicked => { root.files-dock-open-full(); }
+                                        }
+                                        AppButton {
+                                            text: "";
+                                            accessible-name: root.text.close-pane;
+                                            icon: "close";
+                                            ghost: true;
+                                            dense: true;
+                                            compact: root.compact;
+                                            enabled: !root.commands-open;
+                                            clicked => { root.files-dock-toggle(); }
+                                        }
+                                    }
+                                }
+                                FileWorkspace {
+                                    vertical-stretch: 1;
+                                    compact: false;
+                                    single-pane: true;
+                                    active-side: 1;
+                                    left-mounted: root.files-local-mounted;
+                                    remote-connected: root.files-has-remote;
+                                    left-rows: root.files-left-rows;
+                                    right-rows: root.files-right-rows;
+                                    left-path: root.files-left-path;
+                                    right-path: root.files-right-path;
+                                    left-has-more: root.files-left-more;
+                                    right-has-more: root.files-right-more;
+                                    left-can-up: root.files-left-up;
+                                    right-can-up: root.files-right-up;
+                                    left-can-rename: root.files-left-can-rename;
+                                    right-can-rename: root.files-right-can-rename;
+                                    left-can-preview: root.files-left-can-preview;
+                                    right-can-preview: root.files-right-can-preview;
+                                    left-selected: root.files-left-selected;
+                                    right-selected: root.files-right-selected;
+                                    left-selection: root.files-left-selection;
+                                    right-selection: root.files-right-selection;
+                                    left-selection-count: root.files-left-selection-count;
+                                    right-selection-count: root.files-right-selection-count;
+                                    left-selection-label: root.files-left-selection-label;
+                                    right-selection-label: root.files-right-selection-label;
+                                    left-copy-available: root.files-left-copy-available;
+                                    right-copy-available: root.files-right-copy-available;
+                                    busy: root.files-busy;
+                                    interactive: !root.commands-open;
+                                    copying: root.files-copying;
+                                    cancel-requested: root.files-cancel-requested;
+                                    copy-progress: root.files-copying ? root.files-copy-label : "";
+                                    copy-ratio: root.files-copying ? root.files-progress : -1.0;
+                                    queue-label: root.files-queue-label;
+                                    clear-queue-label: root.files-clear-queue-label;
+                                    focus-request: root.files-focus-request;
+                                    select-row(side, row) => { root.files-select(side, row); }
+                                    change-selection(side, row, action) => { root.files-change-selection(side, row, action); }
+                                    navigate(side, row) => { root.files-navigate(side, row); }
+                                    go-up(side) => { root.files-up(side); }
+                                    refresh(side) => { root.files-refresh(side); }
+                                    load-more(side) => { root.files-more(side); }
+                                    copy-to-other(side) => { root.files-copy(side); }
+                                    entry-request(side, action) => { root.files-entry-request(side, action); }
+                                    preview-request(side) => { root.files-preview-request(side); }
+                                    cancel-copy => { root.files-cancel(); }
+                                    clear-queue => { root.files-clear-queue(); }
                                 }
                             }
                         }

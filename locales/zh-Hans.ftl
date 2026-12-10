@@ -65,6 +65,7 @@ shell-inactive = 未连接
 shell-all-connections = 全部
 shell-recent-connections = 最近
 shell-new-tab = 打开连接
+shell-files-open-full = 打开完整文件视图
 shell-preview-session = 预览会话
 shell-working = 正在处理…
 shell-failed = 操作未完成。

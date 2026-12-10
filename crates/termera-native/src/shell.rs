@@ -215,6 +215,7 @@ impl Shell {
             all_connections: message("shell-all-connections"),
             recent_connections: message("shell-recent-connections"),
             new_tab: message("shell-new-tab"),
+            files_open_full: message("shell-files-open-full"),
             search_connections: message("shell-search-connections"),
             protocol: message("shell-protocol"),
             general: message("shell-general"),
@@ -1223,10 +1224,24 @@ fn bind(window: &ShellWindow, state: &Gui) {
             if remote == Some(true)
                 && let Some(id) = connection
             {
-                files_view::select_remote(&window, state, id);
+                if window.get_files_dock_open() {
+                    window.set_files_dock_open(false);
+                    return;
+                }
+                if !window.get_files_mounted() || window.get_files_remote_profile().is_empty() {
+                    files_view::select_remote(&window, state, id);
+                    return;
+                }
+                window.set_files_dock_open(true);
                 return;
             }
         }
+        window.set_page(WINDOW_FILES);
+    });
+    bind!(on_files_dock_toggle, |window, _state| {
+        window.set_files_dock_open(!window.get_files_dock_open());
+    });
+    bind!(on_files_dock_open_full, |window, _state| {
         window.set_page(WINDOW_FILES);
     });
     bind!(on_language_selected, |window, state, index| {

@@ -186,6 +186,10 @@ async fn capture(
     assert_output(window, "Active: active")?;
     snapshot(window, output, "04-workspace-tabs-split-en-dark", true)?;
     assert_styled_terminal(window, "04-workspace-tabs-split-en-dark")?;
+    window.set_files_dock_open(true);
+    settle().await?;
+    snapshot(window, output, "04a-workspace-files-dock-en-dark", true)?;
+    window.set_files_dock_open(false);
 
     window.set_page(0);
     window.set_connection_filter(5);
