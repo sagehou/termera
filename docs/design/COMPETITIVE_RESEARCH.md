@@ -74,7 +74,7 @@ Adopt its information hierarchy, restrained grouping, cross-platform conceptual 
 
 Termera uses a **single workbench with an on-demand context panel**, not a permanent three-column dashboard:
 
-1. Global navigation owns Connections, Workspace, Files, Activity and Settings.
+1. Global navigation owns Connections, Workspace, Files, Activity and Settings. Hosts are grouped by persisted group metadata with protocol and recent filters, not by decorative colour blocks.
 2. The terminal owns the remaining area. Its tab strip carries session actions; there is no duplicate Workspace page heading during active terminal work.
 3. Hosts use searchable rows now and a grouped tree when group data is implemented. Selection is distinct from activation; Enter or double-click opens the default terminal.
 4. Files open for the active target in a collapsible 340px dock beside the terminal, with icon actions and no redundant pane chrome. Credentials still open the full Files surface; transfers continue independently of view lifetime.

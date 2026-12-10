@@ -1,10 +1,10 @@
 # UI validation record
 
-Source state: branch `ui/native-workbench`, commit `ec037ce` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
+Source state: branch `ui/native-workbench`, commit `a08d7ea` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
 
 ## Hosted verification
 
-Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48477170500) on `ubuntu-24.04`. Result: **success**. Revision `ec037ceec30da576917fcc2f38852bd4cbd664bb`.
+Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48489236986) on `ubuntu-24.04`. Result: **success**. Revision `a08d7ea1b80e97c9a0deabe0526c8d2ac83c8985`.
 
 | Step | Result |
 |---|---|
@@ -15,7 +15,7 @@ Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actio
 | Capture real application windows at 1× DPI | Passed; 12 PNGs, 1280×800 and 390×844 |
 | Capture real application windows at 2× DPI | Passed; 12 PNGs, 2560×1600 and 780×1688 |
 | Verify screenshot inventory and `Cargo.lock` | Passed |
-| Upload artifact | Passed; artifact `termera-native-ui-ec037ce...`, 24 PNGs |
+| Upload artifact | Passed; artifact `termera-native-ui-a08d7ea...`, 24 PNGs |
 
 Screenshots are produced from the real `ShellWindow`, real Rust `Application`, `Workspace` and terminal viewport. The terminal uses the existing in-memory preview connector: no network connection is opened. The capture uses Slint's testing backend with the software framebuffer and explicit physical/logical window sizes; this replaced Xvfb/Winit snapshots after that path proved unable to keep its native buffer in step with resize (Slint software-renderer panic). All three captures run only after the application's own Rust tests pass.
 
@@ -37,7 +37,8 @@ These have been reviewed at 1×. Findings and fixes made during review:
 ## Still open
 
 - The dock currently opens for a mounted file target and falls back to the full Files page for credentials; there is no session-authenticated SFTP yet.
-- Connection groups and tags are not modelled in `ConnectionProfile`, so Motty's grouped host list is not imitated; filters cover protocol and recents only.
+- Groups and tags are now part of the persisted profile metadata (backward-compatible JSON), surfaced as grouped rows, group chips, tag labels and create-form fields. Import/export and sync carry them through the existing profile archive.
+- Groups cannot yet be renamed, reordered, coloured or deleted as a unit; the profile editor and batch moves are follow-ups.
 - Screenshot coverage has no Activity, remote-endpoint form, command palette, error/empty variants, 720-pixel breakpoint, pseudo-localization or IME capture. The Files/Activity suites pass in Rust, but their visual states are not in this image set.
 - Windows, macOS and Android captures are not produced by this workflow. Android APK verification remains in the existing native-shell workflow; no physical-device or screen-reader run is recorded here.
 - This is not a performance comparison. Startup, idle RSS/CPU and high-volume terminal behaviour need the P22 procedure on reference hardware.

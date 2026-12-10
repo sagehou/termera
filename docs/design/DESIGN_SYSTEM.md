@@ -16,7 +16,7 @@ Status: implemented foundation plus explicit next increments. The authoritative 
 | Level | Owns | Does not own |
 |---|---|---|
 | Global | Connections, Workspace, Files, Activity, Settings, command palette, locale/theme | Commands sent to a terminal |
-| Connection inventory | Search, grouping when available, profile selection and supported capabilities | Live transport ownership |
+| Connection inventory | Search, persisted group and tag chips, grouped rows, recents, profile selection and supported capabilities | Live transport ownership |
 | Workspace tab | One session/resource and its split tree | Other tabs' actions |
 | Pane | Focus, terminal input/find/selection, target-specific status | Global settings |
 | Context panel | Current-target files in a collapsible 340px dock; other tools only when service-backed | Permanent terminal space |
@@ -88,7 +88,7 @@ Measured normal-text contrast for foreground/subtle/faint/accent/danger against 
 |---|---|
 | `AppButton` | Default/primary/ghost/danger; hover, pressed, focused, selected, disabled; optional icon; dense desktop and 48 dp compact variants; accessible default action |
 | `NavItem` | Selected marker + text, keyboard activation, visible focus, icon-only accessible name in compact mode |
-| `ConnectionCard` (dense row) | Protocol, name, account, endpoint, state; selection separate from activation; Enter/double-click opens a terminal when supported |
+| `ConnectionCard` (dense row) | Protocol, name, account, tags, endpoint, state; selection separate from activation; Enter/double-click opens a terminal when supported |
 | `ProtocolBadge` | Text protocol plus restrained semantic tint; colour is not the sole protocol identifier |
 | `EmptyState` | One message and one action; no fake secondary navigation |
 | `AppIcon` | Original line paths only; accessible meaning supplied by the owning control |
