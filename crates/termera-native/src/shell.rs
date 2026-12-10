@@ -3083,6 +3083,19 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    fn ssh_fingerprint_entry_accepts_only_sha256_pins() {
+        assert_eq!(ParsePin::parse("  "), Ok(None));
+        assert!(
+            ParsePin::parse("SHA256:8Kq2Xv0y3cJ7pQd1sTn5rLb6hVw9uMzEfGa4iYk0oPc")
+                .unwrap()
+                .is_some()
+        );
+        assert!(ParsePin::parse("not-a-fingerprint").is_err());
+        assert!(ParsePin::parse("SHA256:short").is_err());
+    }
+
+    #[test]
     fn saved_ssh_endpoints_preserve_ipv6_and_explicit_ports() {
         assert_eq!(
             connection_target(&draft(0, " ")),

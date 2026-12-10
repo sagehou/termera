@@ -141,6 +141,20 @@ async fn capture(
     window.set_connection_menu_open(false);
     settle().await?;
 
+    // The SSH sign-in sheet is drawn from real host-key state, so the capture
+    // shows the same fingerprint prompt a user sees on a new host.
+    window.invoke_open_ssh_login(
+        101,
+        "prod-web-01".into(),
+        "deploy".into(),
+        "SHA256:8Kq2Xv0y3cJ7pQd1sTn5rLb6hVw9uMzEfGa4iYk0oPc".into(),
+        true,
+    );
+    settle().await?;
+    snapshot(window, output, "01b-connections-ssh-login-en-dark", false)?;
+    window.set_ssh_login_open(false);
+    settle().await?;
+
     window.set_name_input("prod-web-02".into());
     window.set_address_input("10.12.21.23:22".into());
     window.set_username_input("deploy".into());

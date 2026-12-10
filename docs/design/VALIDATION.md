@@ -12,8 +12,8 @@ Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actio
 | `cargo clippy --locked -p termera-native --features shell-tests,terminal --all-targets -- -D warnings` | Passed |
 | `cargo test --locked -p termera-native --features shell-tests,terminal` (single-threaded) | Passed; 38 tests |
 | `tools/check_workspace.py`, `check_locales.py`, `check_notices.py` | Passed; 295/295 in en, zh-Hans, zh-Hant, ja; notices match 789 packages |
-| Capture real application windows at 1× DPI | Passed; 13 PNGs, 1280×800 and 390×844 |
-| Capture real application windows at 2× DPI | Passed; 13 PNGs, 2560×1600 and 780×1688 |
+| Capture real application windows at 1× DPI | Passed; 14 PNGs, 1280×800 and 390×844 |
+| Capture real application windows at 2× DPI | Passed; 14 PNGs, 2560×1600 and 780×1688 |
 | Verify screenshot inventory and `Cargo.lock` | Passed |
 | Upload artifact | Passed; artifact `termera-native-ui-5fd5560...`, 26 PNGs |
 
