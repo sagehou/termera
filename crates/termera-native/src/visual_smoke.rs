@@ -309,7 +309,7 @@ fn ssh(
     username: &str,
 ) -> Result<ConnectionProfile, Error> {
     let group = match id {
-        101 | 102 | 103 => "Production",
+        101..=103 => "Production",
         104 => "Data",
         _ => "Build",
     };
