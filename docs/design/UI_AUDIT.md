@@ -24,7 +24,8 @@ Audit baseline: repository state on 2026-12-09, including the pre-existing uncom
 | Hard-coded terminal cursor/find colours | Light/dark inconsistency | Semantic terminal tokens |
 | Settings could overflow when legal text opened or height was small | Hidden actions/content | Scrollable settings content and narrower compact selectors |
 | Concept design permanently allocated left and right panels | Terminal area reduced even when tools unused | Rejected as implementation direction; context tools must be on demand |
-| Groups and tags were absent | Motty's core host organization could not be matched | Persisted group/tag metadata, group headers, group chips, tag labels and create fields added; group editing/colours remain follow-ups |
+| Groups and tags were absent | Motty's core host organization could not be matched | Persisted group/tag/favorite metadata, group headers, group chips, tag labels, create fields and a host context menu added; group rename/reorder/colours remain follow-ups |
+| Host editing, deletion and favourites were absent | High-frequency inventory maintenance required external steps | Edit reuses the connection form and preserves the saved credential; delete is confirmed through the context menu and refuses while the profile has live sessions; favourites persist |
 | No attached session SFTP dock | Terminal/file parallel workflow required a page switch | Collapsible 340px dock now reuses the file browser; session-authenticated SFTP remains a follow-up |
 | Production SSH terminal trust/auth UI absent | Cannot claim core production connection acceptance | Explicitly open; provider code was not rewritten |
 | No runtime screenshot/performance result for the dirty tree | Visual and regression acceptance incomplete | Hosted builds, tests and screenshots now pass; performance comparison remains open. See VALIDATION.md |
@@ -56,7 +57,7 @@ Formatting, catalogs, dependencies, Clippy, native tests and the 1×/2× visual 
 1. **Verification first:** the hosted workflow now builds, tests and captures 1×/2× English and Chinese, light/dark and compact states. Review findings are folded back each increment.
 2. **Authenticated terminal workflow:** connect the existing SSH provider and host trust/cancellation state to native terminal tabs. This is the prerequisite for claiming the core SSH journey complete.
 3. **Current-target context panel:** the collapsible file dock now reuses the existing browser and queue. Next: resizing, session-authenticated SFTP instead of a separate credential prompt, and transfer summary in the dock.
-4. **Inventory scale:** group/tag persistence, grouped rows, group chips and create fields now exist. Next: group rename/reorder/colour, favourites and batch moves.
-5. **Inventory editing:** profile editing, context menus and batch actions with keyboard equivalents.
+4. **Inventory scale:** group/tag/favorite persistence, grouped rows, group chips, create/edit, deletion, copy-address and favourites now exist. Next: group rename/reorder/colour and batch moves.
+5. **Inventory polish:** keyboard context-menu shortcut, batch actions, inline field-level SSH validation and import preview.
 5. **Appearance and platform finish:** terminal ANSI editor, configurable keybindings, Android phone navigation/modifier bar, safe areas, IME and device accessibility evidence.
 6. **Release comparison:** measure startup, whole-process idle memory/CPU and high-volume output against the unchanged baseline on reference targets. Do not infer performance from code inspection.

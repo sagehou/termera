@@ -1,10 +1,10 @@
 # UI validation record
 
-Source state: branch `ui/native-workbench`, commit `a08d7ea` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
+Source state: branch `ui/native-workbench`, commit `04a6bb4` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
 
 ## Hosted verification
 
-Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48489236986) on `ubuntu-24.04`. Result: **success**. Revision `a08d7ea1b80e97c9a0deabe0526c8d2ac83c8985`.
+Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48507086380) on `ubuntu-24.04`. Result: **success**. Revision `04a6bb4e236c0c631b5c165b3b5e3f293f22bbe2`.
 
 | Step | Result |
 |---|---|
@@ -12,16 +12,16 @@ Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actio
 | `cargo clippy --locked -p termera-native --features shell-tests,terminal --all-targets -- -D warnings` | Passed |
 | `cargo test --locked -p termera-native --features shell-tests,terminal` (single-threaded) | Passed; 38 tests |
 | `tools/check_workspace.py`, `check_locales.py`, `check_notices.py` | Passed; 295/295 in en, zh-Hans, zh-Hant, ja; notices match 789 packages |
-| Capture real application windows at 1× DPI | Passed; 12 PNGs, 1280×800 and 390×844 |
-| Capture real application windows at 2× DPI | Passed; 12 PNGs, 2560×1600 and 780×1688 |
+| Capture real application windows at 1× DPI | Passed; 13 PNGs, 1280×800 and 390×844 |
+| Capture real application windows at 2× DPI | Passed; 13 PNGs, 2560×1600 and 780×1688 |
 | Verify screenshot inventory and `Cargo.lock` | Passed |
-| Upload artifact | Passed; artifact `termera-native-ui-a08d7ea...`, 24 PNGs |
+| Upload artifact | Passed; artifact `termera-native-ui-04a6bb4...`, 26 PNGs |
 
 Screenshots are produced from the real `ShellWindow`, real Rust `Application`, `Workspace` and terminal viewport. The terminal uses the existing in-memory preview connector: no network connection is opened. The capture uses Slint's testing backend with the software framebuffer and explicit physical/logical window sizes; this replaced Xvfb/Winit snapshots after that path proved unable to keep its native buffer in step with resize (Slint software-renderer panic). All three captures run only after the application's own Rust tests pass.
 
 ## Screenshot inventory
 
-Each set contains: `01-connections-en-dark`, `01b-connections-recent-en-dark`, `02-connection-form-en-dark`, `03-workspace-single-en-dark`, `04-workspace-tabs-split-en-dark`, `04a-workspace-files-dock-en-dark`, `05-workspace-en-light`, `06-workspace-zh-light-compact`, `07-settings-zh-light-compact`, `08-settings-legal-zh-light-compact`, `09-connections-zh-light-compact`, `10-workspace-zh-dark`. The manifest records revision, scale, renderer and the fixture-only transport.
+Each set contains: `01-connections-en-dark`, `01a-connections-menu-en-dark`, `04b-connections-recent-en-dark`, `02-connection-form-en-dark`, `03-workspace-single-en-dark`, `04-workspace-tabs-split-en-dark`, `04a-workspace-files-dock-en-dark`, `05-workspace-en-light`, `06-workspace-zh-light-compact`, `07-settings-zh-light-compact`, `08-settings-legal-zh-light-compact`, `09-connections-zh-light-compact`, `10-workspace-zh-dark`. The manifest records revision, scale, renderer and the fixture-only transport.
 
 These have been reviewed at 1×. Findings and fixes made during review:
 
@@ -38,7 +38,7 @@ These have been reviewed at 1×. Findings and fixes made during review:
 
 - The dock currently opens for a mounted file target and falls back to the full Files page for credentials; there is no session-authenticated SFTP yet.
 - Groups and tags are now part of the persisted profile metadata (backward-compatible JSON), surfaced as grouped rows, group chips, tag labels and create-form fields. Import/export and sync carry them through the existing profile archive.
-- Groups cannot yet be renamed, reordered, coloured or deleted as a unit; the profile editor and batch moves are follow-ups.
+- Groups cannot yet be renamed, reordered, coloured or deleted as a unit. Profile editing, favourites, copy-address and deletion are implemented through the host context menu; batch moves remain a follow-up.
 - Screenshot coverage has no Activity, remote-endpoint form, command palette, error/empty variants, 720-pixel breakpoint, pseudo-localization or IME capture. The Files/Activity suites pass in Rust, but their visual states are not in this image set.
 - Windows, macOS and Android captures are not produced by this workflow. Android APK verification remains in the existing native-shell workflow; no physical-device or screen-reader run is recorded here.
 - This is not a performance comparison. Startup, idle RSS/CPU and high-volume terminal behaviour need the P22 procedure on reference hardware.

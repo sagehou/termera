@@ -88,13 +88,15 @@ Measured normal-text contrast for foreground/subtle/faint/accent/danger against 
 |---|---|
 | `AppButton` | Default/primary/ghost/danger; hover, pressed, focused, selected, disabled; optional icon; dense desktop and 48 dp compact variants; accessible default action |
 | `NavItem` | Selected marker + text, keyboard activation, visible focus, icon-only accessible name in compact mode |
-| `ConnectionCard` (dense row) | Protocol, name, account, tags, endpoint, state; selection separate from activation; Enter/double-click opens a terminal when supported |
+| `ConnectionCard` (dense row) | Protocol, name, account, tags, endpoint, state; selection separate from activation; Enter/double-click opens a terminal; right-click opens the host menu; favourites appear on hover or when set |
 | `ProtocolBadge` | Text protocol plus restrained semantic tint; colour is not the sole protocol identifier |
 | `EmptyState` | One message and one action; no fake secondary navigation |
 | `AppIcon` | Original line paths only; accessible meaning supplied by the owning control |
 | Standard `LineEdit`, `ComboBox`, `CheckBox`, `ScrollView`, `TextEdit` | Fluent light/system/dark palette, accessible labels, focus and platform editing behaviour |
 | `SettingComboRow` | Shared label + selector; horizontal on desktop, stacked in compact layouts so Fluent's 160 px minimum cannot force overflow |
 | `Files dock` | Reuses `FileWorkspace` single-pane, right side, docked chrome; icon-only actions with accessible names; collapses rather than shrinking the terminal below its minimum |
+| `Host context menu` | Compact, window-bounded menu with Open terminal/files, Favorite, Copy address, Edit and Delete; destructive action separated and marked; Escape and outside click close it |
+| `Toast` | 32px status pill above the status line for save/delete/favourite/copy outcomes; no modal interruption |
 | Dialog/notice | Existing confirmation and inline error surfaces; target and recovery action required. A general dialog manager is not introduced until another workflow needs it |
 
 Every interactive component supports keyboard focus. Hit targets may be visually dense on desktop but compact/touch mode uses 48 dp. Menus, tree rows and transfer-task rows should be extracted only when the corresponding functional workflow is implemented.
