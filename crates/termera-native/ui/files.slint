@@ -3,6 +3,7 @@
 import { Button, LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { FilesPreviewStrings } from "files-preview.slint";
 import { Theme } from "tokens.slint";
+import { AppButton } from "controls.slint";
 
 export enum FileSelectionAction {
     toggle,
@@ -1509,15 +1510,19 @@ component FilePane inherits Rectangle {
         }
 
         ScrollView {
-            height: root.compact ? Theme.touch-height : 38px;
+            height: root.compact ? Theme.touch-height : 32px;
 
             HorizontalLayout {
-                spacing: Theme.small-gap;
+                spacing: 4px;
                 alignment: start;
 
-                Button {
-                    text: root.strings.go-up;
-                    min-height: root.compact ? Theme.touch-height : 36px;
+                AppButton {
+                    text: "";
+                    accessible-name: root.strings.go-up;
+                    icon: "up";
+                    ghost: true;
+                    dense: true;
+                    compact: root.compact;
                     enabled: root.interactive && !root.busy && root.can-up;
                     clicked => {
                         root.activate();
@@ -1526,9 +1531,13 @@ component FilePane inherits Rectangle {
                     }
                 }
 
-                if !root.preview-label.is-empty: Button {
-                    text: root.preview-label;
-                    min-height: root.compact ? Theme.touch-height : 36px;
+                if !root.preview-label.is-empty: AppButton {
+                    text: "";
+                    accessible-name: root.preview-label;
+                    icon: "preview";
+                    ghost: true;
+                    dense: true;
+                    compact: root.compact;
                     enabled: root.interactive && root.can-preview-selection;
                     clicked => {
                         root.activate();
@@ -1539,9 +1548,13 @@ component FilePane inherits Rectangle {
                     }
                 }
 
-                Button {
-                    text: root.strings.open;
-                    min-height: root.compact ? Theme.touch-height : 36px;
+                AppButton {
+                    text: "";
+                    accessible-name: root.strings.open;
+                    icon: "folder-open";
+                    ghost: true;
+                    dense: true;
+                    compact: root.compact;
                     enabled: root.interactive && root.can-open-cursor;
                     clicked => {
                         root.activate();
@@ -1552,9 +1565,13 @@ component FilePane inherits Rectangle {
                     }
                 }
 
-                if root.rows.length > 0 || root.read-only: Button {
-                    text: root.strings.refresh;
-                    min-height: root.compact ? Theme.touch-height : 36px;
+                if root.rows.length > 0 || root.read-only: AppButton {
+                    text: "";
+                    accessible-name: root.strings.refresh;
+                    icon: "refresh";
+                    ghost: true;
+                    dense: true;
+                    compact: root.compact;
                     enabled: root.interactive && !root.busy;
                     clicked => {
                         root.activate();
@@ -1563,10 +1580,14 @@ component FilePane inherits Rectangle {
                     }
                 }
 
-                if !root.read-only: Button {
-                    text: root.copy-label.is-empty ? root.strings.copy-to-other : root.copy-label;
+                if !root.read-only: AppButton {
+                    text: "";
+                    accessible-name: root.copy-label.is-empty ? root.strings.copy-to-other : root.copy-label;
+                    icon: "copy";
+                    ghost: true;
+                    dense: true;
+                    compact: root.compact;
                     primary: root.can-copy-selection;
-                    min-height: root.compact ? Theme.touch-height : 36px;
                     enabled: root.interactive && root.can-copy-selection;
                     clicked => {
                         root.activate();

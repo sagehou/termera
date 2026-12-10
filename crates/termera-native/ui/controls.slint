@@ -32,7 +32,12 @@ export component AppIcon inherits Rectangle {
             root.name == "split-below" ? "M 4 5 H 20 V 19 H 4 Z M 4 13 H 20" :
             root.name == "desktop" ? "M 4 4 H 20 V 16 H 4 Z M 8 20 H 16 M 12 16 V 20" :
             root.name == "search" ? "M 10 4 A 6 6 0 1 0 10 16 A 6 6 0 1 0 10 4 M 14.5 14.5 L 20 20" :
-            root.name == "chevron-right" ? "M 9 5 L 16 12 L 9 19" : "";
+            root.name == "chevron-right" ? "M 9 5 L 16 12 L 9 19" :
+            root.name == "up" ? "M 12 19 V 5 M 5 12 L 12 5 L 19 12" :
+            root.name == "preview" ? "M 2 12 C 5 6 19 6 22 12 C 19 18 5 18 2 12 Z M 12 9 A 3 3 0 1 0 12 15 A 3 3 0 1 0 12 9" :
+            root.name == "folder-open" ? "M 3 7 H 10 L 12 9 H 21 L 18 19 H 5 Z" :
+            root.name == "refresh" ? "M 20 12 A 8 8 0 1 1 17 6 M 17 3 V 7 H 21" :
+            root.name == "copy" ? "M 8 3 H 18 V 15 H 8 Z M 4 7 V 21 H 16" : "";
     }
 }
 
