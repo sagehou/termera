@@ -1085,16 +1085,14 @@ fn save_profile(window: &ShellWindow, state: &Gui, profile: ConnectionProfile, s
 fn remove_profile(window: &ShellWindow, state: &Gui, id: ConnectionId) {
     let store = state.borrow().store.clone();
     let owner = state.borrow().owner;
+    let app = state.borrow().app.clone();
     window.set_busy(true);
     let weak = window.as_weak();
     let gui = state.clone();
     if slint::spawn_local(async move {
         let result = async {
             store.delete_connection(Shell::request(owner), id).await?;
-            gui.borrow()
-                .app
-                .list_connections(Shell::request(owner))
-                .await
+            app.list_connections(Shell::request(owner)).await
         }
         .await;
         let Some(window) = weak.upgrade() else { return };
