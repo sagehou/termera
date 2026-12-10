@@ -367,8 +367,9 @@ export component ConnectionCard inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
         VerticalLayout {
-            width: root.compact ? 0px : 30%;
-            horizontal-stretch: root.compact ? 1 : 0;
+            visible: !root.compact;
+            width: 30%;
+            horizontal-stretch: 0;
             min-width: 0px;
             alignment: center;
             Text {
@@ -386,6 +387,17 @@ export component ConnectionCard inherits Rectangle {
                 overflow: elide;
                 wrap: no-wrap;
             }
+        }
+        if root.compact: Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.title;
+            color: Theme.foreground;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: no-wrap;
         }
         if !root.compact: Text {
             horizontal-stretch: 1;
