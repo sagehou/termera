@@ -1170,7 +1170,10 @@ export component ShellWindow inherits Window {
                             current-index <=> root.active-pane;
                             selected => { root.pane-selected(root.pane-ids[self.current-index]); }
                         }
+                        workspace-row := HorizontalLayout {
+                            vertical-stretch: 1;
                         pane-area := Rectangle {
+                            horizontal-stretch: 1;
                             vertical-stretch: 1;
                             for item in root.panes: Rectangle {
                                 x: item.x-ratio * parent.width;
@@ -1321,8 +1324,9 @@ export component ShellWindow inherits Window {
                                 }
                             }
                         }
-                        if root.files-dock-open && root.files-mounted: Rectangle {
-                            width: root.compact ? 100% : 340px;
+                        if root.files-dock-open && root.files-mounted && !root.compact: Rectangle {
+                            width: 340px;
+                            vertical-stretch: 1;
                             background: Theme.panel;
                             border-color: Theme.line;
                             border-width: 1px;
@@ -1420,6 +1424,7 @@ export component ShellWindow inherits Window {
                                     clear-queue => { root.files-clear-queue(); }
                                 }
                             }
+                        }
                         }
                         if root.tab-labels.length > 0: Rectangle {
                             height: Theme.status-height;
