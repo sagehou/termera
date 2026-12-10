@@ -156,11 +156,11 @@ impl ConnectionOrganization {
         let group = group
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
-        if let Some(group) = &group {
-            if group.chars().count() > Self::MAX_GROUP_CHARS || group.chars().any(char::is_control)
-            {
-                return Err(Error::InvalidInput);
-            }
+        if let Some(group) = &group
+            && (group.chars().count() > Self::MAX_GROUP_CHARS
+                || group.chars().any(char::is_control))
+        {
+            return Err(Error::InvalidInput);
         }
         if tags.len() > Self::MAX_TAGS {
             return Err(Error::InvalidInput);
