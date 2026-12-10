@@ -1322,7 +1322,7 @@ export component ShellWindow inherits Window {
                             }
                         }
                         if root.files-dock-open && root.files-mounted: Rectangle {
-                            width: root.compact ? parent.width : 340px;
+                            width: root.compact ? 100% : 340px;
                             background: Theme.panel;
                             border-color: Theme.line;
                             border-width: 1px;
@@ -1339,7 +1339,7 @@ export component ShellWindow inherits Window {
                                         Text {
                                             horizontal-stretch: 1;
                                             min-width: 0px;
-                                            text: root.files-remote-peer.is-empty ? root.text.files-title : root.files-remote-peer;
+                                            text: root.files-remote-peer.is-empty ? root.files-title : root.files-remote-peer;
                                             color: Theme.foreground;
                                             font-size: Theme.font-body-small;
                                             font-weight: 600;
