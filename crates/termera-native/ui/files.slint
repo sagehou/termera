@@ -1227,6 +1227,7 @@ component FilePane inherits Rectangle {
     in property <bool> can-rename: false;
     in property <bool> can-preview: false;
     in property <bool> read-only: false;
+    in property <bool> chrome: true;
     in property <int> focus-revision: 0;
 
     callback activate();
@@ -1350,7 +1351,7 @@ component FilePane inherits Rectangle {
             vertical-stretch: 0;
             spacing: Theme.small-gap;
 
-            if !root.compact && !root.pane-label.is-empty: Rectangle {
+            if root.chrome && !root.compact && !root.pane-label.is-empty: Rectangle {
                 min-height: 36px;
                 background: root.active ? Theme.surface : Theme.canvas;
                 border-color: root.active ? Theme.accent : Theme.line;
@@ -1600,7 +1601,7 @@ component FilePane inherits Rectangle {
             }
         }
 
-        if root.compact && root.show-selection-bar: SelectionActionGroup {
+        if root.chrome && root.compact && root.show-selection-bar: SelectionActionGroup {
             min-height: Theme.touch-height;
             strings: root.selection-strings;
             interactive: root.interactive;
@@ -1633,7 +1634,7 @@ component FilePane inherits Rectangle {
             }
         }
 
-        if !root.read-only: ScrollView {
+        if !root.read-only && root.chrome: ScrollView {
             height: root.compact ? Theme.touch-height : 36px;
 
             HorizontalLayout {
@@ -2116,6 +2117,7 @@ export component FileWorkspace inherits Rectangle {
     // Which pane fills a single-pane surface. 0 = left, 1 = right.
     in property <int> single-side: 0;
     in property <bool> read-only: false;
+    in property <bool> docked: false;
     in property <bool> left-can-modify: true;
     in property <bool> right-can-modify: true;
     in property <bool> remote-connected: false;
@@ -2374,6 +2376,7 @@ export component FileWorkspace inherits Rectangle {
                     can-rename: root.left-can-rename;
                     can-preview: root.left-mounted && root.left-can-preview;
                     read-only: root.read-only || !root.left-can-modify;
+                    chrome: !root.docked;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 0; }
                     focus-changed(focused) => { root.left-focused-state = focused; }
@@ -2416,6 +2419,7 @@ export component FileWorkspace inherits Rectangle {
                     can-rename: root.right-can-rename;
                     can-preview: root.right-can-preview;
                     read-only: root.read-only || !root.right-can-modify;
+                    chrome: !root.docked;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 1; }
                     focus-changed(focused) => { root.right-focused-state = focused; }
