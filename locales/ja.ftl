@@ -67,6 +67,7 @@ shell-recent-connections = 最近
 shell-new-tab = 接続を開く
 shell-files-open-full = ファイル画面を開く
 shell-group = グループ
+shell-all-groups = すべてのグループ
 shell-tags = タグ
 shell-ungrouped = 未分類
 shell-group-placeholder = グループ（任意）

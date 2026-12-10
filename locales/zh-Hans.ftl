@@ -67,6 +67,7 @@ shell-recent-connections = 最近
 shell-new-tab = 打开连接
 shell-files-open-full = 打开完整文件视图
 shell-group = 分组
+shell-all-groups = 所有分组
 shell-tags = 标签
 shell-ungrouped = 未分组
 shell-group-placeholder = 分组（可选）

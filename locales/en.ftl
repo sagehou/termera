@@ -75,6 +75,7 @@ shell-recent-connections = Recent
 shell-new-tab = Open a connection
 shell-files-open-full = Open full Files view
 shell-group = Group
+shell-all-groups = All groups
 shell-tags = Tags
 shell-ungrouped = Ungrouped
 shell-group-placeholder = Optional group

@@ -282,7 +282,7 @@ impl Shell {
         };
         window.set_language_labels(model(choices));
         window.set_selected_language(language_index);
-        let mut group_labels = vec![message("shell-all-connections")];
+        let mut group_labels = vec![message("shell-all-groups")];
         let mut groups: Vec<String> = self
             .profiles
             .iter()
