@@ -1,10 +1,10 @@
 # UI validation record
 
-Source state: branch `ui/native-workbench`, commit `b57fa0d` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
+Source state: branch `ui/native-workbench`, commit `1752a73` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
 
 ## Hosted verification
 
-Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48450125894) on `ubuntu-24.04`. Result: **success**. Revision `b57fa0ddd351515d7cd6ad31cb89c87a56179724`.
+Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48452535960) on `ubuntu-24.04`. Result: **success**. Revision `1752a73cd6d1f8d25a74c04a078fc1891da8c42e`.
 
 | Step | Result |
 |---|---|
@@ -15,7 +15,7 @@ Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actio
 | Capture real application windows at 1× DPI | Passed; 10 PNGs, 1280×800 and 390×844 |
 | Capture real application windows at 2× DPI | Passed; 10 PNGs, 2560×1600 and 780×1688 |
 | Verify screenshot inventory and `Cargo.lock` | Passed |
-| Upload artifact | Passed; artifact `termera-native-ui-b57fa0d...` |
+| Upload artifact | Passed; artifact `termera-native-ui-1752a73...` |
 
 Screenshots are produced from the real `ShellWindow`, real Rust `Application`, `Workspace` and terminal viewport. The terminal uses the existing in-memory preview connector: no network connection is opened. The capture uses Slint's testing backend with the software framebuffer and explicit physical/logical window sizes; this replaced Xvfb/Winit snapshots after that path proved unable to keep its native buffer in step with resize (Slint software-renderer panic). All three captures run only after the application's own Rust tests pass.
 
