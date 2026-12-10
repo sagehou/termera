@@ -745,6 +745,7 @@ export component ShellWindow inherits Window {
                             spacing: 0px;
 
                             Rectangle {
+                                vertical-stretch: 0;
                                 background: Theme.panel;
                                 border-color: Theme.line;
                                 border-width: 1px;
@@ -804,6 +805,7 @@ export component ShellWindow inherits Window {
                                         vertical-scrollbar-policy: ScrollBarPolicy.always-off;
                                         HorizontalLayout {
                                             spacing: 4px;
+                                            alignment: start;
                                             for label[index] in [root.text.all-connections, "SSH", "FTP", "WebDAV", "S3", root.text.recent-connections]: AppButton {
                                                 text: label;
                                                 selected: root.connection-filter == index;

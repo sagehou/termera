@@ -311,15 +311,28 @@ async fn open(
         let shell = state.borrow();
         (shell.app.clone(), shell.owner)
     };
+    let connection = ConnectionId::new(profile)?;
     let session = app
-        .open_session(
-            Shell::request(owner),
-            ConnectionId::new(profile)?,
-            Capability::Terminal,
-        )
+        .open_session(Shell::request(owner), connection, Capability::Terminal)
         .await?;
     let id = session.id;
+    let store = state.borrow().store.clone();
+    let opened_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs() as i64);
+    store
+        .record_connection_opened(
+            Shell::request(owner),
+            termera_storage::RecentConnection {
+                profile: connection,
+                opened_at_unix_seconds: opened_at,
+            },
+        )
+        .await?;
     let mut shell = state.borrow_mut();
+    if !shell.recent.contains(&connection) {
+        shell.recent.insert(0, connection);
+    }
     shell.workspace.open_session(session, split)?;
     shell.render_workspace(window);
     Ok(id)
