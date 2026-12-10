@@ -1,10 +1,10 @@
 # UI validation record
 
-Source state: branch `ui/native-workbench`, commit `5fd5560` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
+Source state: branch `ui/native-workbench`, commit `62fb54b` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
 
 ## Hosted verification
 
-Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48509283992) on `ubuntu-24.04`. Result: **success**. Revision `5fd55606501fdcf6f2dd58b8f3f8aaaf8f871d7b`.
+Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48558435684) on `ubuntu-24.04`. Result: **success**. Revision `62fb54b5ed030b7ac2f5929252bfe7f4a7afd710`.
 
 | Step | Result |
 |---|---|
@@ -15,13 +15,13 @@ Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actio
 | Capture real application windows at 1× DPI | Passed; 14 PNGs, 1280×800 and 390×844 |
 | Capture real application windows at 2× DPI | Passed; 14 PNGs, 2560×1600 and 780×1688 |
 | Verify screenshot inventory and `Cargo.lock` | Passed |
-| Upload artifact | Passed; artifact `termera-native-ui-5fd5560...`, 26 PNGs |
+| Upload artifact | Passed; artifact `termera-native-ui-62fb54b...`, 28 PNGs |
 
 Screenshots are produced from the real `ShellWindow`, real Rust `Application`, `Workspace` and terminal viewport. The terminal uses the existing in-memory preview connector: no network connection is opened. The capture uses Slint's testing backend with the software framebuffer and explicit physical/logical window sizes; this replaced Xvfb/Winit snapshots after that path proved unable to keep its native buffer in step with resize (Slint software-renderer panic). All three captures run only after the application's own Rust tests pass.
 
 ## Screenshot inventory
 
-Each set contains: `01-connections-en-dark`, `01a-connections-menu-en-dark`, `04b-connections-recent-en-dark`, `02-connection-form-en-dark`, `03-workspace-single-en-dark`, `04-workspace-tabs-split-en-dark`, `04a-workspace-files-dock-en-dark`, `05-workspace-en-light`, `06-workspace-zh-light-compact`, `07-settings-zh-light-compact`, `08-settings-legal-zh-light-compact`, `09-connections-zh-light-compact`, `10-workspace-zh-dark`. The manifest records revision, scale, renderer and the fixture-only transport.
+Each set contains: `01-connections-en-dark`, `01a-connections-menu-en-dark`, `01b-connections-ssh-login-en-dark`, `04b-connections-recent-en-dark`, `02-connection-form-en-dark`, `03-workspace-single-en-dark`, `04-workspace-tabs-split-en-dark`, `04a-workspace-files-dock-en-dark`, `05-workspace-en-light`, `06-workspace-zh-light-compact`, `07-settings-zh-light-compact`, `08-settings-legal-zh-light-compact`, `09-connections-zh-light-compact`, `10-workspace-zh-dark`. The manifest records revision, scale and renderer. Smoke and screenshot runs use a deterministic in-process terminal transport; normal runs use the real PTY/SSH connector, which is covered by unit and integration tests rather than screenshots.
 
 These have been reviewed at 1×. Findings and fixes made during review:
 
