@@ -134,6 +134,11 @@ async fn capture(
     state.borrow().render(window);
     settle().await?;
     snapshot(window, output, "01-connections-en-dark", false)?;
+    window.invoke_open_connection_menu(101, "prod-web-01".into(), false, true, true, false);
+    settle().await?;
+    snapshot(window, output, "01a-connections-menu-en-dark", false)?;
+    window.set_connection_menu_open(false);
+    settle().await?;
 
     window.set_name_input("prod-web-02".into());
     window.set_address_input("10.12.21.23:22".into());

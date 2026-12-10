@@ -337,6 +337,8 @@ export component ConnectionCard inherits Rectangle {
     in property <bool> favorite: false;
     in property <string> active-label;
     in property <string> inactive-label;
+    in property <string> favorite-label;
+    in property <string> unfavorite-label;
     in property <bool> active: false;
     in property <bool> selected: false;
     in property <bool> compact: false;
@@ -375,18 +377,6 @@ export component ConnectionCard inherits Rectangle {
         padding-right: 8px;
         spacing: root.compact ? 6px : 10px;
 
-        AppButton {
-            width: 18px;
-            height: 18px;
-            y: (parent.height - self.height) / 2;
-            text: "";
-            accessible-name: root.favorite ? "Unfavorite" : "Favorite";
-            icon: root.favorite ? "star-filled" : "star";
-            ghost: true;
-            compact: false;
-            visible: root.favorite || touch.has-hover;
-            clicked => { root.favorite-requested(); }
-        }
         ProtocolBadge {
             protocol: root.protocol;
             y: (parent.height - self.height) / 2;
@@ -465,6 +455,17 @@ export component ConnectionCard inherits Rectangle {
                     overflow: elide;
                 }
             }
+        }
+        AppButton {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            text: "";
+            accessible-name: root.favorite ? root.unfavorite-label : root.favorite-label;
+            icon: root.favorite ? "star-filled" : "star";
+            ghost: true;
+            visible: root.favorite || touch.has-hover;
+            clicked => { root.favorite-requested(); }
         }
         AppIcon {
             width: Theme.icon-small;
