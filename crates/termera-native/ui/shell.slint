@@ -90,6 +90,7 @@ export struct ShellStrings {
     tags-hint: string,
     ssh-login: string,
     ssh-login-account: string,
+    ssh-login-endpoint: string,
     ssh-login-password: string,
     ssh-login-connect: string,
     ssh-fingerprint: string,
@@ -279,10 +280,12 @@ export component ShellWindow inherits Window {
     in-out property <bool> ssh-login-open;
     in-out property <int> ssh-login-index: -1;
     in-out property <string> ssh-login-title;
+    in-out property <string> ssh-login-endpoint;
     in-out property <string> ssh-login-account;
     in-out property <string> ssh-login-password;
     in-out property <string> ssh-login-fingerprint;
     in-out property <bool> ssh-login-unknown;
+    in-out property <bool> ssh-login-saved;
     in-out property <bool> connection-menu-open;
     in-out property <int> connection-menu-index: -1;
     in-out property <string> connection-menu-title;
@@ -488,12 +491,14 @@ export component ShellWindow inherits Window {
         clipboard-source.text = "";
     }
 
-    public function open-ssh-login(source-index: int, title: string, account: string, fingerprint: string, unknown: bool) {
+    public function open-ssh-login(source-index: int, title: string, endpoint: string, account: string, fingerprint: string, unknown: bool, saved: bool) {
         root.ssh-login-index = source-index;
         root.ssh-login-title = title;
+        root.ssh-login-endpoint = endpoint;
         root.ssh-login-account = account;
         root.ssh-login-fingerprint = fingerprint;
         root.ssh-login-unknown = unknown;
+        root.ssh-login-saved = saved;
         root.ssh-login-password = "";
         root.ssh-login-open = true;
     }
@@ -2321,6 +2326,15 @@ export component ShellWindow inherits Window {
                         wrap: no-wrap;
                     }
 
+                    if !root.ssh-login-endpoint.is-empty: Text {
+                        text: root.ssh-login-endpoint;
+                        color: Theme.faint;
+                        font-family: "monospace";
+                        font-size: Theme.font-caption;
+                        overflow: elide;
+                        wrap: no-wrap;
+                    }
+
                     Text {
                         text: root.text.ssh-login-account;
                         color: Theme.subtle;
@@ -2366,7 +2380,8 @@ export component ShellWindow inherits Window {
                                 text: root.ssh-login-fingerprint;
                                 color: Theme.foreground;
                                 font-family: "monospace";
-                                font-size: Theme.font-caption;
+                                font-size: 11px;
+                                letter-spacing: 0.4px;
                                 wrap: word-wrap;
                             }
                             Text {
@@ -2391,7 +2406,8 @@ export component ShellWindow inherits Window {
                             text: root.text.ssh-login-connect;
                             primary: true;
                             compact: root.compact;
-                            enabled: !root.busy && !root.ssh-login-account.is-empty;
+                            enabled: !root.busy && !root.ssh-login-account.is-empty
+                                && (!root.ssh-login-password.is-empty || root.ssh-login-saved);
                             clicked => {
                                 root.ssh-login-connect(root.ssh-login-index, root.ssh-login-account, root.ssh-login-password, "");
                             }

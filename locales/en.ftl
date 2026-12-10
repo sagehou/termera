@@ -111,6 +111,7 @@ shell-terminal-broadcast = Broadcast input
 shell-terminal-open-link = Open link
 shell-terminal-link-open-error = Could not open the link.
 
+shell-ssh-account = SSH account
 shell-ssh-login = SSH sign-in
 shell-ssh-password = Password
 shell-ssh-connect = Connect

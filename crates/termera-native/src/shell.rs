@@ -351,7 +351,8 @@ impl Shell {
             terminal_broadcast: message("shell-terminal-broadcast"),
             terminal_open_link: message("shell-terminal-open-link"),
             ssh_login: message("shell-ssh-login"),
-            ssh_login_account: message("shell-username"),
+            ssh_login_account: message("shell-ssh-account"),
+            ssh_login_endpoint: message("shell-endpoint"),
             ssh_login_password: message("shell-ssh-password"),
             ssh_login_connect: message("shell-ssh-connect"),
             ssh_fingerprint: message("shell-ssh-fingerprint"),
@@ -781,6 +782,7 @@ fn ask_ssh(
             return;
         }
     };
+    let host = endpoint.host().to_owned();
     let account = account.to_owned();
     let title = title.to_owned();
     let weak = window.as_weak();
@@ -809,12 +811,19 @@ fn ask_ssh(
                 return;
             }
         };
+        let saved = gui
+            .borrow()
+            .profiles
+            .iter()
+            .any(|item| item.profile.id() == id && item.profile.credential().is_some());
         window.invoke_open_ssh_login(
             id_index(&gui, id),
             title.into(),
+            format!("{host}:{port}").into(),
             account.into(),
             fingerprint.0.into(),
             fingerprint.1,
+            saved,
         );
     })
     .is_err()

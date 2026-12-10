@@ -103,6 +103,7 @@ shell-terminal-broadcast = 入力をブロードキャスト
 shell-terminal-open-link = リンクを開く
 shell-terminal-link-open-error = リンクを開けませんでした。
 
+shell-ssh-account = SSH アカウント
 shell-ssh-login = SSH サインイン
 shell-ssh-password = パスワード
 shell-ssh-connect = 接続

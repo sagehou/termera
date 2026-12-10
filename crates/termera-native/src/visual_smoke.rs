@@ -146,9 +146,11 @@ async fn capture(
     window.invoke_open_ssh_login(
         101,
         "prod-web-01".into(),
+        "10.12.21.22:22".into(),
         "deploy".into(),
         "SHA256:8Kq2Xv0y3cJ7pQd1sTn5rLb6hVw9uMzEfGa4iYk0oPc".into(),
         true,
+        false,
     );
     settle().await?;
     snapshot(window, output, "01b-connections-ssh-login-en-dark", false)?;
