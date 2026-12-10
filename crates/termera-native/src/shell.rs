@@ -173,10 +173,6 @@ impl Shell {
             .into()
     }
 
-    fn profile(&self, id: ConnectionId) -> Option<&AvailableConnection> {
-        self.profiles.iter().find(|item| item.profile.id() == id)
-    }
-
     fn profile_name(&self, id: ConnectionId) -> SharedString {
         self.profiles
             .iter()
