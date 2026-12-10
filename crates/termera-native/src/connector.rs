@@ -211,6 +211,14 @@ pub(super) fn fingerprint_label(value: [u8; 32]) -> String {
     format_fingerprint(value)
 }
 
+#[cfg(not(unix))]
+fn local_shell() -> Result<TerminalTransport, Error> {
+    // A Windows local shell needs a ConPTY adapter; report the gap instead of
+    // opening a session that cannot accept input.
+    Err(Error::Unsupported)
+}
+
+#[cfg(unix)]
 fn local_shell() -> Result<TerminalTransport, Error> {
     let runtime = tokio::runtime::Handle::try_current().map_err(|_| Error::Internal)?;
     let (controller, control) = mpsc::channel::<LocalControl>(8);
@@ -233,10 +241,12 @@ fn local_shell() -> Result<TerminalTransport, Error> {
     })
 }
 
+#[cfg(unix)]
 enum LocalControl {
     Resize(PtySize),
 }
 
+#[cfg(unix)]
 fn spawn_shell(
     mut control: mpsc::Receiver<LocalControl>,
     mut bridge: tokio::io::DuplexStream,

@@ -5,7 +5,7 @@
 Termera is licensed under `GPL-3.0-only`. The Rust crates below are linked
 into Termera binaries or into the served Web module. Each crate keeps its own
 license and copyright; this file records the reviewed terms and the release
-targets that reach each crate. The inventory covers 789 packages
+targets that reach each crate. The inventory covers 790 packages
 resolved from `Cargo.lock` for Windows x64, macOS Intel and Apple Silicon,
 Linux x64 and ARM64, and Android ARM64.
 
@@ -38,7 +38,7 @@ Linux x64 and ARM64, and Android ARM64.
 | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | 14 | Select GPL-3.0-only, as ADR-011 records. |
 | `ISC` | 3 | Permissive, GPLv3-compatible. |
 | `ISC-style license file` | 1 | Berkeley-style ISC text shipped as the crate's LICENSE file. |
-| `MIT` | 156 | Permissive, GPLv3-compatible. |
+| `MIT` | 157 | Permissive, GPLv3-compatible. |
 | `MIT / Apache-2.0` | 1 | Select MIT. |
 | `MIT AND BSD-3-Clause` | 1 | Permissive, GPLv3-compatible. |
 | `MIT OR Apache-2.0` | 325 | Permissive, GPLv3-compatible. |
@@ -550,6 +550,7 @@ Linux x64 and ARM64, and Android ARM64.
 | `proc-macro-error3` | 3.1.1 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `proc-macro2` | 1.0.107 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `profiling` | 1.0.18 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
+| `pty-process` | 0.5.4 | `MIT` | mac-a linux-a mac-i linux |
 | `pulldown-cmark` | 0.13.6 | `MIT` | mac-a android linux-a mac-i win linux |
 | `pxfm` | 0.1.30 | `BSD-3-Clause OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `quick-error` | 2.0.1 | `MIT/Apache-2.0` | mac-a android linux-a mac-i win linux |
