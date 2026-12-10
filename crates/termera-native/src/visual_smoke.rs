@@ -134,12 +134,6 @@ async fn capture(
     state.borrow().render(window);
     settle().await?;
     snapshot(window, output, "01-connections-en-dark", false)?;
-    window.set_connection_filter(5);
-    window.invoke_connection_filter_selected(5);
-    settle().await?;
-    snapshot(window, output, "01b-connections-recent-en-dark", false)?;
-    window.set_connection_filter(0);
-    window.invoke_connection_filter_selected(0);
 
     window.set_name_input("prod-web-02".into());
     window.set_address_input("10.12.21.23:22".into());
@@ -192,6 +186,20 @@ async fn capture(
     assert_output(window, "Active: active")?;
     snapshot(window, output, "04-workspace-tabs-split-en-dark", true)?;
     assert_styled_terminal(window, "04-workspace-tabs-split-en-dark")?;
+
+    window.set_page(0);
+    window.set_connection_filter(5);
+    window.invoke_connection_filter_selected(5);
+    state.borrow().render(window);
+    settle().await?;
+    if window.get_connections().row_count() < 5 {
+        return Err("recent connections did not retain the opened targets".into());
+    }
+    snapshot(window, output, "04b-connections-recent-en-dark", false)?;
+    window.set_connection_filter(0);
+    window.invoke_connection_filter_selected(0);
+    window.set_page(1);
+    state.borrow().render_workspace(window);
 
     window.invoke_apply_theme(1);
     save_theme(window, state, 1)
