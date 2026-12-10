@@ -134,6 +134,12 @@ async fn capture(
     state.borrow().render(window);
     settle().await?;
     snapshot(window, output, "01-connections-en-dark", false)?;
+    window.set_connection_filter(5);
+    window.invoke_connection_filter_selected(5);
+    settle().await?;
+    snapshot(window, output, "01b-connections-recent-en-dark", false)?;
+    window.set_connection_filter(0);
+    window.invoke_connection_filter_selected(0);
 
     window.set_name_input("prod-web-02".into());
     window.set_address_input("10.12.21.23:22".into());

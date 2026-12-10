@@ -326,6 +326,7 @@ export component ConnectionCard inherits Rectangle {
     in property <string> account;
     in property <string> protocol;
     in property <string> active-label;
+    in property <string> inactive-label;
     in property <bool> active: false;
     in property <bool> selected: false;
     in property <bool> compact: false;
@@ -422,9 +423,9 @@ export component ConnectionCard inherits Rectangle {
                     border-radius: 3px;
                     background: root.active ? Theme.accent : Theme.faint;
                 }
-                if root.active: Text {
-                    text: root.active-label;
-                    color: Theme.accent;
+                Text {
+                    text: root.active ? root.active-label : root.inactive-label;
+                    color: root.active ? Theme.accent : Theme.faint;
                     font-size: Theme.font-caption;
                     vertical-alignment: center;
                     wrap: no-wrap;

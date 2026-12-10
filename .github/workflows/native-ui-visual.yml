@@ -66,8 +66,8 @@ jobs:
       - name: Verify screenshot inventory
         if: always()
         run: |
-          test "$(find artifacts/ui-1x -maxdepth 1 -name '*.png' | wc -l)" -eq 10
-          test "$(find artifacts/ui-2x -maxdepth 1 -name '*.png' | wc -l)" -eq 10
+          test "$(find artifacts/ui-1x -maxdepth 1 -name '*.png' | wc -l)" -eq 11
+          test "$(find artifacts/ui-2x -maxdepth 1 -name '*.png' | wc -l)" -eq 11
           grep -Fx 'scale=1' artifacts/ui-1x/manifest.txt
           grep -Fx 'scale=2' artifacts/ui-2x/manifest.txt
           git diff --exit-code -- Cargo.lock

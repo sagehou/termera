@@ -98,6 +98,7 @@ struct Shell {
     preference: LocalePreference,
     text: Translations,
     profiles: Vec<AvailableConnection>,
+    recent: Vec<ConnectionId>,
     workspace: Workspace,
     split: Option<SplitDirection>,
     confirmation: Option<SessionId>,
@@ -209,7 +210,11 @@ impl Shell {
             activity: message("shell-activity"),
             settings: message("settings-title"),
             active: message("shell-active"),
+            inactive: message("shell-inactive"),
             saved_connections: message("shell-saved-connections"),
+            all_connections: message("shell-all-connections"),
+            recent_connections: message("shell-recent-connections"),
+            new_tab: message("shell-new-tab"),
             search_connections: message("shell-search-connections"),
             protocol: message("shell-protocol"),
             general: message("shell-general"),
@@ -287,6 +292,7 @@ impl Shell {
 
     fn connection_model(&self, window: &ShellWindow, query: &str) -> ModelRc<ConnectionRow> {
         let query = query.trim().to_lowercase();
+        let filter = window.get_connection_filter();
         model(
             self.profiles
                 .iter()
@@ -360,6 +366,20 @@ impl Shell {
                         && !account.to_lowercase().contains(&query)
                     {
                         return None;
+                    }
+                    if filter > 0 {
+                        let matches_protocol = match filter {
+                            1 => protocol == "SSH",
+                            2 => protocol == "FTP" || protocol == "FTPS",
+                            3 => protocol == "WebDAV",
+                            4 => protocol == "S3",
+                            _ => false,
+                        };
+                        let matches_recent =
+                            filter == 5 && self.recent.contains(&item.profile.id());
+                        if !matches_protocol && !matches_recent {
+                            return None;
+                        }
                     }
                     Some(ConnectionRow {
                         source_index: index as i32,
@@ -578,9 +598,9 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
         state.borrow().report(window, Error::Unsupported);
         return;
     }
-    let (app, owner) = {
+    let (app, store, owner) = {
         let state = state.borrow();
-        (state.app.clone(), state.owner)
+        (state.app.clone(), state.store.clone(), state.owner)
     };
     window.set_busy(true);
     let weak = window.as_weak();
@@ -589,11 +609,28 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
         let result = app
             .open_session(Shell::request(owner), id, capability)
             .await;
+        if result.is_ok() {
+            let opened_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_secs() as i64);
+            let _ = store
+                .record_connection_opened(
+                    Shell::request(owner),
+                    termera_storage::RecentConnection {
+                        profile: id,
+                        opened_at_unix_seconds: opened_at,
+                    },
+                )
+                .await;
+        }
         let Some(window) = weak.upgrade() else { return };
         window.set_busy(false);
         with_action(&window, &gui, |state| {
             state.workspace.open_session(result?, state.split)?;
             state.split = None;
+            if !state.recent.contains(&id) {
+                state.recent.insert(0, id);
+            }
             window.set_page(WINDOW_WORKSPACE);
             Ok(())
         });
@@ -1150,6 +1187,19 @@ fn bind(window: &ShellWindow, state: &Gui) {
     bind!(on_filter_connections, |window, state, query| {
         window.set_connections(state.borrow().connection_model(&window, query.as_str()));
     });
+    bind!(on_connection_filter_selected, |window, state, filter| {
+        window.set_connections(
+            state
+                .borrow()
+                .connection_model(&window, window.get_connection_query().as_str()),
+        );
+        if filter == 5 && !state.borrow().recent.is_empty() {
+            window.set_selected_connection(0);
+        }
+    });
+    bind!(on_new_tab_requested, |window, _state| {
+        window.set_page(0);
+    });
     bind!(on_active_files_requested, |window, state| {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
@@ -1399,6 +1449,11 @@ fn launch(
     let mut text = Translations::new(&initial, environment.iter().map(String::as_str))?;
     text.set_pseudo(std::env::var_os("TERMERA_PSEUDO_LOCALE").is_some());
     let profiles = runtime.block_on(app.list_connections(Shell::request(owner)))?;
+    let recent = runtime
+        .block_on(store.recent_connections(Shell::request(owner)))?
+        .into_iter()
+        .map(|entry| entry.profile)
+        .collect();
     let window = ShellWindow::new()?;
     window.set_files_supported(cfg!(any(
         target_os = "android",
@@ -1417,6 +1472,7 @@ fn launch(
         settings: initial_settings,
         text,
         profiles,
+        recent,
         preference: initial,
         preferred_languages: Box::new(languages),
         workspace: Workspace::new(owner),

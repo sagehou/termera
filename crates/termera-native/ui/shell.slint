@@ -20,7 +20,11 @@ export struct ShellStrings {
     activity: string,
     settings: string,
     active: string,
+    inactive: string,
     saved-connections: string,
+    all-connections: string,
+    recent-connections: string,
+    new-tab: string,
     search-connections: string,
     protocol: string,
     general: string,
@@ -233,6 +237,7 @@ export component ShellWindow inherits Window {
     in-out property <int> page: 0;
     in-out property <int> selected-connection: 0;
     in-out property <string> connection-query;
+    in-out property <int> connection-filter: 0;
     in-out property <bool> busy;
     out property <bool> compact: self.width < 720px;
     in-out property <bool> creating;
@@ -266,6 +271,8 @@ export component ShellWindow inherits Window {
     callback end-requested(int);
     callback create-connection(ConnectionDraft);
     callback filter-connections(string);
+    callback connection-filter-selected(int);
+    callback new-tab-requested();
     callback active-files-requested();
     callback language-selected(int);
     callback theme-selected(int);
@@ -706,6 +713,7 @@ export component ShellWindow inherits Window {
                                     protocol: row.protocol;
                                     account: row.account;
                                     active-label: root.text.active;
+                                    inactive-label: root.text.inactive;
                                     active: row.active;
                                     compact: root.compact;
                                     clicked => { root.connection-requested(row.source-index, 0); }
@@ -790,6 +798,27 @@ export component ShellWindow inherits Window {
                                             }
                                         }
                                     }
+                                    ScrollView {
+                                        height: root.compact ? Theme.touch-height : 26px;
+                                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                                        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            for label[index] in [root.text.all-connections, "SSH", "FTP", "WebDAV", "S3", root.text.recent-connections]: AppButton {
+                                                text: label;
+                                                selected: root.connection-filter == index;
+                                                ghost: !(root.connection-filter == index);
+                                                dense: true;
+                                                compact: root.compact;
+                                                enabled: !root.commands-open;
+                                                clicked => {
+                                                    root.connection-filter = index;
+                                                    root.selected-connection = 0;
+                                                    root.connection-filter-selected(index);
+                                                }
+                                            }
+                                        }
+                                    }
                                     HorizontalLayout {
                                         spacing: 6px;
                                         Text {
@@ -825,6 +854,7 @@ export component ShellWindow inherits Window {
                                     protocol: row.protocol;
                                     account: row.account;
                                     active-label: root.text.active;
+                                    inactive-label: root.text.inactive;
                                     active: row.active;
                                     selected: index == root.selected-connection;
                                     compact: root.compact;
@@ -1056,6 +1086,16 @@ export component ShellWindow inherits Window {
                                             clicked => { root.tab-selected(index); }
                                         }
                                     }
+                                }
+                                AppButton {
+                                    text: "";
+                                    accessible-name: root.text.new-tab;
+                                    icon: "plus";
+                                    ghost: true;
+                                    dense: true;
+                                    compact: root.compact;
+                                    enabled: !root.busy && !root.commands-open;
+                                    clicked => { root.new-tab-requested(); }
                                 }
                                 Rectangle { width: 1px; background: Theme.line; }
                                 ScrollView {
