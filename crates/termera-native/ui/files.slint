@@ -1345,6 +1345,8 @@ component FilePane inherits Rectangle {
         spacing: Theme.small-gap;
 
         HorizontalLayout {
+            height: root.compact ? Theme.touch-height : 36px;
+            vertical-stretch: 0;
             spacing: Theme.small-gap;
 
             if !root.compact && !root.pane-label.is-empty: Rectangle {
