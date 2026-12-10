@@ -191,11 +191,6 @@ impl ConnectionOrganization {
     pub fn tags(&self) -> &[String] {
         &self.tags
     }
-
-    pub fn with_group(mut self, group: Option<String>) -> Result<Self, Error> {
-        *self = Self::new(group, self.tags)?;
-        Ok(self)
-    }
 }
 
 /// Saved metadata for a connection. Credentials are referenced by ID.
