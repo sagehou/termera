@@ -29,8 +29,8 @@ use crate::terminal::{PreviewTerminals, visible_text};
 use crate::{
     Application, AvailableConnection,
     domain::{
-        Capability, ConnectionId, ConnectionProfile, ConnectionTarget, Error, LocalePreference,
-        Owner, RequestContext, SessionId, TenantId, UserId,
+        Capability, ConnectionId, ConnectionOrganization, ConnectionProfile, ConnectionTarget,
+        Error, LocalePreference, Owner, RequestContext, SessionId, TenantId, UserId,
     },
     workspace::{SplitDirection, Workspace},
 };
@@ -215,6 +215,11 @@ impl Shell {
             all_connections: message("shell-all-connections"),
             recent_connections: message("shell-recent-connections"),
             new_tab: message("shell-new-tab"),
+            group: message("shell-group"),
+            tags: message("shell-tags"),
+            ungrouped: message("shell-ungrouped"),
+            un_grouped_placeholder: message("shell-group-placeholder"),
+            tags_hint: message("shell-tags-hint"),
             files_open_full: message("shell-files-open-full"),
             search_connections: message("shell-search-connections"),
             protocol: message("shell-protocol"),
@@ -277,6 +282,16 @@ impl Shell {
         };
         window.set_language_labels(model(choices));
         window.set_selected_language(language_index);
+        let mut group_labels = vec![message("shell-all-connections")];
+        let mut groups: Vec<String> = self
+            .profiles
+            .iter()
+            .filter_map(|item| item.profile.organization().group().map(str::to_owned))
+            .collect();
+        groups.sort_by_key(|group| group.to_lowercase());
+        groups.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+        group_labels.extend(groups.into_iter().map(Into::into));
+        window.set_group_labels(model(group_labels));
         window.set_theme_labels(model([
             message("shell-theme-system"),
             message("shell-theme-light"),
@@ -294,6 +309,8 @@ impl Shell {
     fn connection_model(&self, window: &ShellWindow, query: &str) -> ModelRc<ConnectionRow> {
         let query = query.trim().to_lowercase();
         let filter = window.get_connection_filter();
+        let group = window.get_group_filter().to_string();
+        let group = group.trim().to_lowercase();
         model(
             self.profiles
                 .iter()
@@ -368,6 +385,17 @@ impl Shell {
                     {
                         return None;
                     }
+                    if !group.is_empty()
+                        && item
+                            .profile
+                            .organization()
+                            .group()
+                            .map(str::to_lowercase)
+                            .as_deref()
+                            != Some(group.as_str())
+                    {
+                        return None;
+                    }
                     if filter > 0 {
                         let matches_protocol = match filter {
                             1 => protocol == "SSH",
@@ -388,6 +416,8 @@ impl Shell {
                         endpoint,
                         protocol,
                         account,
+                        group: item.profile.organization().group().unwrap_or("").into(),
+                        tags: item.profile.organization().tags().join(" · ").into(),
                         active: self
                             .workspace
                             .sessions()
@@ -733,7 +763,27 @@ fn create(window: &ShellWindow, state: &Gui, draft: ConnectionDraft) {
     }
     let profile = connection_target(&draft).and_then(|target| {
         let id = ConnectionId::new(u128::from_le_bytes(bytes))?;
-        ConnectionProfile::new(id, draft.name.trim().into(), target, None)
+        let organization = ConnectionOrganization::new(
+            if draft.group.trim().is_empty() {
+                None
+            } else {
+                Some(draft.group.trim().to_owned())
+            },
+            draft
+                .tags
+                .split(',')
+                .map(str::trim)
+                .filter(|tag| !tag.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        )?;
+        ConnectionProfile::new_with_organization(
+            id,
+            draft.name.trim().into(),
+            target,
+            None,
+            organization,
+        )
     });
     let Ok(profile) = profile else {
         window.set_status(state.borrow().message("shell-invalid-connection"));
@@ -760,6 +810,8 @@ fn create(window: &ShellWindow, state: &Gui, draft: ConnectionDraft) {
             Ok(profiles) => {
                 state.profiles = profiles;
                 window.set_name_input(SharedString::default());
+                window.set_group_input(SharedString::default());
+                window.set_tags_input(SharedString::default());
                 window.set_address_input(SharedString::default());
                 window.set_port_input(SharedString::default());
                 window.set_username_input(SharedString::default());
@@ -1191,6 +1243,15 @@ fn bind(window: &ShellWindow, state: &Gui) {
     });
     bind!(on_filter_connections, |window, state, query| {
         window.set_connections(state.borrow().connection_model(&window, query.as_str()));
+    });
+    bind!(on_group_filter_selected, |window, state, group| {
+        window.set_connections(
+            state
+                .borrow()
+                .connection_model(&window, window.get_connection_query().as_str()),
+        );
+        window.set_selected_connection(0);
+        let _ = group;
     });
     bind!(on_connection_filter_selected, |window, state, filter| {
         window.set_connections(

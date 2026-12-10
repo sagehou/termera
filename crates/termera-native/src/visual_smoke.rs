@@ -308,7 +308,16 @@ fn ssh(
     port: u16,
     username: &str,
 ) -> Result<ConnectionProfile, Error> {
-    ConnectionProfile::new(
+    let group = match id {
+        101 | 102 | 103 => "Production",
+        104 => "Data",
+        _ => "Build",
+    };
+    let organization = termera_domain::ConnectionOrganization::new(
+        Some(group.to_owned()),
+        vec!["ssh".to_owned()],
+    )?;
+    ConnectionProfile::new_with_organization(
         ConnectionId::new(id)?,
         name.into(),
         ConnectionTarget::Ssh {
@@ -317,6 +326,7 @@ fn ssh(
             username: Some(username.into()),
         },
         None,
+        organization,
     )
 }
 

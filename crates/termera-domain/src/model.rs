@@ -137,6 +137,67 @@ impl ConnectionTarget {
     }
 }
 
+/// Optional organization metadata for a saved connection.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ConnectionOrganization {
+    group: Option<String>,
+    tags: Vec<String>,
+}
+
+impl ConnectionOrganization {
+    /// Largest accepted group name.
+    pub const MAX_GROUP_CHARS: usize = 64;
+    /// Largest accepted number of tags.
+    pub const MAX_TAGS: usize = 8;
+    /// Largest accepted tag length.
+    pub const MAX_TAG_CHARS: usize = 32;
+
+    pub fn new(group: Option<String>, tags: Vec<String>) -> Result<Self, Error> {
+        let group = group
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        if let Some(group) = &group {
+            if group.chars().count() > Self::MAX_GROUP_CHARS || group.chars().any(char::is_control)
+            {
+                return Err(Error::InvalidInput);
+            }
+        }
+        if tags.len() > Self::MAX_TAGS {
+            return Err(Error::InvalidInput);
+        }
+        let mut cleaned = Vec::with_capacity(tags.len());
+        for tag in tags {
+            let tag = tag.trim().to_owned();
+            if tag.is_empty() {
+                continue;
+            }
+            if tag.chars().count() > Self::MAX_TAG_CHARS || tag.chars().any(char::is_control) {
+                return Err(Error::InvalidInput);
+            }
+            if !cleaned.contains(&tag) {
+                cleaned.push(tag);
+            }
+        }
+        Ok(Self {
+            group,
+            tags: cleaned,
+        })
+    }
+
+    pub fn group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+
+    pub fn with_group(mut self, group: Option<String>) -> Result<Self, Error> {
+        *self = Self::new(group, self.tags)?;
+        Ok(self)
+    }
+}
+
 /// Saved metadata for a connection. Credentials are referenced by ID.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConnectionProfile {
@@ -144,6 +205,7 @@ pub struct ConnectionProfile {
     name: String,
     target: ConnectionTarget,
     credential: Option<SecretRef>,
+    organization: ConnectionOrganization,
 }
 
 impl ConnectionProfile {
@@ -153,6 +215,22 @@ impl ConnectionProfile {
         target: ConnectionTarget,
         credential: Option<SecretRef>,
     ) -> Result<Self, Error> {
+        Self::new_with_organization(
+            id,
+            name,
+            target,
+            credential,
+            ConnectionOrganization::default(),
+        )
+    }
+
+    pub fn new_with_organization(
+        id: ConnectionId,
+        name: String,
+        target: ConnectionTarget,
+        credential: Option<SecretRef>,
+        organization: ConnectionOrganization,
+    ) -> Result<Self, Error> {
         if !valid_label(&name) || !valid_target(&target) {
             return Err(Error::InvalidInput);
         }
@@ -161,6 +239,7 @@ impl ConnectionProfile {
             name,
             target,
             credential,
+            organization,
         })
     }
 
@@ -178,6 +257,15 @@ impl ConnectionProfile {
 
     pub const fn credential(&self) -> Option<SecretRef> {
         self.credential
+    }
+
+    pub const fn organization(&self) -> &ConnectionOrganization {
+        &self.organization
+    }
+
+    pub fn with_organization(mut self, organization: ConnectionOrganization) -> Self {
+        self.organization = organization;
+        self
     }
 }
 

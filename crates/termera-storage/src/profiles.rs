@@ -19,6 +19,24 @@ const MAX_METADATA_BYTES: usize = 4096;
 pub(crate) struct ProfileMetadata {
     name: String,
     target: Target,
+    /// Added after the first schema. Older documents decode with no organization.
+    #[serde(default, skip_serializing_if = "Organization::is_empty")]
+    organization: Organization,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Organization {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
+}
+
+impl Organization {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.group.is_none() && self.tags.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -144,6 +162,10 @@ impl ProfileMetadata {
         Self {
             name: profile.name().to_owned(),
             target,
+            organization: Organization {
+                group: profile.organization().group().map(str::to_owned),
+                tags: profile.organization().tags().to_vec(),
+            },
         }
     }
 
@@ -211,7 +233,13 @@ impl ProfileMetadata {
                 access_key,
             },
         };
-        ConnectionProfile::new(id, self.name, target, credential)
+        let organization = termera_domain::ConnectionOrganization::new(
+            self.organization.group,
+            self.organization.tags,
+        )
+        .map_err(|_| Error::Internal)?;
+        ConnectionProfile::new_with_organization(id, self.name, target, credential, organization)
+            .map_err(|_| Error::Internal)
     }
 }
 
@@ -394,4 +422,65 @@ pub(crate) fn connection_exists(
         |row| row.get(0),
     )
     .map_err(database_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile_with(name: &str, group: Option<&str>, tags: &[&str]) -> ConnectionProfile {
+        let organization = termera_domain::ConnectionOrganization::new(
+            group.map(str::to_owned),
+            tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        )
+        .unwrap();
+        ConnectionProfile::new_with_organization(
+            ConnectionId::new(7).unwrap(),
+            name.to_owned(),
+            ConnectionTarget::Ssh {
+                host: "host.example".into(),
+                port: NonZeroU16::new(22).unwrap(),
+                username: Some("deploy".into()),
+            },
+            None,
+            organization,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn organization_round_trips_and_stays_bounded() {
+        let profile = profile_with("prod", Some("Production"), &["web", "eu"]);
+        let metadata = ProfileMetadata::from_profile(&profile);
+        let json = serde_json::to_string(&metadata).unwrap();
+        let decoded: ProfileMetadata = serde_json::from_str(&json).unwrap();
+        let restored = decoded.into_profile(profile.id(), None).unwrap();
+        assert_eq!(restored.organization().group(), Some("Production"));
+        assert_eq!(restored.organization().tags(), ["web", "eu"]);
+        assert!(json.contains("Production"));
+    }
+
+    #[test]
+    fn documents_without_organization_still_decode() {
+        let legacy =
+            r#"{"name":"old","target":{"protocol":"ssh","host":"h","port":22,"username":null}}"#;
+        let decoded: ProfileMetadata = serde_json::from_str(legacy).unwrap();
+        let profile = decoded
+            .into_profile(ConnectionId::new(9).unwrap(), None)
+            .unwrap();
+        assert_eq!(profile.organization().group(), None);
+        assert!(profile.organization().tags().is_empty());
+    }
+
+    #[test]
+    fn organization_rejects_control_characters_and_excess_entries() {
+        assert!(
+            termera_domain::ConnectionOrganization::new(Some("bad\nname".into()), Vec::new())
+                .is_err()
+        );
+        let too_many: Vec<String> = (0..=termera_domain::ConnectionOrganization::MAX_TAGS)
+            .map(|index| format!("t{index}"))
+            .collect();
+        assert!(termera_domain::ConnectionOrganization::new(None, too_many).is_err());
+    }
 }

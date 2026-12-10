@@ -330,6 +330,8 @@ export component ConnectionCard inherits Rectangle {
     in property <string> endpoint;
     in property <string> account;
     in property <string> protocol;
+    in property <string> group;
+    in property <string> tags;
     in property <string> active-label;
     in property <string> inactive-label;
     in property <bool> active: false;
@@ -387,23 +389,32 @@ export component ConnectionCard inherits Rectangle {
                 wrap: no-wrap;
             }
             if !root.compact: Text {
-                text: root.account;
+                text: root.tags.is-empty ? root.account : root.account + "  ·  " + root.tags;
                 color: Theme.faint;
                 font-size: 10px;
                 overflow: elide;
                 wrap: no-wrap;
             }
         }
-        if root.compact: Text {
+        if root.compact: VerticalLayout {
             horizontal-stretch: 1;
             min-width: 0px;
-            text: root.title;
-            color: Theme.foreground;
-            font-size: 12px;
-            font-weight: 600;
-            vertical-alignment: center;
-            overflow: elide;
-            wrap: no-wrap;
+            alignment: center;
+            Text {
+                text: root.title;
+                color: Theme.foreground;
+                font-size: 12px;
+                font-weight: 600;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+            if !root.tags.is-empty: Text {
+                text: root.tags;
+                color: Theme.faint;
+                font-size: Theme.font-caption;
+                overflow: elide;
+                wrap: no-wrap;
+            }
         }
         if !root.compact: Text {
             horizontal-stretch: 1;

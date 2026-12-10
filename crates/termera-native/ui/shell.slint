@@ -72,11 +72,18 @@ export struct ShellStrings {
     terminal-broadcast: string,
     terminal-open-link: string,
     files-open-full: string,
+    group: string,
+    tags: string,
+    ungrouped: string,
+    un-grouped-placeholder: string,
+    tags-hint: string,
 }
 
 export struct ConnectionDraft {
     protocol: int,
     name: string,
+    group: string,
+    tags: string,
     address: string,
     port: string,
     username: string,
@@ -89,6 +96,8 @@ export struct ConnectionDraft {
 export struct ConnectionRow {
     source-index: int,
     title: string,
+    group: string,
+    tags: string,
     endpoint: string,
     protocol: string,
     account: string,
@@ -137,6 +146,8 @@ export component ShellWindow inherits Window {
     in property <[ActivityRow]> sessions;
     in property <[string]> language-labels;
     in property <[string]> command-labels;
+    in property <[string]> group-labels;
+    in-out property <int> selected-group: 0;
     in property <string> status;
     in property <string> confirmation;
     in property <string> license;
@@ -239,6 +250,7 @@ export component ShellWindow inherits Window {
     in-out property <int> selected-connection: 0;
     in-out property <string> connection-query;
     in-out property <int> connection-filter: 0;
+    in-out property <string> group-filter;
     in-out property <bool> files-dock-open: false;
     in-out property <bool> busy;
     out property <bool> compact: self.width < 720px;
@@ -251,6 +263,8 @@ export component ShellWindow inherits Window {
     in-out property <int> confirming: -1;
     out property <bool> commands-focused: commands-button.has-focus;
     out property <bool> search-focused: command-input.has-focus;
+    in-out property <string> group-input;
+    in-out property <string> tags-input;
     in-out property <string> name-input;
     in-out property <string> address-input;
     in-out property <string> port-input;
@@ -274,6 +288,7 @@ export component ShellWindow inherits Window {
     callback create-connection(ConnectionDraft);
     callback filter-connections(string);
     callback connection-filter-selected(int);
+    callback group-filter-selected(string);
     callback new-tab-requested();
     callback files-dock-toggle();
     callback files-dock-open-full();
@@ -713,6 +728,8 @@ export component ShellWindow inherits Window {
                                 for row[index] in root.connections: ConnectionCard {
                                     visible: row.terminal;
                                     title: row.title;
+                                    group: row.group;
+                                    tags: row.tags;
                                     endpoint: row.endpoint;
                                     protocol: row.protocol;
                                     account: row.account;
@@ -803,6 +820,27 @@ export component ShellWindow inherits Window {
                                             }
                                         }
                                     }
+                                    if root.group-labels.length > 0: ScrollView {
+                                        height: root.compact ? Theme.touch-height : 26px;
+                                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                                        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            alignment: start;
+                                            for label[index] in root.group-labels: AppButton {
+                                                text: label;
+                                                selected: index == root.selected-group;
+                                                ghost: !(index == root.selected-group);
+                                                dense: true;
+                                                compact: root.compact;
+                                                enabled: !root.commands-open;
+                                                clicked => {
+                                                    root.selected-group = index;
+                                                    root.group-filter-selected(index == 0 ? "" : label);
+                                                }
+                                            }
+                                        }
+                                    }
                                     ScrollView {
                                         height: root.compact ? Theme.touch-height : 26px;
                                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
@@ -853,24 +891,46 @@ export component ShellWindow inherits Window {
                                 Text { horizontal-stretch: 1; text: root.text.host; color: Theme.faint; font-size: 10px; vertical-alignment: center; overflow: elide; }
                                 Text { width: 86px; text: root.text.active; color: Theme.faint; font-size: 10px; vertical-alignment: center; }
                             }
-                            ListView {
-                                for row[index] in root.connections: ConnectionCard {
-                                    title: row.title;
-                                    endpoint: row.endpoint;
-                                    protocol: row.protocol;
-                                    account: row.account;
-                                    active-label: root.text.active;
-                                    inactive-label: root.text.inactive;
-                                    active: row.active;
-                                    selected: index == root.selected-connection;
-                                    compact: root.compact;
-                                    clicked => {
-                                        root.selected-connection = index;
-                                    }
-                                    activated => {
-                                        root.selected-connection = index;
-                                        if row.terminal {
-                                            root.connection-requested(row.source-index, 0);
+                            ScrollView {
+                                vertical-stretch: 1;
+                                VerticalLayout {
+                                    for row[index] in root.connections: VerticalLayout {
+                                        if row.group != (index > 0 ? root.connections[index - 1].group : "") && !(row.group.is-empty && root.connection-filter == 5): Rectangle {
+                                            height: 26px;
+                                            background: Theme.canvas;
+                                            Text {
+                                                x: 8px;
+                                                horizontal-stretch: 1;
+                                                text: row.group;
+                                                color: Theme.faint;
+                                                font-size: Theme.font-caption;
+                                                font-weight: 650;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                wrap: no-wrap;
+                                            }
+                                        }
+                                        ConnectionCard {
+                                            title: row.title;
+                                            group: row.group;
+                                            tags: row.tags;
+                                            endpoint: row.endpoint;
+                                            protocol: row.protocol;
+                                            account: row.account;
+                                            active-label: root.text.active;
+                                            inactive-label: root.text.inactive;
+                                            active: row.active;
+                                            selected: index == root.selected-connection;
+                                            compact: root.compact;
+                                            clicked => {
+                                                root.selected-connection = index;
+                                            }
+                                            activated => {
+                                                root.selected-connection = index;
+                                                if row.terminal {
+                                                    root.connection-requested(row.source-index, 0);
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -926,6 +986,28 @@ export component ShellWindow inherits Window {
                                             text <=> root.name-input;
                                             placeholder-text: root.text.name;
                                             accessible-label: root.text.name;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 7px;
+                                        Label { text: root.text.group; font-size: 11px; }
+                                        LineEdit {
+                                            min-width: 0px;
+                                            height: 32px;
+                                            text <=> root.group-input;
+                                            placeholder-text: root.text.un-grouped-placeholder;
+                                            accessible-label: root.text.group;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 7px;
+                                        Label { text: root.text.tags; font-size: 11px; }
+                                        LineEdit {
+                                            min-width: 0px;
+                                            height: 32px;
+                                            text <=> root.tags-input;
+                                            placeholder-text: root.text.tags-hint;
+                                            accessible-label: root.text.tags;
                                         }
                                     }
                                     VerticalLayout {
@@ -1045,6 +1127,8 @@ export component ShellWindow inherits Window {
                                                 root.create-connection({
                                                     protocol: root.form-protocol,
                                                     name: root.name-input,
+                                                    group: root.group-input,
+                                                    tags: root.tags-input,
                                                     address: root.address-input,
                                                     port: root.port-input,
                                                     username: root.username-input,
