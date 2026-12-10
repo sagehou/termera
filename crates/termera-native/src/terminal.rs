@@ -31,17 +31,21 @@ use super::domain::{
 use super::shell::TerminalProofWindow;
 use super::shell::{
     TerminalBackground, TerminalFrame, TerminalGlyph, TerminalPicture, TerminalRow, model,
-    preview_capabilities,
 };
 
 const FIXTURE: &str =
     "\x1b[?2027h\x1b[1;38;2;240;245;250;48;2;24;64;92m e\u{301}界👩\u{200d}💻 \x1b[0m";
 
-struct PreviewConnector;
+/// Deterministic stream used by the smoke and visual fixtures, so a screenshot
+/// never depends on the build agent's login shell.
+pub(super) struct FixtureConnector;
 
-impl Connector for PreviewConnector {
+impl Connector for FixtureConnector {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
-        preview_capabilities(target)
+        match target {
+            ConnectionTarget::LocalShell | ConnectionTarget::Ssh { .. } => &[Capability::Terminal],
+            _ => &[],
+        }
     }
 
     fn connect<'a>(
@@ -87,9 +91,12 @@ struct TerminalView {
 }
 
 impl PreviewTerminals {
-    pub(super) fn new(runtime: Handle) -> std::io::Result<(Self, Arc<SessionManager>)> {
+    pub(super) fn new(
+        runtime: Handle,
+        source: Arc<dyn Connector>,
+    ) -> std::io::Result<(Self, Arc<SessionManager>)> {
         let engine = Rc::new(TerminalRuntime::new()?);
-        let connector = engine.connector(Arc::new(PreviewConnector));
+        let connector = engine.connector(source);
         let manager = Arc::new(SessionManager::new(
             runtime.clone(),
             Arc::new(connector),

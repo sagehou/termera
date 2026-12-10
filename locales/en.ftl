@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 # The settings page selects the language for application controls and messages.
+
 settings-title = Settings
 language-label = Language
 language-system-default = System default
@@ -109,6 +110,18 @@ shell-terminal-no-matches = No matches
 shell-terminal-broadcast = Broadcast input
 shell-terminal-open-link = Open link
 shell-terminal-link-open-error = Could not open the link.
+
+shell-ssh-login = SSH sign-in
+shell-ssh-password = Password
+shell-ssh-connect = Connect
+shell-ssh-fingerprint = Verified SHA256 host key
+shell-ssh-fingerprint-info = Compare this value with the host through a trusted channel before trusting a new key.
+shell-ssh-fingerprint-observed = Offered host key
+shell-ssh-fingerprint-changed = The host presented a different key than the one you saved.
+shell-ssh-host-unknown = This host has no saved key yet. Enter the SHA256 fingerprint you verified out of band.
+shell-ssh-auth-failed = Sign-in was refused. Check the account and password.
+shell-ssh-connect-failed = The SSH connection could not be opened.
+shell-ssh-connect-cancelled = Connection cancelled.
 
 # Web terminal workspace controls and status messages.
 workspace-page-title = Terminal workspace · Termera

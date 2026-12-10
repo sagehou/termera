@@ -62,7 +62,7 @@ export struct ShellStrings {
     license-text: string,
     about-copyright: string,
     about-warranty: string,
-    preview-session: string,
+    connecting: string,
     working: string,
     capture-terminal: string,
     release-terminal: string,
@@ -88,6 +88,17 @@ export struct ShellStrings {
     ungrouped: string,
     un-grouped-placeholder: string,
     tags-hint: string,
+    ssh-login: string,
+    ssh-login-account: string,
+    ssh-login-password: string,
+    ssh-login-connect: string,
+    ssh-fingerprint: string,
+    ssh-fingerprint-info: string,
+    ssh-fingerprint-observed: string,
+    ssh-fingerprint-changed: string,
+    ssh-host-unknown: string,
+    ssh-auth-failed: string,
+    ssh-connect-cancelled: string,
 }
 
 export struct ConnectionDraft {
@@ -265,6 +276,13 @@ export component ShellWindow inherits Window {
     in-out property <string> connection-query;
     in-out property <int> connection-filter: 0;
     in-out property <string> group-filter;
+    in-out property <bool> ssh-login-open;
+    in-out property <int> ssh-login-index: -1;
+    in-out property <string> ssh-login-title;
+    in-out property <string> ssh-login-account;
+    in-out property <string> ssh-login-password;
+    in-out property <string> ssh-login-fingerprint;
+    in-out property <bool> ssh-login-unknown;
     in-out property <bool> connection-menu-open;
     in-out property <int> connection-menu-index: -1;
     in-out property <string> connection-menu-title;
@@ -315,6 +333,8 @@ export component ShellWindow inherits Window {
     callback new-tab-requested();
     callback files-dock-toggle();
     callback files-dock-open-full();
+    callback ssh-login-connect(int, string, string, string);
+    callback ssh-login-cancel();
     callback favorite-requested(int, bool);
     callback edit-connection(int);
     callback copy-address(int);
@@ -466,6 +486,16 @@ export component ShellWindow inherits Window {
         clipboard-source.select-all();
         clipboard-source.copy();
         clipboard-source.text = "";
+    }
+
+    public function open-ssh-login(source-index: int, title: string, account: string, fingerprint: string, unknown: bool) {
+        root.ssh-login-index = source-index;
+        root.ssh-login-title = title;
+        root.ssh-login-account = account;
+        root.ssh-login-fingerprint = fingerprint;
+        root.ssh-login-unknown = unknown;
+        root.ssh-login-password = "";
+        root.ssh-login-open = true;
     }
 
     public function open-connection-menu(source-index: int, title: string, favorite: bool, terminal: bool, files: bool, desktop: bool) {
@@ -1395,7 +1425,7 @@ export component ShellWindow inherits Window {
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                         vertical-stretch: 1;
-                                        text: root.text.preview-session;
+                                        text: root.text.connecting;
                                         color: Theme.subtle;
                                     }
                                     if root.terminal-pane-count > 1 && item.terminal-frames.length > 0: Rectangle {
@@ -2242,6 +2272,132 @@ export component ShellWindow inherits Window {
                 }
             }
 
+            }
+
+
+            if root.ssh-login-open: Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                background: Theme.scrim;
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => { }
+                }
+            }
+            if root.ssh-login-open: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: max(Theme.gap, (parent.height - self.height) / 2);
+                width: min(parent.width - Theme.gap * 2, 420px);
+                height: min(parent.height - Theme.gap * 2, login-layout.preferred-height + 2px);
+                background: Theme.panel;
+                border-color: Theme.line;
+                border-width: 1px;
+                border-radius: Theme.radius;
+                clip: true;
+
+                login-scope := FocusScope {
+                    key-pressed(event) => {
+                        if event.text == Key.Escape {
+                            root.ssh-login-cancel();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+
+                login-layout := VerticalLayout {
+                    padding: Theme.gap;
+                    spacing: Theme.small-gap;
+
+                    Text {
+                        text: root.ssh-login-title;
+                        color: Theme.foreground;
+                        font-size: 15px;
+                        font-weight: 650;
+                        overflow: elide;
+                        wrap: no-wrap;
+                    }
+
+                    Text {
+                        text: root.text.ssh-login-account;
+                        color: Theme.subtle;
+                        font-size: Theme.font-caption;
+                    }
+                    LineEdit {
+                        min-width: 0px;
+                        height: 34px;
+                        text <=> root.ssh-login-account;
+                    }
+
+                    Text {
+                        text: root.text.ssh-login-password;
+                        color: Theme.subtle;
+                        font-size: Theme.font-caption;
+                    }
+                    login-password := LineEdit {
+                        min-width: 0px;
+                        height: 34px;
+                        input-type: InputType.password;
+                        text <=> root.ssh-login-password;
+                        accepted => {
+                            if !root.ssh-login-password.is-empty && !root.busy {
+                                root.ssh-login-connect(root.ssh-login-index, root.ssh-login-account, root.ssh-login-password, "");
+                            }
+                        }
+                    }
+
+                    if root.ssh-login-unknown || !root.ssh-login-fingerprint.is-empty: Rectangle {
+                        background: Theme.surface;
+                        border-color: root.ssh-login-unknown ? Theme.danger : Theme.line;
+                        border-width: 1px;
+                        border-radius: Theme.small-radius;
+                        VerticalLayout {
+                            padding: Theme.small-gap;
+                            spacing: 4px;
+                            Text {
+                                text: root.ssh-login-unknown ? root.text.ssh-host-unknown : root.text.ssh-fingerprint;
+                                color: root.ssh-login-unknown ? Theme.danger : Theme.subtle;
+                                font-size: Theme.font-caption;
+                            }
+                            if !root.ssh-login-fingerprint.is-empty: Text {
+                                text: root.ssh-login-fingerprint;
+                                color: Theme.foreground;
+                                font-family: "monospace";
+                                font-size: Theme.font-caption;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.text.ssh-fingerprint-info;
+                                color: Theme.faint;
+                                font-size: Theme.font-caption;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        AppButton {
+                            text: root.text.cancel;
+                            ghost: true;
+                            compact: root.compact;
+                            clicked => { root.ssh-login-cancel(); }
+                        }
+                        AppButton {
+                            text: root.text.ssh-login-connect;
+                            primary: true;
+                            compact: root.compact;
+                            enabled: !root.busy && !root.ssh-login-account.is-empty;
+                            clicked => {
+                                root.ssh-login-connect(root.ssh-login-index, root.ssh-login-account, root.ssh-login-password, "");
+                            }
+                        }
+                    }
+                }
             }
 
             if root.connection-menu-open: Rectangle {

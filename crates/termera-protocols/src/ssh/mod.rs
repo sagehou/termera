@@ -576,7 +576,8 @@ impl SshConnection {
         })
     }
 
-    async fn open_resizable_shell(
+    /// Open a session channel whose PTY size can be changed after it starts.
+    pub async fn open_resizable_shell(
         self,
         stop: &CancellationToken,
     ) -> Result<TerminalTransport, Error> {

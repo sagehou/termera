@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
+
 settings-title = 設定
 language-label = 介面語言
 language-system-default = 跟隨系統
@@ -101,6 +102,18 @@ shell-terminal-no-matches = 沒有符合項目
 shell-terminal-broadcast = 廣播輸入
 shell-terminal-open-link = 開啟連結
 shell-terminal-link-open-error = 無法開啟連結。
+
+shell-ssh-login = SSH 登入
+shell-ssh-password = 密碼
+shell-ssh-connect = 連線
+shell-ssh-fingerprint = 已驗證的 SHA256 主機金鑰
+shell-ssh-fingerprint-info = 信任新金鑰前，請透過可信管道與主機核對這個值。
+shell-ssh-fingerprint-observed = 主機提供的金鑰
+shell-ssh-fingerprint-changed = 主機提供的金鑰與已儲存的不同。
+shell-ssh-host-unknown = 這台主機尚無已儲存的金鑰。請輸入你透過可信管道驗證的 SHA256 指紋。
+shell-ssh-auth-failed = 登入遭拒，請檢查帳號與密碼。
+shell-ssh-connect-failed = 無法建立 SSH 連線。
+shell-ssh-connect-cancelled = 已取消連線。
 
 workspace-page-title = 終端機工作區 · Termera
 workspace-skip-main = 跳至工作區

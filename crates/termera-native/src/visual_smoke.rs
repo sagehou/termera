@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Hosted visual acceptance using the real native shell and preview sessions.
-//! The fixture uses an in-memory database and never opens a network connection.
+//! Hosted visual acceptance using the real native shell.
+//! The fixture uses an in-memory database, a deterministic terminal transport
+//! and never opens a network connection.
 
 use std::{
     cell::RefCell,

@@ -1,6 +1,6 @@
 # Native shell
 
-P10 implements the Connections, Workspace, Activity and Settings surfaces in Slint. The shell uses the scoped Rust application service and SQLite settings. The first shell opens preview sessions so the workspace can be exercised before SSH and terminal integration. [P10 / #7](https://github.com/sagehou/termera/issues/7) · [Interaction specification](https://github.com/sagehou/termera/blob/docs/p10b-workflows/docs/PRODUCT_UX.md)
+P10 implements the Connections, Workspace, Activity and Settings surfaces in Slint. The shell uses the scoped Rust application service and SQLite settings. Terminal sessions are real: a local target runs the user's login shell in a native PTY, and an SSH target dials through `termera-protocols` with pinned host keys, the OS credential vault and a bounded connect timeout. A new SSH host shows the key it actually offered so the user can compare a real fingerprint before trusting it; the fingerprint is stored only after that confirmation. Smoke and screenshot runs substitute a deterministic in-process transport so captured pixels never depend on the build agent's login shell. [P10 / #7](https://github.com/sagehou/termera/issues/7) · [Interaction specification](https://github.com/sagehou/termera/blob/docs/p10b-workflows/docs/PRODUCT_UX.md)
 
 ## Run
 

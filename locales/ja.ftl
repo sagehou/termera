@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
+
 settings-title = 設定
 language-label = 表示言語
 language-system-default = システムに従う
@@ -101,6 +102,18 @@ shell-terminal-no-matches = 一致なし
 shell-terminal-broadcast = 入力をブロードキャスト
 shell-terminal-open-link = リンクを開く
 shell-terminal-link-open-error = リンクを開けませんでした。
+
+shell-ssh-login = SSH サインイン
+shell-ssh-password = パスワード
+shell-ssh-connect = 接続
+shell-ssh-fingerprint = 検証済みの SHA256 ホスト鍵
+shell-ssh-fingerprint-info = 新しい鍵を信頼する前に、信頼できる経路でホストとこの値を照合してください。
+shell-ssh-fingerprint-observed = ホストが提示した鍵
+shell-ssh-fingerprint-changed = 保存済みの鍵と異なる鍵が提示されました。
+shell-ssh-host-unknown = このホストの鍵は未保存です。信頼できる経路で確認した SHA256 フィンガープリントを入力してください。
+shell-ssh-auth-failed = サインインが拒否されました。アカウントとパスワードを確認してください。
+shell-ssh-connect-failed = SSH 接続を確立できませんでした。
+shell-ssh-connect-cancelled = 接続をキャンセルしました。
 
 workspace-page-title = ターミナルワークスペース · Termera
 workspace-skip-main = ワークスペースへ移動

@@ -32,16 +32,16 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 
 | Feature | Status | Notes |
 |---|---|---|
-| SSH | in-progress | Password, private key, local agent and keyboard-interactive authentication with strict host-key verification. [Provider checks](SSH.md) |
+| SSH | in-progress | Password, private key, local agent and keyboard-interactive authentication with strict host-key verification. The desktop terminal dials through the same provider: an unknown host shows the key it offered for out-of-band comparison, and trust is written only after confirmation. [Provider checks](SSH.md) |
 | Telnet | planned | Legacy device support |
 | Mosh | validating | UDP transport and roaming behavior |
 | Raw TCP | planned | Raw byte stream |
 | Serial | validating | Platform device access and configuration |
-| Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
+| Local shells | in-progress | The desktop shell starts the user's `$SHELL` (falling back to `/bin/sh`) in a native PTY and forwards resize events. Windows ConPTY and Android PTY adapters are not wired yet. |
 | VT terminal state and input encoding | in-progress | The pinned Ghostty parser publishes a bounded viewport and Slint displays styled cells. [Terminal runtime](TERMINAL.md) |
 | Inline terminal images | in-progress | Kitty RGB/RGBA placement and Slint composition are implemented. Sixel and iTerm2 image rendering remain deferred. [Terminal runtime](TERMINAL.md) |
 | WSL | planned | Windows only |
-| Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md). The session runtime verifies lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
+| Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment over real terminal sessions. [Native shell](NATIVE_SHELL.md). The session runtime verifies lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
 | Broadcast input | in-progress | Visible terminal panes in an active tab can explicitly opt in. [Terminal runtime](TERMINAL.md) |
 | Search and selection | in-progress | The native pane copies selected viewport text and jumps to literal matches across retained output. P05 exercised literal search and selected-text formatting. [Terminal runtime](TERMINAL.md) |
 | Terminal hyperlinks | in-progress | The desktop pane previews OSC 8 HTTP and HTTPS destinations and opens them on request. [Terminal runtime](TERMINAL.md) |

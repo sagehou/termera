@@ -12,8 +12,6 @@ use std::{
 
 #[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
-#[cfg(not(feature = "terminal"))]
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use termera_i18n::{
@@ -24,13 +22,20 @@ use termera_storage::SqliteStore;
 
 #[cfg(not(feature = "terminal"))]
 use crate::domain::{CapabilityFuture, SessionProvider, SessionStart, SessionState};
+
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+use crate::connector::{PendingLogins, TerminalConnector, fingerprint_label};
 #[cfg(feature = "terminal")]
 use crate::terminal::{PreviewTerminals, visible_text};
 use crate::{
     Application, AvailableConnection,
     domain::{
         Capability, ConnectionId, ConnectionOrganization, ConnectionProfile, ConnectionTarget,
-        Error, LocalePreference, Owner, RequestContext, SessionId, Store, TenantId, UserId,
+        Error, HostKeyStore, LocalePreference, Owner, RequestContext, SessionId, Store, TenantId,
+        UserId,
     },
     workspace::{SplitDirection, Workspace},
 };
@@ -78,6 +83,64 @@ mod visual_smoke;
 
 slint::include_modules!();
 
+/// Android has no PTY or SSH adapter in this shell yet, so it advertises no
+/// terminal capability instead of opening a preview session that cannot reach
+/// a real host.
+#[cfg(all(feature = "terminal", target_os = "android"))]
+struct UnsupportedConnector;
+
+#[cfg(all(feature = "terminal", target_os = "android"))]
+impl crate::domain::Connector for UnsupportedConnector {
+    fn capabilities(&self, _: &ConnectionTarget) -> &[Capability] {
+        &[]
+    }
+
+    fn connect<'a>(
+        &'a self,
+        _: crate::domain::Session,
+        _: &'a ConnectionProfile,
+        _: termera_session::ConnectMode,
+    ) -> crate::domain::CapabilityFuture<'a, Box<dyn termera_session::Transport>> {
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+}
+
+#[cfg(all(not(feature = "terminal"), not(target_os = "android")))]
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(all(not(feature = "terminal"), not(target_os = "android")))]
+#[derive(Default)]
+struct PreviewSessions(AtomicU64);
+
+#[cfg(all(not(feature = "terminal"), not(target_os = "android")))]
+impl SessionProvider for PreviewSessions {
+    fn capabilities(&self, _: &ConnectionTarget) -> &[Capability] {
+        &[Capability::Terminal]
+    }
+
+    fn start<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        _: ConnectionProfile,
+        _: Capability,
+    ) -> CapabilityFuture<'a, SessionStart> {
+        Box::pin(async move {
+            request.check()?;
+            let id = self
+                .0
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |number| {
+                    number.checked_add(1)
+                })
+                .map_err(|_| Error::ResourceExhausted)?
+                + 1;
+            Ok(SessionStart {
+                id: SessionId::new(u128::from(id))?,
+                state: SessionState::Active,
+            })
+        })
+    }
+}
+
 const WINDOW_WORKSPACE: i32 = 1;
 const WINDOW_FILES: i32 = 4;
 type Gui = Rc<RefCell<Shell>>;
@@ -109,6 +172,11 @@ struct Shell {
     files: android_files::Browser,
     #[cfg(feature = "terminal")]
     terminals: PreviewTerminals,
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    logins: Arc<PendingLogins>,
     #[cfg(all(
         feature = "terminal",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
@@ -194,6 +262,10 @@ impl Shell {
         let key = match error {
             Error::PermissionDenied => "shell-permission-denied",
             Error::ResourceExhausted => "shell-resource-limit",
+            Error::AuthenticationFailed => "shell-ssh-auth-failed",
+            Error::SshHostUnknown => "shell-ssh-host-unknown",
+            Error::SshHostKeyChanged => "shell-ssh-fingerprint-changed",
+            Error::Cancelled => "shell-ssh-connect-cancelled",
             _ => "shell-failed",
         };
         window.set_status(self.message(key));
@@ -269,7 +341,7 @@ impl Shell {
             license_text: message("shell-license-text"),
             about_copyright: message("shell-copyright"),
             about_warranty: message("shell-warranty"),
-            preview_session: message("shell-preview-session"),
+            connecting: message("shell-working"),
             working: message("shell-working"),
             capture_terminal: message("shell-terminal-capture"),
             release_terminal: message("shell-terminal-release"),
@@ -278,6 +350,17 @@ impl Shell {
             terminal_find: message("shell-terminal-find"),
             terminal_broadcast: message("shell-terminal-broadcast"),
             terminal_open_link: message("shell-terminal-open-link"),
+            ssh_login: message("shell-ssh-login"),
+            ssh_login_account: message("shell-username"),
+            ssh_login_password: message("shell-ssh-password"),
+            ssh_login_connect: message("shell-ssh-connect"),
+            ssh_fingerprint: message("shell-ssh-fingerprint"),
+            ssh_fingerprint_info: message("shell-ssh-fingerprint-info"),
+            ssh_fingerprint_observed: message("shell-ssh-fingerprint-observed"),
+            ssh_fingerprint_changed: message("shell-ssh-fingerprint-changed"),
+            ssh_host_unknown: message("shell-ssh-host-unknown"),
+            ssh_auth_failed: message("shell-ssh-auth-failed"),
+            ssh_connect_cancelled: message("shell-ssh-connect-cancelled"),
         });
         let mut choices = vec![message("language-system-default")];
         choices.extend(supported_languages().map(|tag| language_label(tag).unwrap_or(tag).into()));
@@ -645,6 +728,286 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
         state.borrow().report(window, Error::Unsupported);
         return;
     }
+    let profile = state
+        .borrow()
+        .profiles
+        .iter()
+        .find(|item| item.profile.id() == id)
+        .map(|item| item.profile.clone());
+    let Some(profile) = profile else {
+        return;
+    };
+    // An SSH terminal needs a verified host key and a credential before the
+    // session can start; both are collected explicitly instead of guessing.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    if let ConnectionTarget::Ssh {
+        host,
+        port,
+        username,
+    } = profile.target()
+    {
+        ask_ssh(
+            window,
+            state,
+            id,
+            host,
+            *port,
+            username.as_deref().unwrap_or_default(),
+            profile.name(),
+        );
+        return;
+    }
+    open_session(window, state, id, capability);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn ask_ssh(
+    window: &ShellWindow,
+    state: &Gui,
+    id: ConnectionId,
+    host: &str,
+    port: NonZeroU16,
+    account: &str,
+    title: &str,
+) {
+    let (store, owner) = {
+        let shell = state.borrow();
+        (shell.store.clone(), shell.owner)
+    };
+    let endpoint = match crate::domain::SshEndpoint::new(host, port) {
+        Ok(endpoint) => endpoint,
+        Err(error) => {
+            state.borrow().report(window, error);
+            return;
+        }
+    };
+    let account = account.to_owned();
+    let title = title.to_owned();
+    let weak = window.as_weak();
+    let gui = state.clone();
+    if slint::spawn_local(async move {
+        let trusted = store
+            .trusted_host_key(Shell::request(owner), &endpoint)
+            .await;
+        let Some(window) = weak.upgrade() else { return };
+        let fingerprint = match trusted {
+            Ok(Some(pin)) => (fingerprint_label(pin), false),
+            Ok(None) => {
+                // Show the key the host actually offered, so the user compares
+                // a real value through a trusted channel before accepting it.
+                let stop = CancellationToken::new();
+                match termera_protocols::ssh::inspect_host_key(&endpoint, &stop).await {
+                    Ok(observed) => (fingerprint_label(observed), true),
+                    Err(error) => {
+                        gui.borrow().report(&window, error);
+                        return;
+                    }
+                }
+            }
+            Err(error) => {
+                gui.borrow().report(&window, error);
+                return;
+            }
+        };
+        window.invoke_open_ssh_login(
+            id_index(&gui, id),
+            title.into(),
+            account.into(),
+            fingerprint.0.into(),
+            fingerprint.1,
+        );
+    })
+    .is_err()
+    {
+        state.borrow().report(window, Error::Unavailable);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn connect_ssh(
+    window: &ShellWindow,
+    state: &Gui,
+    index: i32,
+    account: &str,
+    password: &str,
+    fingerprint: &str,
+) {
+    if window.get_busy() {
+        return;
+    }
+    let profile = state
+        .borrow()
+        .profiles
+        .get(usize_index(index))
+        .map(|item| item.profile.clone());
+    let Some(profile) = profile else {
+        return;
+    };
+    let ConnectionTarget::Ssh {
+        host,
+        port,
+        username,
+    } = profile.target().clone()
+    else {
+        return;
+    };
+    let account = account.trim().to_owned();
+    if account.is_empty() {
+        window.set_status(state.borrow().message("shell-invalid-connection"));
+        return;
+    }
+    let supplied = match ParsePin::parse(fingerprint) {
+        Ok(pin) => pin,
+        Err(error) => {
+            state.borrow().report(window, error);
+            return;
+        }
+    };
+    // A blank field reuses the saved credential when the profile already has
+    // one, so a trusted host does not force the password to be retyped.
+    let typed = if password.is_empty() {
+        None
+    } else {
+        match termera_security::SecretBytes::new(password.as_bytes().to_vec()) {
+            Ok(secret) => Some(secret),
+            Err(_) => {
+                window.set_status(state.borrow().message("shell-ssh-auth-failed"));
+                return;
+            }
+        }
+    };
+    let (app, store, owner, logins) = {
+        let state = state.borrow();
+        (
+            state.app.clone(),
+            state.store.clone(),
+            state.owner,
+            state.logins.clone(),
+        )
+    };
+    let id = profile.id();
+    let organization = profile.organization().clone();
+    let name = profile.name().to_owned();
+    let username = Some(account.clone()).or(username);
+    let endpoint = match crate::domain::SshEndpoint::new(&host, port) {
+        Ok(endpoint) => endpoint,
+        Err(error) => {
+            state.borrow().report(window, error);
+            return;
+        }
+    };
+    let target = ConnectionTarget::Ssh {
+        host,
+        port,
+        username,
+    };
+    window.set_busy(true);
+    let weak = window.as_weak();
+    let gui = state.clone();
+    if slint::spawn_local(async move {
+        let result = async {
+            let saved = profile.credential();
+            let reference = match typed {
+                Some(secret) => logins.remember(owner, secret)?,
+                None => saved.ok_or(Error::AuthenticationFailed)?,
+            };
+            // Trust only a fingerprint the user obtained out of band.
+            if let Some(pin) = supplied {
+                match store
+                    .set_trusted_host_key(Shell::request(owner), &endpoint, None, Some(pin))
+                    .await
+                {
+                    Ok(()) | Err(Error::Conflict) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            let profile = ConnectionProfile::new(id, name, target, Some(reference))?
+                .with_organization(organization.clone());
+            app.save_connection(Shell::request(owner), profile.clone())
+                .await?;
+            let session = app
+                .open_session(Shell::request(owner), id, Capability::Terminal)
+                .await?;
+            let opened_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_secs() as i64);
+            let _ = store
+                .record_connection_opened(
+                    Shell::request(owner),
+                    termera_storage::RecentConnection {
+                        profile: id,
+                        opened_at_unix_seconds: opened_at,
+                    },
+                )
+                .await;
+            let profiles = app.list_connections(Shell::request(owner)).await?;
+            Ok((session, profiles))
+        }
+        .await;
+        let Some(window) = weak.upgrade() else { return };
+        window.set_busy(false);
+        let mut state = gui.borrow_mut();
+        match result {
+            Ok((session, profiles)) => {
+                state.profiles = profiles;
+                window.set_ssh_login_open(false);
+                window.set_ssh_login_password("".into());
+                let split = state.split;
+                match state.workspace.open_session(session, split) {
+                    Ok(()) => {
+                        state.split = None;
+                        if !state.recent.contains(&id) {
+                            state.recent.insert(0, id);
+                        }
+                        window.set_page(WINDOW_WORKSPACE);
+                    }
+                    Err(error) => state.report(&window, error),
+                }
+                state.render(&window);
+            }
+            Err(error) => {
+                let text = if error == Error::AuthenticationFailed {
+                    state.message("shell-ssh-auth-failed")
+                } else {
+                    state.message("shell-ssh-connect-failed")
+                };
+                window.set_status(text);
+                state.report(&window, error);
+            }
+        }
+    })
+    .is_err()
+    {
+        window.set_busy(false);
+        state.borrow().report(window, Error::Unavailable);
+    }
+}
+
+/// Parse an optional verified fingerprint typed by the user.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+struct ParsePin;
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+impl ParsePin {
+    fn parse(value: &str) -> Result<Option<[u8; 32]>, Error> {
+        let value = value.trim();
+        if value.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(termera_protocols::ssh::parse_fingerprint(value)?))
+    }
+}
+
+fn id_index(state: &Gui, id: ConnectionId) -> i32 {
+    state
+        .borrow()
+        .profiles
+        .iter()
+        .position(|item| item.profile.id() == id)
+        .map_or(-1, |index| index as i32)
+}
+
+fn open_session(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capability) {
     let (app, store, owner) = {
         let state = state.borrow();
         (state.app.clone(), state.store.clone(), state.owner)
@@ -1299,6 +1662,32 @@ fn bind(window: &ShellWindow, state: &Gui) {
     #[cfg(target_os = "android")]
     android_files::bind(window, state);
 
+    bind!(on_ssh_login_connect, |window,
+                                 state,
+                                 index,
+                                 account,
+                                 password,
+                                 pin| {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        connect_ssh(
+            &window,
+            state,
+            index,
+            account.as_str(),
+            password.as_str(),
+            pin.as_str(),
+        );
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            let _ = (index, account, password, pin);
+            window.set_ssh_login_open(false);
+        }
+    });
+    bind!(on_ssh_login_cancel, |window, _state| {
+        window.set_ssh_login_open(false);
+        window.set_ssh_login_password("".into());
+        window.set_status(SharedString::default());
+    });
     bind!(on_connection_requested, |window, state, index, code| {
         let id = state
             .borrow()
@@ -1701,53 +2090,6 @@ fn bind(window: &ShellWindow, state: &Gui) {
     }
 }
 
-pub(super) fn preview_capabilities(target: &ConnectionTarget) -> &'static [Capability] {
-    match target {
-        ConnectionTarget::LocalShell => &[Capability::Terminal],
-        ConnectionTarget::Ssh { .. } => &[Capability::Terminal],
-        ConnectionTarget::Vnc { .. }
-        | ConnectionTarget::Rdp { .. }
-        | ConnectionTarget::Spice { .. }
-        | ConnectionTarget::X11 { .. } => &[Capability::RemoteDesktop],
-        ConnectionTarget::Ftp { .. }
-        | ConnectionTarget::WebDav { .. }
-        | ConnectionTarget::S3 { .. } => &[Capability::FileTransfer],
-    }
-}
-
-#[cfg(not(feature = "terminal"))]
-#[derive(Default)]
-struct PreviewSessions(AtomicU64);
-
-#[cfg(not(feature = "terminal"))]
-impl SessionProvider for PreviewSessions {
-    fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
-        preview_capabilities(target)
-    }
-
-    fn start<'a>(
-        &'a self,
-        request: RequestContext<'a>,
-        _: ConnectionProfile,
-        _: Capability,
-    ) -> CapabilityFuture<'a, SessionStart> {
-        Box::pin(async move {
-            request.check()?;
-            let id = self
-                .0
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |number| {
-                    number.checked_add(1)
-                })
-                .map_err(|_| Error::ResourceExhausted)?
-                + 1;
-            Ok(SessionStart {
-                id: SessionId::new(u128::from(id))?,
-                state: SessionState::Active,
-            })
-        })
-    }
-}
-
 fn launch(
     database: &Path,
     languages: impl Fn() -> Vec<String> + 'static,
@@ -1774,15 +2116,40 @@ fn launch(
     )))]
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     let store = Arc::new(SqliteStore::open(database, runtime.handle().clone())?);
-    #[cfg(feature = "terminal")]
-    let (terminals, sessions) = PreviewTerminals::new(runtime.handle().clone())?;
-    #[cfg(not(feature = "terminal"))]
-    let sessions: Arc<dyn SessionProvider> = Arc::new(PreviewSessions::default());
-    let app = Application::new(store.clone(), sessions);
     let owner = Owner {
         tenant_id: TenantId::new(1)?,
         user_id: UserId::new(1)?,
     };
+    // Saved host keys and credentials are the same owner-scoped services the
+    // Files workspace already uses, so a terminal never bypasses trust checks.
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    let logins = Arc::new(PendingLogins::new());
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    let (terminals, sessions) = if mode == RunMode::Normal {
+        // A real shell: the owner's saved host keys and OS credential vault.
+        let keys: Arc<dyn crate::domain::HostKeyStore> = store.clone();
+        let connector = Arc::new(TerminalConnector::new(keys, logins.clone()));
+        PreviewTerminals::new(runtime.handle().clone(), connector)?
+    } else {
+        // Smoke and screenshot runs use the deterministic fixture transport so
+        // captured pixels never depend on the build agent's login shell.
+        PreviewTerminals::new(
+            runtime.handle().clone(),
+            Arc::new(crate::terminal::FixtureConnector),
+        )?
+    };
+    #[cfg(all(feature = "terminal", target_os = "android"))]
+    let (terminals, sessions) =
+        PreviewTerminals::new(runtime.handle().clone(), Arc::new(UnsupportedConnector))?;
+    #[cfg(not(feature = "terminal"))]
+    let sessions: Arc<dyn SessionProvider> = Arc::new(PreviewSessions::default());
+    let app = Application::new(store.clone(), sessions);
     let initial = runtime.block_on(app.locale_preference(Shell::request(owner)))?;
     let initial_settings = runtime.block_on(store.settings(Shell::request(owner)))?;
     let environment = languages();
@@ -1825,6 +2192,11 @@ fn launch(
         files: android_files::Browser::new(&activity, runtime.handle().clone())?,
         #[cfg(feature = "terminal")]
         terminals,
+        #[cfg(all(
+            feature = "terminal",
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        ))]
+        logins,
         #[cfg(all(
             feature = "terminal",
             any(target_os = "linux", target_os = "macos", target_os = "windows")
