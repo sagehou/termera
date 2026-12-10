@@ -1375,6 +1375,11 @@ export component ShellWindow inherits Window {
                                 }
                                 FileWorkspace {
                                     vertical-stretch: 1;
+                                    file-strings: root.file-strings;
+                                    entry-strings: root.files-entry-text;
+                                    preview-strings: root.files-preview-strings;
+                                    selection-strings: root.files-selection-text;
+                                    remote-strings: root.files-remote-text;
                                     compact: false;
                                     single-pane: true;
                                     single-side: 1;
