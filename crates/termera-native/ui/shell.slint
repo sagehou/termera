@@ -1432,23 +1432,23 @@ export component ShellWindow inherits Window {
                                             padding-left: 8px;
                                             padding-right: 4px;
                                             spacing: 6px;
-                                        Rectangle {
-                                            width: 7px;
-                                            height: 7px;
-                                            y: (parent.height - self.height) / 2;
-                                            border-radius: 4px;
-                                            background: item.active ? Theme.accent : Theme.faint;
-                                        }
-                                        AppButton {
-                                            horizontal-stretch: 1;
-                                            text: item.title;
-                                            ghost: true;
-                                            dense: true;
-                                            centered: false;
-                                            compact: root.compact;
-                                            enabled: !root.commands-open;
-                                            clicked => { root.pane-selected(item.id); }
-                                        }
+                                            alignment: start;
+                                            Rectangle {
+                                                width: 7px;
+                                                height: 7px;
+                                                y: (parent.height - self.height) / 2;
+                                                border-radius: 4px;
+                                                background: item.active ? Theme.accent : Theme.faint;
+                                            }
+                                            AppButton {
+                                                text: item.title;
+                                                ghost: true;
+                                                dense: true;
+                                                centered: false;
+                                                compact: root.compact;
+                                                enabled: !root.commands-open;
+                                                clicked => { root.pane-selected(item.id); }
+                                            }
                                         }
                                     }
                                     if item.terminal-frames.length == 0: Label {
