@@ -170,7 +170,10 @@ component TerminalPaneInputContent inherits VerticalLayout {
         capture := AppButton {
             text: root.captured ? root.release-label : root.capture-label;
             focus-request: root.capture-focus-request;
-            ghost: true;
+            icon: root.captured ? "" : "terminal";
+            // Entering capture is the primary action; leaving it is a release.
+            primary: !root.captured;
+            ghost: root.captured;
             dense: true;
             compact: root.compact;
             enabled: root.enabled && root.can-capture;
