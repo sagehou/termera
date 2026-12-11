@@ -1472,22 +1472,21 @@ export component ShellWindow inherits Window {
                                     }
                                     for terminal-frame in item.terminal-frames: ScrollView {
                                         vertical-stretch: 1;
-                                        // Terminals render from the content origin;
-                                        // only a small inset separates the first
-                                        // glyph row from the pane border.
-                                        padding: 6px;
-                                        // Account for the inset so the reported
-                                        // grid matches the space a shell sees.
+                                        // The viewport is inset from the pane so
+                                        // glyphs never touch the frame; the grid
+                                        // subtracts the same inset.
                                         property <length> inset: 12px;
                                         property <int> fit-columns: min(400, max(1, floor((self.visible-width - self.inset) / 9px)));
                                         property <int> fit-rows: min(200, max(1, floor((self.visible-height - self.inset) / 18px)));
                                         changed fit-columns => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
                                         changed fit-rows => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
-                                        content-width: max(self.visible-width, terminal-frame.columns * 9px);
-                                        content-height: max(self.visible-height, terminal-frame.rows.length * 18px);
+                                        content-width: max(self.visible-width, terminal-frame.columns * 9px) + self.inset;
+                                        content-height: max(self.visible-height, terminal-frame.rows.length * 18px) + self.inset;
                                         TerminalViewport {
-                                            width: max(parent.visible-width, terminal-frame.columns * 9px);
-                                            height: max(parent.visible-height, terminal-frame.rows.length * 18px);
+                                            x: self.inset / 2;
+                                            y: self.inset / 2;
+                                            width: max(parent.visible-width - self.inset, terminal-frame.columns * 9px);
+                                            height: max(parent.visible-height - self.inset, terminal-frame.rows.length * 18px);
                                             frame: terminal-frame;
                                             TouchArea {
                                                 width: parent.width;
