@@ -319,8 +319,8 @@ fn spawn_shell(
 fn spawn_shell(
     program: &std::ffi::OsStr,
     arguments: &[&'static str],
-    mut control: mpsc::Receiver<LocalControl>,
-    mut bridge: tokio::io::DuplexStream,
+    control: mpsc::Receiver<LocalControl>,
+    bridge: tokio::io::DuplexStream,
     runtime: &tokio::runtime::Handle,
 ) -> Result<(), Error> {
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -343,53 +343,63 @@ fn spawn_shell(
         .map_err(|_| Error::Unavailable)?;
     // The slave handle must be dropped or the console never reports exit.
     drop(pair.slave);
-    let mut reader = pair
-        .master
-        .try_clone_reader()
-        .map_err(|_| Error::Unavailable)?;
-    let mut writer = pair.master.take_writer().map_err(|_| Error::Unavailable)?;
-    let master = std::sync::Arc::new(pair.master);
-
-    // Console handles are blocking, so both directions run on worker threads
-    // and hand bytes to the async bridge through bounded channels.
+    // A ConPTY master is not `Send`, so it stays inside one thread that owns
+    // resizing, the child and both console handles.
+    let mut master = pair.master;
     let (output_tx, mut output_rx) = mpsc::channel::<Vec<u8>>(16);
     let (input_tx, mut input_rx) = mpsc::channel::<Vec<u8>>(16);
-    runtime.spawn_blocking(move || {
-        let reading = std::thread::spawn(move || {
-            let mut buffer = [0; CHUNK_BYTES];
-            loop {
-                match reader.read(&mut buffer) {
-                    Ok(0) | Err(_) => break,
-                    Ok(size) => {
-                        if output_tx.blocking_send(buffer[..size].to_vec()).is_err() {
-                            break;
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+
+    std::thread::Builder::new()
+        .name("termera-conpty".into())
+        .spawn(move || {
+            use std::io::{Read, Write};
+            let Ok(mut reader) = master.try_clone_reader() else {
+                let _ = done_tx.send(());
+                return;
+            };
+            let Ok(mut writer) = master.take_writer() else {
+                let _ = done_tx.send(());
+                return;
+            };
+            let reading = std::thread::spawn(move || {
+                let mut buffer = [0; CHUNK_BYTES];
+                loop {
+                    match reader.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(size) => {
+                            if output_tx.blocking_send(buffer[..size].to_vec()).is_err() {
+                                break;
+                            }
                         }
                     }
                 }
-            }
-        });
-        let writing = std::thread::spawn(move || {
-            while let Some(chunk) = input_rx.blocking_recv() {
-                if writer.write_all(&chunk).is_err() {
-                    break;
-                }
-            }
-        });
-        while let Some(request) = control.blocking_recv() {
-            let LocalControl::Resize(size) = request;
-            let _ = master.resize(PtySize {
-                rows: size.rows,
-                cols: size.columns,
-                pixel_width: 0,
-                pixel_height: 0,
             });
-        }
-        drop(child.kill());
-        drop(child.wait());
-        let _ = reading.join();
-        let _ = writing.join();
-    });
+            let writing = std::thread::spawn(move || {
+                while let Some(chunk) = input_rx.blocking_recv() {
+                    if writer.write_all(&chunk).is_err() {
+                        break;
+                    }
+                }
+            });
+            let mut control = control;
+            while let Some(LocalControl::Resize(size)) = control.blocking_recv() {
+                let _ = master.resize(PtySize {
+                    rows: size.rows,
+                    cols: size.columns,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                });
+            }
+            drop(child.kill());
+            drop(child.wait());
+            let _ = reading.join();
+            let _ = writing.join();
+            let _ = done_tx.send(());
+        })
+        .map_err(|_| Error::Unavailable)?;
 
+    let mut bridge = bridge;
     runtime.spawn(async move {
         let mut from_client = [0; CHUNK_BYTES];
         loop {
@@ -412,6 +422,7 @@ fn spawn_shell(
                 },
             }
         }
+        drop(done_rx);
     });
     Ok(())
 }
