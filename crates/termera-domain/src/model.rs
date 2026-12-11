@@ -86,10 +86,12 @@ pub enum LocalShellKind {
 }
 
 impl LocalShellKind {
-    /// The shells a host can actually offer, in menu order.
+    /// Whether this shell can run on the current host. `Default` always can,
+    /// because it resolves to the platform's own shell.
     pub const fn available(self) -> bool {
         match self {
-            Self::Default | Self::Bash => cfg!(not(windows)),
+            Self::Default => true,
+            Self::Bash => cfg!(not(windows)),
             Self::PowerShell | Self::Cmd => cfg!(windows),
         }
     }
@@ -628,7 +630,10 @@ mod tests {
             LocalShellKind::Cmd.available(),
             LocalShellKind::PowerShell.available()
         );
+        // Default is offered on every host so the first menu entry is a real
+        // choice, not a silently rewritten shell.
         assert!(LocalShellKind::Default.available());
+        assert!(LocalShellKind::Default.resolved().available());
         if cfg!(windows) {
             assert!(!LocalShellKind::Bash.available());
         } else {
