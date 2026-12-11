@@ -272,7 +272,8 @@ export component ShellWindow inherits Window {
     private property <bool> files-show-folder-action: root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open;
     private property <bool> files-show-choose-remote: !root.files-has-remote && !root.files-remote-open && !root.files-remote-text.choose.is-empty;
     private property <bool> form-name-invalid: root.name-input.is-empty;
-    private property <bool> form-address-invalid: root.form-protocol != 0 && root.address-input.is-empty;
+    // Every protocol except a local shell needs an address.
+    private property <bool> form-address-invalid: root.form-protocol != 4 && root.address-input.is-empty;
     in-out property <int> terminal-link-revision;
     in-out property <string> terminal-link;
     in-out property <string> terminal-search-result;
@@ -1085,7 +1086,7 @@ export component ShellWindow inherits Window {
                                     }
                                     HorizontalLayout {
                                         spacing: 6px;
-                                        for protocol[index] in ["SSH", "FTP", "WebDAV", "S3"]: AppButton {
+                                        for protocol[index] in ["SSH", "FTP", "WebDAV", "S3", "LOCAL"]: AppButton {
                                             text: protocol;
                                             selected: root.form-protocol == index;
                                             fill: true;
@@ -1099,6 +1100,7 @@ export component ShellWindow inherits Window {
                                                 root.bucket-input = "";
                                                 root.prefix-input = "";
                                                 root.form-tls = true;
+                                                if index == 4 { root.address-input = ""; }
                                             }
                                         }
                                     }
@@ -1165,8 +1167,8 @@ export component ShellWindow inherits Window {
                                             font-size: Theme.font-body-small;
                                         }
                                     }
-                                    // A shell only applies when no host is typed.
-                                    if root.form-protocol == 0 && root.address-input.is-empty: VerticalLayout {
+                                    // The shell applies to the Local protocol only.
+                                    if root.form-protocol == 4: VerticalLayout {
                                         spacing: 6px;
                                         Label { text: root.text.local-shell; font-size: 12px; }
                                         HorizontalLayout {
@@ -1181,7 +1183,7 @@ export component ShellWindow inherits Window {
                                             }
                                         }
                                     }
-                                    if root.form-protocol == 0 && !root.address-input.is-empty: VerticalLayout {
+                                    if root.form-protocol == 0: VerticalLayout {
                                         spacing: 5px;
                                         Label { text: root.text.username; font-size: 11px; }
                                         LineEdit {

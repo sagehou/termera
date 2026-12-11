@@ -1179,13 +1179,11 @@ fn connection_target(draft: &ConnectionDraft) -> Result<ConnectionTarget, Error>
     let address = draft.address.trim();
     let username = draft.username.trim();
     match draft.protocol {
-        // SSH keeps the established habit: an empty address is a local shell.
+        // A local shell is its own protocol; SSH always needs an address.
+        4 => Ok(ConnectionTarget::LocalShell {
+            shell: shell_choice(draft.local_shell),
+        }),
         0 => {
-            if address.is_empty() {
-                return Ok(ConnectionTarget::LocalShell {
-                    shell: shell_choice(draft.local_shell),
-                });
-            }
             let (host, port) = host_and_port(address, NonZeroU16::new(22).expect("SSH port"))?;
             Ok(ConnectionTarget::Ssh {
                 host,
@@ -1497,6 +1495,17 @@ fn edit_fields(
             region.clone(),
             bucket.clone(),
             prefix.clone(),
+            true,
+        ),
+        // A local shell is the LOCAL protocol, not SSH with a blank host.
+        ConnectionTarget::LocalShell { .. } => (
+            4,
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
             true,
         ),
         _ => (
