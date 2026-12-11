@@ -345,7 +345,7 @@ fn spawn_shell(
     drop(pair.slave);
     // A ConPTY master is not `Send`, so it stays inside one thread that owns
     // resizing, the child and both console handles.
-    let mut master = pair.master;
+    let master = pair.master;
     let (output_tx, mut output_rx) = mpsc::channel::<Vec<u8>>(16);
     let (input_tx, mut input_rx) = mpsc::channel::<Vec<u8>>(16);
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
