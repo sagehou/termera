@@ -157,12 +157,20 @@ async fn capture(
     window.set_ssh_login_open(false);
     settle().await?;
 
+    // A local shell shows the shell choice instead of a host field.
+    window.set_name_input("Local workspace".into());
+    window.set_address_input("".into());
+    window.set_username_input("".into());
+    window.set_form_shell(0);
+    window.set_creating(true);
+    settle().await?;
+    snapshot(window, output, "02-connection-form-local-en-dark", false)?;
+
     window.set_name_input("prod-web-02".into());
     window.set_address_input("10.12.21.23:22".into());
     window.set_username_input("deploy".into());
-    window.set_creating(true);
     settle().await?;
-    snapshot(window, output, "02-connection-form-en-dark", false)?;
+    snapshot(window, output, "02a-connection-form-ssh-en-dark", false)?;
     window.set_creating(false);
 
     window.set_page(1);

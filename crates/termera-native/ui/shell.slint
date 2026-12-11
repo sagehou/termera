@@ -1096,21 +1096,6 @@ export component ShellWindow inherits Window {
                                             }
                                         }
                                     }
-                                    if root.form-protocol == 0: VerticalLayout {
-                                        spacing: 6px;
-                                        Label { text: root.text.local-shell; font-size: 12px; }
-                                        HorizontalLayout {
-                                            spacing: 6px;
-                                            for label[index] in root.shell-labels: AppButton {
-                                                text: label;
-                                                selected: root.form-shell == index;
-                                                fill: true;
-                                                compact: root.compact;
-                                                enabled: !root.busy && !root.commands-open;
-                                                clicked => { root.form-shell = index; }
-                                            }
-                                        }
-                                    }
                                     VerticalLayout {
                                         spacing: 7px;
                                         Label { text: root.text.name; font-size: 12px; }
@@ -1172,6 +1157,22 @@ export component ShellWindow inherits Window {
                                             text: root.text.required-field;
                                             color: Theme.danger;
                                             font-size: Theme.font-body-small;
+                                        }
+                                    }
+                                    // A shell only applies when no host is typed.
+                                    if root.form-protocol == 0 && root.address-input.is-empty: VerticalLayout {
+                                        spacing: 6px;
+                                        Label { text: root.text.local-shell; font-size: 12px; }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            for label[index] in root.shell-labels: AppButton {
+                                                text: label;
+                                                selected: root.form-shell == index;
+                                                fill: true;
+                                                compact: root.compact;
+                                                enabled: !root.busy && !root.commands-open;
+                                                clicked => { root.form-shell = index; }
+                                            }
                                         }
                                     }
                                     if root.form-protocol == 0 && !root.address-input.is-empty: VerticalLayout {
