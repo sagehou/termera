@@ -3225,12 +3225,14 @@ mod tests {
 
     #[test]
     fn saved_ssh_endpoints_preserve_ipv6_and_explicit_ports() {
+        // A local shell is its own protocol; SSH requires a host.
         assert_eq!(
-            connection_target(&draft(0, " ")),
+            connection_target(&draft(4, "")),
             Ok(ConnectionTarget::LocalShell {
                 shell: LocalShellKind::Default
             })
         );
+        assert_eq!(connection_target(&draft(0, "")), Err(Error::InvalidInput));
         for (address, host, port) in [
             ("server.example", "server.example", 22),
             ("server.example:2222", "server.example", 2222),
