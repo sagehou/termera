@@ -55,6 +55,11 @@ jobs:
           ghostty_prefix="$RUNNER_TEMP/termera-ghostty"
           python3 proofs/ghostty-vt/install-pinned.py "$ghostty_prefix"
           echo "GHOSTTY_VT_DIR=$ghostty_prefix" >> "$GITHUB_ENV"
+          # Windows links the pinned engine as a DLL, so the test binaries need
+          # its directory on PATH to start at all.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            echo "$ghostty_prefix/bin" >> "$GITHUB_PATH"
+          fi
       - run: cargo clippy --locked -p termera-native --features shell-tests --all-targets -- -D warnings
       - run: cargo test --locked -p termera-native --features shell-tests
       # The terminal feature carries the platform PTY adapter, so it must
