@@ -2462,6 +2462,9 @@ fn run_smoke(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>>
             let result = check_window(&window, &gui).await;
             let close = window.hide().map_err(Into::into);
             *completed.borrow_mut() = Some(result.and(close));
+            // macOS keeps the loop alive after the window is hidden, so the
+            // smoke run must end it explicitly.
+            let _ = slint::quit_event_loop();
         }
     })?;
     slint::run_event_loop()?;

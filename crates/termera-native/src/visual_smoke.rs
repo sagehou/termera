@@ -49,6 +49,7 @@ pub(super) fn run(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdEr
             let result = capture(&window, &gui, &output).await;
             let close = window.hide().map_err(Into::into);
             *completed.borrow_mut() = Some(result.and(close));
+            let _ = slint::quit_event_loop();
         }
     })?;
     slint::run_event_loop()?;
