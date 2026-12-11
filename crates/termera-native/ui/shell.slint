@@ -1006,11 +1006,16 @@ export component ShellWindow inherits Window {
                                 VerticalLayout {
                                     for row[index] in root.connections: VerticalLayout {
                                         if row.group != (index > 0 ? root.connections[index - 1].group : "") && !(row.group.is-empty && root.connection-filter == 5): Rectangle {
-                                            height: 26px;
+                                            // Groups separate runs of hosts, so the
+                                            // heading sits on the canvas with air
+                                            // above it rather than touching the row.
+                                            height: 30px;
                                             background: Theme.canvas;
                                             Text {
                                                 x: 8px;
-                                                horizontal-stretch: 1;
+                                                width: parent.width - 16px;
+                                                y: 8px;
+                                                height: 18px;
                                                 text: row.group;
                                                 color: Theme.faint;
                                                 font-size: Theme.font-caption;

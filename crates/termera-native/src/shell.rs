@@ -446,11 +446,13 @@ impl Shell {
                         .target()
                     {
                         ConnectionTarget::LocalShell { shell } => {
-                            let name = shell_name(*shell);
-                            let label = if name.is_empty() {
-                                self.message("shell-local-shell")
-                            } else {
-                                format!("{} · {name}", self.message("shell-local-shell")).into()
+                            // The name column already says "Local shell", so
+                            // the address column carries only the program.
+                            let label = match shell.resolved() {
+                                LocalShellKind::Bash => "bash".into(),
+                                LocalShellKind::PowerShell => "PowerShell".into(),
+                                LocalShellKind::Cmd => "cmd".into(),
+                                LocalShellKind::Default => self.message("shell-local-shell"),
                             };
                             (label, "LOCAL".into())
                         }
@@ -1143,16 +1145,6 @@ fn host_and_port(address: &str, default_port: NonZeroU16) -> Result<(String, Non
 }
 
 /// The shells this host can start, in the order the form shows them.
-/// The short name of a resolved local shell, for row labels.
-fn shell_name(shell: LocalShellKind) -> &'static str {
-    match shell.resolved() {
-        LocalShellKind::Bash => "bash",
-        LocalShellKind::PowerShell => "PowerShell",
-        LocalShellKind::Cmd => "cmd",
-        LocalShellKind::Default => "",
-    }
-}
-
 /// Map a form index back to the offered shell.
 fn shell_choice(index: i32) -> LocalShellKind {
     local_shell_kinds()
