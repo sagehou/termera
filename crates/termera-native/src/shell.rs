@@ -3364,7 +3364,7 @@ mod tests {
             })
         );
         assert_eq!(
-            connection_target(&draft(4, "server.example")),
+            connection_target(&draft(9, "server.example")),
             Err(Error::InvalidInput)
         );
     }
