@@ -1317,11 +1317,13 @@ export component ShellWindow inherits Window {
                                     min-width: 0px;
                                     HorizontalLayout {
                                         spacing: 3px;
+                                        alignment: start;
                                         for title[index] in root.tab-labels: AppButton {
                                             text: title;
                                             icon: "terminal";
                                             selected: index == root.active-tab;
                                             compact: root.compact;
+                                            max-width: 200px;
                                             enabled: !root.commands-open;
                                             clicked => { root.tab-selected(index); }
                                         }

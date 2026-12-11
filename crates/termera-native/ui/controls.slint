@@ -75,6 +75,7 @@ export component AppButton inherits Rectangle {
     min-width: layout.min-width;
     preferred-width: layout.preferred-width;
     min-height: root.compact ? Theme.touch-height : root.dense ? Theme.dense-control-height : Theme.control-height;
+    max-height: root.compact ? Theme.touch-height : root.dense ? Theme.dense-control-height : Theme.control-height;
     horizontal-stretch: root.fill ? 1 : 0;
     vertical-stretch: 0;
     border-radius: Theme.small-radius;
