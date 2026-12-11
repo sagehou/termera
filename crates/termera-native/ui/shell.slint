@@ -1470,7 +1470,7 @@ export component ShellWindow inherits Window {
                                             toggled => { root.terminal-broadcast(item.id, self.checked); }
                                         }
                                     }
-                                    for terminal-frame in item.terminal-frames: ScrollView {
+                                    for terminal-frame in item.terminal-frames: view := ScrollView {
                                         vertical-stretch: 1;
                                         // The viewport is inset from the pane so
                                         // glyphs never touch the frame; the grid
@@ -1480,13 +1480,16 @@ export component ShellWindow inherits Window {
                                         property <int> fit-rows: min(200, max(1, floor((self.visible-height - self.inset) / 18px)));
                                         changed fit-columns => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
                                         changed fit-rows => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
-                                        content-width: max(self.visible-width, terminal-frame.columns * 9px) + 12px;
-                                        content-height: max(self.visible-height, terminal-frame.rows.length * 18px) + 12px;
+                                        // The scroll content equals the grid plus the
+                                        // inset, so a short line does not leave the
+                                        // viewport narrower than the pane.
+                                        content-width: max(self.visible-width, terminal-frame.columns * 9px + 12px);
+                                        content-height: max(self.visible-height, terminal-frame.rows.length * 18px + 12px);
                                         TerminalViewport {
                                             x: 6px;
                                             y: 6px;
-                                            width: max(parent.visible-width - 12px, terminal-frame.columns * 9px);
-                                            height: max(parent.visible-height - 12px, terminal-frame.rows.length * 18px);
+                                            width: max(view.visible-width - 12px, terminal-frame.columns * 9px);
+                                            height: max(view.visible-height - 12px, terminal-frame.rows.length * 18px);
                                             frame: terminal-frame;
                                             TouchArea {
                                                 width: parent.width;
