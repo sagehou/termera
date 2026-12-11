@@ -43,7 +43,9 @@ pub(super) struct FixtureConnector;
 impl Connector for FixtureConnector {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
         match target {
-            ConnectionTarget::LocalShell | ConnectionTarget::Ssh { .. } => &[Capability::Terminal],
+            ConnectionTarget::LocalShell { .. } | ConnectionTarget::Ssh { .. } => {
+                &[Capability::Terminal]
+            }
             _ => &[],
         }
     }

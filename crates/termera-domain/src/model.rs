@@ -74,9 +74,50 @@ pub enum Capability {
 
 /// A saved endpoint. Secret material is never part of a target; it is supplied
 /// through the owner-scoped secret store or typed when the connection opens.
+/// The local shell to start. `Default` follows the host: PowerShell on
+/// Windows, bash on macOS and Linux.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum LocalShellKind {
+    #[default]
+    Default,
+    Bash,
+    PowerShell,
+    Cmd,
+}
+
+impl LocalShellKind {
+    /// The shells a host can actually offer, in menu order.
+    pub const fn available(self) -> bool {
+        match self {
+            Self::Default | Self::Bash => cfg!(not(windows)),
+            Self::PowerShell | Self::Cmd => cfg!(windows),
+        }
+    }
+
+    /// The shell this host starts when the profile does not name one.
+    pub const fn platform_default() -> Self {
+        if cfg!(windows) {
+            Self::PowerShell
+        } else {
+            Self::Bash
+        }
+    }
+
+    /// Resolve `Default` to the host's shell.
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::Default => Self::platform_default(),
+            named => named,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConnectionTarget {
-    LocalShell,
+    /// A local shell; `shell` selects the program or the host default.
+    LocalShell {
+        shell: LocalShellKind,
+    },
     Ssh {
         host: String,
         port: NonZeroU16,
@@ -296,7 +337,7 @@ pub(crate) fn valid_host(host: &str) -> bool {
 
 fn valid_target(target: &ConnectionTarget) -> bool {
     match target {
-        ConnectionTarget::LocalShell => true,
+        ConnectionTarget::LocalShell { .. } => true,
         ConnectionTarget::Ssh { host, username, .. } => {
             valid_host(host) && username.as_deref().is_none_or(valid_label)
         }
@@ -557,9 +598,42 @@ mod tests {
             );
         }
         assert_eq!(
-            ConnectionProfile::new(id, " \n".into(), ConnectionTarget::LocalShell, None),
+            ConnectionProfile::new(
+                id,
+                " \n".into(),
+                ConnectionTarget::LocalShell {
+                    shell: LocalShellKind::Default
+                },
+                None
+            ),
             Err(Error::InvalidInput)
         );
+    }
+
+    #[test]
+    fn local_shell_default_follows_the_host() {
+        assert_eq!(
+            LocalShellKind::Default.resolved(),
+            LocalShellKind::platform_default()
+        );
+        let expected = if cfg!(windows) {
+            LocalShellKind::PowerShell
+        } else {
+            LocalShellKind::Bash
+        };
+        assert_eq!(LocalShellKind::platform_default(), expected);
+        // Only the host's own shells are offered, so no row can start a shell
+        // the platform cannot run.
+        assert_eq!(
+            LocalShellKind::Cmd.available(),
+            LocalShellKind::PowerShell.available()
+        );
+        assert!(LocalShellKind::Default.available());
+        if cfg!(windows) {
+            assert!(!LocalShellKind::Bash.available());
+        } else {
+            assert!(!LocalShellKind::Cmd.available());
+        }
     }
 
     #[test]
@@ -777,7 +851,12 @@ mod tests {
             },
         ];
         assert!(browsable.iter().all(ConnectionTarget::supports_files));
-        assert!(!ConnectionTarget::LocalShell.supports_files());
+        assert!(
+            !ConnectionTarget::LocalShell {
+                shell: LocalShellKind::Default
+            }
+            .supports_files()
+        );
         assert!(
             !ConnectionTarget::Vnc {
                 host: "host.example".into(),

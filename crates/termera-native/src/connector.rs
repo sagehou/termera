@@ -14,8 +14,8 @@ use std::{
 };
 
 use crate::domain::{
-    Capability, CapabilityFuture, ConnectionProfile, ConnectionTarget, Error, HostKeyStore, Owner,
-    RequestContext, SecretRef, Session, SshEndpoint,
+    Capability, CapabilityFuture, ConnectionProfile, ConnectionTarget, Error, HostKeyStore,
+    LocalShellKind, Owner, RequestContext, SecretRef, Session, SshEndpoint,
 };
 use termera_protocols::ssh::{Authentication, SshOptions, SshProvider, format_fingerprint};
 use termera_security::{OsVault, SecretBytes, SecretStore};
@@ -161,7 +161,16 @@ impl TerminalConnector {
 impl Connector for TerminalConnector {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
         match target {
-            ConnectionTarget::LocalShell | ConnectionTarget::Ssh { .. } => &[Capability::Terminal],
+            ConnectionTarget::LocalShell { shell } => {
+                // A shell this host cannot run is not advertised, so the row
+                // never offers an action that must fail afterwards.
+                if shell.resolved().available() {
+                    &[Capability::Terminal]
+                } else {
+                    &[]
+                }
+            }
+            ConnectionTarget::Ssh { .. } => &[Capability::Terminal],
             _ => &[],
         }
     }
@@ -188,7 +197,7 @@ impl Connector for TerminalConnector {
                 return Err(Error::Unsupported);
             }
             match profile.target() {
-                ConnectionTarget::LocalShell => local_shell(),
+                ConnectionTarget::LocalShell { shell } => local_shell(*shell),
                 ConnectionTarget::Ssh { .. } => {
                     self.ssh(session, profile, &CancellationToken::new()).await
                 }
@@ -211,21 +220,29 @@ pub(super) fn fingerprint_label(value: [u8; 32]) -> String {
     format_fingerprint(value)
 }
 
-#[cfg(not(unix))]
-fn local_shell() -> Result<TerminalTransport, Error> {
-    // A Windows local shell needs a ConPTY adapter; report the gap instead of
-    // opening a session that cannot accept input.
-    Err(Error::Unsupported)
+/// The program and arguments a local shell runs.
+fn shell_command(kind: LocalShellKind) -> Result<(std::ffi::OsString, Vec<&'static str>), Error> {
+    let kind = kind.resolved();
+    if !kind.available() {
+        return Err(Error::Unsupported);
+    }
+    match kind {
+        LocalShellKind::Bash => Ok((std::ffi::OsString::from("bash"), vec!["-l"])),
+        LocalShellKind::PowerShell => Ok((
+            std::ffi::OsString::from("powershell.exe"),
+            vec!["-NoLogo", "-NoExit"],
+        )),
+        LocalShellKind::Cmd => Ok((std::ffi::OsString::from("cmd.exe"), Vec::new())),
+        LocalShellKind::Default => Err(Error::Unsupported),
+    }
 }
 
-#[cfg(unix)]
-fn local_shell() -> Result<TerminalTransport, Error> {
+fn local_shell(kind: LocalShellKind) -> Result<TerminalTransport, Error> {
+    let (program, arguments) = shell_command(kind)?;
     let runtime = tokio::runtime::Handle::try_current().map_err(|_| Error::Internal)?;
     let (controller, control) = mpsc::channel::<LocalControl>(8);
     let (io, bridge) = duplex(CHUNK_BYTES * 2);
-    // The resize closure keeps the sender alive for the whole session; the
-    // worker exits when the transport and that closure are both dropped.
-    spawn_shell(control, bridge, &runtime)?;
+    spawn_shell(&program, &arguments, control, bridge, &runtime)?;
     let resizing = Box::new(move |size: PtySize| {
         let controller = controller.clone();
         Box::pin(async move {
@@ -241,23 +258,21 @@ fn local_shell() -> Result<TerminalTransport, Error> {
     })
 }
 
-#[cfg(unix)]
 enum LocalControl {
     Resize(PtySize),
 }
 
 #[cfg(unix)]
 fn spawn_shell(
+    program: &std::ffi::OsStr,
+    arguments: &[&'static str],
     mut control: mpsc::Receiver<LocalControl>,
     mut bridge: tokio::io::DuplexStream,
     runtime: &tokio::runtime::Handle,
 ) -> Result<(), Error> {
     let (pty, pts) = pty_process::open().map_err(|_| Error::Unavailable)?;
-    let shell = std::env::var_os("SHELL")
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "/bin/sh".into());
-    let command = pty_process::Command::new(&shell)
-        .arg("-l")
+    let command = pty_process::Command::new(program)
+        .args(arguments)
         .env("TERM", "xterm-256color");
     let mut child = command.spawn(pts).map_err(|_| Error::Unavailable)?;
     let (mut reader, mut writer) = pty.into_split();
@@ -298,6 +313,109 @@ fn spawn_shell(
     Ok(())
 }
 
+/// ConPTY carries a real console session, which PowerShell and cmd both need
+/// for prompts, colours and full-screen programs.
+#[cfg(windows)]
+fn spawn_shell(
+    program: &std::ffi::OsStr,
+    arguments: &[&'static str],
+    mut control: mpsc::Receiver<LocalControl>,
+    mut bridge: tokio::io::DuplexStream,
+    runtime: &tokio::runtime::Handle,
+) -> Result<(), Error> {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|_| Error::Unavailable)?;
+    let mut command = CommandBuilder::new(program);
+    for argument in arguments {
+        command.arg(argument);
+    }
+    let mut child = pair
+        .slave
+        .spawn_command(command)
+        .map_err(|_| Error::Unavailable)?;
+    // The slave handle must be dropped or the console never reports exit.
+    drop(pair.slave);
+    let mut reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|_| Error::Unavailable)?;
+    let mut writer = pair.master.take_writer().map_err(|_| Error::Unavailable)?;
+    let master = std::sync::Arc::new(pair.master);
+
+    // Console handles are blocking, so both directions run on worker threads
+    // and hand bytes to the async bridge through bounded channels.
+    let (output_tx, mut output_rx) = mpsc::channel::<Vec<u8>>(16);
+    let (input_tx, mut input_rx) = mpsc::channel::<Vec<u8>>(16);
+    runtime.spawn_blocking(move || {
+        let reading = std::thread::spawn(move || {
+            let mut buffer = [0; CHUNK_BYTES];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(size) => {
+                        if output_tx.blocking_send(buffer[..size].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        let writing = std::thread::spawn(move || {
+            while let Some(chunk) = input_rx.blocking_recv() {
+                if writer.write_all(&chunk).is_err() {
+                    break;
+                }
+            }
+        });
+        while let Some(request) = control.blocking_recv() {
+            let LocalControl::Resize(size) = request;
+            let _ = master.resize(PtySize {
+                rows: size.rows,
+                cols: size.columns,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        }
+        drop(child.kill());
+        drop(child.wait());
+        let _ = reading.join();
+        let _ = writing.join();
+    });
+
+    runtime.spawn(async move {
+        let mut from_client = [0; CHUNK_BYTES];
+        loop {
+            tokio::select! {
+                read = bridge.read(&mut from_client) => match read {
+                    Ok(0) | Err(_) => break,
+                    Ok(size) => {
+                        if input_tx.send(from_client[..size].to_vec()).await.is_err() {
+                            break;
+                        }
+                    }
+                },
+                chunk = output_rx.recv() => match chunk {
+                    Some(chunk) => {
+                        if bridge.write_all(&chunk).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
+                },
+            }
+        }
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +425,37 @@ mod tests {
         Owner {
             tenant_id: TenantId::new(1).unwrap(),
             user_id: UserId::new(user).unwrap(),
+        }
+    }
+
+    #[test]
+    fn shell_commands_are_platform_specific() {
+        // The host's default resolves to its real program.
+        let (program, arguments) = shell_command(LocalShellKind::Default).unwrap();
+        if cfg!(windows) {
+            assert_eq!(program, std::ffi::OsString::from("powershell.exe"));
+            assert_eq!(arguments, ["-NoLogo", "-NoExit"]);
+        } else {
+            assert_eq!(program, std::ffi::OsString::from("bash"));
+            assert_eq!(arguments, ["-l"]);
+        }
+        assert_eq!(
+            shell_command(LocalShellKind::PowerShell)
+                .map(|(program, _)| program)
+                .ok(),
+            cfg!(windows).then(|| std::ffi::OsString::from("powershell.exe"))
+        );
+        assert_eq!(
+            shell_command(LocalShellKind::Cmd)
+                .map(|(program, _)| program)
+                .ok(),
+            cfg!(windows).then(|| std::ffi::OsString::from("cmd.exe"))
+        );
+        // A shell the host cannot start is refused before a PTY is opened.
+        if cfg!(windows) {
+            assert_eq!(shell_command(LocalShellKind::Bash), Err(Error::Unsupported));
+        } else {
+            assert_eq!(shell_command(LocalShellKind::Cmd), Err(Error::Unsupported));
         }
     }
 
@@ -353,7 +502,9 @@ mod tests {
         let profile = ConnectionProfile::new(
             crate::domain::ConnectionId::new(1).unwrap(),
             "Local".into(),
-            ConnectionTarget::LocalShell,
+            ConnectionTarget::LocalShell {
+                shell: LocalShellKind::Default,
+            },
             None,
         )
         .unwrap();

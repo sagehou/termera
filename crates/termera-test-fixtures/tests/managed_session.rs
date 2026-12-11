@@ -57,8 +57,15 @@ async fn opening_via_web_v1_starts_the_managed_transport() {
     ));
     let app = Application::new(Arc::new(MemoryStore::default()), manager.clone());
     let id = ConnectionId::new(1).unwrap();
-    let profile =
-        ConnectionProfile::new(id, "Fixture".into(), ConnectionTarget::LocalShell, None).unwrap();
+    let profile = ConnectionProfile::new(
+        id,
+        "Fixture".into(),
+        ConnectionTarget::LocalShell {
+            shell: LocalShellKind::Default,
+        },
+        None,
+    )
+    .unwrap();
     app.save_connection(request, profile).await.unwrap();
     let started = Service::new(&app)
         .open_session(

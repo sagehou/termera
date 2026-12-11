@@ -72,6 +72,7 @@ export struct ShellStrings {
     terminal-broadcast: string,
     terminal-open-link: string,
     files-open-full: string,
+    local-shell: string,
     group: string,
     favorite: string,
     unfavorite: string,
@@ -115,6 +116,7 @@ export struct ConnectionDraft {
     bucket: string,
     prefix: string,
     explicit-tls: bool,
+    local-shell: int,
 }
 
 export struct ConnectionRow {
@@ -318,6 +320,8 @@ export component ShellWindow inherits Window {
     in-out property <string> bucket-input;
     in-out property <string> prefix-input;
     in-out property <int> form-protocol: 0;
+    in-out property <int> form-shell: 0;
+    in property <[string]> shell-labels;
     in-out property <bool> form-tls: true;
     callback connection-requested(int, int);
     callback split-requested(int);
@@ -783,6 +787,7 @@ export component ShellWindow inherits Window {
                                 root.prefix-input = "";
                                 root.group-input = "";
                                 root.tags-input = "";
+                                root.form-shell = 0;
                                 root.creating = true;
                             }
                         }
@@ -1091,6 +1096,21 @@ export component ShellWindow inherits Window {
                                             }
                                         }
                                     }
+                                    if root.form-protocol == 0: VerticalLayout {
+                                        spacing: 6px;
+                                        Label { text: root.text.local-shell; font-size: 12px; }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            for label[index] in root.shell-labels: AppButton {
+                                                text: label;
+                                                selected: root.form-shell == index;
+                                                fill: true;
+                                                compact: root.compact;
+                                                enabled: !root.busy && !root.commands-open;
+                                                clicked => { root.form-shell = index; }
+                                            }
+                                        }
+                                    }
                                     VerticalLayout {
                                         spacing: 7px;
                                         Label { text: root.text.name; font-size: 12px; }
@@ -1264,6 +1284,7 @@ export component ShellWindow inherits Window {
                                                     bucket: root.bucket-input,
                                                     prefix: root.prefix-input,
                                                     explicit-tls: root.form-tls,
+                                                    local-shell: root.form-shell,
                                                 });
                                             }
                                         }

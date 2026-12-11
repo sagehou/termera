@@ -140,7 +140,9 @@ async fn harness() -> (
     let profile = ConnectionProfile::new(
         ConnectionId::new(1).unwrap(),
         "lrzsz fixture".into(),
-        ConnectionTarget::LocalShell,
+        ConnectionTarget::LocalShell {
+            shell: LocalShellKind::Default,
+        },
         None,
     )
     .unwrap();

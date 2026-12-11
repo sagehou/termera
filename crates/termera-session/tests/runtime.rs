@@ -104,7 +104,9 @@ async fn start(manager: &SessionManager) -> Result<SessionId, Error> {
     let profile = ConnectionProfile::new(
         ConnectionId::new(1).unwrap(),
         "Fixture".into(),
-        ConnectionTarget::LocalShell,
+        ConnectionTarget::LocalShell {
+            shell: LocalShellKind::Default,
+        },
         None,
     )?;
     let request = RequestContext::new(owner(1), Instant::now() + Duration::from_secs(5), &|| false);

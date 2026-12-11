@@ -60,6 +60,7 @@ shell-license-text = GNU 一般公衆利用許諾書 第 3 版
 shell-copyright = Copyright © 2026 Termera contributors.
 shell-warranty = Termera には保証がありません。GPL 第 3 版の条件で再配布および改変できます。
 shell-local-shell = ローカルシェル
+shell-shell-default = 既定のシェル
 shell-detached = 分離済み
 shell-active = 実行中
 shell-inactive = 未接続

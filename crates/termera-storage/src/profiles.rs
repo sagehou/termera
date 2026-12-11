@@ -5,14 +5,48 @@ use std::num::NonZeroU16;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use termera_domain::{
-    CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, LocalePreference,
-    Owner, RequestContext, SecretRef, Store,
+    CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, LocalShellKind,
+    LocalePreference, Owner, RequestContext, SecretRef, Store,
 };
 
 use crate::{SqliteStore, database::database_error};
 
 pub(crate) const MAX_PROFILES: usize = 512;
 const MAX_METADATA_BYTES: usize = 4096;
+
+/// The persisted spelling of a local shell choice. An unknown value falls back
+/// to the host default rather than rejecting the whole saved profile.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum StoredShell {
+    #[default]
+    Default,
+    Bash,
+    PowerShell,
+    Cmd,
+}
+
+impl From<LocalShellKind> for StoredShell {
+    fn from(shell: LocalShellKind) -> Self {
+        match shell {
+            LocalShellKind::Default => Self::Default,
+            LocalShellKind::Bash => Self::Bash,
+            LocalShellKind::PowerShell => Self::PowerShell,
+            LocalShellKind::Cmd => Self::Cmd,
+        }
+    }
+}
+
+impl From<StoredShell> for LocalShellKind {
+    fn from(shell: StoredShell) -> Self {
+        match shell {
+            StoredShell::Default => Self::Default,
+            StoredShell::Bash => Self::Bash,
+            StoredShell::PowerShell => Self::PowerShell,
+            StoredShell::Cmd => Self::Cmd,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,7 +82,11 @@ impl Organization {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "protocol", rename_all = "snake_case", deny_unknown_fields)]
 enum Target {
-    LocalShell,
+    #[serde(rename = "local_shell")]
+    LocalShell {
+        #[serde(default)]
+        shell: StoredShell,
+    },
     Ssh {
         host: String,
         port: NonZeroU16,
@@ -98,7 +136,9 @@ enum Target {
 impl ProfileMetadata {
     pub(crate) fn from_profile(profile: &ConnectionProfile) -> Self {
         let target = match profile.target() {
-            ConnectionTarget::LocalShell => Target::LocalShell,
+            ConnectionTarget::LocalShell { shell } => Target::LocalShell {
+                shell: StoredShell::from(*shell),
+            },
             ConnectionTarget::Ssh {
                 host,
                 port,
@@ -182,7 +222,9 @@ impl ProfileMetadata {
         credential: Option<SecretRef>,
     ) -> Result<ConnectionProfile, Error> {
         let target = match self.target {
-            Target::LocalShell => ConnectionTarget::LocalShell,
+            Target::LocalShell { shell } => ConnectionTarget::LocalShell {
+                shell: shell.into(),
+            },
             Target::Ssh {
                 host,
                 port,
@@ -503,6 +545,42 @@ mod tests {
         assert_eq!(profile.organization().group(), None);
         assert!(profile.organization().tags().is_empty());
         assert!(!profile.organization().favorite());
+    }
+
+    #[test]
+    fn local_shell_choice_round_trips_and_legacy_rows_default() {
+        for shell in [
+            LocalShellKind::Default,
+            LocalShellKind::Bash,
+            LocalShellKind::PowerShell,
+            LocalShellKind::Cmd,
+        ] {
+            let profile = ConnectionProfile::new(
+                ConnectionId::new(3).unwrap(),
+                "Local".into(),
+                ConnectionTarget::LocalShell { shell },
+                None,
+            )
+            .unwrap();
+            let json = serde_json::to_string(&ProfileMetadata::from_profile(&profile)).unwrap();
+            let restored: ProfileMetadata = serde_json::from_str(&json).unwrap();
+            assert_eq!(
+                restored.into_profile(profile.id(), None).unwrap().target(),
+                &ConnectionTarget::LocalShell { shell }
+            );
+        }
+        // A profile saved before shells were selectable has no `shell` field.
+        let legacy = r#"{"name":"old","target":{"protocol":"local_shell"}}"#;
+        let decoded: ProfileMetadata = serde_json::from_str(legacy).unwrap();
+        assert_eq!(
+            decoded
+                .into_profile(ConnectionId::new(4).unwrap(), None)
+                .unwrap()
+                .target(),
+            &ConnectionTarget::LocalShell {
+                shell: LocalShellKind::Default
+            }
+        );
     }
 
     #[test]

@@ -349,7 +349,7 @@ pub(super) fn protocol_of(target: &ConnectionTarget) -> Option<RemoteProtocol> {
         ConnectionTarget::Ftp { .. } => Some(RemoteProtocol::Ftp),
         ConnectionTarget::WebDav { .. } => Some(RemoteProtocol::WebDav),
         ConnectionTarget::S3 { .. } => Some(RemoteProtocol::S3),
-        ConnectionTarget::LocalShell
+        ConnectionTarget::LocalShell { .. }
         | ConnectionTarget::Vnc { .. }
         | ConnectionTarget::Rdp { .. }
         | ConnectionTarget::Spice { .. }
@@ -384,7 +384,7 @@ pub(super) fn label(profile: &ConnectionProfile) -> String {
                 format!("{name} · {bucket}/{prefix}")
             }
         }
-        ConnectionTarget::LocalShell
+        ConnectionTarget::LocalShell { .. }
         | ConnectionTarget::Vnc { .. }
         | ConnectionTarget::Rdp { .. }
         | ConnectionTarget::Spice { .. }
@@ -496,7 +496,7 @@ impl Login {
                     None,
                 )
             }
-            ConnectionTarget::LocalShell
+            ConnectionTarget::LocalShell { .. }
             | ConnectionTarget::Vnc { .. }
             | ConnectionTarget::Rdp { .. }
             | ConnectionTarget::Spice { .. }
@@ -643,7 +643,7 @@ impl Login {
                     shutdown,
                 )?)))
             }
-            ConnectionTarget::LocalShell
+            ConnectionTarget::LocalShell { .. }
             | ConnectionTarget::Vnc { .. }
             | ConnectionTarget::Rdp { .. }
             | ConnectionTarget::Spice { .. }
@@ -866,7 +866,14 @@ mod tests {
     #[test]
     fn remote_logins_reject_local_targets_and_oversized_secrets() {
         assert!(matches!(
-            Login::new(&profile(ConnectionTarget::LocalShell), "user", "secret", ""),
+            Login::new(
+                &profile(ConnectionTarget::LocalShell {
+                    shell: crate::domain::LocalShellKind::Default,
+                }),
+                "user",
+                "secret",
+                ""
+            ),
             Err(Error::Unsupported)
         ));
         let oversized = "s".repeat(MAX_SECRET_BYTES + 1);

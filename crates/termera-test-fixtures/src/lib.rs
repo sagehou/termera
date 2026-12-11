@@ -140,7 +140,7 @@ impl MockSessionProvider {
 impl SessionProvider for MockSessionProvider {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
         match target {
-            ConnectionTarget::LocalShell => &[Capability::Terminal],
+            ConnectionTarget::LocalShell { .. } => &[Capability::Terminal],
             ConnectionTarget::Ssh { .. } => &[Capability::Terminal, Capability::FileTransfer],
             ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
             ConnectionTarget::Rdp { .. }

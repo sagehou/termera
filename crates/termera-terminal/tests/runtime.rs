@@ -78,7 +78,9 @@ impl TerminalFixture {
         let profile = ConnectionProfile::new(
             ConnectionId::new(1).unwrap(),
             "Fixture".into(),
-            ConnectionTarget::LocalShell,
+            ConnectionTarget::LocalShell {
+                shell: LocalShellKind::Default,
+            },
             None,
         )
         .unwrap();

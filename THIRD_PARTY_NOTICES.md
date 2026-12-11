@@ -5,7 +5,7 @@
 Termera is licensed under `GPL-3.0-only`. The Rust crates below are linked
 into Termera binaries or into the served Web module. Each crate keeps its own
 license and copyright; this file records the reviewed terms and the release
-targets that reach each crate. The inventory covers 790 packages
+targets that reach each crate. The inventory covers 799 packages
 resolved from `Cargo.lock` for Windows x64, macOS Intel and Apple Silicon,
 Linux x64 and ARM64, and Android ARM64.
 
@@ -26,8 +26,9 @@ Linux x64 and ARM64, and Android ARM64.
 | `Apache-2.0 OR MIT` | 111 | Permissive, GPLv3-compatible. |
 | `Apache-2.0 WITH LLVM-exception` | 1 | Permissive, GPLv3-compatible. |
 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | 14 | Permissive, GPLv3-compatible. |
-| `Apache-2.0/MIT` | 6 | Select Apache-2.0. |
+| `Apache-2.0/MIT` | 7 | Select Apache-2.0. |
 | `BSD-2-Clause` | 1 | Permissive, GPLv3-compatible. |
+| `BSD-2-Clause OR Apache-2.0` | 1 | Select BSD-2-Clause; both alternatives are GPLv3-compatible. |
 | `BSD-2-Clause OR Apache-2.0 OR MIT` | 2 | Permissive, GPLv3-compatible. |
 | `BSD-3-Clause` | 9 | Permissive, GPLv3-compatible. |
 | `BSD-3-Clause OR Apache-2.0` | 2 | Permissive, GPLv3-compatible. |
@@ -38,13 +39,13 @@ Linux x64 and ARM64, and Android ARM64.
 | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | 14 | Select GPL-3.0-only, as ADR-011 records. |
 | `ISC` | 3 | Permissive, GPLv3-compatible. |
 | `ISC-style license file` | 1 | Berkeley-style ISC text shipped as the crate's LICENSE file. |
-| `MIT` | 157 | Permissive, GPLv3-compatible. |
+| `MIT` | 162 | Permissive, GPLv3-compatible. |
 | `MIT / Apache-2.0` | 1 | Select MIT. |
 | `MIT AND BSD-3-Clause` | 1 | Permissive, GPLv3-compatible. |
-| `MIT OR Apache-2.0` | 325 | Permissive, GPLv3-compatible. |
+| `MIT OR Apache-2.0` | 326 | Permissive, GPLv3-compatible. |
 | `MIT OR Apache-2.0 OR Zlib` | 7 | Select MIT. |
 | `MIT OR Zlib OR Apache-2.0` | 2 | Select MIT. |
-| `MIT/Apache-2.0` | 29 | Select MIT. |
+| `MIT/Apache-2.0` | 30 | Select MIT. |
 | `Unicode-3.0` | 35 | Unicode data license, GPLv3-compatible. |
 | `Unlicense` | 1 | Public-domain dedication, GPLv3-compatible. |
 | `Unlicense OR MIT` | 7 | Select MIT. |
@@ -87,6 +88,7 @@ Linux x64 and ARM64, and Android ARM64.
 | `android_system_properties` | 0.1.6 | `MIT OR Apache-2.0` | android |
 | `annotate-snippets` | 0.12.18 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `anstyle` | 1.0.14 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
+| `anyhow` | 1.0.105 | `MIT OR Apache-2.0` | win |
 | `apple-native-keyring-store` | 1.0.3 | `MIT OR Apache-2.0` | mac-a mac-i |
 | `arboard` | 3.7.0 | `MIT OR Apache-2.0` | mac-a linux-a mac-i win linux |
 | `arc-swap` | 1.9.5 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
@@ -124,7 +126,7 @@ Linux x64 and ARM64, and Android ARM64.
 | `bindgen` | 0.73.2 | `BSD-3-Clause` | mac-a android linux-a mac-i win linux |
 | `bit-set` | 0.10.0 | `Apache-2.0 OR MIT` | mac-a android linux-a mac-i win linux |
 | `bit-vec` | 0.9.1 | `Apache-2.0 OR MIT` | mac-a android linux-a mac-i win linux |
-| `bitflags` | 1.3.2 | `MIT/Apache-2.0` | mac-a mac-i |
+| `bitflags` | 1.3.2 | `MIT/Apache-2.0` | mac-a mac-i win |
 | `bitflags` | 2.13.2 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `blake2` | 0.11.0 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `block-buffer` | 0.10.4 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
@@ -157,6 +159,7 @@ Linux x64 and ARM64, and Android ARM64.
 | `cesu8` | 1.1.0 | `Apache-2.0/MIT` | android |
 | `cexpr` | 0.6.0 | `Apache-2.0/MIT` | mac-a android linux-a mac-i win linux |
 | `cfg-if` | 1.0.5 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
+| `cfg_aliases` | 0.1.1 | `MIT` | win |
 | `cfg_aliases` | 0.2.2 | `MIT` | mac-a android linux-a mac-i win linux |
 | `cgl` | 0.3.2 | `MIT / Apache-2.0` | mac-a mac-i |
 | `chacha20` | 0.10.2 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
@@ -227,7 +230,7 @@ Linux x64 and ARM64, and Android ARM64.
 | `displaydoc` | 0.2.7 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `dlib` | 0.5.3 | `MIT` | linux-a linux |
 | `document-features` | 0.2.12 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
-| `downcast-rs` | 1.2.1 | `MIT/Apache-2.0` | linux-a linux |
+| `downcast-rs` | 1.2.1 | `MIT/Apache-2.0` | linux-a win linux |
 | `dpi` | 0.1.2 | `Apache-2.0 AND MIT` | mac-a linux-a mac-i win linux |
 | `drm` | 0.14.1 | `MIT` | linux-a linux |
 | `drm-ffi` | 0.9.1 | `MIT` | linux-a linux |
@@ -256,6 +259,7 @@ Linux x64 and ARM64, and Android ARM64.
 | `fdeflate` | 0.3.7 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `ff` | 0.14.0 | `MIT/Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `field-offset` | 0.3.6 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
+| `filedescriptor` | 0.8.3 | `MIT` | win |
 | `filetime` | 0.2.30 | `MIT/Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `find-crate` | 0.6.3 | `Apache-2.0 OR MIT` | mac-a android linux-a mac-i win linux |
 | `find-msvc-tools` | 0.1.17 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
@@ -457,6 +461,7 @@ Linux x64 and ARM64, and Android ARM64.
 | `ndk-context` | 0.1.1 | `MIT OR Apache-2.0` | android |
 | `ndk-sys` | 0.5.0+25.2.9519653 | `MIT OR Apache-2.0` | android |
 | `ndk-sys` | 0.6.0+11769913 | `MIT OR Apache-2.0` | android |
+| `nix` | 0.28.0 | `MIT` | win |
 | `nix` | 0.31.4 | `MIT` | mac-a android linux-a mac-i linux |
 | `nom` | 7.1.3 | `MIT` | mac-a android linux-a mac-i win linux |
 | `nom` | 8.0.0 | `MIT` | mac-a android linux-a mac-i win linux |
@@ -536,6 +541,7 @@ Linux x64 and ARM64, and Android ARM64.
 | `polycool` | 0.4.0 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `polyval` | 0.7.3 | `Apache-2.0 OR MIT` | mac-a android linux-a mac-i win linux |
 | `portable-atomic` | 1.15.0 | `Apache-2.0 OR MIT` | mac-a android linux-a mac-i win linux |
+| `portable-pty` | 0.9.0 | `MIT` | win |
 | `postgres` | 0.19.15 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `postgres-protocol` | 0.6.13 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `postgres-types` | 0.2.15 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
@@ -628,12 +634,15 @@ Linux x64 and ARM64, and Android ARM64.
 | `serde_spanned` | 1.1.3 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `serde_urlencoded` | 0.7.1 | `MIT/Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `serdect` | 0.4.3 | `Apache-2.0 OR MIT` | mac-a android linux-a mac-i win linux |
+| `serial2` | 0.2.40 | `BSD-2-Clause OR Apache-2.0` | win |
 | `sha1` | 0.10.7 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `sha1` | 0.11.0 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `sha2` | 0.10.9 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `sha2` | 0.11.3 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `sha3` | 0.12.0 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `shake` | 0.1.0 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
+| `shared_library` | 0.1.9 | `Apache-2.0/MIT` | win |
+| `shell-words` | 1.1.1 | `MIT/Apache-2.0` | win |
 | `shlex` | 2.0.1 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i win linux |
 | `signal-hook-registry` | 1.4.8 | `MIT OR Apache-2.0` | mac-a android linux-a mac-i linux |
 | `signature` | 3.0.0 | `Apache-2.0 OR MIT` | mac-a android linux-a mac-i win linux |
@@ -805,6 +814,7 @@ Linux x64 and ARM64, and Android ARM64.
 | `windows_x86_64_msvc` | 0.52.6 | `MIT OR Apache-2.0` | win |
 | `winit` | 0.30.13 | `Apache-2.0` | mac-a linux-a mac-i win linux |
 | `winnow` | 1.0.5 | `MIT` | mac-a android linux-a mac-i win linux |
+| `winreg` | 0.10.1 | `MIT` | win |
 | `winx` | 0.36.5 | `Apache-2.0 WITH LLVM-exception` | win |
 | `wnaf` | 0.14.1 | `Apache-2.0 OR MIT` | mac-a android linux-a mac-i win linux |
 | `write-fonts` | 0.50.0 | `MIT OR Apache-2.0` | mac-a mac-i |

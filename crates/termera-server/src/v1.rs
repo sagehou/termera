@@ -4,7 +4,8 @@ use termera_ai::{ConversationId, Skill, tools::ApprovalDecision};
 use termera_core::{
     Application, AvailableConnection,
     domain::{
-        Capability, ConnectionTarget, Error, Owner, RequestContext, SessionEvent, SessionState,
+        Capability, ConnectionTarget, Error, LocalShellKind, Owner, RequestContext, SessionEvent,
+        SessionState,
     },
 };
 
@@ -419,7 +420,7 @@ impl From<AvailableConnection> for Connection {
     fn from(connection: AvailableConnection) -> Self {
         let profile = connection.profile;
         let protocol = match profile.target() {
-            ConnectionTarget::LocalShell => "local_shell",
+            ConnectionTarget::LocalShell { .. } => "local_shell",
             ConnectionTarget::Ssh { .. } => "ssh",
             ConnectionTarget::Vnc { .. } => "vnc",
             ConnectionTarget::Rdp { .. } => "rdp",

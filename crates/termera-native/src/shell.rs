@@ -34,8 +34,8 @@ use crate::{
     Application, AvailableConnection,
     domain::{
         Capability, ConnectionId, ConnectionOrganization, ConnectionProfile, ConnectionTarget,
-        Error, HostKeyStore, LocalePreference, Owner, RequestContext, SessionId, Store, TenantId,
-        UserId,
+        Error, HostKeyStore, LocalShellKind, LocalePreference, Owner, RequestContext, SessionId,
+        Store, TenantId, UserId,
     },
     workspace::{SplitDirection, Workspace},
 };
@@ -293,6 +293,7 @@ impl Shell {
             un_grouped_placeholder: message("shell-group-placeholder"),
             tags_hint: message("shell-tags-hint"),
             files_open_full: message("shell-files-open-full"),
+            local_shell: message("shell-local-shell"),
             favorite: message("shell-favorite"),
             unfavorite: message("shell-unfavorite"),
             copy_address: message("shell-copy-address"),
@@ -393,6 +394,19 @@ impl Shell {
             message("shell-theme-light"),
             message("shell-theme-dark"),
         ]));
+        // Only shells this host can actually start are offered; the label
+        // order is the same order `shell_choice` reads back.
+        window.set_shell_labels(model(
+            local_shell_kinds()
+                .into_iter()
+                .map(|kind| match kind {
+                    LocalShellKind::Default => message("shell-shell-default"),
+                    LocalShellKind::Bash => "bash".into(),
+                    LocalShellKind::PowerShell => "PowerShell".into(),
+                    LocalShellKind::Cmd => "cmd".into(),
+                })
+                .collect::<Vec<_>>(),
+        ));
         window
             .set_connections(self.connection_model(window, window.get_connection_query().as_str()));
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -416,8 +430,14 @@ impl Shell {
                         .profile
                         .target()
                     {
-                        ConnectionTarget::LocalShell => {
-                            (self.message("shell-local-shell"), "LOCAL".into())
+                        ConnectionTarget::LocalShell { shell } => {
+                            let name = shell_name(*shell);
+                            let label = if name.is_empty() {
+                                self.message("shell-local-shell")
+                            } else {
+                                format!("{} · {name}", self.message("shell-local-shell")).into()
+                            };
+                            (label, "LOCAL".into())
                         }
                         ConnectionTarget::Ssh { host, port, .. } => {
                             let endpoint = if port.get() == 22 {
@@ -1087,6 +1107,47 @@ fn host_and_port(address: &str, default_port: NonZeroU16) -> Result<(String, Non
     Ok((address.into(), default_port))
 }
 
+/// The shells this host can start, in the order the form shows them.
+/// The short name of a resolved local shell, for row labels.
+fn shell_name(shell: LocalShellKind) -> &'static str {
+    match shell.resolved() {
+        LocalShellKind::Bash => "bash",
+        LocalShellKind::PowerShell => "PowerShell",
+        LocalShellKind::Cmd => "cmd",
+        LocalShellKind::Default => "",
+    }
+}
+
+/// Map a form index back to the offered shell.
+fn shell_choice(index: i32) -> LocalShellKind {
+    local_shell_kinds()
+        .get(usize::try_from(index).ok().unwrap_or(usize::MAX))
+        .copied()
+        .unwrap_or_default()
+}
+
+/// The offered shells in form order. Labels are resolved separately so the
+/// index mapping stays independent of translation.
+fn local_shell_kinds() -> Vec<LocalShellKind> {
+    [
+        LocalShellKind::Default,
+        LocalShellKind::Bash,
+        LocalShellKind::PowerShell,
+        LocalShellKind::Cmd,
+    ]
+    .into_iter()
+    .filter(|kind| kind.available())
+    .collect()
+}
+
+/// The form index for a saved shell.
+fn shell_index(shell: LocalShellKind) -> i32 {
+    local_shell_kinds()
+        .iter()
+        .position(|kind| *kind == shell)
+        .map_or(0, |position| position as i32)
+}
+
 fn connection_target(draft: &ConnectionDraft) -> Result<ConnectionTarget, Error> {
     let address = draft.address.trim();
     let username = draft.username.trim();
@@ -1094,7 +1155,9 @@ fn connection_target(draft: &ConnectionDraft) -> Result<ConnectionTarget, Error>
         // SSH keeps the established habit: an empty address is a local shell.
         0 => {
             if address.is_empty() {
-                return Ok(ConnectionTarget::LocalShell);
+                return Ok(ConnectionTarget::LocalShell {
+                    shell: shell_choice(draft.local_shell),
+                });
             }
             let (host, port) = host_and_port(address, NonZeroU16::new(22).expect("SSH port"))?;
             Ok(ConnectionTarget::Ssh {
@@ -1221,6 +1284,7 @@ fn create(window: &ShellWindow, state: &Gui, draft: ConnectionDraft) {
                 window.set_prefix_input(SharedString::default());
                 window.set_form_protocol(0);
                 window.set_form_tls(true);
+                window.set_form_shell(0);
                 window.set_creating(false);
                 window.set_editing(false);
                 window.set_editing_id(-1);
@@ -1850,7 +1914,7 @@ fn bind(window: &ShellWindow, state: &Gui) {
                 }
                 ConnectionTarget::Spice { host, port } => Some(format!("{host}:{port}")),
                 ConnectionTarget::X11 { host, port, .. } => Some(format!("{host}:{port}")),
-                ConnectionTarget::LocalShell => None,
+                ConnectionTarget::LocalShell { .. } => None,
             });
         if let Some(endpoint) = endpoint {
             window.invoke_copy_text(endpoint.into());
@@ -1877,6 +1941,10 @@ fn bind(window: &ShellWindow, state: &Gui) {
         window.set_group_input(profile.organization().group().unwrap_or("").into());
         window.set_tags_input(profile.organization().tags().join(", ").into());
         window.set_form_tls(tls);
+        window.set_form_shell(match profile.target() {
+            ConnectionTarget::LocalShell { shell } => shell_index(*shell),
+            _ => 0,
+        });
         window.set_editing(true);
         window.set_editing_id(index);
         window.set_creating(true);
@@ -2216,8 +2284,14 @@ fn launch(
     if mode != RunMode::Normal {
         let session = runtime.block_on(async {
             let id = ConnectionId::new(1)?;
-            let profile =
-                ConnectionProfile::new(id, "Fixture".into(), ConnectionTarget::LocalShell, None)?;
+            let profile = ConnectionProfile::new(
+                id,
+                "Fixture".into(),
+                ConnectionTarget::LocalShell {
+                    shell: LocalShellKind::Default,
+                },
+                None,
+            )?;
             shell
                 .app
                 .save_connection(Shell::request(owner), profile)
@@ -3109,7 +3183,9 @@ mod tests {
     fn saved_ssh_endpoints_preserve_ipv6_and_explicit_ports() {
         assert_eq!(
             connection_target(&draft(0, " ")),
-            Ok(ConnectionTarget::LocalShell)
+            Ok(ConnectionTarget::LocalShell {
+                shell: LocalShellKind::Default
+            })
         );
         for (address, host, port) in [
             ("server.example", "server.example", 22),

@@ -18,8 +18,8 @@ use std::{
 use slint::{ComponentHandle, Model};
 
 use super::{
-    Capability, ConnectionId, ConnectionProfile, ConnectionTarget, Error, Gui, SessionId, Shell,
-    ShellWindow, SplitDirection, save_language, save_theme, wait_for_terminal,
+    Capability, ConnectionId, ConnectionProfile, ConnectionTarget, Error, Gui, LocalShellKind,
+    SessionId, Shell, ShellWindow, SplitDirection, save_language, save_theme, wait_for_terminal,
 };
 
 pub(super) fn run(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>> {
@@ -299,7 +299,9 @@ async fn prepare_profiles(window: &ShellWindow, state: &Gui) -> Result<(), Box<d
         ConnectionProfile::new(
             ConnectionId::new(1)?,
             "Local shell".into(),
-            ConnectionTarget::LocalShell,
+            ConnectionTarget::LocalShell {
+                shell: LocalShellKind::Default,
+            },
             None,
         )?,
         ssh(101, "prod-web-01", "10.12.21.22", 22, "deploy")?,
