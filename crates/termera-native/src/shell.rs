@@ -28,14 +28,19 @@ use crate::domain::{CapabilityFuture, SessionProvider, SessionStart, SessionStat
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 use crate::connector::{PendingLogins, TerminalConnector, fingerprint_label};
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+use crate::domain::HostKeyStore;
 #[cfg(feature = "terminal")]
 use crate::terminal::{PreviewTerminals, visible_text};
 use crate::{
     Application, AvailableConnection,
     domain::{
         Capability, ConnectionId, ConnectionOrganization, ConnectionProfile, ConnectionTarget,
-        Error, HostKeyStore, LocalShellKind, LocalePreference, Owner, RequestContext, SessionId,
-        Store, TenantId, UserId,
+        Error, LocalShellKind, LocalePreference, Owner, RequestContext, SessionId, Store, TenantId,
+        UserId,
     },
     workspace::{SplitDirection, Workspace},
 };
@@ -105,14 +110,14 @@ impl crate::domain::Connector for UnsupportedConnector {
     }
 }
 
-#[cfg(all(not(feature = "terminal"), not(target_os = "android")))]
+#[cfg(not(feature = "terminal"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(all(not(feature = "terminal"), not(target_os = "android")))]
+#[cfg(not(feature = "terminal"))]
 #[derive(Default)]
 struct PreviewSessions(AtomicU64);
 
-#[cfg(all(not(feature = "terminal"), not(target_os = "android")))]
+#[cfg(not(feature = "terminal"))]
 impl SessionProvider for PreviewSessions {
     fn capabilities(&self, _: &ConnectionTarget) -> &[Capability] {
         &[Capability::Terminal]
@@ -149,6 +154,15 @@ type Gui = Rc<RefCell<Shell>>;
 enum RunMode {
     Normal,
     Smoke,
+    /// Constructed only by the visual acceptance entry point.
+    #[cfg_attr(
+        not(all(
+            feature = "shell-tests",
+            feature = "terminal",
+            not(target_os = "android")
+        )),
+        allow(dead_code)
+    )]
     Visual,
 }
 
@@ -750,23 +764,27 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
         state.borrow().report(window, Error::Unsupported);
         return;
     }
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
     let profile = state
         .borrow()
         .profiles
         .iter()
         .find(|item| item.profile.id() == id)
         .map(|item| item.profile.clone());
-    let Some(profile) = profile else {
-        return;
-    };
     // An SSH terminal needs a verified host key and a credential before the
     // session can start; both are collected explicitly instead of guessing.
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    if let ConnectionTarget::Ssh {
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    if let Some(ConnectionTarget::Ssh {
         host,
         port,
         username,
-    } = profile.target()
+    }) = profile.as_ref().map(|item| item.target())
     {
         ask_ssh(
             window,
@@ -775,14 +793,17 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
             host,
             *port,
             username.as_deref().unwrap_or_default(),
-            profile.name(),
+            profile.as_ref().map_or("", |item| item.name()),
         );
         return;
     }
     open_session(window, state, id, capability);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 fn ask_ssh(
     window: &ShellWindow,
     state: &Gui,
@@ -853,7 +874,10 @@ fn ask_ssh(
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 fn connect_ssh(
     window: &ShellWindow,
     state: &Gui,
@@ -1014,10 +1038,16 @@ fn connect_ssh(
 }
 
 /// Parse an optional verified fingerprint typed by the user.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 struct ParsePin;
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 impl ParsePin {
     fn parse(value: &str) -> Result<Option<[u8; 32]>, Error> {
         let value = value.trim();
@@ -1028,6 +1058,10 @@ impl ParsePin {
     }
 }
 
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 fn id_index(state: &Gui, id: ConnectionId) -> i32 {
     state
         .borrow()
@@ -1737,21 +1771,27 @@ fn bind(window: &ShellWindow, state: &Gui) {
     android_files::bind(window, state);
 
     bind!(on_ssh_login_connect, |window,
-                                 state,
+                                 _state,
                                  index,
                                  account,
                                  password,
                                  pin| {
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        #[cfg(all(
+            feature = "terminal",
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        ))]
         connect_ssh(
             &window,
-            state,
+            _state,
             index,
             account.as_str(),
             password.as_str(),
             pin.as_str(),
         );
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        #[cfg(not(all(
+            feature = "terminal",
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        )))]
         {
             let _ = (index, account, password, pin);
             window.set_ssh_login_open(false);
@@ -2319,17 +2359,13 @@ fn launch(
                 feature = "terminal",
                 not(target_os = "android")
             ))]
-            {
-                run_visual_window(&window, &state)
-            }
+            return run_visual_window(&window, &state);
             #[cfg(not(all(
                 feature = "shell-tests",
                 feature = "terminal",
                 not(target_os = "android")
             )))]
-            {
-                Err("visual smoke requires shell-tests and terminal on desktop".into())
-            }
+            return Err("visual smoke requires shell-tests and terminal on desktop".into());
         }
         RunMode::Normal => window.run().map_err(Into::into),
     };
@@ -3167,7 +3203,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
     fn ssh_fingerprint_entry_accepts_only_sha256_pins() {
         assert_eq!(ParsePin::parse("  "), Ok(None));
         assert!(
