@@ -73,6 +73,7 @@ export struct ShellStrings {
     terminal-open-link: string,
     files-open-full: string,
     local-shell: string,
+    address-column: string,
     group: string,
     favorite: string,
     unfavorite: string,
@@ -997,7 +998,7 @@ export component ShellWindow inherits Window {
                                 spacing: 10px;
                                 Text { width: 46px; text: root.text.protocol; color: Theme.faint; font-size: 10px; vertical-alignment: center; }
                                 Text { width: 30%; text: root.text.name; color: Theme.faint; font-size: 10px; vertical-alignment: center; }
-                                Text { horizontal-stretch: 1; text: root.text.host; color: Theme.faint; font-size: 10px; vertical-alignment: center; overflow: elide; }
+                                Text { horizontal-stretch: 1; text: root.text.address-column; color: Theme.faint; font-size: 10px; vertical-alignment: center; overflow: elide; }
                                 Text { width: 86px; text: root.text.active; color: Theme.faint; font-size: 10px; vertical-alignment: center; }
                             }
                             ScrollView {

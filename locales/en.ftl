@@ -68,6 +68,7 @@ shell-license-text = GNU General Public License, version 3
 shell-copyright = Copyright © 2026 the Termera contributors.
 shell-warranty = Termera comes with no warranty. You may redistribute and modify it under GPL version 3.
 shell-local-shell = Local shell
+shell-address-column = Address
 shell-shell-default = Default shell
 shell-detached = Detached
 shell-active = Active

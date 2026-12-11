@@ -308,6 +308,7 @@ impl Shell {
             tags_hint: message("shell-tags-hint"),
             files_open_full: message("shell-files-open-full"),
             local_shell: message("shell-local-shell"),
+            address_column: message("shell-address-column"),
             favorite: message("shell-favorite"),
             unfavorite: message("shell-unfavorite"),
             copy_address: message("shell-copy-address"),
