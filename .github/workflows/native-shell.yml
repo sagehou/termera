@@ -33,7 +33,7 @@ jobs:
   desktop:
     name: Native shell (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +49,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libdbus-1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 xvfb xauth
+      # The desktop matrix builds Slint, Ghostty VT and the PTY adapters from
+      # scratch on three operating systems, so restore the same Cargo cache the
+      # workspace workflow uses.
+      - name: Cache Cargo dependencies and builds
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target
+          key: cargo-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
       - name: Prepare the pinned Ghostty VT library
         shell: bash
         run: |
