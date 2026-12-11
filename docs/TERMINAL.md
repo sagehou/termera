@@ -10,7 +10,7 @@ Run `cargo run --locked -p termera-native --features terminal` to preview the li
 
 The Slint renderer composites decoded Kitty RGB and RGBA placements in layer and z-index order. It copies the validated source rectangle to a viewport budget of 32 placements and 2 MiB of decoded pixels. The P05 engine policy keeps file and shared-memory media disabled.
 
-**Capture input** focuses the terminal's native text input. The view forwards committed text, basic terminal keys and mouse button presses and releases through an owner-scoped queue. `Ctrl+Alt+Home` returns focus to the capture button. The desktop paste shortcut routes through Ghostty's paste policy and honors bracketed-paste mode. The SSH integration fixture exercises the same parser and input queue against the P11 connector.
+**Capture input** focuses the terminal's native text input. The view forwards committed text, basic terminal keys and mouse button presses and releases through an owner-scoped queue. `Ctrl+Alt+Home` returns focus to the capture button; `Ctrl+Shift+Home` is accepted too because Windows reserves Alt for menu activation. The desktop paste shortcut routes through Ghostty's paste policy and honors bracketed-paste mode. The SSH integration fixture exercises the same parser and input queue against the P11 connector.
 
 **Select text** holds a copy of the visible rows in a read-only editor so they can be selected and copied with the platform shortcut. In **Find in terminal**, Enter jumps to each literal match in the screen and retained history, starting with the newest. Searches run on the terminal thread. Only the active pane receives its own result.
 

@@ -352,7 +352,14 @@ fn check_native_input() {
     keys(&[Key::Shift.into(), Key::PageUp.into()]);
     keys(&[Key::Control.into(), Key::Shift.into(), Key::PageDown.into()]);
     assert_eq!(&*scrolls.borrow(), &[(-1, false), (1, true)]);
-    keys(&[Key::Control.into(), Key::Alt.into(), Key::Home.into()]);
+    // Windows consumes Alt as a menu modifier, so the release chord also
+    // accepts Ctrl+Shift+Home, which every platform delivers.
+    let release = if cfg!(windows) {
+        [Key::Control.into(), Key::Shift.into(), Key::Home.into()]
+    } else {
+        [Key::Control.into(), Key::Alt.into(), Key::Home.into()]
+    };
+    keys(&release);
     assert!(!probe.get_captured());
 
     click("Select text");

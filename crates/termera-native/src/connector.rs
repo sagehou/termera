@@ -543,11 +543,20 @@ mod tests {
         );
         let mut frames = engine.attach(owner(1), started.id).unwrap();
         let marker = "termera-pty-ok";
+        // A fresh interactive shell prints a prompt before it reads a line, so
+        // wait for the first frame instead of racing the startup banner.
+        let first =
+            tokio::time::timeout(std::time::Duration::from_secs(30), frames.changed()).await;
+        assert!(
+            first.is_ok(),
+            "the local PTY never produced any output within 30s"
+        );
+        let command = format!("echo {marker}\r");
+        manager
+            .send_input(owner(1), started.id, command.as_bytes())
+            .unwrap();
         let mut ready = false;
-        for _ in 0..100 {
-            manager
-                .send_input(owner(1), started.id, format!("echo {marker}\r").as_bytes())
-                .ok();
+        for _ in 0..200 {
             let observed = frames.borrow_and_update().clone();
             if observed.is_some_and(|frame| {
                 frame.rows.iter().any(|row| {

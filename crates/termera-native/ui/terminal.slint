@@ -271,7 +271,8 @@ component TerminalPaneInputContent inherits VerticalLayout {
         }
 
         key-pressed(event) => {
-            if event.text == Key.Home && event.modifiers.control && event.modifiers.alt {
+            if event.text == Key.Home && event.modifiers.control
+                && (event.modifiers.alt || event.modifiers.shift) {
                 root.capture-focus-request += 1;
                 return accept;
             }
