@@ -25,6 +25,9 @@ Audit baseline: repository state on 2026-12-09, including the pre-existing uncom
 | Settings could overflow when legal text opened or height was small | Hidden actions/content | Scrollable settings content and narrower compact selectors |
 | Concept design permanently allocated left and right panels | Terminal area reduced even when tools unused | Rejected as implementation direction; context tools must be on demand |
 | Groups and tags were absent | Motty's core host organization could not be matched | Persisted group/tag/favorite metadata, group headers, group chips, tag labels, create fields and a host context menu added; group rename/reorder/colours remain follow-ups |
+| One tab filled the whole strip and stacked its icon | Selection and title were unreadable | Tabs are height- and width-capped and packed from the start edge |
+| Terminal glyphs touched the pane border | Content looked misaligned against the tab strip | The viewport is inset and the reported grid subtracts the same inset |
+| The connection list reused form prompts as headers | A table header read as an instruction | The address column has its own short label; group headings carry top spacing |
 | Normal runs opened preview sessions | The workspace could look complete while never reaching a host | The desktop shell now runs a real PTY locally and dials SSH through the pinned-host-key provider; unknown hosts show the offered key for out-of-band comparison before trust is written |
 | Host editing, deletion and favourites were absent | High-frequency inventory maintenance required external steps | Edit reuses the connection form and preserves the saved credential; delete is confirmed through the context menu and refuses while the profile has live sessions; favourites persist |
 | No attached session SFTP dock | Terminal/file parallel workflow required a page switch | Collapsible 340px dock now reuses the file browser; session-authenticated SFTP remains a follow-up |

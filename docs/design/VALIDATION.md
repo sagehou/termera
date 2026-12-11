@@ -1,27 +1,27 @@
 # UI validation record
 
-Source state: branch `ui/native-workbench`, commit `62fb54b` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
+Source state: branch `ui/native-workbench`, commit `32bafe4` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
 
 ## Hosted verification
 
-Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48558435684) on `ubuntu-24.04`. Result: **success**. Revision `62fb54b5ed030b7ac2f5929252bfe7f4a7afd710`.
+Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48732490532) on `ubuntu-24.04`. Result: **success**. Revision `32bafe4bed261bdf396d5837c492c5787b3dc312`.
 
 | Step | Result |
 |---|---|
 | Prepare the pinned Ghostty VT library | Passed (`proofs/ghostty-vt/install-pinned.py`) |
 | `cargo clippy --locked -p termera-native --features shell-tests,terminal --all-targets -- -D warnings` | Passed |
-| `cargo test --locked -p termera-native --features shell-tests,terminal` (single-threaded) | Passed; 38 tests |
-| `tools/check_workspace.py`, `check_locales.py`, `check_notices.py` | Passed; 295/295 in en, zh-Hans, zh-Hant, ja; notices match 789 packages |
-| Capture real application windows at 1× DPI | Passed; 14 PNGs, 1280×800 and 390×844 |
-| Capture real application windows at 2× DPI | Passed; 14 PNGs, 2560×1600 and 780×1688 |
+| `cargo test --locked -p termera-native --features shell-tests,terminal` (single-threaded) | Passed; 44 tests |
+| `tools/check_workspace.py`, `check_locales.py`, `check_notices.py` | Passed; 332/332 in en, zh-Hans, zh-Hant, ja; notices match 799 packages |
+| Capture real application windows at 1× DPI | Passed; 15 PNGs, 1280×800 and 390×844 |
+| Capture real application windows at 2× DPI | Passed; 15 PNGs, 2560×1600 and 780×1688 |
 | Verify screenshot inventory and `Cargo.lock` | Passed |
-| Upload artifact | Passed; artifact `termera-native-ui-62fb54b...`, 28 PNGs |
+| Upload artifact | Passed; artifact `termera-native-ui-32bafe4...`, 30 PNGs |
 
-Screenshots are produced from the real `ShellWindow`, real Rust `Application`, `Workspace` and terminal viewport. The terminal uses the existing in-memory preview connector: no network connection is opened. The capture uses Slint's testing backend with the software framebuffer and explicit physical/logical window sizes; this replaced Xvfb/Winit snapshots after that path proved unable to keep its native buffer in step with resize (Slint software-renderer panic). All three captures run only after the application's own Rust tests pass.
+Screenshots are produced from the real `ShellWindow`, real Rust `Application`, `Workspace` and terminal viewport. Screenshot runs use a deterministic in-process terminal transport: no network connection or login shell is involved, so captured pixels are reproducible. The production connector is covered separately by the PTY and SSH tests below. The capture uses Slint's testing backend with the software framebuffer and explicit physical/logical window sizes; this replaced Xvfb/Winit snapshots after that path proved unable to keep its native buffer in step with resize (Slint software-renderer panic). All three captures run only after the application's own Rust tests pass.
 
 ## Screenshot inventory
 
-Each set contains: `01-connections-en-dark`, `01a-connections-menu-en-dark`, `01b-connections-ssh-login-en-dark`, `04b-connections-recent-en-dark`, `02-connection-form-en-dark`, `03-workspace-single-en-dark`, `04-workspace-tabs-split-en-dark`, `04a-workspace-files-dock-en-dark`, `05-workspace-en-light`, `06-workspace-zh-light-compact`, `07-settings-zh-light-compact`, `08-settings-legal-zh-light-compact`, `09-connections-zh-light-compact`, `10-workspace-zh-dark`. The manifest records revision, scale and renderer. Smoke and screenshot runs use a deterministic in-process terminal transport; normal runs use the real PTY/SSH connector, which is covered by unit and integration tests rather than screenshots.
+Each set contains: `01-connections-en-dark`, `01a-connections-menu-en-dark`, `01b-connections-ssh-login-en-dark`, `04b-connections-recent-en-dark`, `02-connection-form-local-en-dark`, `02a-connection-form-ssh-en-dark`, `03-workspace-single-en-dark`, `04-workspace-tabs-split-en-dark`, `04a-workspace-files-dock-en-dark`, `05-workspace-en-light`, `06-workspace-zh-light-compact`, `07-settings-zh-light-compact`, `08-settings-legal-zh-light-compact`, `09-connections-zh-light-compact`, `10-workspace-zh-dark`. The manifest records revision, scale and renderer. Smoke and screenshot runs use a deterministic in-process terminal transport; normal runs use the real PTY/SSH connector, which is covered by unit and integration tests rather than screenshots.
 
 These have been reviewed at 1×. Findings and fixes made during review:
 
@@ -33,6 +33,8 @@ These have been reviewed at 1×. Findings and fixes made during review:
 - Light theme left terminal-control text on a dark terminal background; the input bar now has its own panel background.
 - Motty-style connection filters initially stretched the search panel and left a large blank area; the panel is now content-sized.
 - The session files dock rendered the local pane, then exposed empty toolbar labels; it now renders the remote pane and receives the shared file strings. Dock chrome (pane label, selection bar, entry actions) is hidden at narrow width, leaving path, icon actions and the list.
+
+The desktop matrix ([Native shell](https://github.com/sagehou/termera/actions/runs/48718692278)) compiled and tested the terminal adapter on `ubuntu-24.04`, `windows-2025` and `macos-15-intel`: ConPTY builds and starts PowerShell and cmd on Windows, the PTY adapter starts bash on macOS and Linux, and every platform passes the same unit and integration tests.
 
 ## Still open
 

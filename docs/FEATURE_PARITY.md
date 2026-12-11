@@ -37,7 +37,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Mosh | validating | UDP transport and roaming behavior |
 | Raw TCP | planned | Raw byte stream |
 | Serial | validating | Platform device access and configuration |
-| Local shells | in-progress | The desktop shell starts the user's `$SHELL` (falling back to `/bin/sh`) in a native PTY and forwards resize events. Windows ConPTY and Android PTY adapters are not wired yet. |
+| Local shells | in-progress | A local target stores which shell to start: PowerShell or cmd over ConPTY on Windows, bash in a PTY on macOS and Linux, with `Default` resolving to the host's own shell. A shell the host cannot run is not offered. Android has no PTY adapter yet. |
 | VT terminal state and input encoding | in-progress | The pinned Ghostty parser publishes a bounded viewport and Slint displays styled cells. [Terminal runtime](TERMINAL.md) |
 | Inline terminal images | in-progress | Kitty RGB/RGBA placement and Slint composition are implemented. Sixel and iTerm2 image rendering remain deferred. [Terminal runtime](TERMINAL.md) |
 | WSL | planned | Windows only |
