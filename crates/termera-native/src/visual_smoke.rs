@@ -162,12 +162,14 @@ async fn capture(
     window.set_name_input("Local workspace".into());
     window.set_address_input("".into());
     window.set_username_input("".into());
+    window.set_form_protocol(4);
     window.set_form_shell(0);
     window.set_creating(true);
     settle().await?;
     snapshot(window, output, "02-connection-form-local-en-dark", false)?;
 
     window.set_name_input("prod-web-02".into());
+    window.set_form_protocol(0);
     window.set_address_input("10.12.21.23:22".into());
     window.set_username_input("deploy".into());
     settle().await?;
