@@ -1156,15 +1156,27 @@ fn shell_choice(index: i32) -> LocalShellKind {
 /// The offered shells in form order. Labels are resolved separately so the
 /// index mapping stays independent of translation.
 fn local_shell_kinds() -> Vec<LocalShellKind> {
-    [
+    let mut kinds = Vec::new();
+    for kind in [
         LocalShellKind::Default,
         LocalShellKind::Bash,
         LocalShellKind::PowerShell,
         LocalShellKind::Cmd,
-    ]
-    .into_iter()
-    .filter(|kind| kind.available())
-    .collect()
+    ] {
+        if !kind.available() {
+            continue;
+        }
+        // Two entries that resolve to the same program are one choice; only
+        // a host that can actually start different shells offers a picker.
+        if kinds
+            .iter()
+            .any(|existing: &LocalShellKind| existing.resolved() == kind.resolved())
+        {
+            continue;
+        }
+        kinds.push(kind);
+    }
+    kinds
 }
 
 /// The form index for a saved shell.
@@ -3221,6 +3233,20 @@ mod tests {
         );
         assert!(ParsePin::parse("not-a-fingerprint").is_err());
         assert!(ParsePin::parse("SHA256:short").is_err());
+    }
+
+    #[test]
+    fn the_shell_picker_appears_only_when_the_host_offers_a_choice() {
+        let kinds = local_shell_kinds();
+        if cfg!(windows) {
+            // Default resolves to PowerShell, so only cmd adds a real choice.
+            assert_eq!(kinds, [LocalShellKind::Default, LocalShellKind::Cmd]);
+        } else {
+            // Default already is bash, so there is nothing to pick.
+            assert_eq!(kinds, [LocalShellKind::Default]);
+        }
+        assert_eq!(shell_choice(0), LocalShellKind::Default);
+        assert_eq!(shell_choice(99), LocalShellKind::Default);
     }
 
     #[test]

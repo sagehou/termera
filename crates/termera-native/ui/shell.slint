@@ -1142,7 +1142,7 @@ export component ShellWindow inherits Window {
                                             accessible-label: root.text.tags;
                                         }
                                     }
-                                    VerticalLayout {
+                                    if root.form-protocol != 4: VerticalLayout {
                                         spacing: 7px;
                                         Label {
                                             text: root.form-protocol == 2 ? root.text.server-url :
@@ -1167,8 +1167,9 @@ export component ShellWindow inherits Window {
                                             font-size: Theme.font-body-small;
                                         }
                                     }
-                                    // The shell applies to the Local protocol only.
-                                    if root.form-protocol == 4: VerticalLayout {
+                                    // The shell applies to the Local protocol only,
+                                    // and only when the host offers a choice.
+                                    if root.form-protocol == 4 && root.shell-labels.length > 1: VerticalLayout {
                                         spacing: 6px;
                                         Label { text: root.text.local-shell; font-size: 12px; }
                                         HorizontalLayout {
