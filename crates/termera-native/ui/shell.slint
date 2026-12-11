@@ -1472,8 +1472,15 @@ export component ShellWindow inherits Window {
                                     }
                                     for terminal-frame in item.terminal-frames: ScrollView {
                                         vertical-stretch: 1;
-                                        property <int> fit-columns: min(400, max(1, floor(self.visible-width / 9px)));
-                                        property <int> fit-rows: min(200, max(1, floor(self.visible-height / 18px)));
+                                        // Terminals render from the content origin;
+                                        // only a small inset separates the first
+                                        // glyph row from the pane border.
+                                        padding: 6px;
+                                        // Account for the inset so the reported
+                                        // grid matches the space a shell sees.
+                                        property <length> inset: 12px;
+                                        property <int> fit-columns: min(400, max(1, floor((self.visible-width - self.inset) / 9px)));
+                                        property <int> fit-rows: min(200, max(1, floor((self.visible-height - self.inset) / 18px)));
                                         changed fit-columns => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
                                         changed fit-rows => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
                                         content-width: max(self.visible-width, terminal-frame.columns * 9px);
