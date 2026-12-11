@@ -48,8 +48,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libdbus-1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 xvfb xauth
+      - name: Prepare the pinned Ghostty VT library
+        shell: bash
+        run: |
+          ghostty_prefix="$RUNNER_TEMP/termera-ghostty"
+          python3 proofs/ghostty-vt/install-pinned.py "$ghostty_prefix"
+          echo "GHOSTTY_VT_DIR=$ghostty_prefix" >> "$GITHUB_ENV"
       - run: cargo clippy --locked -p termera-native --features shell-tests --all-targets -- -D warnings
       - run: cargo test --locked -p termera-native --features shell-tests
+      # The terminal feature carries the platform PTY adapter, so it must
+      # compile and pass on every desktop OS, not only Linux.
+      - run: cargo clippy --locked -p termera-native --features shell-tests,terminal --all-targets -- -D warnings
+      - run: cargo test --locked -p termera-native --features shell-tests,terminal -- --test-threads=1
       - name: Exercise the native window on Linux
         if: runner.os == 'Linux'
         run: xvfb-run -a -s '-screen 0 1280x900x24' cargo run --locked -p termera-native --features shell-tests -- --smoke
