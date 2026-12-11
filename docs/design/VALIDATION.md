@@ -1,10 +1,10 @@
 # UI validation record
 
-Source state: branch `ui/native-workbench`, commit `32bafe4` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
+Source state: branch `ui/native-workbench`, commit `a6d3583` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
 
 ## Hosted verification
 
-Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48732490532) on `ubuntu-24.04`. Result: **success**. Revision `32bafe4bed261bdf396d5837c492c5787b3dc312`.
+Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48732490532) on `ubuntu-24.04`. Result: **success**. Revision `a6d358377910fc7c3bd011024675add549b67e67`.
 
 | Step | Result |
 |---|---|
@@ -34,7 +34,7 @@ These have been reviewed at 1×. Findings and fixes made during review:
 - Motty-style connection filters initially stretched the search panel and left a large blank area; the panel is now content-sized.
 - The session files dock rendered the local pane, then exposed empty toolbar labels; it now renders the remote pane and receives the shared file strings. Dock chrome (pane label, selection bar, entry actions) is hidden at narrow width, leaving path, icon actions and the list.
 
-The desktop matrix ([Native shell](https://github.com/sagehou/termera/actions/runs/48718692278)) compiled and tested the terminal adapter on `ubuntu-24.04`, `windows-2025` and `macos-15-intel`: ConPTY builds and starts PowerShell and cmd on Windows, the PTY adapter starts bash on macOS and Linux, and every platform passes the same unit and integration tests.
+The desktop matrix ([Native shell](https://github.com/sagehou/termera/actions/runs/48749550076)) compiled and tested the terminal adapter on `ubuntu-24.04`, `windows-2025` and `macos-15-intel`, plus the Android ARM64 APK: ConPTY starts PowerShell and cmd on Windows, the PTY adapter starts bash on macOS and Linux, and every platform runs the same unit and integration tests, including one that drives a real shell and asserts its output. macOS needs a 40-minute cap and the workspace Cargo cache; the cold build otherwise exceeds a 25-minute budget.
 
 ## Still open
 
