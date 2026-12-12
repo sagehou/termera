@@ -278,6 +278,10 @@
     if (tab) activateSession(tab.id, true);
   }
 
+  function hasDuplicateTabName(session: WorkspaceSession): boolean {
+    return tabs.some(other => other.id !== session.id && other.connectionName === session.connectionName);
+  }
+
   function recoverTabFocus(next: string | undefined): void {
     if (next) {
       activateSession(next, true);
@@ -1049,7 +1053,8 @@
         <div class="brand"><span class="brand-mark" aria-hidden="true">T</span><span class="rail-text">{msg('workspace-heading')}</span></div>
         <nav aria-label={msg('workspace-destinations')}>
           {#each destinations as destination (destination.id)}
-            <button type="button" aria-label={msg(destination.label)} aria-current={view === destination.id ? 'page' : undefined}
+            <button type="button" data-destination={destination.id}
+              aria-label={msg(destination.label)} aria-current={view === destination.id ? 'page' : undefined}
               onclick={() => goTo(destination.id)}>
               {@render icon(destination.icon)}
               <span class="rail-text">{msg(destination.label)}</span>
@@ -1128,7 +1133,7 @@
                   onkeydown={event => handleTabKey(event, index)}>
                   {@render icon('M5 6L10 11L5 16M12 17H20')}
                   <bdi>{session.connectionName}</bdi>
-                  {#if tabs.some(other => other.id !== session.id && other.connectionName === session.connectionName)}
+                  {#if hasDuplicateTabName(session)}
                     <code>{session.id.slice(-8)}</code>
                   {/if}
                 </button>
@@ -1138,7 +1143,7 @@
               {#if tabs.length > 1}
                 <select aria-label={msg('sessions-list-label')} value={activeSessionId ?? ''} onchange={event => activateSession(event.currentTarget.value)}>
                   {#each tabs as session (session.id)}
-                    <option value={session.id}>{session.connectionName} · {session.id.slice(-8)}</option>
+                    <option value={session.id}>{session.connectionName}{hasDuplicateTabName(session) ? ` · ${session.id.slice(-8)}` : ''}</option>
                   {/each}
                 </select>
               {:else if activeSession}
@@ -1470,9 +1475,10 @@
   .workspace-footer a { color: var(--accent); }
 
   .workbench { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); flex: 1; min-block-size: 0; }
-  .rail { background: var(--rail); border-inline-end: 1px solid var(--line); padding: .5rem .25rem; overflow: auto; }
+  .rail { display: flex; flex-direction: column; background: var(--rail); border-inline-end: 1px solid var(--line); padding: .5rem .25rem; overflow: auto; }
   .brand { min-block-size: 2.625rem; justify-content: center; margin-block-end: .375rem; font-weight: 750; }
-  .rail nav { display: grid; gap: .25rem; }
+  .rail nav { display: flex; flex: 1; flex-direction: column; gap: .25rem; }
+  .rail button[data-destination='settings'] { margin-block-start: auto; }
   .rail button {
     display: flex;
     justify-content: center;
@@ -1546,12 +1552,12 @@
     align-items: center;
     gap: .375rem;
     flex: 0 0 auto;
-    border-color: transparent;
-    background: transparent;
+    border-color: var(--control-line);
+    background: var(--surface);
     max-inline-size: 14rem;
-    border-radius: .25rem .25rem 0 0;
+    border-radius: .25rem;
   }
-  .session-tabs button[aria-selected='true'] { background: var(--accent-muted); font-weight: 650; }
+  .session-tabs button[aria-selected='true'] { background: var(--accent-muted); border-color: var(--accent); color: var(--accent); font-weight: 650; }
   .session-tabs bdi, .mobile-session bdi, .terminal-state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .session-tabs code { color: var(--subtle); font-size: .6875rem; }
   .bar-actions { display: flex; align-items: center; gap: .125rem; flex: none; }
@@ -1648,6 +1654,7 @@
     .mobile-session bdi { display: block; }
     .mobile-session select { inline-size: 100%; }
     .record-name { flex-basis: 8rem; }
+    .terminal-screen { white-space: pre-wrap; overflow-wrap: anywhere; }
   }
   @media (forced-colors: active) {
     .session-tabs [aria-selected='true'], .rail [aria-current='page'] { border-color: ButtonText; }

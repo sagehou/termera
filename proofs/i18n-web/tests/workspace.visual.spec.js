@@ -84,6 +84,11 @@ test('capture desktop and touch layouts from the rendered workbench', async ({ b
       if (touch) {
         await expect(sample.getByLabel('Terminal input')).not.toBeFocused();
         await expect(sample.getByRole('button', { name: 'Back to connections' })).toBeVisible();
+        const picker = sample.getByRole('combobox', { name: 'Open sessions' });
+        await expect(picker.locator('option:checked')).toHaveText(target);
+        expect(await screen.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(
+          await screen.evaluate(element => element.clientWidth),
+        );
       } else {
         await expect(sample.getByRole('tab', { name: target })).toHaveAttribute('aria-selected', 'true');
         const capacity = await screen.evaluate(element => {

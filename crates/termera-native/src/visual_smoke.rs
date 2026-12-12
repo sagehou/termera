@@ -19,7 +19,8 @@ use slint::{ComponentHandle, Model};
 
 use super::{
     Capability, ConnectionId, ConnectionProfile, ConnectionTarget, Error, Gui, LocalShellKind,
-    SessionId, Shell, ShellWindow, SplitDirection, save_language, save_theme, wait_for_terminal,
+    SessionId, Shell, ShellWindow, SplitDirection, observe_terminal_session, save_language,
+    save_theme, wait_for_terminal,
 };
 
 pub(super) fn run(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn StdError>> {
@@ -204,10 +205,16 @@ async fn capture(
     )?;
     settle().await?;
     assert_output(window, "All deployment checks passed")?;
-    let frame = window
+    let pane = window
         .get_panes()
         .row_data(0)
-        .and_then(|pane| pane.terminal_frames.row_data(0))
+        .ok_or("missing single-session terminal pane")?;
+    if !pane.state_label.is_empty() || pane.cancellable {
+        return Err("an active session must clear the connection notice".into());
+    }
+    let frame = pane
+        .terminal_frames
+        .row_data(0)
         .ok_or("missing single-session terminal frame")?;
     if frame.columns < 80 || frame.rows.row_count() < 24 {
         return Err("the standard desktop size must show at least 80×24 terminal cells".into());
@@ -442,6 +449,8 @@ async fn open(
     }
     shell.workspace.open_session(session, split)?;
     shell.render_workspace(window);
+    drop(shell);
+    observe_terminal_session(window, state, id);
     Ok(id)
 }
 

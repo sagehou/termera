@@ -6,8 +6,9 @@ use std::{
 };
 
 use termera_domain::{
-    Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, Owner,
-    RequestContext, Session, SessionId, SessionProvider, SessionState, TenantId, UserId,
+    Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error,
+    LocalShellKind, Owner, RequestContext, Session, SessionId, SessionProvider, SessionState,
+    TenantId, UserId,
 };
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
 use termera_terminal::{
