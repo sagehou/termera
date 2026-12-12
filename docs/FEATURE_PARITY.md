@@ -23,12 +23,14 @@ The [workspace and interaction specification](PRODUCT_UX.md) defines how clients
 | Linux x64 | Desktop | in-progress. Shell tests and window smoke pass under Xvfb; no installed-application check. |
 | Linux ARM64 | Desktop | planned. The proof builds run on `ubuntu-24.04-arm`; the shipping shell is not built for this target. |
 | Android | Mobile | in-progress. ARM64 APK is built, debug-signed and verified, and an emulator Files smoke passes; no physical-device run. |
-| Docker Web | Server + browser | in-progress. Desktop-style navigation and tabs, compact touch layout and bounded SSH text interaction. Interactive VT rendering and PTY resize remain pending. [Shared-core proof](evidence/m0/web/README.md) · [Web service](WEB_SERVICE.md) |
+| Docker Web | Server + browser | in-progress. Desktop-style navigation and tabs, a compact session selector and bounded SSH text interaction. The hosted deployment test reattaches a real SSH session after reauthentication on reload. Interactive VT rendering and PTY resize remain pending. [Shared-core proof](evidence/m0/web/README.md) · [Web service](WEB_SERVICE.md) · [UI validation](design/VALIDATION.md) |
 | iOS / HarmonyOS | Future evaluation | deferred |
 
 ## Terminal and sessions
 
 P07 exercises saved profiles, capability discovery and session creation with in-memory providers. [Shared service contract](CORE_API.md)
+
+The [SSH workspace alignment](UI_ALIGNMENT.md) lists the shared desktop and Web workflows and the capabilities still specific to a client.
 
 | Feature | Status | Notes |
 |---|---|---|
@@ -137,7 +139,7 @@ P20 starts with the UI-independent AI layer. Both provider protocols stream into
 
 | Feature | Status |
 |---|---|
-| Connection groups, search, batch management | in-progress | The native shell provides stable-identity profile search and dense protocol/account/endpoint rows. Groups, tags, editing and batch management remain planned. [Native shell](NATIVE_SHELL.md) · [Native workflow alignment](UI_ALIGNMENT.md) |
+| Connection groups, search, batch management | in-progress | The native shell provides stable-identity search, groups, tags, favorites and editing. Web searches the profiles provisioned for the signed-in account. Group management and batch actions remain pending. [Native shell](NATIVE_SHELL.md) · [SSH workspace alignment](UI_ALIGNMENT.md) |
 | Import/export and migration from common SSH clients | in-progress | P09 implements versioned, encryptable metadata archives. P21 adds archive version 2 with settings, version 1 compatibility, deterministic merge and credential-preserving replacement. External formats have a migration design. [Persistence contract](PERSISTENCE.md) · [Settings contract](SETTINGS.md) |
 | Encrypted sync via Git, WebDAV, SFTP, S3, SMB | in-progress | UI-independent append-only revisions with age encryption, three-way merge, reported conflicts, resumable journal, and Git, WebDAV, SFTP and S3 transports. SMB is blocked by the released-crypto dependency in [#63](https://github.com/sagehou/termera/issues/63). Hosted checks exercise a local Git repository and loopback WebDAV, MinIO and OpenSSH servers. [Sync contract](SYNC.md) · [Hosted sync run](https://github.com/sagehou/termera/actions/runs/48107783634) |
 | Themes, terminal themes, custom backgrounds | in-progress | Validated interface themes, built-in and custom ANSI terminal palettes with a 3:1 contrast floor, solid-colour and local image backgrounds, versioned migration, persistence and archive support. Native and Web Settings provide system, light and dark interface themes while the terminal palette stays separate. Terminal palette, background and shortcut editors remain pending. [Settings contract](SETTINGS.md) · [Design system](design/DESIGN_SYSTEM.md) |

@@ -4,9 +4,22 @@ The UI visual workflow captures matched desktop dark, desktop light and compact 
 
 The Web service workflow exercises the production container and a disposable SSH service, including reattachment after a page reload. [Web service workflow](../../.github/workflows/web-service.yml)
 
-Source state: branch `ui/native-workbench`, commit `a6d3583` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
+## SSH workspace redesign on 2026-12-12
 
-## Hosted verification
+The visual run passed at revision `9e28b7d`. Slint and Chromium use matching connection names and terminal output in the capture fixture. Four paired PNGs show Connections, the dark and light desktop terminal, and the light phone terminal. The raw artifacts include 36 Slint PNGs across 1× and 2× and four Chromium PNGs. [Paired screenshots](https://github.com/sagehou/termera/actions/runs/48925981453/artifacts/16595912673) · [Native PNGs](https://github.com/sagehou/termera/actions/runs/48925981453/artifacts/16594914699) · [Web PNGs](https://github.com/sagehou/termera/actions/runs/48925981453/artifacts/16595558946)
+
+| Check | Coverage | Evidence |
+| --- | --- | --- |
+| Native visual and terminal suite | Clippy, policy checks, 45 native tests, 27 terminal runtime tests and one SSH integration test pass. The SSH fixture checks styled output, detachment and PTY resize. The visual test waits for the active pane's connection notice to clear. | [Linux native job](https://github.com/sagehou/termera/actions/runs/48925981453/job/150476451710) |
+| Browser workspace | Seven Chromium tests cover opening and switching sessions, activity and reattachment, connection errors, narrow screens and the matched capture. The touch layout leaves input unfocused, uses the session name in the picker and wraps long lines inside the terminal. | [Chromium job](https://github.com/sagehou/termera/actions/runs/48925981453/job/150476451350) · [Web PNGs](https://github.com/sagehou/termera/actions/runs/48925981453/artifacts/16595558946) |
+| Native platform matrix | Windows x64, Linux x64 and Intel macOS pass the native window smoke and terminal suite at `b79e540`, with an Apple Silicon target check. The Android job builds and verifies the ARM64 APK. Native production code is identical at `9e28b7d`. | [Native shell run](https://github.com/sagehou/termera/actions/runs/48924962790) |
+| Web deployment | The service container and Chromium pass two end-to-end tests against a real loopback SSH target, including command I/O and reattachment after reload and authentication. | [Web service run](https://github.com/sagehou/termera/actions/runs/48925981457) |
+
+The paired desktop layout is 1280×800. The native visual test checks for at least 80×24 cells, and the dark and light Web terminal each fit 127×34 characters of bounded text. The touch layout is 390×844. Its Slint screenshot uses the native touch layout in the Linux framebuffer, and Chromium uses touch emulation. Keyboard insets, IME and assistive technology on devices remain open. [Shared workflow and capability differences](../UI_ALIGNMENT.md)
+
+Contrast from the colors used by the Web workbench measures 16.71:1 for terminal text, 5.03:1 in light and 7.18:1 in dark for the selected tab label, and at least 4.41:1 for the control border against its panel. The corresponding Slint tokens use the same values. The grayscale review checks the active tab, terminal text and input action. [Slint tokens](../../crates/termera-native/ui/tokens.slint) · [Web styles](../../proofs/i18n-web/src/WorkspaceApp.svelte)
+
+## Hosted verification on 2026-12-09
 
 Workflow: [Native UI visual validation](https://github.com/sagehou/termera/actions/runs/48732490532) on `ubuntu-24.04`. Result: **success**. Revision `a6d358377910fc7c3bd011024675add549b67e67`.
 

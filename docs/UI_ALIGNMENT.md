@@ -1,8 +1,20 @@
-# Native SSH workspace alignment
+# SSH workspace alignment
 
-This document tracks the native-shell workflow against common SSH workstation patterns and the public Motty feature set. It is an implementation inventory, not a claim of visual or feature parity. Termera keeps its own design and implementation.
+The [UI standard](design/UI_STANDARD.md) defines the shared desktop and touch workspace. The [validation record](design/VALIDATION.md) links the hosted interaction tests and paired renderings.
 
-## Interaction model
+## Shared SSH workflow
+
+| Workflow | Slint desktop | Svelte Web |
+|---|---|---|
+| Find and open a connection | Search saved profiles and open the selected target. An unknown SSH host requires fingerprint confirmation before sign-in. | Search profiles provisioned by the operator. The operator provisions host trust before the profile is available. |
+| Switch or leave a session | Switch between tabs or panes. Closing a tab leaves the live session in Activity. | Switch between tabs or use the phone session selector. Closing a tab leaves the live session in Activity. |
+| Return to a session or end it | Reattach a detached session from Activity, or confirm ending the named session. | Reattach from Activity or after authenticating again on reload while the lease is valid. Ending the named session requires confirmation. |
+| Read output and enter commands | VT grid, bounded history, find and selection, captured keys and clipboard input. The viewport updates the PTY size. | Bounded, scrollable text, find and copy, and a line input. A dropped stream can be reattached to the same session without resending commands. |
+| Use a touch screen | The phone layout gives the terminal the full width, with a session selector and an explicit capture action. The touch key row has native input tests. | The phone layout gives the terminal the full width and has a session selector. Opening it leaves the input unfocused. |
+
+Interactive VT rendering, PTY resize, the terminal key row, split panes and the session files dock are still pending on Web. Android still needs its SSH connector and device acceptance for the soft keyboard, system Back and accessibility. [Feature parity](FEATURE_PARITY.md) · [UI acceptance criteria](design/UI_STANDARD.md#验收记录)
+
+## Native interaction model
 
 The native shell uses a persistent navigation rail and treats the terminal as the primary working surface. Saved targets open into tabs; each tab can contain split panes. File operations, activity and settings remain available without destroying session state.
 
@@ -17,10 +29,10 @@ The native shell uses a persistent navigation rail and treats the terminal as th
 
 | Workflow | Native-shell state | Next required work |
 |---|---|---|
-| Saved SSH endpoints | Searchable table, protocol/account/endpoint columns and saved SSH username | Groups, tags, color markers, editing and batch actions |
-| Host trust and authentication | SFTP/SCP login verifies host keys before credentials and keeps typed secrets in memory | Connect the same trust and authentication flow to terminal sessions; add agent, key and keyboard-interactive choices |
-| Terminal tabs and splits | Tabs, nested splits, detach/reattach, bounded viewport, input capture, selection, search, links and broadcast are present; the `terminal` feature currently uses preview transports | Wire production local-shell and authenticated SSH connectors before calling the native terminal production-ready |
-| Files beside a session | Active-target SFTP entry, dual-pane browsing, preview/edit, multi-select, queued upload/download/copy, cancellation, retry and supported mutations | Add an attached collapsible file pane and terminal-directory synchronization |
+| Saved SSH endpoints | Searchable table with protocol, account and endpoint columns. Profiles support groups, tags, favorites and editing. | Group management, color markers and batch actions |
+| Host trust and authentication | Desktop SSH terminal and SFTP/SCP login verify host keys before sending credentials. | Native credential picker and additional authentication choices |
+| Terminal tabs and splits | Tabs, nested splits, detach/reattach, bounded viewport, input capture, selection, search, links and broadcast over desktop PTY and SSH connectors. | Android connector and device validation |
+| Files beside a session | Active-target SFTP entry, collapsible file dock, dual-pane browsing, preview/edit, multi-select, queued upload/download/copy, cancellation, retry and supported mutations | Session-authenticated SFTP and terminal-directory synchronization |
 | Transfer center | Files exposes queue progress, cancellation, retry and retained partial state | Add an aggregate transfer-history view across targets |
 | Session activity | Dense active/detached rows with reattach and end-session actions | Add transfer, query and tool-execution records through the existing operation model |
 | Port forwarding | SSH local, remote and SOCKS5 support exists behind Rust interfaces | Native rule table, explicit start/stop and owner/target presentation |
@@ -34,4 +46,4 @@ The native shell uses a persistent navigation rail and treats the terminal as th
 
 Do not add menu items that only imitate an unavailable feature. Expose a workflow when its native service path, cancellation, errors and acceptance tests are present. The feature-parity matrix remains authoritative for protocol and platform status.
 
-Validation for this UI increment is delegated to CI or an explicit maintainer-run build. The 2026-12-09 source state could not be run under the no-local-build constraint; see [the validation record](design/VALIDATION.md). Concept images are not runtime evidence.
+GitHub Actions captures Slint and Chromium from matching fixtures and runs the terminal and deployment tests. [Validation record](design/VALIDATION.md)
