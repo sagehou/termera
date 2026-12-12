@@ -3,7 +3,9 @@
 use termera_ai::{ConversationId, Skill, tools::ApprovalDecision};
 use termera_core::{
     Application, AvailableConnection,
-    domain::{Capability, ConnectionTarget, Error, Owner, RequestContext, SessionEvent, SessionState},
+    domain::{
+        Capability, ConnectionTarget, Error, Owner, RequestContext, SessionEvent, SessionState,
+    },
 };
 
 use crate::assistant::{Assistant, RunRequest};
