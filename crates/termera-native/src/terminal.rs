@@ -504,7 +504,7 @@ mod tests {
         let click = |label| {
             ElementHandle::find_by_accessible_label(&probe, label)
                 .next()
-                .unwrap()
+                .unwrap_or_else(|| panic!("touch key {label} must be available"))
                 .invoke_accessible_default_action();
         };
         click("Capture input");
@@ -512,13 +512,15 @@ mod tests {
         click("↑");
         click("↑");
         click("More terminal keys");
-        click("F5");
+        click("Alt");
+        click("←");
+        click("←");
         assert!(probe.get_captured());
         assert!(
             keys.borrow()
                 .iter()
                 .map(slint::SharedString::as_str)
-                .eq(["ctrl-up", "up", "f5"])
+                .eq(["ctrl-up", "up", "alt-left", "left"])
         );
     }
 

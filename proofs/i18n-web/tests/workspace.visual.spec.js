@@ -50,15 +50,17 @@ test('capture desktop and touch layouts from the rendered workbench', async ({ b
       const sample = await context.newPage();
       await sample.route('**/api/v1/auth', route => route.fulfill({ status: 204 }));
       await sample.route('**/api/v1/connections', route => route.fulfill({ json: connections }));
-      await sample.route('**/api/v1/sessions', route => route.request().method() === 'GET'
-        ? route.fulfill({ json: [] })
-        : route.fulfill({
+      await sample.route('**/api/v1/sessions', route => {
+        if (route.request().method() === 'GET') return route.fulfill({ json: [] });
+        const id = route.request().postDataJSON().connection_id;
+        return route.fulfill({
           status: 201,
           json: {
-            id: '1'.repeat(32), connection_id: connections[1].id, capability: 'terminal',
+            id, connection_id: id, capability: 'terminal',
             state: { name: 'active', error: null },
           },
-        }));
+        });
+      });
       await sample.routeWebSocket('**/api/v1/sessions/*/stream', ws => {
         ws.send(Buffer.concat([Buffer.from([0, 1]), Buffer.from(screenText)]));
       });
@@ -72,6 +74,9 @@ test('capture desktop and touch layouts from the rendered workbench', async ({ b
         await expect(sample.getByRole('status')).toHaveText('');
         await sample.screenshot({ path: join(outputDir, '01-connections-en-dark.png') });
       }
+      await sample.getByRole('button', { name: 'Open terminal · Local shell', exact: true }).click();
+      await sample.getByRole('region', { name: 'Terminal output for Local shell' }).waitFor();
+      await sample.getByRole('button', { name: touch ? 'Back to connections' : 'Connections', exact: true }).click();
       await open.click();
       const screen = sample.getByRole('region', { name: `Terminal output for ${target}` });
       await expect(screen).toContainText('All deployment checks passed');

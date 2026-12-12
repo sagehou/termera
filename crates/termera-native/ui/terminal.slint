@@ -320,8 +320,11 @@ component TerminalPaneInputContent inherits VerticalLayout {
     }
 
     if root.touch-layout && root.captured && root.more-keys: ScrollView {
-        height: Theme.touch-height + 4px;
-        HorizontalLayout {
+        height: Theme.touch-height + 12px;
+        content-width: max(self.visible-width, extra-keys.preferred-width);
+        content-height: Theme.touch-height;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        extra-keys := HorizontalLayout {
             spacing: Theme.space-1;
             alignment: start;
             AppButton {
@@ -385,6 +388,10 @@ component TerminalPaneInputContent inherits VerticalLayout {
         }
 
         key-pressed(event) => {
+            if event.text == Key.Control || event.text == Key.Alt
+                || event.text == Key.Shift || event.text == Key.Meta {
+                return reject;
+            }
             if event.text == Key.Home && event.modifiers.control
                 && (event.modifiers.alt || event.modifiers.shift) {
                 root.capture-focus-request += 1;

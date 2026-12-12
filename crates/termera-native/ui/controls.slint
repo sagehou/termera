@@ -129,20 +129,23 @@ export component AppButton inherits Rectangle {
         y: 0;
         width: parent.width;
         height: parent.height;
-        padding-left: root.icon.is-empty ? 10px : 8px;
-        padding-right: 10px;
-        spacing: 6px;
+        padding-left: root.text.is-empty ? 0px : root.icon.is-empty ? 10px : 8px;
+        padding-right: root.text.is-empty ? 0px : 10px;
+        spacing: root.text.is-empty ? 0px : 6px;
         alignment: root.centered ? center : start;
 
-        if !root.icon.is-empty: AppIcon {
+        if !root.icon.is-empty: Rectangle {
             width: Theme.icon-small;
-            height: Theme.icon-small;
-            name: root.icon;
-            icon-color: root.primary ? Theme.accent-foreground :
-                (root.selected || scope.has-focus) ? Theme.accent :
-                root.danger ? Theme.danger : Theme.subtle;
+            AppIcon {
+                height: Theme.icon-small;
+                y: (parent.height - self.height) / 2;
+                name: root.icon;
+                icon-color: root.primary ? Theme.accent-foreground :
+                    (root.selected || scope.has-focus) ? Theme.accent :
+                    root.danger ? Theme.danger : Theme.subtle;
+            }
         }
-        Text {
+        if !root.text.is-empty: Text {
             text: root.text;
             color: root.primary ? Theme.accent-foreground :
                 root.danger ? Theme.danger :
@@ -276,11 +279,14 @@ export component NavItem inherits Rectangle {
         spacing: 9px;
         alignment: root.compact ? center : start;
 
-        AppIcon {
+        Rectangle {
             width: Theme.icon-medium;
-            height: Theme.icon-medium;
-            name: root.icon;
-            icon-color: root.selected || scope.has-focus ? Theme.accent : Theme.subtle;
+            AppIcon {
+                height: Theme.icon-medium;
+                y: (parent.height - self.height) / 2;
+                name: root.icon;
+                icon-color: root.selected || scope.has-focus ? Theme.accent : Theme.subtle;
+            }
         }
         if !root.compact: Text {
             horizontal-stretch: 1;
@@ -292,11 +298,14 @@ export component NavItem inherits Rectangle {
             wrap: no-wrap;
             overflow: elide;
         }
-        if !root.compact: AppIcon {
+        if !root.compact: Rectangle {
             width: Theme.icon-small;
-            height: Theme.icon-small;
-            name: "check";
-            icon-color: root.selected ? Theme.accent : transparent;
+            AppIcon {
+                height: Theme.icon-small;
+                y: (parent.height - self.height) / 2;
+                name: "check";
+                icon-color: root.selected ? Theme.accent : transparent;
+            }
         }
     }
 

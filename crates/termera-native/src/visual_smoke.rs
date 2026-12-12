@@ -200,7 +200,7 @@ async fn capture(
     send(
         state,
         primary,
-        b"deploy@prod-web-01:/srv/app$ systemctl status termera-api\r\n  termera-api.service - Termera API\r\n   Active: active (running)\r\n\r\n[14:32:12] OK All deployment checks passed\r\n",
+        b"\x1b[2J\x1b[Hdeploy@prod-web-01:/srv/app$ systemctl status termera-api\r\n  termera-api.service - Termera API\r\n   Active: active (running)\r\n\r\n[14:32:12] OK All deployment checks passed\r\n",
     )?;
     settle().await?;
     assert_output(window, "All deployment checks passed")?;
