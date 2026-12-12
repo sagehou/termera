@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
 import { AppButton } from "controls.slint";
 import { Theme } from "tokens.slint";
 
@@ -129,6 +129,9 @@ component TerminalPaneInputContent inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <bool> can-capture: true;
     in property <bool> compact: false;
+    in property <bool> touch-layout: false;
+    in property <string> more-keys-label;
+    in property <string> paste-label;
     in property <string> capture-label;
     in property <string> release-label;
     in property <string> input-label;
@@ -141,8 +144,11 @@ component TerminalPaneInputContent inherits VerticalLayout {
     private property <int> select-focus-request: 0;
     private property <int> find-focus-request: 0;
     private property <string> selected-text;
+    private property <bool> more-keys: false;
+    private property <int> touch-modifier: 0;
     out property <bool> captured: source.has-focus;
     callback committed(string);
+    callback modified-committed(string, bool, bool);
     callback pasted(string);
     callback special-key(string);
     callback focus-changed(bool);
@@ -154,7 +160,13 @@ component TerminalPaneInputContent inherits VerticalLayout {
     spacing: 0px;
     accessible-role: groupbox;
     accessible-description: root.input-label + " · Ctrl+Alt+Home";
-    changed captured => { root.focus-changed(root.captured); }
+    changed captured => {
+        if !root.captured {
+            root.more-keys = false;
+            root.touch-modifier = 0;
+        }
+        root.focus-changed(root.captured);
+    }
     changed can-capture => {
         if !root.can-capture {
             root.selecting = false;
@@ -162,6 +174,19 @@ component TerminalPaneInputContent inherits VerticalLayout {
             root.selected-text = "";
             query.text = "";
         }
+    }
+
+    function touch-key(name: string) {
+        let prefix = root.touch-modifier == 1 ? "ctrl-" : root.touch-modifier == 2 ? "alt-" : "";
+        root.touch-modifier = 0;
+        root.special-key(prefix + name);
+    }
+
+    function paste-clipboard() {
+        root.touch-modifier = 0;
+        paste-input.paste();
+        root.pasted(paste-input.text);
+        paste-input.text = "";
     }
 
     HorizontalLayout {
@@ -189,7 +214,9 @@ component TerminalPaneInputContent inherits VerticalLayout {
             }
         }
         select := AppButton {
-            text: root.select-label;
+            text: root.touch-layout ? "" : root.select-label;
+            icon: root.touch-layout ? "copy" : "";
+            accessible-name: root.select-label;
             focus-request: root.select-focus-request;
             ghost: true;
             dense: true;
@@ -208,7 +235,9 @@ component TerminalPaneInputContent inherits VerticalLayout {
             }
         }
         find := AppButton {
-            text: root.find-label;
+            text: root.touch-layout ? "" : root.find-label;
+            icon: root.touch-layout ? "search" : "";
+            accessible-name: root.find-label;
             focus-request: root.find-focus-request;
             ghost: true;
             dense: true;
@@ -253,6 +282,83 @@ component TerminalPaneInputContent inherits VerticalLayout {
 
     if root.finding && !root.find-result.is-empty: Text { color: Theme.terminal-foreground; text: root.find-result; }
 
+    if root.touch-layout && root.captured: HorizontalLayout {
+        spacing: Theme.space-1;
+        alignment: start;
+        for key in [{ label: "Esc", name: "escape" }, { label: "Tab", name: "tab" }]: AppButton {
+            text: key.label;
+            ghost: true;
+            compact: true;
+            take-focus: false;
+            clicked => { root.touch-key(key.name); }
+        }
+        AppButton {
+            text: "Ctrl";
+            ghost: true;
+            compact: true;
+            selected: root.touch-modifier == 1;
+            take-focus: false;
+            clicked => { root.touch-modifier = root.touch-modifier == 1 ? 0 : 1; }
+        }
+        for key in [{ label: "↑", name: "up" }, { label: "↓", name: "down" }]: AppButton {
+            text: key.label;
+            ghost: true;
+            compact: true;
+            take-focus: false;
+            clicked => { root.touch-key(key.name); }
+        }
+        AppButton {
+            text: "";
+            icon: "more";
+            accessible-name: root.more-keys-label;
+            ghost: true;
+            compact: true;
+            selected: root.more-keys;
+            take-focus: false;
+            clicked => { root.more-keys = !root.more-keys; }
+        }
+    }
+
+    if root.touch-layout && root.captured && root.more-keys: ScrollView {
+        height: Theme.touch-height + 4px;
+        HorizontalLayout {
+            spacing: Theme.space-1;
+            alignment: start;
+            AppButton {
+                text: "Alt";
+                ghost: true;
+                compact: true;
+                selected: root.touch-modifier == 2;
+                take-focus: false;
+                clicked => { root.touch-modifier = root.touch-modifier == 2 ? 0 : 2; }
+            }
+            AppButton {
+                text: root.paste-label;
+                ghost: true;
+                compact: true;
+                take-focus: false;
+                clicked => { root.paste-clipboard(); }
+            }
+            for key in [
+                { label: "←", name: "left" }, { label: "→", name: "right" },
+                { label: "Home", name: "home" }, { label: "End", name: "end" },
+                { label: "PgUp", name: "page-up" }, { label: "PgDn", name: "page-down" },
+                { label: "F1", name: "f1" }, { label: "F2", name: "f2" },
+                { label: "F3", name: "f3" }, { label: "F4", name: "f4" },
+                { label: "F5", name: "f5" }, { label: "F6", name: "f6" },
+                { label: "F7", name: "f7" }, { label: "F8", name: "f8" },
+                { label: "F9", name: "f9" }, { label: "F10", name: "f10" },
+                { label: "F11", name: "f11" }, { label: "F12", name: "f12" }
+            ]: AppButton {
+                text: key.label;
+                ghost: true;
+                compact: true;
+                take-focus: false;
+                clicked => { root.touch-key(key.name); }
+            }
+        }
+    }
+
     source := TextInput {
         enabled: root.enabled && root.can-capture;
         accessible-role: text-input;
@@ -268,7 +374,12 @@ component TerminalPaneInputContent inherits VerticalLayout {
 
         edited => {
             if !self.text.is-empty {
-                root.committed(self.text);
+                if root.touch-modifier == 0 {
+                    root.committed(self.text);
+                } else {
+                    root.modified-committed(self.text, root.touch-modifier == 1, root.touch-modifier == 2);
+                    root.touch-modifier = 0;
+                }
                 self.text = "";
             }
         }
@@ -293,9 +404,7 @@ component TerminalPaneInputContent inherits VerticalLayout {
                 return accept;
             }
             if (event.modifiers.control || event.modifiers.meta) && (event.text == "v" || event.text == "V") {
-                paste-input.paste();
-                root.pasted(paste-input.text);
-                paste-input.text = "";
+                root.paste-clipboard();
                 return accept;
             }
             let key = event.text == Key.Return ? "enter"
@@ -312,12 +421,28 @@ component TerminalPaneInputContent inherits VerticalLayout {
                 : event.text == Key.Insert ? "insert"
                 : event.text == Key.Tab ? "tab"
                 : event.text == Key.Escape ? "escape"
+                : event.text == Key.F1 ? "f1"
+                : event.text == Key.F2 ? "f2"
+                : event.text == Key.F3 ? "f3"
+                : event.text == Key.F4 ? "f4"
+                : event.text == Key.F5 ? "f5"
+                : event.text == Key.F6 ? "f6"
+                : event.text == Key.F7 ? "f7"
+                : event.text == Key.F8 ? "f8"
+                : event.text == Key.F9 ? "f9"
+                : event.text == Key.F10 ? "f10"
+                : event.text == Key.F11 ? "f11"
+                : event.text == Key.F12 ? "f12"
                 : "";
-            if !key.is-empty && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
-                root.special-key(key);
+            let prefix = event.modifiers.control && event.modifiers.alt ? "ctrl-alt-"
+                : event.modifiers.control ? "ctrl-" : event.modifiers.alt ? "alt-" : "";
+            if !key.is-empty && !event.modifiers.meta {
+                if prefix.is-empty { root.touch-key(key); }
+                else { root.special-key(prefix + key); }
                 return accept;
             }
-            if event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
+            if !prefix.is-empty && !event.modifiers.meta {
+                root.special-key(prefix + event.text);
                 return accept;
             }
             return reject;
@@ -335,6 +460,9 @@ export component TerminalPaneInput inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> can-capture: true;
     in property <bool> compact: false;
+    in property <bool> touch-layout: false;
+    in property <string> more-keys-label;
+    in property <string> paste-label;
     in property <string> capture-label;
     in property <string> release-label;
     in property <string> input-label;
@@ -343,6 +471,7 @@ export component TerminalPaneInput inherits Rectangle {
     in property <string> find-result;
     out property <bool> captured <=> content.captured;
     callback committed(string);
+    callback modified-committed(string, bool, bool);
     callback pasted(string);
     callback special-key(string);
     callback focus-changed(bool);
@@ -362,6 +491,9 @@ export component TerminalPaneInput inherits Rectangle {
         enabled: root.enabled;
         can-capture: root.can-capture;
         compact: root.compact;
+        touch-layout: root.touch-layout;
+        more-keys-label: root.more-keys-label;
+        paste-label: root.paste-label;
         capture-label: root.capture-label;
         release-label: root.release-label;
         input-label: root.input-label;
@@ -369,6 +501,7 @@ export component TerminalPaneInput inherits Rectangle {
         find-label: root.find-label;
         find-result: root.find-result;
         committed(text) => { root.committed(text); }
+        modified-committed(text, control, alt) => { root.modified-committed(text, control, alt); }
         pasted(text) => { root.pasted(text); }
         special-key(key) => { root.special-key(key); }
         focus-changed(active) => { root.focus-changed(active); }
@@ -389,7 +522,8 @@ export component TerminalProofWindow inherits Window {
 
 export component TerminalInputProbe inherits Window {
     preferred-width: 360px;
-    preferred-height: 120px;
+    preferred-height: root.touch-layout ? 180px : 120px;
+    in property <bool> touch-layout: false;
     out property <bool> captured: controls.captured;
     callback committed(string);
     callback special-key(string);
@@ -414,6 +548,10 @@ export component TerminalInputProbe inherits Window {
     clipboard-source := TextInput { visible: false; single-line: false; }
 
     controls := TerminalPaneInput {
+        compact: root.touch-layout;
+        touch-layout: root.touch-layout;
+        more-keys-label: "More terminal keys";
+        paste-label: "Paste";
         capture-label: "Capture input";
         release-label: "Release input";
         input-label: "Terminal input";

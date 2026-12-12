@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use termera_core::{
     Application,
-    domain::{Error, Owner, RequestContext, SessionId, Store},
+    domain::{Error, Owner, RequestContext, SessionId, SessionState, Store},
 };
 use termera_session::{MAX_SESSIONS, SessionManager};
 use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
@@ -389,6 +389,42 @@ async fn connections(
     Ok(Json(connections))
 }
 
+async fn attachable_sessions(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<v1::Session>>, ApiError> {
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("sessions.list", None, error))?;
+    let ids: Vec<_> = web
+        .leases
+        .lock()
+        .map_err(|_| Error::Internal)?
+        .iter()
+        .filter(|(_, lease)| lease.owner == owner && lease.attachable())
+        .map(|(&id, _)| id)
+        .collect();
+    let sessions = ids
+        .into_iter()
+        .filter_map(|id| web.sessions.snapshot(owner, id).ok())
+        .filter(|session| {
+            matches!(
+                session.state,
+                SessionState::Created
+                    | SessionState::Connecting
+                    | SessionState::Active
+                    | SessionState::Reconnecting
+            )
+        })
+        .map(|session| {
+            let mut wire = v1::Session::from(session);
+            wire.id = format!("{}{}", web.id_prefix, wire.id);
+            wire
+        })
+        .collect();
+    Ok(Json(sessions))
+}
+
 async fn open_session(
     State(web): State<Arc<Web>>,
     headers: HeaderMap,
@@ -652,7 +688,7 @@ fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
     let api = Router::new()
         .route("/auth", post(authenticate))
         .route("/connections", get(connections))
-        .route("/sessions", post(open_session))
+        .route("/sessions", get(attachable_sessions).post(open_session))
         .route("/sessions/{id}", delete(close_session))
         .route("/sessions/{id}/stream", get(upgrade))
         .route("/assistant/conversations", post(assistant_conversation))

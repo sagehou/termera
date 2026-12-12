@@ -53,6 +53,17 @@ pub struct Session {
     pub state: State,
 }
 
+impl From<termera_core::domain::Session> for Session {
+    fn from(session: termera_core::domain::Session) -> Self {
+        Self {
+            id: session.id.to_string(),
+            connection_id: session.connection_id.to_string(),
+            capability: capability_name(session.capability),
+            state: session.state.into(),
+        }
+    }
+}
+
 #[derive(Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "web-transport", derive(serde::Serialize))]
 pub struct State {
@@ -239,12 +250,7 @@ impl<'a> Service<'a> {
             .app
             .open_session(request, connection_id, capability)
             .await?;
-        Ok(Session {
-            id: session.id.to_string(),
-            connection_id: session.connection_id.to_string(),
-            capability: capability_name(session.capability),
-            state: session.state.into(),
-        })
+        Ok(session.into())
     }
 
     pub async fn assistant_new_conversation(

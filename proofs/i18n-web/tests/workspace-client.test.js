@@ -145,6 +145,14 @@ test('API client handles auth, connections, session lifecycle, error codes, and 
       if (url.endsWith('/api/v1/sessions/000000000000000000000000000000aa') && init.method === 'DELETE') {
         return new Response(null, { status: 204 });
       }
+      if (url.endsWith('/api/v1/sessions') && init.method === 'GET') {
+        return Response.json([{
+          id: '000000000000000000000000000000aa',
+          connection_id: '00000000000000000000000000000001',
+          capability: 'terminal',
+          state: { name: 'connecting', error: null },
+        }]);
+      }
       return new Response(JSON.stringify({ code: 'not_found' }), { status: 404 });
     },
   });
@@ -170,6 +178,8 @@ test('API client handles auth, connections, session lifecycle, error codes, and 
 
   await client.deleteSession(SAMPLE_TOKEN, session.id);
   assert.equal(calls[3].init.method, 'DELETE');
+  assert.deepEqual(await client.listAttachableSessions(SAMPLE_TOKEN), [session]);
+  assert.equal(calls[4].init.headers.Authorization, `Bearer ${SAMPLE_TOKEN}`);
 
   for (const [status, code] of [
     [401, 'unauthorized'],

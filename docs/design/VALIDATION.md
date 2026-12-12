@@ -1,5 +1,9 @@
 # UI validation record
 
+The UI visual workflow captures matched desktop dark, desktop light and compact touch layouts from Slint's framebuffer and Chromium. The comparison artifact contains side-by-side PNGs and manifests with the commit and renderer. Native checks the rendered terminal grid. Web checks visible text capacity and session controls. [UI visual workflow](../../.github/workflows/native-ui-visual.yml)
+
+The Web service workflow exercises the production container and a disposable SSH service, including reattachment after a page reload. [Web service workflow](../../.github/workflows/web-service.yml)
+
 Source state: branch `ui/native-workbench`, commit `a6d3583` (final passing run) on 2026-12-09. The earlier static-only record is superseded by hosted build, test and screenshot evidence. This file records what actually ran; it does not claim device or platform coverage that has no evidence.
 
 ## Hosted verification

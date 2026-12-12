@@ -186,6 +186,18 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
     for (event, expected) in [
         (TerminalInput::Key(Key::Up), b"\x1bOA".as_slice()),
         (TerminalInput::Key(Key::Down), b"\x1bOB".as_slice()),
+        (
+            TerminalInput::parse_key("ctrl-d").unwrap(),
+            b"\x04".as_slice(),
+        ),
+        (
+            TerminalInput::parse_key("alt-x").unwrap(),
+            b"\x1bx".as_slice(),
+        ),
+        (
+            TerminalInput::parse_key("f5").unwrap(),
+            b"\x1b[15~".as_slice(),
+        ),
         (TerminalInput::Focus(true), b"\x1b[I".as_slice()),
         (
             TerminalInput::MouseButton(MouseButtonEvent {

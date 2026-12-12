@@ -45,7 +45,7 @@ test('a provisioned SSH workspace reconnects over a tenant-scoped WebSocket', as
   await page.goto('/');
   await page.getByLabel('Access token', { exact: true }).fill(owner);
   await page.getByRole('button', { name: 'Authenticate', exact: true }).click();
-  await page.getByRole('button', { name: `Connect to ${title}`, exact: true }).click();
+  await page.getByRole('button', { name: `Open terminal · ${title}`, exact: true }).click();
 
   const input = page.getByRole('textbox', { name: 'Terminal input', exact: true });
   const output = page.getByRole('region', { name: `Terminal output for ${title}`, exact: true });
@@ -80,7 +80,21 @@ test('a provisioned SSH workspace reconnects over a tenant-scoped WebSocket', as
   await input.fill('same SSH session');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(output).toContainText('same SSH session');
+
+  await page.reload();
+  await page.getByLabel('Access token', { exact: true }).fill(owner);
+  await page.getByRole('button', { name: 'Authenticate', exact: true }).click();
+  await page.getByRole('button', { name: 'Reattach', exact: true }).click();
+  await expect(input).toBeEnabled();
+  expect(sockets).toEqual([sockets[0], sockets[0], sockets[0]]);
+  await input.fill('SSH restored after reload');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(output).toContainText('SSH restored after reload');
+
+  await page.getByLabel('Session actions', { exact: true }).click();
   await page.getByRole('button', { name: 'End session', exact: true }).click();
+  await page.getByRole('dialog', { name: 'End session' })
+    .getByRole('button', { name: 'End session', exact: true }).click();
   await expect(page.getByText('No active terminal session.', { exact: true })).toBeVisible();
   expect((await request.delete(session, { headers: headers(owner) })).status()).toBe(404);
 });

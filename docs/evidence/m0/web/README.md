@@ -53,6 +53,7 @@ The HTTP routes accept `Authorization: Bearer <token>`. Both HTTP mutations and 
 | GET | `/healthz` | 200 and `ok` |
 | POST | `/api/v1/auth` | 204 for an accepted token |
 | GET | `/api/v1/connections` | Owned profiles with `id`, `name`, `protocol` and `capabilities` |
+| GET | `/api/v1/sessions` | Owned session snapshots that can be attached within the current lease |
 | POST | `/api/v1/sessions` | 201 and `id`, `connection_id`, `capability`, `state`. The JSON request body contains `connection_id` and `capability`. |
 | GET | `/api/v1/sessions/{id}/stream` | WebSocket upgrade for the owned session |
 | DELETE | `/api/v1/sessions/{id}` | 204 after shutdown. Unknown or expired IDs return 404. |

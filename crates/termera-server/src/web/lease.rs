@@ -53,6 +53,10 @@ impl Lease {
         result
     }
 
+    pub(super) fn attachable(&self) -> bool {
+        matches!(*self.state.borrow(), State::Waiting(until) if Instant::now() < until)
+    }
+
     pub(super) fn close(&self) {
         self.state.send_replace(State::Closing);
         self.stop.cancel();

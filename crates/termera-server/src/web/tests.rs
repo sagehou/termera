@@ -134,7 +134,28 @@ async fn http_authentication_and_session_close_enforce_tenant_scope() {
     let session: Value =
         serde_json::from_slice(&to_bytes(created.into_body(), 4096).await.unwrap()).unwrap();
     let wire_id = session["id"].as_str().unwrap();
-    let (id, _) = proof.lookup(first, wire_id).unwrap();
+    let (id, lease) = proof.lookup(first, wire_id).unwrap();
+    let list = |token| request(Method::GET, "/sessions", token, "");
+    assert_eq!(
+        dispatch(&router, list(None)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let ours = dispatch(&router, list(Some(&first_token))).await;
+    assert_eq!(ours.status(), StatusCode::OK);
+    let ours: Value =
+        serde_json::from_slice(&to_bytes(ours.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(ours[0]["id"], wire_id);
+    let foreign = dispatch(&router, list(Some(&second_token))).await;
+    assert_eq!(foreign.status(), StatusCode::OK);
+    let foreign = to_bytes(foreign.into_body(), 4096).await.unwrap();
+    assert_eq!(foreign.as_ref(), b"[]");
+    let attached = lease.claim().unwrap();
+    let listed = dispatch(&router, list(Some(&first_token))).await;
+    assert_eq!(
+        to_bytes(listed.into_body(), 4096).await.unwrap().as_ref(),
+        b"[]"
+    );
+    drop(attached);
     let route = format!("/sessions/{wire_id}");
     let foreign = dispatch(
         &router,

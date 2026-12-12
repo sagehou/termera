@@ -20,7 +20,7 @@ on:
       - 'proofs/web/**'
       - 'rust-toolchain.toml'
   push:
-    branches: [main]
+    branches: [main, 'ui/**']
 
 permissions:
   contents: read

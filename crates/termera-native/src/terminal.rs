@@ -487,6 +487,43 @@ mod tests {
 
     #[cfg(feature = "shell-tests")]
     #[test]
+    fn touch_keys_keep_capture_and_clear_their_modifier_after_one_key() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::WindowEvent;
+
+        i_slint_backend_testing::init_no_event_loop();
+        let probe = super::super::shell::TerminalInputProbe::new().unwrap();
+        probe.set_touch_layout(true);
+        let keys = Rc::new(RefCell::new(Vec::new()));
+        let delivered = keys.clone();
+        probe.on_special_key(move |key| delivered.borrow_mut().push(key));
+        probe.show().unwrap();
+        probe
+            .window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        let click = |label| {
+            ElementHandle::find_by_accessible_label(&probe, label)
+                .next()
+                .unwrap()
+                .invoke_accessible_default_action();
+        };
+        click("Capture input");
+        click("Ctrl");
+        click("↑");
+        click("↑");
+        click("More terminal keys");
+        click("F5");
+        assert!(probe.get_captured());
+        assert!(
+            keys.borrow()
+                .iter()
+                .map(slint::SharedString::as_str)
+                .eq(["ctrl-up", "up", "f5"])
+        );
+    }
+
+    #[cfg(feature = "shell-tests")]
+    #[test]
     fn preedit_stays_local_and_ime_commit_is_sent_once() {
         use i_slint_backend_testing::ElementHandle;
         use i_slint_core::input::{InternalKeyEvent, KeyEvent, KeyEventType};

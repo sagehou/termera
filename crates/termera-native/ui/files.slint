@@ -934,13 +934,13 @@ component PaneActionSegment inherits Rectangle {
 
     private property <bool> active-state: root.action-enabled && (scope.has-focus || touch.has-hover);
 
-    min-height: root.compact ? 42px : 30px;
+    min-height: root.compact ? Theme.touch-height : Theme.pointer-target;
     min-width: root.equal-width ? 0px : label-layout.min-width;
     preferred-width: root.equal-width ? 0px : label-layout.preferred-width;
     horizontal-stretch: root.equal-width ? 1 : 0;
     clip: root.equal-width;
     background: root.active-state ? Theme.surface : transparent;
-    border-width: (root.action-enabled && scope.has-focus) ? 1px : 0px;
+    border-width: (root.action-enabled && scope.has-focus) ? 2px : 0px;
     border-color: root.destructive ? Theme.danger : Theme.accent;
     border-radius: Theme.radius - 2px;
     accessible-role: button;
@@ -1014,13 +1014,13 @@ component PaneToggleSegment inherits Rectangle {
         root.toggled(root.checked);
     }
 
-    min-height: root.compact ? 42px : 30px;
+    min-height: root.compact ? Theme.touch-height : Theme.pointer-target;
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
     clip: true;
     background: (root.checked || root.active-state) ? Theme.surface : transparent;
-    border-width: (root.checked || (root.action-enabled && scope.has-focus)) ? 1px : 0px;
+    border-width: (root.action-enabled && scope.has-focus) ? 2px : root.checked ? 1px : 0px;
     border-color: Theme.accent;
     border-radius: Theme.radius - 2px;
     accessible-role: checkbox;

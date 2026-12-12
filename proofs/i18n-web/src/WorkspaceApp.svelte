@@ -2,6 +2,7 @@
 
 <script lang="ts">
   import type { FluentVariable } from '@fluent/bundle';
+  import { tick } from 'svelte';
   import { catalogs, languages } from './catalog.generated.ts';
   import type { Language } from './catalog.generated.ts';
   import { resolveLanguage } from './matching';
@@ -15,10 +16,13 @@
     normalizeAccessToken,
     stripBidiIsolates,
     type ConnectionSummary,
+    type SessionSnapshot,
     type SessionStateSnapshot,
   } from './workspace-client';
 
   type StreamStatus = 'connecting' | 'connected' | 'disconnected' | 'closed';
+  type View = 'connections' | 'workspace' | 'activity' | 'settings';
+  type Theme = 'system' | 'light' | 'dark';
   type StatusTone = 'neutral' | 'error';
   type InputErrorKey =
     | 'terminal-input-too-long'
@@ -35,7 +39,6 @@
     id: string;
     connectionId: string;
     connectionName: string;
-    capability: string;
     state: SessionStateSnapshot;
     streamStatus: StreamStatus;
     output: string;
@@ -45,9 +48,13 @@
     draftInput: string;
     inputErrorKey: InputErrorKey | null;
     ending: boolean;
+    detached: boolean;
+    scrollTop: number;
+    followsOutput: boolean;
   }
 
   const preferenceKey = 'termera.i18n-proof.locale';
+  const themeKey = 'termera.web.theme';
   const pseudo = new URLSearchParams(location.search).get('pseudo') === '1';
   const releaseDate = new Date('2026-12-03T00:00:00Z');
   const maxSessions = 32;
@@ -56,6 +63,12 @@
   const reconnectingSessions = new Set<string>();
   const pendingFocusSessions = new Set<string>();
   const inFlightRequests = new Set<AbortController>();
+  const destinations = [
+    { id: 'connections', label: 'connections-heading', icon: 'M4 4H20V10H4ZM4 14H20V20H4ZM7 7H8M7 17H8M12 7H17M12 17H17' },
+    { id: 'workspace', label: 'shell-workspace', icon: 'M4 4H20V20H4ZM11 4V20' },
+    { id: 'activity', label: 'shell-activity', icon: 'M3 12H7L9 6L13 18L16 12H21' },
+    { id: 'settings', label: 'settings-title', icon: 'M4 6H20M4 12H20M4 18H20M8 3V9M16 9V15M10 15V21' },
+  ] as const;
 
   let choice: string | null = $state(readPreference());
   let environment = $state([...navigator.languages]);
@@ -65,8 +78,24 @@
   let notesOpen = $state(false);
   let notesTriggerEl: HTMLButtonElement | undefined = $state();
   let tokenInputEl: HTMLInputElement | undefined = $state();
+  let mainHeadingEl: HTMLHeadingElement | undefined = $state();
   let terminalScreenEl: HTMLPreElement | undefined = $state();
   let terminalInputEl: HTMLInputElement | undefined = $state();
+  let tabListEl: HTMLDivElement | undefined = $state();
+  let terminalActions: HTMLDetailsElement | undefined = $state();
+  let endDialog: HTMLDialogElement;
+  let endTargetId: string | null = $state(null);
+  let view: View = $state('connections');
+  let theme: Theme = $state(readTheme());
+  let systemDark = $state(window.matchMedia('(prefers-color-scheme: dark)').matches);
+  let viewportHeight: string | undefined = $state();
+  let query = $state('');
+  let findOpen = $state(false);
+  let findInputEl: HTMLInputElement | undefined = $state();
+  let findQuery = $state('');
+  let matchIndex = $state(-1);
+  let searched = $state(false);
+  let selectedOutput: string | null = $state(null);
 
   let tokenInput = $state('');
   let tokenEdited = $state(false);
@@ -77,15 +106,21 @@
   let connections: ConnectionSummary[] = $state([]);
   let connectionsBusy = $state(false);
   let openingConnectionId: string | null = $state(null);
+  let openingRequest: AbortController | null = null;
 
   let sessions: WorkspaceSession[] = $state([]);
   let activeSessionId: string | null = $state(null);
   let statusDescriptor: StatusDescriptor | null = $state(null);
 
   let authenticated = $derived(authToken !== null);
-  let activeSession = $derived(sessions.find(item => item.id === activeSessionId) ?? null);
-  let primaryTerminalConnection = $derived(
-    connections.find(item => item.capabilities.includes('terminal')) ?? null,
+  let tabs = $derived(sessions.filter(item => !item.detached));
+  let activeSession = $derived(tabs.find(item => item.id === activeSessionId) ?? null);
+  let endTarget = $derived(sessions.find(item => item.id === endTargetId) ?? null);
+  let visibleConnections = $derived(
+    connections.filter(item =>
+      `${item.name} ${formatProtocol(item.protocol)}`.toLocaleLowerCase(language)
+        .includes(query.trim().toLocaleLowerCase(language)),
+    ),
   );
   let statusMessage = $derived(
     statusDescriptor ? msg(statusDescriptor.key, statusDescriptor.args) : '',
@@ -94,6 +129,51 @@
 
   $effect(() => {
     document.documentElement.lang = language;
+  });
+
+  $effect(() => {
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => { systemDark = query.matches; };
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  });
+
+  $effect(() => {
+    document.documentElement.dataset.termeraTheme =
+      theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
+  });
+
+  $effect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const updateHeight = () => {
+      viewportHeight = viewport.scale === 1 ? `${viewport.height}px` : undefined;
+    };
+    updateHeight();
+    viewport.addEventListener('resize', updateHeight);
+    return () => viewport.removeEventListener('resize', updateHeight);
+  });
+
+  $effect(() => {
+    const status = statusDescriptor;
+    if (!status || status.tone !== 'neutral') return;
+    const timer = window.setTimeout(() => {
+      if (statusDescriptor === status) statusDescriptor = null;
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  });
+
+  $effect(() => {
+    const screen = terminalScreenEl;
+    const sessionId = activeSessionId;
+    if (screen && sessionId) {
+      void tick().then(() => {
+        const session = activeSession;
+        if (screen === terminalScreenEl && session?.id === sessionId) {
+          screen.scrollTop = session.followsOutput ? screen.scrollHeight : session.scrollTop;
+        }
+      });
+    }
   });
 
   $effect(() => {
@@ -112,6 +192,214 @@
       return stored !== null && languages.includes(stored as Language) ? stored : null;
     } catch {
       return null;
+    }
+  }
+
+  function readTheme(): Theme {
+    try {
+      const saved = localStorage.getItem(themeKey);
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      // The system theme is available when storage is unavailable.
+    }
+    return 'system';
+  }
+
+  function changeTheme(event: Event & { currentTarget: HTMLSelectElement }): void {
+    const next = event.currentTarget.value;
+    if (next !== 'system' && next !== 'light' && next !== 'dark') return;
+    try {
+      if (next === 'system') localStorage.removeItem(themeKey);
+      else localStorage.setItem(themeKey, next);
+      theme = next;
+    } catch {
+      event.currentTarget.value = theme;
+      statusDescriptor = { tone: 'error', key: 'shell-theme-save-error' };
+    }
+  }
+
+  function resetTerminalTools(): void {
+    findOpen = false;
+    findQuery = '';
+    matchIndex = -1;
+    searched = false;
+    selectedOutput = null;
+  }
+
+  function goTo(next: View): void {
+    if (view === next) return;
+    resetTerminalTools();
+    view = next;
+    void tick().then(() => {
+      if (next === 'workspace') {
+        const activeTab = tabListEl?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+        const mobileBack = document.querySelector<HTMLButtonElement>('.mobile-back');
+        if (activeTab?.getClientRects().length) activeTab.focus({ preventScroll: true });
+        else if (mobileBack?.getClientRects().length) mobileBack.focus();
+        else document.getElementById('open-connection')?.focus();
+      } else {
+        mainHeadingEl?.focus();
+      }
+    });
+  }
+
+  function activateSession(id: string, focusTab = false): void {
+    const session = sessions.find(item => item.id === id);
+    if (!session) return;
+    if (id !== activeSessionId) resetTerminalTools();
+    session.detached = false;
+    activeSessionId = id;
+    goTo('workspace');
+
+    void tick().then(() => {
+      if (activeSessionId !== id || view !== 'workspace') return;
+      const tab = document.getElementById(`tab-${id}`);
+      if (!tab || !tabListEl) return;
+      if (focusTab) tab.focus({ preventScroll: true });
+      const bounds = tabListEl.getBoundingClientRect();
+      const item = tab.getBoundingClientRect();
+      if (item.left < bounds.left) tabListEl.scrollLeft += item.left - bounds.left;
+      if (item.right > bounds.right) tabListEl.scrollLeft += item.right - bounds.right;
+    });
+  }
+
+  function handleTabKey(event: KeyboardEvent, index: number): void {
+    const last = tabs.length - 1;
+    let next: number;
+    switch (event.key) {
+      case 'ArrowLeft': next = index === 0 ? last : index - 1; break;
+      case 'ArrowRight': next = index === last ? 0 : index + 1; break;
+      case 'Home': next = 0; break;
+      case 'End': next = last; break;
+      default: return;
+    }
+    event.preventDefault();
+    const tab = tabs[next];
+    if (tab) activateSession(tab.id, true);
+  }
+
+  function recoverTabFocus(next: string | undefined): void {
+    if (next) {
+      activateSession(next, true);
+    } else {
+      activeSessionId = null;
+      resetTerminalTools();
+      void tick().then(() => document.getElementById('open-connection')?.focus());
+    }
+  }
+
+  function detachTab(session: WorkspaceSession): void {
+    const index = tabs.indexOf(session);
+    const next = tabs[index + 1] ?? tabs[index - 1];
+    session.detached = true;
+    pendingFocusSessions.delete(session.id);
+    recoverTabFocus(next?.id);
+  }
+
+  function reattachSession(session: WorkspaceSession): void {
+    activateSession(session.id);
+    if (canReconnect(session)) reconnectSession(session.id);
+  }
+
+  function requestEnd(session: WorkspaceSession): void {
+    closeTerminalActions();
+    endTargetId = session.id;
+    void tick().then(() => {
+      if (endTarget?.id === session.id && !endDialog.open) endDialog.showModal();
+    });
+  }
+
+  function closeTerminalActions(): void {
+    if (!terminalActions?.open) return;
+    terminalActions.open = false;
+    terminalActions.querySelector('summary')?.focus();
+  }
+
+  function dismissOutsideMenu(event: PointerEvent): void {
+    if (terminalActions?.open && event.target instanceof Node && !terminalActions.contains(event.target)) {
+      terminalActions.open = false;
+    }
+  }
+
+  function confirmEnd(): void {
+    const id = endTargetId;
+    endDialog.close();
+    if (id) void endSession(id);
+  }
+
+  function rememberScroll(event: Event & { currentTarget: HTMLPreElement }): void {
+    if (!activeSession) return;
+    const screen = event.currentTarget;
+    activeSession.scrollTop = screen.scrollTop;
+    activeSession.followsOutput = selectedOutput === null &&
+      screen.scrollHeight - screen.scrollTop - screen.clientHeight <= 24;
+  }
+
+  function followOutput(): void {
+    if (!activeSession || !terminalScreenEl) return;
+    const selection = document.getSelection();
+    if (selection?.anchorNode && terminalScreenEl.contains(selection.anchorNode)) {
+      selection.removeAllRanges();
+    }
+    selectedOutput = null;
+    activeSession.followsOutput = true;
+    const screen = terminalScreenEl;
+    void tick().then(() => { screen.scrollTop = screen.scrollHeight; });
+  }
+
+  function holdSelection(): void {
+    const selection = document.getSelection();
+    if (terminalScreenEl && activeSession && selection && !selection.isCollapsed &&
+        selection.anchorNode && terminalScreenEl.contains(selection.anchorNode)) {
+      selectedOutput ??= activeSession.output;
+      activeSession.followsOutput = false;
+    } else {
+      selectedOutput = null;
+    }
+  }
+
+  function toggleFind(): void {
+    closeTerminalActions();
+    findOpen = !findOpen;
+    if (findOpen) {
+      void tick().then(() => findInputEl?.focus());
+    } else {
+      matchIndex = -1;
+      searched = false;
+      void tick().then(() => terminalActions?.querySelector('summary')?.focus());
+    }
+  }
+
+  function findInOutput(event: SubmitEvent): void {
+    event.preventDefault();
+    if (!activeSession || !findQuery) return;
+    searched = true;
+    const output = selectedOutput ?? activeSession.output;
+    const previous = matchIndex > 0 ? output.lastIndexOf(findQuery, matchIndex - 1) : -1;
+    matchIndex = previous < 0 ? output.lastIndexOf(findQuery) : previous;
+    if (matchIndex >= 0) {
+      void tick().then(() => {
+        terminalScreenEl?.querySelector('mark')?.scrollIntoView({ block: 'nearest' });
+      });
+    }
+  }
+
+  async function copyOutput(): Promise<void> {
+    if (!activeSession || !terminalScreenEl) return;
+    const screen = terminalScreenEl;
+    const selection = document.getSelection();
+    const text = selection?.anchorNode && screen.contains(selection.anchorNode)
+      ? selection.toString() || activeSession.output
+      : activeSession.output;
+    closeTerminalActions();
+    try {
+      await navigator.clipboard.writeText(text);
+      statusDescriptor = { tone: 'neutral', key: 'workspace-output-copied' };
+    } catch {
+      if (screen === terminalScreenEl) {
+        screen.focus();
+        statusDescriptor = { tone: 'error', key: 'workspace-copy-unavailable' };
+      }
     }
   }
 
@@ -159,16 +447,25 @@
     connections = [];
     sessions = [];
     activeSessionId = null;
+    openingConnectionId = null;
+    openingRequest = null;
+    view = 'connections';
+    query = '';
+    resetTerminalTools();
+    if (endDialog?.open) endDialog.close();
   }
 
   function removeSession(sessionId: string): void {
+    const index = tabs.findIndex(session => session.id === sessionId);
+    const next = tabs[index + 1] ?? tabs[index - 1];
     streamControllers.get(sessionId)?.close();
     streamControllers.delete(sessionId);
     reconnectingSessions.delete(sessionId);
     pendingFocusSessions.delete(sessionId);
     sessions = sessions.filter(session => session.id !== sessionId);
     if (activeSessionId === sessionId) {
-      activeSessionId = sessions.at(-1)?.id ?? null;
+      if (view === 'workspace') recoverTabFocus(next?.id);
+      else activeSessionId = next?.id ?? null;
     }
   }
 
@@ -190,6 +487,9 @@
         return { tone: 'error', key: 'error-unsupported' };
       case 'deadline_exceeded':
         return { tone: 'error', key: 'error-deadline-exceeded' };
+      case 'ssh_host_unknown':
+      case 'ssh_host_key_changed':
+        return { tone: 'error', key: 'workspace-host-trust-error' };
       case 'unavailable':
         return { tone: 'error', key: 'error-unavailable' };
       case 'network_error':
@@ -232,19 +532,6 @@
     tokenInputEl?.focus();
   }
 
-  async function handleEmptyTerminalAction(): Promise<void> {
-    if (!authenticated) {
-      statusDescriptor = { tone: 'neutral', key: 'connections-empty-unauthenticated' };
-      tokenInputEl?.focus();
-      return;
-    }
-    if (primaryTerminalConnection) {
-      await openSession(primaryTerminalConnection);
-      return;
-    }
-    await loadConnections();
-  }
-
   async function submitAuth(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (authBusy) return;
@@ -252,7 +539,7 @@
     const normalized = normalizeAccessToken(tokenInput);
     if (normalized === null) {
       tokenInvalid = true;
-      statusDescriptor = { tone: 'error', key: 'access-token-invalid' };
+      statusDescriptor = null;
       tokenInputEl?.focus();
       return;
     }
@@ -268,7 +555,9 @@
       tokenInput = '';
       tokenEdited = false;
       statusDescriptor = { tone: 'neutral', key: 'status-authenticated' };
+      void tick().then(() => mainHeadingEl?.focus());
       await loadConnections(normalized);
+      if (authToken === normalized) await restoreSessions(normalized, req.signal);
     } catch (error) {
       handleApiFailure(error);
       tokenInputEl?.focus();
@@ -284,7 +573,7 @@
     tokenEdited = false;
     tokenInvalid = false;
     statusDescriptor = { tone: 'neutral', key: 'status-token-cleared' };
-    tokenInputEl?.focus();
+    void tick().then(focusTokenInput);
   }
 
   async function loadConnections(explicitToken?: string): Promise<void> {
@@ -302,6 +591,43 @@
       finishRequest(req);
       connectionsBusy = false;
     }
+  }
+
+  async function restoreSessions(token: string, signal: AbortSignal): Promise<void> {
+    try {
+      const attachable = await apiClient.listAttachableSessions(token, signal);
+      if (signal.aborted || authToken !== token) return;
+      const restored = attachable.filter(item =>
+        item.capability === 'terminal' && !sessions.some(session => session.id === item.id),
+      );
+      for (const item of restored.slice(0, maxSessions - sessions.length)) {
+        const name = connections.find(profile => profile.id === item.connection_id)?.name ?? item.connection_id;
+        sessions.push(newSession(item, name, true));
+      }
+      if (restored.length && view === 'connections') goTo('activity');
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 'not_found')) handleApiFailure(error);
+    }
+  }
+
+  function newSession(snapshot: SessionSnapshot, name: string, detached = false): WorkspaceSession {
+    return {
+      id: snapshot.id,
+      connectionId: snapshot.connection_id,
+      connectionName: name,
+      state: snapshot.state,
+      streamStatus: detached ? 'disconnected' : 'connecting',
+      output: '',
+      truncated: false,
+      missedOutput: detached,
+      skippedChunks: null,
+      draftInput: '',
+      inputErrorKey: null,
+      ending: false,
+      detached,
+      scrollTop: 0,
+      followsOutput: true,
+    };
   }
 
   function attachSessionStream(sessionId: string, token: string): void {
@@ -325,33 +651,23 @@
             };
           }
 
-          if (pendingFocusSessions.delete(sessionId) && activeSessionId === sessionId) {
-            queueMicrotask(() => {
-              terminalInputEl?.focus();
-            });
-          }
+          focusReadySession(target);
         },
         onOutput: chunk => {
           const target = sessions.find(item => item.id === sessionId);
           if (!target || !chunk) return;
 
-          const shouldStick =
-            activeSessionId === sessionId && terminalScreenEl
-              ? terminalScreenEl.scrollHeight -
-                  terminalScreenEl.scrollTop -
-                  terminalScreenEl.clientHeight <
-                48
-              : false;
-
           const updated = appendBoundedOutput(target.output, chunk, MAX_OUTPUT_CHARS);
           target.output = updated.text;
           if (updated.truncated) {
             target.truncated = true;
+            if (sessionId === activeSessionId) matchIndex = -1;
           }
 
-          if (shouldStick) {
-            queueMicrotask(() => {
-              if (terminalScreenEl && activeSessionId === sessionId) {
+          if (target.followsOutput && activeSessionId === sessionId && selectedOutput === null) {
+            void tick().then(() => {
+              if (terminalScreenEl && activeSessionId === sessionId &&
+                  target.followsOutput && selectedOutput === null) {
                 terminalScreenEl.scrollTop = terminalScreenEl.scrollHeight;
               }
             });
@@ -368,9 +684,11 @@
           }
 
           if (nextState.name === 'failed') {
+            target.draftInput = '';
             reportedCycleError = true;
             statusDescriptor = mapErrorDescriptor(nextState.error?.code ?? 'unavailable');
           }
+          focusReadySession(target);
         },
         onStreamGap: skipped => {
           const target = sessions.find(item => item.id === sessionId);
@@ -409,6 +727,7 @@
           }
 
           target.streamStatus = 'disconnected';
+          target.draftInput = '';
           target.missedOutput = true;
           if (!reportedCycleError) {
             statusDescriptor = {
@@ -427,6 +746,14 @@
     stream.connect(token);
   }
 
+  function focusReadySession(session: WorkspaceSession): void {
+    if (!isSessionWritable(session) || !pendingFocusSessions.delete(session.id)) return;
+    if (window.matchMedia('(pointer: coarse)').matches) return;
+    void tick().then(() => {
+      if (view === 'workspace' && activeSessionId === session.id) terminalInputEl?.focus();
+    });
+  }
+
   async function openSession(connection: ConnectionSummary): Promise<void> {
     if (!authToken || openingConnectionId !== null) return;
     if (!connection.capabilities.includes('terminal')) return;
@@ -438,26 +765,18 @@
     openingConnectionId = connection.id;
     const token = authToken;
     const req = trackRequest();
+    openingRequest = req;
+    void tick().then(() => {
+      if (openingRequest === req && view === 'connections') {
+        document.getElementById(`cancel-${connection.id}`)?.focus();
+      }
+    });
     try {
       const created = await apiClient.openTerminalSession(token, connection.id, req.signal);
       if (req.signal.aborted) return;
-      const entry: WorkspaceSession = {
-        id: created.id,
-        connectionId: created.connection_id,
-        connectionName: connection.name,
-        capability: created.capability,
-        state: created.state,
-        streamStatus: 'connecting',
-        output: '',
-        truncated: false,
-        missedOutput: false,
-        skippedChunks: null,
-        draftInput: '',
-        inputErrorKey: null,
-        ending: false,
-      };
+      const entry = newSession(created, connection.name);
       sessions.push(entry);
-      activeSessionId = entry.id;
+      activateSession(entry.id);
       pendingFocusSessions.add(entry.id);
       statusDescriptor = {
         tone: 'neutral',
@@ -469,8 +788,23 @@
       handleApiFailure(error);
     } finally {
       finishRequest(req);
-      openingConnectionId = null;
+      if (openingRequest === req) {
+        const focusWasOnCancel = document.activeElement?.id === `cancel-${connection.id}`;
+        openingRequest = null;
+        openingConnectionId = null;
+        if (focusWasOnCancel) {
+          void tick().then(() => document.getElementById(`connect-${connection.id}`)?.focus());
+        }
+      }
     }
+  }
+
+  function cancelOpening(): void {
+    const id = openingConnectionId;
+    openingRequest?.abort();
+    openingRequest = null;
+    openingConnectionId = null;
+    void tick().then(() => { if (id) document.getElementById(`connect-${id}`)?.focus(); });
   }
 
   function canReconnect(session: WorkspaceSession): boolean {
@@ -478,6 +812,7 @@
       !session.ending &&
       session.streamStatus === 'disconnected' &&
       session.state.name !== 'closed' &&
+      session.state.name !== 'failed' &&
       session.state.name !== 'closing'
     );
   }
@@ -507,7 +842,7 @@
     attachSessionStream(sessionId, authToken);
   }
 
-  async function endSession(sessionId: string): Promise<void> {
+  async function endSession(sessionId: string, cancelConnection = false): Promise<void> {
     const target = sessions.find(item => item.id === sessionId);
     if (!target || target.ending || target.state.name === 'closed') return;
 
@@ -533,7 +868,7 @@
       removeSession(sessionId);
       statusDescriptor = {
         tone: 'neutral',
-        key: 'status-session-ended',
+        key: cancelConnection ? 'shell-ssh-connect-cancelled' : 'status-session-ended',
         args: { profile: target.connectionName },
       };
     } catch (error) {
@@ -629,1071 +964,693 @@
     }
   }
 
-  function handleNotesKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && notesOpen) {
-      event.stopPropagation();
+  function handleEscape(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || endDialog?.open || event.isComposing) return;
+    if (terminalActions?.open) {
+      closeTerminalActions();
+    } else if (findOpen) {
+      toggleFind();
+    } else if (notesOpen) {
       notesOpen = false;
       notesTriggerEl?.focus();
     }
   }
 </script>
 
-<svelte:window
-  onlanguagechange={() => {
-    environment = [...navigator.languages];
-  }}
-  onkeydown={handleNotesKeydown}
-/>
+<svelte:window onlanguagechange={() => { environment = [...navigator.languages]; }} onkeydown={handleEscape} onpointerdown={dismissOutsideMenu} />
+<svelte:document onselectionchange={holdSelection} />
 
 <svelte:head>
   <title>{msg('workspace-page-title')}</title>
 </svelte:head>
 
-<a class="skip-link visually-hidden" href="#access-heading">{msg('workspace-skip-main')}</a>
+{#snippet languagePicker(id: string)}
+  <label for={id}>{msg('language-label')}</label>
+  <select {id} name="language" value={choice ?? ''} onchange={changeLanguage}>
+    <option value="">{msg('language-system-default')}</option>
+    {#each catalogs as entry (entry.tag)}
+      <option value={entry.tag} lang={entry.tag}>{entry.label}</option>
+    {/each}
+  </select>
+{/snippet}
 
-<div class="shell">
-  <header class="topbar">
-    <div class="topbar-row">
-      <h1 class="brand-title">{msg('workspace-heading')}</h1>
+{#snippet icon(path: string)}
+  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d={path}></path>
+  </svg>
+{/snippet}
 
-      <div class="topbar-controls">
-        <div class="locale-control">
-          <label for="workspace-language">{msg('language-label')}</label>
-          <select id="workspace-language" name="language" value={choice ?? ''} onchange={changeLanguage}>
-            <option value="">{msg('language-system-default')}</option>
-            {#each catalogs as catalog (catalog.tag)}
-              <option value={catalog.tag} lang={catalog.tag}>{catalog.label}</option>
-            {/each}
-          </select>
-        </div>
+<a class="skip-link visually-hidden" href="#main-content">{msg('workspace-skip-main')}</a>
 
-        <button
-          type="button"
-          class="icon-btn"
-          aria-label={msg('workspace-notes-toggle')}
-          aria-expanded={notesOpen}
-          aria-controls="workspace-notes"
-          bind:this={notesTriggerEl}
-          onclick={() => {
-            notesOpen = !notesOpen;
-          }}
-        >
-          <span aria-hidden="true">ⓘ</span>
-        </button>
-      </div>
-    </div>
-
-    <div id="workspace-notes" class="notes-panel" hidden={!notesOpen}>
-      <ul>
-        <li>{msg('workspace-note-token')}</li>
-        <li>{msg('workspace-note-session')}</li>
-      </ul>
-    </div>
-  </header>
-
-  <p class="status-banner" data-tone={statusTone} data-empty={statusMessage === ''} role="status">
-    {#if statusMessage}
-      {#if statusTone === 'error'}
-        <span class="status-glyph" aria-hidden="true">!</span>
-      {/if}
-      <span>{statusMessage}</span>
-    {/if}
+<div class="shell" style:--visible-height={viewportHeight} data-terminal={authenticated && view === 'workspace'}>
+  <p class="status-banner" data-tone={statusTone} class:visually-hidden={!statusMessage} role="status">
+    {statusMessage}
   </p>
 
-  <main class="workspace-grid">
-    <div class="workspace-rail">
-      <div class="panel">
-        <div class="panel-header">
-          <h2 id="access-heading" tabindex="-1">{msg('access-heading')}</h2>
-          {#if authenticated}
-            <span class="badge" data-state="ok">● {msg('access-authenticated')}</span>
-          {/if}
+  {#if !authenticated}
+    <header class="access-top">
+      <h1><span class="brand-mark" aria-hidden="true">T</span>{msg('workspace-heading')}</h1>
+      <div class="access-tools">
+        <div class="language-control">
+          {@render languagePicker('workspace-language')}
         </div>
+        <button type="button" class="icon-btn" aria-label={msg('workspace-notes-toggle')} aria-expanded={notesOpen} aria-controls="workspace-notes" bind:this={notesTriggerEl} onclick={() => { notesOpen = !notesOpen; }}>
+          <span aria-hidden="true">ⓘ</span>
+        </button>
+        <div class="note" id="workspace-notes" hidden={!notesOpen}>{msg('workspace-note-token')}</div>
+      </div>
+    </header>
 
-        <form
-          class="stack-form"
-          aria-labelledby="access-heading"
-          method="post"
-          action="/api/v1/auth"
-          novalidate
-          onsubmit={submitAuth}
-        >
+    <main id="main-content" class="access-main" tabindex="-1">
+      <section class="access-panel" aria-labelledby="access-heading">
+        <h2 id="access-heading">{msg('access-heading')}</h2>
+        <form class="stack" method="post" action="/api/v1/auth" novalidate onsubmit={submitAuth}>
           <div class="field">
             <label for="access-token">{msg('access-token-label')}</label>
-            <input
-              id="access-token"
-              name="token"
-              type="password"
-              autocomplete="current-password"
-              autocorrect="off"
-              autocapitalize="none"
-              spellcheck="false"
-              enterkeyhint="go"
-              required
-              aria-invalid={tokenInvalid ? 'true' : undefined}
+            <input id="access-token" name="token" type="password" autocomplete="current-password"
+              autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go"
+              required aria-invalid={tokenInvalid || undefined}
               aria-describedby={tokenInvalid ? 'access-token-error' : undefined}
-              bind:value={tokenInput}
-              bind:this={tokenInputEl}
-              oninput={handleTokenInput}
-              onblur={handleTokenBlur}
-            />
+              bind:value={tokenInput} bind:this={tokenInputEl}
+              oninput={handleTokenInput} onblur={handleTokenBlur} />
             {#if tokenInvalid}
-              <p id="access-token-error" class="field-error">
-                <span aria-hidden="true">!</span>
-                <span>{msg('access-token-invalid')}</span>
-              </p>
+              <p id="access-token-error" class="field-error">{msg('access-token-invalid')}</p>
             {/if}
           </div>
-
-          <div class="button-row">
-            <button type="submit" class="btn-primary" disabled={authBusy}>
-              {msg('access-submit')}
+          <button type="submit" class="primary" disabled={authBusy} aria-busy={authBusy}>
+            {msg('access-submit')}
+          </button>
+        </form>
+      </section>
+    </main>
+  {:else}
+    <div class="workbench" data-view={view}>
+      <aside class="rail">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">T</span><span class="rail-text">{msg('workspace-heading')}</span></div>
+        <nav aria-label={msg('workspace-destinations')}>
+          {#each destinations as destination (destination.id)}
+            <button type="button" aria-label={msg(destination.label)} aria-current={view === destination.id ? 'page' : undefined}
+              onclick={() => goTo(destination.id)}>
+              {@render icon(destination.icon)}
+              <span class="rail-text">{msg(destination.label)}</span>
             </button>
-            {#if authenticated}
-              <button type="button" class="btn-secondary" onclick={clearToken}>
-                {msg('access-clear')}
+          {/each}
+        </nav>
+      </aside>
+
+      <main id="main-content" class="content" data-view={view} tabindex="-1">
+        {#if view === 'connections'}
+          <header class="page-bar">
+            <h1 tabindex="-1" bind:this={mainHeadingEl}>{msg('connections-heading')}</h1>
+            {#if visibleConnections.length}
+              <button type="button" aria-label={msg('connections-refresh')} class="icon-btn" disabled={connectionsBusy} onclick={() => void loadConnections()}>
+                {@render icon('M20 12A8 8 0 1 1 17 6M20 4V12H12')}
               </button>
             {/if}
+          </header>
+          <div class="page-body" aria-busy={connectionsBusy}>
+            {#if connections.length}
+              <label class="search-field">
+                {@render icon('M10 4A6 6 0 1 0 10 16A6 6 0 1 0 10 4M14.5 14.5L20 20')}
+                <span class="visually-hidden">{msg('shell-search-connections')}</span>
+                <input type="search" placeholder={msg('shell-search-connections')} bind:value={query} />
+              </label>
+            {/if}
+            {#if visibleConnections.length}
+              <ul class="record-list">
+                {#each visibleConnections as connection (connection.id)}
+                  <li>
+                    <div class="record-name">
+                      <bdi title={connection.name}>{connection.name}</bdi>
+                      <span>{formatProtocol(connection.protocol)}</span>
+                    </div>
+                    {#if openingConnectionId === connection.id}
+                      <div class="record-actions">
+                        <span class="record-state">{msg('session-state-connecting')}</span>
+                        <button id={'cancel-' + connection.id} type="button" onclick={cancelOpening}>{msg('workspace-cancel-connection')}</button>
+                      </div>
+                    {:else if connection.capabilities.includes('terminal')}
+                      <button type="button" id={'connect-' + connection.id} class="quiet record-action" disabled={openingConnectionId !== null}
+                        aria-label={msg('shell-open-terminal') + ' · ' + connection.name}
+                        onclick={() => void openSession(connection)}>
+                        {msg('shell-open-terminal')}
+                      </button>
+                    {:else}
+                      <span class="record-state">{msg('capability-terminal-unavailable')}</span>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            {:else if connectionsBusy}
+              <progress class="list-busy" aria-label={msg('connections-refresh')}></progress>
+            {:else}
+              <div class="empty">
+                <p>{msg(query.trim() ? 'workspace-no-matches' : 'connections-empty')}</p>
+                {#if query.trim()}
+                  <button type="button" class="primary" onclick={() => { query = ''; }}>{msg('workspace-clear-search')}</button>
+                {:else}
+                  <button type="button" class="primary" onclick={() => void loadConnections()}>{msg('connections-refresh')}</button>
+                {/if}
+              </div>
+            {/if}
           </div>
-        </form>
-      </div>
-
-      <div class="panel">
-        <div class="panel-header">
-          <h2 id="connections-heading">{msg('connections-heading')}</h2>
-          {#if authenticated && connections.length > 0}
-            <span class="meta-count">
-              {msg('connection-count', {
-                count: connections.length,
-                number: catalog.number.format(connections.length),
-              })}
-            </span>
+        {:else if view === 'workspace'}
+          <header class="workbar">
+            <h1 class="visually-hidden" tabindex="-1" bind:this={mainHeadingEl}>{msg('shell-workspace')}</h1>
+            <button class="icon-btn mobile-back" type="button" aria-label={msg('workspace-back-connections')} onclick={() => goTo('connections')}>
+              {@render icon('M20 12H4M11 5L4 12L11 19')}
+            </button>
+            <div class="session-tabs" role="tablist" aria-label={msg('sessions-list-label')} bind:this={tabListEl}>
+              {#each tabs as session, index (session.id)}
+                <button type="button" role="tab" id={'tab-' + session.id} tabindex={activeSessionId === session.id ? 0 : -1}
+                  aria-selected={activeSessionId === session.id} aria-controls={'panel-' + session.id}
+                  title={session.connectionName} onclick={() => activateSession(session.id)}
+                  onkeydown={event => handleTabKey(event, index)}>
+                  {@render icon('M5 6L10 11L5 16M12 17H20')}
+                  <bdi>{session.connectionName}</bdi>
+                  {#if tabs.some(other => other.id !== session.id && other.connectionName === session.connectionName)}
+                    <code>{session.id.slice(-8)}</code>
+                  {/if}
+                </button>
+              {/each}
+            </div>
+            <div class="mobile-session">
+              {#if tabs.length > 1}
+                <select aria-label={msg('sessions-list-label')} value={activeSessionId ?? ''} onchange={event => activateSession(event.currentTarget.value)}>
+                  {#each tabs as session (session.id)}
+                    <option value={session.id}>{session.connectionName} · {session.id.slice(-8)}</option>
+                  {/each}
+                </select>
+              {:else if activeSession}
+                <bdi>{activeSession.connectionName}</bdi>
+              {:else}
+                {msg('shell-workspace')}
+              {/if}
+            </div>
+            <div class="bar-actions">
+              {#if activeSession}
+                {@const session = activeSession}
+                <button type="button" class="icon-btn new-tab" aria-label={msg('shell-open-connection')} onclick={() => goTo('connections')}>
+                  {@render icon('M12 5V19M5 12H19')}
+                </button>
+                <details class="terminal-actions" bind:this={terminalActions}>
+                  <summary class="icon-btn" aria-label={msg('workspace-session-actions')}>
+                    {@render icon('M5 12H6M11.5 12H12.5M18 12H19')}
+                  </summary>
+                  <div class="action-menu">
+                    <button type="button" onclick={toggleFind}>{msg('shell-terminal-find')}</button>
+                    <button type="button" disabled={!session.output} onclick={() => void copyOutput()}>{msg('workspace-copy-output')}</button>
+                    <button type="button" onclick={() => { closeTerminalActions(); detachTab(session); }}>{msg('shell-close-tab')}</button>
+                    <button type="button" class="danger" onclick={() => requestEnd(session)} disabled={session.ending}>{msg('session-end')}</button>
+                  </div>
+                </details>
+              {/if}
+            </div>
+          </header>
+          {#each tabs as session (session.id)}
+            {#if session.id !== activeSessionId}
+              <div id={'panel-' + session.id} role="tabpanel" aria-labelledby={'tab-' + session.id} hidden></div>
+            {/if}
+          {/each}
+          {#if activeSession}
+            {@const session = activeSession}
+            {@const output = selectedOutput ?? session.output}
+            {#key session.id}
+              <div id={'panel-' + session.id} class="terminal-pane" role="tabpanel" aria-labelledby={'tab-' + session.id}>
+                {#if findOpen}
+                  <form class="find-bar" onsubmit={findInOutput}>
+                    <label class="visually-hidden" for="find-text">{msg('shell-terminal-find')}</label>
+                    <input id="find-text" type="search" placeholder={msg('shell-terminal-find')} bind:this={findInputEl}
+                      bind:value={findQuery} oninput={() => { matchIndex = -1; searched = false; }} />
+                    <button type="submit">{msg('shell-terminal-find')}</button>
+                    <button type="button" class="icon-btn" aria-label={msg('shell-cancel')} onclick={toggleFind}>
+                      {@render icon('M6 6L18 18M18 6L6 18')}
+                    </button>
+                    {#if searched && matchIndex < 0}<span aria-live="polite">{msg('shell-terminal-no-matches')}</span>{/if}
+                  </form>
+                {/if}
+                <div class="terminal-viewport">
+                  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable terminal output supports keyboard scrolling and selection.) -->
+                  <pre class="terminal-screen" role="region" aria-label={msg('terminal-output-label', { profile: session.connectionName })}
+                    tabindex="0" bind:this={terminalScreenEl} onscroll={rememberScroll}><code>{#if matchIndex >= 0}{output.slice(0, matchIndex)}<mark>{output.slice(matchIndex, matchIndex + findQuery.length)}</mark>{output.slice(matchIndex + findQuery.length)}{:else}{output}{/if}</code></pre>
+                  {#if !session.followsOutput || selectedOutput !== null}
+                    <button type="button" class="jump-latest" onclick={followOutput}>{msg('workspace-output-latest')}</button>
+                  {/if}
+                </div>
+                {#if session.inputErrorKey}
+                  <p class="field-error terminal-error" id="terminal-input-error">{msg(session.inputErrorKey)}</p>
+                {/if}
+                <form class="terminal-form" autocomplete="off" method="post" action="/api/v1/sessions" novalidate onsubmit={submitTerminalInput}>
+                  <label class="visually-hidden" for="terminal-input">{msg('terminal-input-label')}</label>
+                  <input id="terminal-input" name="command" type="text" placeholder={msg('terminal-input-label')}
+                    autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="send"
+                    disabled={!isSessionWritable(session)} aria-invalid={session.inputErrorKey !== null || undefined}
+                    aria-describedby={session.inputErrorKey ? 'terminal-input-error' : undefined}
+                    bind:value={session.draftInput} bind:this={terminalInputEl}
+                    oninput={() => clearSessionInputError(session.id)} />
+                  <button type="submit" class="primary" disabled={!isSessionWritable(session)}>{msg('terminal-send')}</button>
+                </form>
+                <div class="terminal-status">
+                  <span class="terminal-state"><bdi>{session.connectionName}</bdi> · {formatSessionState(session.state.name)}</span>
+                  {#if canReconnect(session)}
+                    <button type="button" onclick={() => reconnectSession(session.id)}>{msg('session-reconnect')}</button>
+                  {:else if session.state.name === 'created' || session.state.name === 'connecting' || session.state.name === 'reconnecting'}
+                    <button type="button" disabled={session.ending} onclick={() => void endSession(session.id, true)}>{msg('workspace-cancel-connection')}</button>
+                  {:else if session.state.name === 'failed'}
+                    {@const connection = connections.find(item => item.id === session.connectionId)}
+                    {#if connection}
+                      <button type="button" disabled={openingConnectionId !== null} onclick={() => void openSession(connection)}>{msg('workspace-reopen-host')}</button>
+                    {/if}
+                  {:else if session.streamStatus === 'connecting'}
+                    <span>{formatStreamState(session.streamStatus)}</span>
+                  {/if}
+                </div>
+                {#if session.missedOutput}
+                  <p class="terminal-notice">
+                    {msg('terminal-missed-output')}
+                    {#if session.skippedChunks !== null}{msg('terminal-gap-skipped', { skipped: session.skippedChunks })}{/if}
+                  </p>
+                {/if}
+                {#if session.truncated}
+                  <p class="terminal-notice">{msg('terminal-output-truncated', { limit: catalog.number.format(MAX_OUTPUT_CHARS) })}</p>
+                {/if}
+              </div>
+            {/key}
+          {:else}
+            <div class="empty workspace-empty">
+              <p>{msg('terminal-empty')}</p>
+              <button id="open-connection" type="button" class="primary" onclick={() => goTo('connections')}>{msg('shell-open-connection')}</button>
+            </div>
           {/if}
-        </div>
-
-        {#if !authenticated}
-          <div class="empty-state">
-            <p>{msg('connections-empty-unauthenticated')}</p>
-            <button type="button" class="btn-secondary" onclick={focusTokenInput}>
-              {msg('connections-focus-token')}
-            </button>
-          </div>
-        {:else if connections.length === 0}
-          <div class="empty-state">
-            <p>{msg('connections-empty')}</p>
-            <button
-              type="button"
-              class="btn-secondary"
-              disabled={connectionsBusy}
-              onclick={() => loadConnections()}
-            >
-              {msg('connections-refresh')}
-            </button>
+        {:else if view === 'activity'}
+          <header class="page-bar"><h1 tabindex="-1" bind:this={mainHeadingEl}>{msg('shell-activity')}</h1></header>
+          <div class="page-body">
+            {#if sessions.length}
+              <ul class="record-list">
+                {#each sessions as session (session.id)}
+                  <li>
+                    <div class="record-name">
+                      <bdi title={session.connectionName}>{session.connectionName}</bdi>
+                      <span>{formatSessionState(session.state.name)} · {session.id.slice(-8)}</span>
+                    </div>
+                    <div class="record-actions">
+                      <button type="button" class="quiet" onclick={() => reattachSession(session)}>
+                        {msg(session.detached ? 'shell-reattach' : 'shell-workspace')}
+                      </button>
+                      <button type="button" class="danger" disabled={session.ending} onclick={() => requestEnd(session)}>{msg('session-end')}</button>
+                    </div>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <div class="empty">
+                <p>{msg('shell-no-activity')}</p>
+                <button type="button" class="primary" onclick={() => goTo('connections')}>{msg('shell-open-connection')}</button>
+              </div>
+            {/if}
           </div>
         {:else}
-          <ul class="connection-list" role="list">
-            {#each connections as conn (conn.id)}
-              <li class="connection-card">
-                <div class="connection-meta">
-                  <strong class="connection-name"><bdi>{conn.name}</bdi></strong>
-                  <span class="protocol-tag">{formatProtocol(conn.protocol)}</span>
-                </div>
-                {#if conn.capabilities.includes('terminal')}
-                  <button
-                    type="button"
-                    class="btn-primary"
-                    disabled={openingConnectionId !== null}
-                    onclick={() => openSession(conn)}
-                  >
-                    {msg('connection-open', { profile: conn.name })}
-                  </button>
-                {:else}
-                  <span class="badge" data-state="muted">{msg('capability-terminal-unavailable')}</span>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-
-          <div class="panel-actions">
-            <button
-              type="button"
-              class="btn-secondary"
-              disabled={connectionsBusy}
-              onclick={() => loadConnections()}
-            >
-              {msg('connections-refresh')}
-            </button>
-          </div>
-        {/if}
-      </div>
-    </div>
-
-    <div class="panel terminal-panel">
-      <div class="panel-header">
-        <h2 id="terminal-heading">{msg('terminal-heading')}</h2>
-      </div>
-
-      {#if sessions.length === 0 || !activeSession}
-        <div class="empty-state terminal-empty">
-          <p>{msg('terminal-empty')}</p>
-          <button
-            type="button"
-            class="btn-primary"
-            disabled={openingConnectionId !== null || connectionsBusy}
-            onclick={handleEmptyTerminalAction}
-          >
-            {msg('terminal-open-action')}
-          </button>
-        </div>
-      {:else}
-        {#if sessions.length > 1}
-          <div class="session-switcher" role="group" aria-label={msg('sessions-list-label')}>
-            {#each sessions as item (item.id)}
-              <button
-                type="button"
-                class="session-pill"
-                aria-pressed={item.id === activeSession.id}
-                onclick={() => {
-                  activeSessionId = item.id;
-                }}
-              >
-                <bdi>{item.connectionName}</bdi> · <code>{item.id.slice(-8)}</code>
-              </button>
-            {/each}
-          </div>
-        {/if}
-
-        <div class="session-toolbar">
-          <div class="session-identity">
-            <strong class="session-title"><bdi>{activeSession.connectionName}</bdi></strong>
-            <code class="session-id">{activeSession.id.slice(-8)}</code>
-            <span
-              class="badge"
-              data-state={activeSession.state.name === 'active'
-                ? 'ok'
-                : activeSession.state.name === 'failed'
-                  ? 'error'
-                  : 'muted'}
-            >
-              {formatSessionState(activeSession.state.name)}
-            </span>
-            <span
-              class="badge"
-              data-state={activeSession.streamStatus === 'connected'
-                ? 'ok'
-                : activeSession.streamStatus === 'disconnected'
-                  ? 'warn'
-                  : 'muted'}
-            >
-              {formatStreamState(activeSession.streamStatus)}
-            </span>
-          </div>
-
-          <div class="button-row">
-            <button
-              type="button"
-              class="btn-secondary"
-              disabled={!canReconnect(activeSession)}
-              onclick={() => reconnectSession(activeSession.id)}
-            >
-              {msg('session-reconnect')}
-            </button>
-            <button
-              type="button"
-              class="btn-danger"
-              disabled={activeSession.state.name === 'closed' || activeSession.ending}
-              onclick={() => endSession(activeSession.id)}
-            >
-              {msg('session-end')}
-            </button>
-          </div>
-        </div>
-
-        {#if activeSession.missedOutput}
-          <p class="session-notice" data-tone="warn">
-            <span aria-hidden="true">!</span>
-            <span>{msg('terminal-missed-output')}</span>
-          </p>
-        {/if}
-
-        {#if activeSession.skippedChunks !== null}
-          <p class="session-notice" data-tone="warn">
-            <span aria-hidden="true">!</span>
-            <span>{msg('terminal-gap-skipped', { skipped: activeSession.skippedChunks })}</span>
-          </p>
-        {/if}
-
-        {#if activeSession.truncated}
-          <p class="session-notice" data-tone="muted">
-            <span>
-              {msg('terminal-output-truncated', {
-                limit: catalog.number.format(MAX_OUTPUT_CHARS),
-              })}
-            </span>
-          </p>
-        {/if}
-
-        <pre
-          class="terminal-screen"
-          role="region"
-          aria-label={msg('terminal-output-label', { profile: activeSession.connectionName })}
-          bind:this={terminalScreenEl}
-        ><code>{activeSession.output}</code></pre>
-
-        <form
-          class="terminal-form"
-          aria-labelledby="terminal-heading"
-          method="post"
-          action="/api/v1/sessions"
-          novalidate
-          onsubmit={submitTerminalInput}
-        >
-          <div class="terminal-input-row">
-            <div class="field terminal-field">
-              <label for="terminal-input">{msg('terminal-input-label')}</label>
-              <input
-                id="terminal-input"
-                name="command"
-                type="text"
-                autocomplete="off"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                enterkeyhint="send"
-                disabled={!isSessionWritable(activeSession)}
-                aria-invalid={activeSession.inputErrorKey ? 'true' : undefined}
-                aria-describedby={activeSession.inputErrorKey ? 'terminal-input-error' : undefined}
-                bind:value={activeSession.draftInput}
-                bind:this={terminalInputEl}
-                oninput={() => clearSessionInputError(activeSession.id)}
-              />
+          <header class="page-bar"><h1 tabindex="-1" bind:this={mainHeadingEl}>{msg('settings-title')}</h1></header>
+          <div class="page-body settings">
+            <div class="setting-row">
+              {@render languagePicker('workspace-language')}
             </div>
-
-            <button
-              type="submit"
-              class="btn-primary send-btn"
-              disabled={!isSessionWritable(activeSession)}
-            >
-              {msg('terminal-send')}
-            </button>
+            <div class="setting-row">
+              <label for="workspace-theme">{msg('shell-theme')}</label>
+              <select id="workspace-theme" value={theme} onchange={changeTheme}>
+                <option value="system">{msg('shell-theme-system')}</option>
+                <option value="light">{msg('shell-theme-light')}</option>
+                <option value="dark">{msg('shell-theme-dark')}</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <button type="button" onclick={clearToken}>{msg('access-clear')}</button>
+            </div>
           </div>
-
-          {#if activeSession.inputErrorKey}
-            <p id="terminal-input-error" class="field-error">
-              <span aria-hidden="true">!</span>
-              <span>{msg(activeSession.inputErrorKey)}</span>
-            </p>
-          {/if}
-        </form>
-      {/if}
+        {/if}
+      </main>
     </div>
-  </main>
+  {/if}
 
-  <footer class="workspace-footer">
-    <p>
-      {msg('workspace-footer', { date: catalog.date.format(releaseDate) })}
-      <span aria-hidden="true">·</span>
-      <a class="footer-link" href="/LICENSE">{msg('workspace-license-link')}</a>
-    </p>
-  </footer>
+  {#if !authenticated || view === 'settings'}
+    <footer class="workspace-footer">
+      <p>{msg('workspace-footer', { date: catalog.date.format(releaseDate) })} <span aria-hidden="true">·</span> <a href="/LICENSE">{msg('workspace-license-link')}</a></p>
+    </footer>
+  {/if}
 </div>
+
+<dialog bind:this={endDialog} aria-labelledby="end-title" aria-describedby="end-description" onclose={() => { if (!endDialog.open) endTargetId = null; }}>
+  <h2 id="end-title">{msg('session-end')}</h2>
+  <p id="end-description">{msg('shell-end-confirmation', { profile: endTarget?.connectionName ?? '' })}</p>
+  <div class="dialog-actions">
+    <button type="button" onclick={() => endDialog.close()}>{msg('shell-cancel')}</button>
+    <button type="button" class="danger" onclick={confirmEnd}>{msg('session-end')}</button>
+  </div>
+</dialog>
 
 <style>
   :global(:root) {
-    --bg-canvas-light: #f3f5f8;
-    --bg-canvas-dark: #0d1117;
-    --bg-panel-light: #ffffff;
-    --bg-panel-dark: #151b23;
-    --bg-subtle-light: #e8edf3;
-    --bg-subtle-dark: #1f2733;
-    --text-primary-light: #131820;
-    --text-primary-dark: #e6edf3;
-    --text-muted-light: #475261;
-    --text-muted-dark: #9ba7b6;
-    --border-strong-light: #6a7686;
-    --border-strong-dark: #697789;
-    --border-panel-light: #c3ccd8;
-    --border-panel-dark: #303946;
-    --accent-light: #0f5cc0;
-    --accent-dark: #58a6ff;
-    --accent-contrast-light: #ffffff;
-    --accent-contrast-dark: #08111d;
-    --danger-light: #b42318;
-    --danger-dark: #ff7b72;
-    --danger-contrast-light: #ffffff;
-    --danger-contrast-dark: #1f0705;
-    --ok-text-light: #085d3a;
-    --ok-text-dark: #56d364;
-    --warn-text-light: #8a3800;
-    --warn-text-dark: #f0b44c;
-    --error-bg-light: #fef3f2;
-    --error-bg-dark: #2c1214;
-    --focus-ring-light: #0b57d0;
-    --focus-ring-dark: #79c0ff;
-
-    --bg-canvas: var(--bg-canvas-light);
-    --bg-panel: var(--bg-panel-light);
-    --bg-subtle: var(--bg-subtle-light);
-    --text-primary: var(--text-primary-light);
-    --text-muted: var(--text-muted-light);
-    --border-strong: var(--border-strong-light);
-    --border-panel: var(--border-panel-light);
-    --accent: var(--accent-light);
-    --accent-contrast: var(--accent-contrast-light);
-    --danger: var(--danger-light);
-    --danger-contrast: var(--danger-contrast-light);
-    --ok-text: var(--ok-text-light);
-    --warn-text: var(--warn-text-light);
-    --error-bg: var(--error-bg-light);
-    --focus-ring: var(--focus-ring-light);
-
-    --terminal-scroll-track: #161b22;
-    --terminal-scroll-thumb: #768390;
-
-    color-scheme: light dark;
-    accent-color: var(--accent);
+    color-scheme: light;
+    --canvas: #f4f6f8;
+    --rail: #edf1f4;
+    --panel: #ffffff;
+    --surface: #e8edf1;
+    --hover: #dce5ea;
+    --line: #cbd5dc;
+    --control-line: #677b88;
+    --text: #17232b;
+    --subtle: #4f626f;
+    --accent: #086f5e;
+    --accent-on: #ffffff;
+    --accent-muted: #d9eee8;
+    --danger: #a31d16;
+    --danger-muted: #f8e4e1;
+    --terminal: #080e13;
+    --terminal-text: #e8eff4;
+    font-family: system-ui, sans-serif;
+    background: var(--canvas);
   }
 
-  @media (prefers-color-scheme: dark) {
-    :global(:root) {
-      --bg-canvas: var(--bg-canvas-dark);
-      --bg-panel: var(--bg-panel-dark);
-      --bg-subtle: var(--bg-subtle-dark);
-      --text-primary: var(--text-primary-dark);
-      --text-muted: var(--text-muted-dark);
-      --border-strong: var(--border-strong-dark);
-      --border-panel: var(--border-panel-dark);
-      --accent: var(--accent-dark);
-      --accent-contrast: var(--accent-contrast-dark);
-      --danger: var(--danger-dark);
-      --danger-contrast: var(--danger-contrast-dark);
-      --ok-text: var(--ok-text-dark);
-      --warn-text: var(--warn-text-dark);
-      --error-bg: var(--error-bg-dark);
-      --focus-ring: var(--focus-ring-dark);
-    }
+  :global(:root[data-termera-theme='dark']) {
+    color-scheme: dark;
+    --canvas: #0c1219;
+    --rail: #101720;
+    --panel: #141d27;
+    --surface: #1c2935;
+    --hover: #243440;
+    --line: #293945;
+    --control-line: #718796;
+    --text: #e8eff4;
+    --subtle: #98aab8;
+    --accent: #70d7c0;
+    --accent-on: #081714;
+    --accent-muted: #173a36;
+    --danger: #ffaaa0;
+    --danger-muted: #3b2325;
   }
 
-  @supports (color: light-dark(white, black)) {
-    :global(:root) {
-      --bg-canvas: light-dark(var(--bg-canvas-light), var(--bg-canvas-dark));
-      --bg-panel: light-dark(var(--bg-panel-light), var(--bg-panel-dark));
-      --bg-subtle: light-dark(var(--bg-subtle-light), var(--bg-subtle-dark));
-      --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
-      --text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
-      --border-strong: light-dark(var(--border-strong-light), var(--border-strong-dark));
-      --border-panel: light-dark(var(--border-panel-light), var(--border-panel-dark));
-      --accent: light-dark(var(--accent-light), var(--accent-dark));
-      --accent-contrast: light-dark(var(--accent-contrast-light), var(--accent-contrast-dark));
-      --danger: light-dark(var(--danger-light), var(--danger-dark));
-      --danger-contrast: light-dark(var(--danger-contrast-light), var(--danger-contrast-dark));
-      --ok-text: light-dark(var(--ok-text-light), var(--ok-text-dark));
-      --warn-text: light-dark(var(--warn-text-light), var(--warn-text-dark));
-      --error-bg: light-dark(var(--error-bg-light), var(--error-bg-dark));
-      --focus-ring: light-dark(var(--focus-ring-light), var(--focus-ring-dark));
-    }
-  }
+  :global(body) { margin: 0; color: var(--text); }
+  :global(*) { box-sizing: border-box; }
 
-  :global(*),
-  :global(*::before),
-  :global(*::after) {
-    box-sizing: border-box;
+  h1, h2, p { margin: 0; }
+  h1, h2 { font-size: 1rem; line-height: 1.35; }
+  :where(button, input, select, summary) { font: inherit; }
+  :where(button, input, select) {
+    color: var(--text);
+    min-block-size: 2rem;
+    border: 1px solid var(--control-line);
+    border-radius: .25rem;
+    background: var(--panel);
+    padding: .25rem .625rem;
+    min-inline-size: 0;
   }
-
-  :global(body) {
-    margin: 0;
-    background-color: var(--bg-canvas);
-    color: var(--text-primary);
-    font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-    line-height: 1.5;
-  }
-
-  .visually-hidden:where(:not(:focus-within, :active)) {
-    position: absolute !important;
-    clip-path: inset(50%) !important;
-    overflow: hidden !important;
-    width: 1px !important;
-    height: 1px !important;
-    margin: -1px !important;
-    padding: 0 !important;
-    border: 0 !important;
-    white-space: nowrap !important;
-  }
-
-  .skip-link:is(:focus-within, :active) {
-    position: fixed;
-    inset-block-start: 0.5rem;
-    inset-inline-start: 0.5rem;
-    z-index: 20;
-    padding: 0.625rem 0.875rem;
-    border: 2px solid var(--focus-ring);
-    border-radius: 0.375rem;
-    background-color: var(--bg-panel);
-    color: var(--text-primary);
-    font-weight: 600;
-    text-decoration: none;
-  }
-
-  :where(a:any-link, button, input, select, .terminal-screen):focus-visible {
-    outline: 3px solid var(--focus-ring);
+  :where(button, summary):not(:disabled) { cursor: pointer; }
+  :where(button):disabled { opacity: .55; }
+  :where(button, input, select, summary, a, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
+  .rail button:focus-visible, .session-tabs button:focus-visible, .terminal-screen:focus-visible { outline-offset: -2px; }
+  .primary { background: var(--accent); color: var(--accent-on); border-color: var(--accent); font-weight: 650; }
+  .quiet, .icon-btn { border-color: transparent; background: transparent; }
+  .danger { color: var(--danger); }
+  .dialog-actions .danger { background: var(--danger); border-color: var(--danger); color: var(--panel); font-weight: 650; }
+  .icon-btn { display: inline-grid; place-items: center; inline-size: 2rem; block-size: 2rem; padding: 0; flex: none; }
+  svg { flex: none; }
+  @media (hover: hover) and (pointer: fine) {
+    :where(button:not(:disabled), summary):hover { background: var(--hover); }
+    .primary:hover, .dialog-actions .danger:hover { filter: brightness(.92); }
+    .primary:hover { background: var(--accent); }
+    .dialog-actions .danger:hover { background: var(--danger); }
+  }
 
+  .visually-hidden:not(:focus-visible) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    padding: 0;
+    border: 0;
+  }
+  .skip-link:focus-visible { position: absolute; z-index: 5; inset: .5rem auto auto .5rem; background: var(--panel); padding: .5rem; }
   .shell {
-    min-block-size: 100dvh;
-    max-inline-size: 84rem;
-    margin-inline: auto;
-    padding: 0.75rem 1rem;
+    min-block-size: 100svh;
+    block-size: var(--visible-height, 100dvh);
+    position: relative;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    font-size: .875rem;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  .shell[data-terminal='true'] { min-block-size: 0; }
+  .status-banner {
+    position: absolute;
+    z-index: 3;
+    inset: auto max(.75rem, env(safe-area-inset-right, 0px)) .5rem auto;
+    max-inline-size: min(30rem, calc(100% - 1.5rem));
+    padding: .5rem .75rem;
+    border: 1px solid var(--control-line);
+    border-radius: .375rem;
+    background: var(--panel);
+    color: var(--subtle);
+    pointer-events: none;
     overflow-wrap: anywhere;
   }
+  .status-banner[data-tone='error'] { background: var(--danger-muted); color: var(--danger); }
+  .shell[data-terminal='true'] .status-banner { inset-block-end: 5rem; }
+  .brand, .access-top, .access-top h1 { display: flex; align-items: center; gap: .625rem; }
+  .brand-mark {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    inline-size: 1.625rem;
+    block-size: 1.625rem;
+    border-radius: .375rem;
+    background: var(--accent);
+    color: var(--accent-on);
+    font-weight: 800;
+  }
+  .access-top { padding: .5rem .75rem; justify-content: space-between; flex-wrap: wrap; }
+  .access-tools, .language-control { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+  .access-tools { position: relative; }
+  .language-control select { max-inline-size: 11rem; }
+  .note {
+    position: absolute;
+    z-index: 2;
+    inset: calc(100% + .25rem) 0 auto auto;
+    inline-size: min(20rem, calc(100vw - 1.5rem));
+    border: 1px solid var(--control-line);
+    border-radius: .375rem;
+    padding: .75rem;
+    background: var(--panel);
+  }
+  .access-main { flex: 1; display: grid; align-content: center; justify-items: center; padding: 1rem; }
+  .access-panel {
+    inline-size: min(100%, 25rem);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: .375rem;
+    padding: 1.25rem;
+  }
+  .access-panel h2 { margin-block-end: 1rem; }
+  .stack { display: grid; gap: 1rem; justify-items: start; }
+  .field { display: grid; gap: .375rem; inline-size: 100%; }
+  .field-error { color: var(--danger); overflow-wrap: anywhere; }
+  .workspace-footer {
+    flex: none;
+    font-size: .75rem;
+    color: var(--subtle);
+    border-block-start: 1px solid var(--line);
+    padding: .625rem .75rem;
+    overflow-wrap: anywhere;
+  }
+  .workspace-footer a { color: var(--accent); }
 
-  .topbar {
-    background-color: var(--bg-panel);
-    border: 1px solid var(--border-panel);
-    border-radius: 0.5rem;
-    padding: 0.625rem 0.875rem;
+  .workbench { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); flex: 1; min-block-size: 0; }
+  .rail { background: var(--rail); border-inline-end: 1px solid var(--line); padding: .5rem .25rem; overflow: auto; }
+  .brand { min-block-size: 2.625rem; justify-content: center; margin-block-end: .375rem; font-weight: 750; }
+  .rail nav { display: grid; gap: .25rem; }
+  .rail button {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: .625rem;
+    text-align: start;
+    min-block-size: 2.125rem;
+    border-color: transparent;
+    background: transparent;
+    padding-inline: .25rem;
+  }
+  .rail button[aria-current='page'] { background: var(--accent-muted); font-weight: 700; }
+  .rail button[aria-current='page'] svg { color: var(--accent); }
+  .rail-text { display: none; overflow-wrap: anywhere; }
+  @media (min-width: 45rem) {
+    .workbench { grid-template-columns: 11rem minmax(0, 1fr); }
+    .rail { padding-inline: .5rem; }
+    .brand, .rail button { justify-content: flex-start; padding-inline: .625rem; }
+    .rail-text { display: inline; }
   }
 
-  .topbar-row {
+  .content { min-inline-size: 0; min-block-size: 0; overflow: auto; }
+  .content[data-view='workspace'] { display: flex; flex-direction: column; overflow: hidden; }
+  .page-bar, .workbar {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: .375rem;
+    padding-inline: .75rem;
+    background: var(--panel);
+    border-block-end: 1px solid var(--line);
+    min-block-size: 2.625rem;
   }
-
-  .brand-title {
-    margin: 0;
-    font-size: 1.1875rem;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-  }
-
-  .topbar-controls {
+  .page-body { padding: .75rem; display: grid; gap: 1rem; }
+  .search-field { display: flex; align-items: center; gap: .5rem; max-inline-size: 24rem; color: var(--subtle); }
+  .search-field input { inline-size: 100%; }
+  .record-list { list-style: none; margin: 0; padding: 0; }
+  .record-list li {
     display: flex;
     flex-wrap: wrap;
+    gap: .375rem;
     align-items: center;
-    gap: 0.625rem;
-    min-inline-size: 0;
-    max-inline-size: 100%;
+    justify-content: space-between;
+    min-block-size: 2.375rem;
+    padding-inline: .5rem;
+    border-block-end: 1px solid var(--line);
   }
+  .record-name { display: flex; gap: .625rem; flex: 1; align-items: center; min-inline-size: 8rem; }
+  .record-name bdi { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .record-name span, .record-state { color: var(--subtle); font-size: .8125rem; }
+  .record-actions { display: flex; flex-wrap: wrap; gap: .375rem; }
+  .empty { display: grid; gap: .75rem; justify-items: start; padding-block: 1rem; }
+  .workspace-empty { padding-inline: .75rem; }
+  .list-busy { inline-size: min(15rem, 100%); accent-color: var(--accent); }
+  .settings { max-inline-size: 35rem; }
+  .setting-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
+  .setting-row select { min-inline-size: min(12rem, 100%); max-inline-size: 100%; }
 
-  .locale-control {
+  .workbar { min-block-size: 2rem; padding-inline: .25rem; flex: none; }
+  .session-tabs {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    min-inline-size: 0;
-    max-inline-size: 100%;
-  }
-
-  .locale-control label {
-    font-size: 0.9375rem;
-    font-weight: 500;
-  }
-
-  .notes-panel {
-    margin-block-start: 0.625rem;
-    padding-block-start: 0.625rem;
-    border-block-start: 1px solid var(--border-panel);
-    color: var(--text-muted);
-    font-size: 0.9375rem;
-  }
-
-  .notes-panel ul {
-    margin: 0;
-    padding-inline-start: 1.25rem;
-    display: grid;
-    gap: 0.25rem;
-  }
-
-  .status-banner {
-    margin: 0;
-    padding: 0.625rem 0.875rem;
-    border-radius: 0.5rem;
-    border: 1px solid var(--border-strong);
-    background-color: var(--bg-panel);
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.9375rem;
-  }
-
-  .status-banner[data-empty='true'] {
-    display: none;
-  }
-
-  .status-banner[data-tone='error'] {
-    border-color: var(--danger);
-    background-color: var(--error-bg);
-  }
-
-  .status-glyph {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-inline-size: 1.25rem;
-    min-block-size: 1.25rem;
-    border-radius: 999px;
-    background-color: var(--danger);
-    color: var(--danger-contrast);
-    font-weight: 700;
-    font-size: 0.8125rem;
-    flex-shrink: 0;
-  }
-
-  .workspace-grid {
+    align-self: stretch;
     flex: 1;
+    min-inline-size: 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    gap: .125rem;
+  }
+  .session-tabs button {
+    display: flex;
+    align-items: center;
+    gap: .375rem;
+    flex: 0 0 auto;
+    border-color: transparent;
+    background: transparent;
+    max-inline-size: 14rem;
+    border-radius: .25rem .25rem 0 0;
+  }
+  .session-tabs button[aria-selected='true'] { background: var(--accent-muted); font-weight: 650; }
+  .session-tabs bdi, .mobile-session bdi, .terminal-state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .session-tabs code { color: var(--subtle); font-size: .6875rem; }
+  .bar-actions { display: flex; align-items: center; gap: .125rem; flex: none; }
+  .mobile-back, .mobile-session { display: none; }
+  .terminal-actions { position: relative; }
+  .terminal-actions summary { list-style: none; }
+  .terminal-actions summary::-webkit-details-marker { display: none; }
+  .action-menu {
+    position: absolute;
+    z-index: 2;
+    inset: calc(100% + .25rem) 0 auto auto;
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.75rem;
-    align-items: start;
+    min-inline-size: 10rem;
+    max-inline-size: min(14rem, calc(100vw - 1rem));
+    background: var(--panel);
+    padding: .25rem;
+    border: 1px solid var(--control-line);
+    border-radius: .375rem;
   }
-
-  @media (min-width: 56rem) {
-    .workspace-grid {
-      grid-template-columns: minmax(18rem, 22rem) minmax(0, 1fr);
-      align-items: stretch;
-    }
+  .action-menu button { text-align: start; background: transparent; border-color: transparent; overflow-wrap: anywhere; }
+  .action-menu .danger { border-block-start: 1px solid var(--line); }
+  @media (hover: hover) and (pointer: fine) {
+    .rail button:hover:not([aria-current='page']), .session-tabs button:hover:not([aria-selected='true']),
+    .action-menu button:hover:not(:disabled) { background: var(--hover); }
   }
-
-  .workspace-rail {
-    display: grid;
-    gap: 0.75rem;
-    min-inline-size: 0;
-    align-content: start;
-  }
-
-  .panel {
-    background-color: var(--bg-panel);
-    border: 1px solid var(--border-panel);
-    border-radius: 0.5rem;
-    padding: 0.875rem;
-    min-inline-size: 0;
+  .terminal-pane { display: flex; flex-direction: column; flex: 1; min-block-size: 0; min-inline-size: 0; }
+  .find-bar, .terminal-form, .terminal-status {
+    flex: none;
     display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-
-  .terminal-panel {
-    min-block-size: 26rem;
-  }
-
-  .panel-header {
-    display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
+    gap: .375rem;
+    padding: .25rem;
+    background: var(--panel);
   }
-
-  .panel-header h2 {
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 650;
-  }
-
-  .meta-count {
-    font-size: 0.875rem;
-    color: var(--text-muted);
-  }
-
-  .stack-form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.875rem;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.25rem;
-    min-inline-size: 0;
-  }
-
-  .field label {
-    font-size: 0.9375rem;
-    font-weight: 500;
-  }
-
-  input,
-  select,
-  button {
-    font: inherit;
-    font-size: max(1rem, 1em);
-    min-block-size: 2.75rem;
-    border-radius: 0.375rem;
-    max-inline-size: 100%;
-  }
-
-  input,
-  select {
-    padding: 0.5rem 0.625rem;
-    border: 1px solid var(--border-strong);
-    background-color: var(--bg-panel);
-    color: var(--text-primary);
-  }
-
-  #terminal-input,
-  #access-token {
-    font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-  }
-
-  input[aria-invalid='true'],
-  input:user-invalid {
-    border-color: var(--danger);
-    border-width: 2px;
-  }
-
-  input:disabled,
-  button:disabled,
-  select:disabled {
-    opacity: 0.58;
-    cursor: not-allowed;
-  }
-
-  .field-error {
-    margin: 0.125rem 0 0;
-    color: var(--danger);
-    font-size: 0.875rem;
-    display: flex;
-    align-items: baseline;
-    gap: 0.375rem;
-  }
-
-  .button-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  button {
-    padding: 0.5rem 0.875rem;
-    border: 1px solid var(--border-strong);
-    cursor: pointer;
-    font-weight: 550;
-  }
-
-  .btn-primary {
-    background-color: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-contrast);
-  }
-
-  .btn-secondary {
-    background-color: var(--bg-subtle);
-    border-color: var(--border-strong);
-    color: var(--text-primary);
-  }
-
-  .btn-danger {
-    background-color: var(--danger);
-    border-color: var(--danger);
-    color: var(--danger-contrast);
-  }
-
-  .icon-btn {
-    min-inline-size: 2.75rem;
-    padding-inline: 0.625rem;
-    background-color: var(--bg-subtle);
-    color: var(--text-primary);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  @media (pointer: coarse) {
-    input,
-    select,
-    button {
-      min-block-size: 3rem;
-    }
-
-    .icon-btn {
-      min-inline-size: 3rem;
-    }
-  }
-
-  .empty-state {
-    padding: 1rem 0.75rem;
-    border: 1px dashed var(--border-strong);
-    border-radius: 0.375rem;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.625rem;
-  }
-
-  .terminal-empty {
-    flex: 1;
-    justify-content: center;
-  }
-
-  .empty-state p {
-    margin: 0;
-    color: var(--text-muted);
-  }
-
-  .connection-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 0.625rem;
-  }
-
-  .connection-card {
-    padding: 0.625rem;
-    border: 1px solid var(--border-panel);
-    border-radius: 0.375rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-
-  .connection-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.375rem;
-  }
-
-  .connection-name {
-    font-weight: 600;
-  }
-
-  .protocol-tag {
-    font-size: 0.8125rem;
-    padding: 0.125rem 0.5rem;
-    border-radius: 0.25rem;
-    border: 1px solid var(--border-strong);
-    color: var(--text-muted);
-  }
-
-  .panel-actions {
-    display: flex;
-    flex-wrap: wrap;
-  }
-
-  .session-switcher {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem;
-  }
-
-  .session-pill {
-    padding: 0.375rem 0.625rem;
-    background-color: var(--bg-subtle);
-    color: var(--text-primary);
-    font-size: 0.875rem;
-  }
-
-  .session-pill[aria-pressed='true'] {
-    background-color: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-contrast);
-  }
-
-  .session-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.625rem;
-    padding-block-end: 0.5rem;
-    border-block-end: 1px solid var(--border-panel);
-  }
-
-  .session-identity {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    min-inline-size: 0;
-  }
-
-  .session-title {
-    font-weight: 600;
-  }
-
-  .session-id {
-    font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-    font-size: 0.8125rem;
-    color: var(--text-muted);
-  }
-
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0.125rem 0.5rem;
-    border-radius: 999px;
-    border: 1px solid var(--border-strong);
-    font-size: 0.8125rem;
-    font-weight: 550;
-  }
-
-  .badge[data-state='ok'] {
-    color: var(--ok-text);
-    border-color: currentColor;
-  }
-
-  .badge[data-state='warn'] {
-    color: var(--warn-text);
-    border-color: currentColor;
-  }
-
-  .badge[data-state='error'] {
-    color: var(--danger);
-    border-color: currentColor;
-  }
-
-  .badge[data-state='muted'] {
-    color: var(--text-muted);
-  }
-
-  .session-notice {
-    margin: 0;
-    padding: 0.5rem 0.625rem;
-    border-radius: 0.375rem;
-    border: 1px solid var(--border-strong);
-    background-color: var(--bg-subtle);
-    font-size: 0.875rem;
-    display: flex;
-    align-items: baseline;
-    gap: 0.375rem;
-  }
-
-  .session-notice[data-tone='warn'] {
-    color: var(--warn-text);
-    border-color: currentColor;
-  }
-
-  .session-notice[data-tone='muted'] {
-    color: var(--text-muted);
-  }
-
+  .find-bar input, .terminal-form input { flex: 1; }
+  .terminal-form input, .terminal-screen { font-family: ui-monospace, 'Courier New', monospace; }
+  .terminal-error, .terminal-notice { flex: none; padding: .25rem .5rem; font-size: .75rem; }
+  .terminal-notice { color: var(--subtle); background: var(--panel); border-block-start: 1px solid var(--line); }
+  .terminal-viewport { display: grid; position: relative; flex: 1; min-block-size: 0; min-inline-size: 0; }
   .terminal-screen {
     margin: 0;
-    flex: 1;
-    min-block-size: 16rem;
-    max-block-size: 32rem;
-    padding: 0.75rem;
-    border-radius: 0.375rem;
-    border: 1px solid var(--border-strong);
-    background-color: #0e1319;
-    color: #e6edf3;
+    padding: .625rem;
+    min-block-size: 0;
+    font-size: .875rem;
+    line-height: 1.4;
+    color: var(--terminal-text);
+    background: var(--terminal);
     color-scheme: dark;
-    accent-color: var(--accent);
-    font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-    font-size: 0.9375rem;
-    line-height: 1.45;
     overflow: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-    scrollbar-width: thin;
-    scrollbar-color: var(--terminal-scroll-thumb) var(--terminal-scroll-track);
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    overflow-anchor: none;
   }
-
-  @supports not (scrollbar-color: auto) {
-    .terminal-screen::-webkit-scrollbar {
-      width: 10px;
-      height: 10px;
-    }
-
-    .terminal-screen::-webkit-scrollbar-thumb {
-      background: var(--terminal-scroll-thumb);
-    }
-
-    .terminal-screen::-webkit-scrollbar-track {
-      background: var(--terminal-scroll-track);
-    }
+  .terminal-screen code { font: inherit; }
+  .jump-latest { position: absolute; inset: auto .75rem .5rem auto; }
+  .terminal-status {
+    min-block-size: 1.375rem;
+    padding: 0 .5rem;
+    font-size: .75rem;
+    color: var(--subtle);
+    justify-content: space-between;
+    border-block-start: 1px solid var(--line);
   }
+  .terminal-status > button { flex: none; }
+  .terminal-state { min-inline-size: 0; }
 
-  .terminal-screen code {
-    font-family: inherit;
-    background: transparent;
-    color: inherit;
+  dialog {
+    inline-size: min(28rem, calc(100% - 1.5rem));
+    padding: 1rem;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--control-line);
+    border-radius: .375rem;
+    font-size: .875rem;
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
   }
-
-  .terminal-form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.375rem;
-  }
-
-  .terminal-input-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 0.5rem;
-  }
-
-  .terminal-field {
-    flex: 1 1 14rem;
-  }
-
-  .send-btn {
-    flex: 0 0 auto;
-  }
-
-  .workspace-footer {
-    padding-block: 0.25rem;
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-  }
-
-  .workspace-footer p {
-    margin: 0;
-    text-wrap: pretty;
-  }
-
-  .footer-link {
-    display: inline-block;
-    min-block-size: 1.5rem;
-    padding-block: 0.125rem;
-    max-inline-size: 100%;
-    border-radius: 0.1875rem;
-    color: var(--accent);
-    font-weight: 550;
-    text-decoration: underline;
-    text-underline-offset: 0.18em;
-  }
-
-  .footer-link:hover {
-    text-decoration-thickness: 2px;
-  }
+  dialog::backdrop { background: #05090dbb; }
+  dialog p { margin-block: .75rem; color: var(--subtle); }
+  .dialog-actions { display: flex; gap: .5rem; justify-content: flex-end; flex-wrap: wrap; }
 
   @media (pointer: coarse) {
-    .footer-link {
-      min-block-size: 2.75rem;
-      padding-block: 0.6875rem;
-    }
+    button, input, select, summary { min-block-size: 2.75rem; }
+    .icon-btn { inline-size: 2.75rem; block-size: 2.75rem; }
+    .rail { padding-inline: .125rem; }
+    .terminal-form input { font-size: 1rem; }
+    .workspace-footer a { display: inline-flex; align-items: center; min-block-size: 2.75rem; }
   }
-
+  @media (max-width: 44.999rem) and (pointer: coarse), (max-height: 31rem) and (pointer: coarse) {
+    .workbench[data-view='workspace'] { grid-template-columns: minmax(0, 1fr); }
+    .workbench[data-view='workspace'] .rail, .session-tabs, .new-tab { display: none; }
+    .mobile-back { display: inline-grid; }
+    .mobile-session { display: block; flex: 1; min-inline-size: 0; }
+    .mobile-session bdi { display: block; }
+    .mobile-session select { inline-size: 100%; }
+    .record-name { flex-basis: 8rem; }
+  }
   @media (forced-colors: active) {
-    .topbar,
-    .panel,
-    .connection-card,
-    .terminal-screen,
-    .status-banner,
-    .session-notice,
-    .badge {
-      border: 1px solid CanvasText;
-    }
-
-    .btn-primary,
-    .btn-secondary,
-    .btn-danger,
-    .icon-btn,
-    .session-pill {
-      border: 1px solid ButtonText;
-    }
+    .session-tabs [aria-selected='true'], .rail [aria-current='page'] { border-color: ButtonText; }
+    .terminal-screen { color: CanvasText; background: Canvas; }
   }
 </style>

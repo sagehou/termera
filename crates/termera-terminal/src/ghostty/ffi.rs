@@ -115,6 +115,9 @@ unsafe extern "C" {
     pub fn termera_vt_key(
         vt: *mut c_void,
         key: u8,
+        letter: u8,
+        control: bool,
+        alt: bool,
         bytes: *mut u8,
         cap: usize,
         len: *mut usize,

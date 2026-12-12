@@ -49,6 +49,7 @@ iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
 - [License strategy](docs/LICENSE_STRATEGY.md)
 - [Platform capability matrix](docs/PLATFORM_CAPABILITIES.md)
 - [Workspace and interaction specification](docs/PRODUCT_UX.md)
+- [UI redesign standard and acceptance checklist](docs/design/UI_STANDARD.md)
 - [Localization and locale architecture](docs/PRODUCT.md#internationalization-and-language-behavior)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Web service deployment](docs/WEB_SERVICE.md)

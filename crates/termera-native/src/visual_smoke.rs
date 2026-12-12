@@ -196,6 +196,45 @@ async fn capture(
     assert_styled_terminal(window, "03-workspace-single-en-dark")?;
 
     let primary = open(window, state, 101, None).await?;
+    wait_for_terminal(state, primary).await?;
+    send(
+        state,
+        primary,
+        b"deploy@prod-web-01:/srv/app$ systemctl status termera-api\r\n  termera-api.service - Termera API\r\n   Active: active (running)\r\n\r\n[14:32:12] OK All deployment checks passed\r\n",
+    )?;
+    settle().await?;
+    assert_output(window, "All deployment checks passed")?;
+    let frame = window
+        .get_panes()
+        .row_data(0)
+        .and_then(|pane| pane.terminal_frames.row_data(0))
+        .ok_or("missing single-session terminal frame")?;
+    if frame.columns < 80 || frame.rows.row_count() < 24 {
+        return Err("the standard desktop size must show at least 80×24 terminal cells".into());
+    }
+    snapshot(window, output, "11-compare-workspace-dark", true)?;
+
+    window.invoke_apply_theme(1);
+    settle().await?;
+    snapshot(window, output, "12-compare-workspace-light", true)?;
+
+    window.set_touch_platform(true);
+    resize(window, state, 390.0, 844.0);
+    settle().await?;
+    if !window.get_phone_workspace() || window.get_sidebar_width() != 0.0 {
+        return Err("the phone terminal must occupy the full width".into());
+    }
+    snapshot(window, output, "13-compare-mobile-light", true)?;
+    window.set_touch_platform(false);
+    for width in [320.0, 719.0, 720.0, 721.0] {
+        resize(window, state, width, 480.0);
+        if window.get_compact() != (width < 720.0) {
+            return Err(format!("wrong layout at {width} logical px").into());
+        }
+    }
+    resize(window, state, 1280.0, 800.0);
+    window.invoke_apply_theme(2);
+
     let _secondary = open(window, state, 102, None).await?;
     let _staging = open(window, state, 103, None).await?;
     let _runner = open(window, state, 105, None).await?;
@@ -205,11 +244,6 @@ async fn capture(
     for session in visible_sessions(window, state) {
         wait_for_terminal(state, session).await?;
     }
-    send(
-        state,
-        primary,
-        b"deploy@prod-web-01:/srv/app$ systemctl status termera-api\r\n  termera-api.service - Termera API\r\n   Active: active (running)\r\n\r\n[14:32:12] OK All deployment checks passed\r\n",
-    )?;
     send(
         state,
         database,
@@ -255,14 +289,25 @@ async fn capture(
     save_language(window, state, 2)
         .ok_or("unable to select Simplified Chinese for visual acceptance")?
         .await;
+    window.set_touch_platform(true);
     resize(window, state, 390.0, 844.0);
     window.set_page(1);
     state.borrow().render(window);
+    if !window.get_phone_workspace() || window.get_sidebar_width() != 0.0 {
+        return Err("phone workspace did not make room for the terminal".into());
+    }
+    let active_pane = window.get_active_pane_id();
+    window.set_page(0);
+    window.set_page(1);
+    if window.get_active_pane_id() != active_pane {
+        return Err("mobile navigation changed the active terminal pane".into());
+    }
     for session in visible_sessions(window, state) {
         wait_for_terminal(state, session).await?;
     }
     settle().await?;
     snapshot(window, output, "06-workspace-zh-light-compact", true)?;
+    window.set_touch_platform(false);
 
     window.set_page(3);
     settle().await?;

@@ -2,11 +2,13 @@
 
 Status: implemented foundation plus explicit next increments. The authoritative tokens are [`tokens.slint`](../../crates/termera-native/ui/tokens.slint); reusable controls and original vector icons are in [`controls.slint`](../../crates/termera-native/ui/controls.slint). This document does not declare unimplemented platform layouts complete.
 
+Use the [Termera UI standard](UI_STANDARD.md) to review redesigns of the native and Web workspaces.
+
 ## Principles
 
 1. **Terminal first.** Active terminal work has no duplicate page header or single-pane title. Auxiliary tools open for a target and can be dismissed.
 2. **Native and bounded.** Slint primitives render all shell controls. Lists remain virtualized; there are no blur layers, decorative shadows, WebViews or unbounded animation.
-3. **Dense, not cramped.** Desktop controls are 26–30 logical px, host rows 38 px and the page header 42 px. Touch layouts use 48 dp targets.
+3. **Density.** Shared desktop buttons retain 26–30 logical px faces within targets at least 32 logical px high and wide. Host rows are 38 px and the page header is 42 px. Compact shared buttons use 48 dp targets.
 4. **One action owner.** Global navigation and commands are application-level; tabs/splits belong to the workspace; file operations belong to their file pane. Do not duplicate all three in every toolbar.
 5. **State is more than colour.** Active rows also show text and selection shape; focused panes have a border; errors include messages and recovery actions.
 6. **Interface and terminal appearance are independent.** Changing the interface theme does not mutate ANSI colours, terminal content or custom terminal palettes.
@@ -39,8 +41,8 @@ Status: implemented foundation plus explicit next increments. The authoritative 
 - Navigation rail: 176 px, collapsing to 52 px below 720 px.
 - Non-workspace page header: 42 px. Active workspace hides this duplicate header and exposes Commands in its tab strip.
 - Workspace tabs: 32 px desktop / 48 px compact; actions scroll horizontally rather than covering tabs.
-- Pane title: 26 px only when multiple panes exist; 48 px in compact touch mode.
-- Terminal input/find/select controls: 26 px desktop / 48 px compact. Find and selection surfaces appear only on request.
+- Pane title: 32 px when multiple panes are visible and 48 px in compact touch mode.
+- Terminal input, find and selection controls use 32 px desktop and 48 px compact targets. Find and selection surfaces appear on request.
 - Status line: 22 px. Long targets elide; remote output and profile text remain verbatim.
 
 ### Platform adaptation specification
@@ -51,7 +53,7 @@ Status: implemented foundation plus explicit next increments. The authoritative 
 | Desktop 720–1099 px | Expanded rail until it threatens content, scrollable tabs/actions, splits only above pane minimums | Implemented baseline; further size screenshots required |
 | Compact < 720 px | Icon rail, essential host columns, one visible pane + selector | Implemented baseline; this is not a claim of completed phone UX |
 | Android tablet | Width-driven one/two-pane navigation, 48 dp targets, external keyboard and IME-safe terminal | Shares compact/wide Slint paths; physical-device acceptance pending |
-| Android phone | Connections and current terminal as destinations, modal context tools, modifier/key bar above IME, safe-area and rotation handling | **Design/technical assessment only.** Do not ship a scaled desktop rail as the final phone layout |
+| Android phone | Connections and terminal destinations, session picker, actions menu and a modifier key bar | The Slint phone layout and key bar are wired to terminal views. The real Android SSH connector and installed-device acceptance remain pending. |
 | iOS | Reuse domain/services and mobile navigation concepts; evaluate Slint/platform capability separately | Deferred by the roadmap; no support claim |
 
 High DPI uses logical sizes and Slint scale changes. No layout may depend on physical pixel constants, English text width or a fixed number of terminal columns.
@@ -87,7 +89,7 @@ Measured normal-text contrast for foreground/subtle/faint/accent/danger against 
 | Component | Required behaviour |
 |---|---|
 | `AppButton` | Default/primary/ghost/danger; hover, pressed, focused, selected, disabled; optional icon; dense desktop and 48 dp compact variants; accessible default action |
-| `NavItem` | Selected marker + text, keyboard activation, visible focus, icon-only accessible name in compact mode |
+| `NavItem` | Selected surface and check icon or outline, keyboard activation, visible focus, icon-only accessible name in compact mode |
 | `ConnectionCard` (dense row) | Protocol, name, account, tags, endpoint, state; selection separate from activation; Enter/double-click opens a terminal; right-click opens the host menu; favourites appear on hover or when set |
 | `ProtocolBadge` | Text protocol plus restrained semantic tint; colour is not the sole protocol identifier |
 | `EmptyState` | One message and one action; no fake secondary navigation |

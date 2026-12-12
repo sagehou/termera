@@ -31,6 +31,10 @@ export struct ShellStrings {
     appearance: string,
     theme: string,
     no-connections: string,
+    no-matching-connections: string,
+    clear-connection-filters: string,
+    back-to-connections: string,
+    session-actions: string,
     no-panes: string,
     no-activity: string,
     create-connection: string,
@@ -45,6 +49,8 @@ export struct ShellStrings {
     reattach: string,
     end-session: string,
     cancel: string,
+    cancel-connection: string,
+    reconnect-terminal: string,
     save: string,
     name: string,
     host: string,
@@ -69,6 +75,8 @@ export struct ShellStrings {
     terminal-input: string,
     terminal-select: string,
     terminal-find: string,
+    terminal-more-keys: string,
+    terminal-paste: string,
     terminal-broadcast: string,
     terminal-open-link: string,
     files-open-full: string,
@@ -144,6 +152,9 @@ export struct PaneRow {
     height-ratio: float,
     active: bool,
     broadcast: bool,
+    state-label: string,
+    cancellable: bool,
+    retryable: bool,
     terminal-frames: [TerminalFrame],
 }
 
@@ -157,12 +168,27 @@ component Label inherits Text {
     wrap: word-wrap;
 }
 
+component ConnectionField inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> compact;
+    in-out property <string> value;
+
+    spacing: Theme.small-gap;
+    Label { text: root.label; }
+    LineEdit {
+        min-width: 0px;
+        height: root.compact ? Theme.touch-height : 32px;
+        text <=> root.value;
+        accessible-label: root.label;
+    }
+}
+
 export component ShellWindow inherits Window {
     title: "Termera";
     preferred-width: 1120px;
     preferred-height: 740px;
     min-width: 320px;
-    min-height: 420px;
+    min-height: root.touch-platform ? 200px : 420px;
     background: Theme.canvas;
 
     in property <ShellStrings> text;
@@ -189,6 +215,7 @@ export component ShellWindow inherits Window {
     in-out property <int> terminal-search-revision;
     in property <int> terminal-pane-count;
     in property <bool> terminal-links-enabled;
+    in property <bool> touch-platform: false;
     in property <bool> files-supported;
     in property <bool> files-system-picker: false;
     in property <FileStrings> file-strings;
@@ -274,6 +301,11 @@ export component ShellWindow inherits Window {
     private property <bool> form-name-invalid: root.name-input.is-empty;
     // Every protocol except a local shell needs an address.
     private property <bool> form-address-invalid: root.form-protocol != 4 && root.address-input.is-empty;
+    private property <bool> name-checked: false;
+    private property <bool> address-checked: false;
+    private property <int> address-focus: 0;
+    private property <[string]> form-protocols: root.shell-labels.length > 0 ?
+        ["SSH", "FTP", "WebDAV", "S3", "LOCAL"] : ["SSH", "FTP", "WebDAV", "S3"];
     in-out property <int> terminal-link-revision;
     in-out property <string> terminal-link;
     in-out property <string> terminal-search-result;
@@ -302,7 +334,11 @@ export component ShellWindow inherits Window {
     in-out property <int> editing-id: -1;
     in-out property <bool> files-dock-open: false;
     in-out property <bool> busy;
-    out property <bool> compact: self.width < 720px;
+    out property <bool> compact: self.width < 720px || (root.touch-platform && self.height < 480px);
+    out property <bool> phone-workspace: root.touch-platform && root.compact && root.page == 1;
+    private property <bool> filtering-connections: !root.connection-query.is-empty || root.connection-filter != 0 || !root.group-filter.is-empty;
+    private property <bool> phone-actions-open: false;
+    private property <int> phone-menu-focus-revision: 0;
     in-out property <bool> creating;
     in-out property <bool> split-pending;
     in-out property <bool> legal-open;
@@ -356,6 +392,8 @@ export component ShellWindow inherits Window {
     callback filter-commands(string);
     callback activate-command(int);
     callback terminal-committed(int, string);
+    callback terminal-session-action(int, bool);
+    callback terminal-modified-committed(int, string, bool, bool);
     callback terminal-pasted(int, string);
     callback terminal-special-key(int, string);
     callback terminal-focus(int, bool);
@@ -393,6 +431,11 @@ export component ShellWindow inherits Window {
     callback files-discard-partial();
 
     changed compact => { root.workspace-resized(); }
+    changed phone-workspace => { root.phone-actions-open = false; }
+    changed creating => {
+        root.name-checked = false;
+        root.address-checked = false;
+    }
     changed connections => {
         root.selected-connection = min(max(0, root.selected-connection), max(0, root.connections.length - 1));
         if root.connections.length == 0 {
@@ -400,6 +443,7 @@ export component ShellWindow inherits Window {
         }
     }
     changed page => {
+        root.phone-actions-open = false;
         root.captured-pane = -1;
         root.terminal-search-revision += 1;
         root.terminal-search-result = "";
@@ -489,7 +533,7 @@ export component ShellWindow inherits Window {
             index == 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
 
-    out property <length> sidebar-width: root.compact ? 52px : 176px;
+    out property <length> sidebar-width: root.phone-workspace ? 0px : root.compact ? 52px : 176px;
 
     public function copy-text(value: string) {
         clipboard-source.text = value;
@@ -521,6 +565,7 @@ export component ShellWindow inherits Window {
     }
 
     public function show-commands() {
+        root.phone-actions-open = false;
         root.commands-open = true;
         command-input.text = "";
         root.command-index = 0;
@@ -531,6 +576,23 @@ export component ShellWindow inherits Window {
     public function close-commands() {
         root.commands-open = false;
         root.command-focus-revision += 1;
+    }
+
+    function close-phone-actions() {
+        root.phone-actions-open = false;
+        root.command-focus-revision += 1;
+    }
+
+    function select-form-protocol(index: int) {
+        root.form-protocol = index;
+        root.port-input = "";
+        root.username-input = "";
+        root.region-input = "";
+        root.bucket-input = "";
+        root.prefix-input = "";
+        root.form-tls = true;
+        root.address-checked = false;
+        if index == 4 { root.address-input = ""; }
     }
 
     function open-local-folder-form() {
@@ -579,6 +641,10 @@ export component ShellWindow inherits Window {
                 root.connection-menu-open = false;
                 return accept;
             }
+            if root.phone-actions-open && event.text == Key.Escape {
+                root.close-phone-actions();
+                return accept;
+            }
             if root.commands-open && event.text == Key.Escape {
                 root.close-commands();
                 return accept;
@@ -589,6 +655,10 @@ export component ShellWindow inherits Window {
             }
             if root.commands-open && event.text == Key.DownArrow {
                 root.command-index = max(0, min(root.command-index + 1, root.command-labels.length - 1));
+                return accept;
+            }
+            if root.phone-workspace && event.text == Key.Escape && root.captured-pane < 0 {
+                root.page = 0;
                 return accept;
             }
             if !root.commands-open && root.page == 4 && event.text == Key.Escape {
@@ -627,7 +697,8 @@ export component ShellWindow inherits Window {
             sidebar := Rectangle {
                 x: 0;
                 y: 0;
-                width: root.compact ? 52px : 176px;
+                visible: !root.phone-workspace;
+                width: root.sidebar-width;
                 height: parent.height;
                 background: Theme.sidebar;
 
@@ -636,8 +707,8 @@ export component ShellWindow inherits Window {
                     y: 0;
                     width: parent.width;
                     height: parent.height;
-                    padding-left: 8px;
-                    padding-right: 8px;
+                    padding-left: root.touch-platform && root.compact ? 2px : 8px;
+                    padding-right: root.touch-platform && root.compact ? 2px : 8px;
                     padding-top: 8px;
                     padding-bottom: 8px;
                     spacing: 3px;
@@ -855,17 +926,21 @@ export component ShellWindow inherits Window {
                         if !root.split-pending && !root.creating && root.connections.length == 0: EmptyState {
                             width: 100%;
                             height: 100%;
-                            message: root.connection-query.is-empty ? root.text.no-connections : root.text.no-commands;
-                            action-label: root.connection-query.is-empty ? root.text.create-connection : root.text.cancel;
+                            message: root.filtering-connections ? root.text.no-matching-connections : root.text.no-connections;
+                            action-label: root.filtering-connections ? root.text.clear-connection-filters : root.text.create-connection;
                             icon: "connections";
                             compact: root.compact;
                             action => {
-                                if root.connection-query.is-empty {
+                                if !root.filtering-connections {
                                     root.editing = false;
                                     root.editing-id = -1;
                                     root.creating = true;
                                 } else {
                                     root.connection-query = "";
+                                    root.connection-filter = 0;
+                                    root.group-filter = "";
+                                    root.connection-filter-selected(0);
+                                    root.group-filter-selected("");
                                     root.filter-connections("");
                                 }
                             }
@@ -932,7 +1007,7 @@ export component ShellWindow inherits Window {
                                         }
                                     }
                                     if root.group-labels.length > 0: ScrollView {
-                                        height: root.compact ? Theme.touch-height : 26px;
+                                        height: root.compact ? Theme.touch-height : Theme.pointer-target;
                                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                                         vertical-scrollbar-policy: ScrollBarPolicy.always-off;
                                         HorizontalLayout {
@@ -953,7 +1028,7 @@ export component ShellWindow inherits Window {
                                         }
                                     }
                                     ScrollView {
-                                        height: root.compact ? Theme.touch-height : 26px;
+                                        height: root.compact ? Theme.touch-height : Theme.pointer-target;
                                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                                         vertical-scrollbar-policy: ScrollBarPolicy.always-off;
                                         HorizontalLayout {
@@ -1065,7 +1140,7 @@ export component ShellWindow inherits Window {
 
                         if root.creating: Rectangle {
                             width: 100%;
-                            Rectangle {
+                            form-panel := Rectangle {
                                 x: (parent.width - self.width) / 2;
                                 width: min(parent.width, 620px);
                                 height: parent.height;
@@ -1073,8 +1148,16 @@ export component ShellWindow inherits Window {
                                 border-width: 1px;
                                 border-color: Theme.line;
                                 background: Theme.panel;
-
-                                VerticalLayout {
+                            }
+                            form-scroll := ScrollView {
+                                x: form-panel.x;
+                                width: form-panel.width;
+                                height: form-panel.height;
+                                content-width: self.visible-width;
+                                content-height: max(self.visible-height, editor.preferred-height);
+                                editor := VerticalLayout {
+                                    width: form-scroll.content-width;
+                                    height: form-scroll.content-height;
                                     padding: root.compact ? 16px : 24px;
                                     spacing: 16px;
                                     alignment: start;
@@ -1084,37 +1167,36 @@ export component ShellWindow inherits Window {
                                         color: Theme.subtle;
                                         font-size: 12px;
                                     }
-                                    HorizontalLayout {
+                                    if root.compact: ComboBox {
+                                        model: root.form-protocols;
+                                        height: Theme.touch-height;
+                                        current-index <=> root.form-protocol;
+                                        accessible-label: root.text.protocol;
+                                        selected => { root.select-form-protocol(self.current-index); }
+                                    }
+                                    if !root.compact: HorizontalLayout {
                                         spacing: 6px;
-                                        for protocol[index] in ["SSH", "FTP", "WebDAV", "S3", "LOCAL"]: AppButton {
+                                        for protocol[index] in root.form-protocols: AppButton {
                                             text: protocol;
                                             selected: root.form-protocol == index;
                                             fill: true;
                                             compact: root.compact;
                                             enabled: !root.busy && !root.commands-open;
-                                            clicked => {
-                                                root.form-protocol = index;
-                                                root.port-input = "";
-                                                root.username-input = "";
-                                                root.region-input = "";
-                                                root.bucket-input = "";
-                                                root.prefix-input = "";
-                                                root.form-tls = true;
-                                                if index == 4 { root.address-input = ""; }
-                                            }
+                                            clicked => { root.select-form-protocol(index); }
                                         }
                                     }
                                     VerticalLayout {
-                                        spacing: 7px;
+                                        spacing: Theme.small-gap;
                                         Label { text: root.text.name; font-size: 12px; }
-                                        LineEdit {
+                                        connection-name := LineEdit {
                                             min-width: 0px;
-                                            height: 38px;
+                                            height: root.compact ? Theme.touch-height : 38px;
                                             text <=> root.name-input;
-                                            placeholder-text: root.text.name;
                                             accessible-label: root.text.name;
+                                            accessible-description: root.name-checked && root.form-name-invalid ? root.text.required-field : "";
+                                            changed has-focus => { if !self.has-focus { root.name-checked = true; } }
                                         }
-                                        if root.form-name-invalid: Text {
+                                        if root.name-checked && root.form-name-invalid: Text {
                                             text: root.text.required-field;
                                             color: Theme.danger;
                                             font-size: Theme.font-body-small;
@@ -1152,16 +1234,17 @@ export component ShellWindow inherits Window {
                                         }
                                         LineEdit {
                                             min-width: 0px;
-                                            height: 38px;
+                                            height: root.compact ? Theme.touch-height : 38px;
                                             text <=> root.address-input;
-                                            placeholder-text: root.form-protocol == 2
-                                                ? root.text.server-url
-                                                : (root.form-protocol == 3 ? root.text.endpoint : root.text.host);
                                             accessible-label: root.form-protocol == 2
                                                 ? root.text.server-url
                                                 : (root.form-protocol == 3 ? root.text.endpoint : root.text.host);
+                                            accessible-description: root.address-checked && root.form-address-invalid ? root.text.required-field : "";
+                                            property <int> focus-request: root.address-focus;
+                                            changed focus-request => { if self.focus-request > 0 { self.focus(); } }
+                                            changed has-focus => { if !self.has-focus { root.address-checked = true; } }
                                         }
-                                        if root.form-address-invalid: Text {
+                                        if root.address-checked && root.form-address-invalid: Text {
                                             text: root.text.required-field;
                                             color: Theme.danger;
                                             font-size: Theme.font-body-small;
@@ -1184,39 +1267,26 @@ export component ShellWindow inherits Window {
                                             }
                                         }
                                     }
-                                    if root.form-protocol == 0: VerticalLayout {
-                                        spacing: 5px;
-                                        Label { text: root.text.username; font-size: 11px; }
-                                        LineEdit {
-                                            min-width: 0px;
-                                            height: 32px;
-                                            text <=> root.username-input;
-                                            placeholder-text: root.text.username;
-                                            accessible-label: root.text.username;
-                                        }
+                                    if root.form-protocol != 3 && root.form-protocol != 4: ConnectionField {
+                                        label: root.text.username;
+                                        value <=> root.username-input;
+                                        compact: root.compact;
                                     }
-                                    if root.form-protocol == 1: HorizontalLayout {
-                                        spacing: Theme.small-gap;
-                                        LineEdit {
-                                            min-width: 0px;
-                                            horizontal-stretch: 1;
-                                            height: 38px;
-                                            text <=> root.port-input;
-                                            placeholder-text: root.text.port;
-                                            accessible-label: root.text.port;
+                                    if root.form-protocol == 1: VerticalLayout {
+                                        spacing: Theme.space-4;
+                                        ConnectionField {
+                                            label: root.text.port;
+                                            value <=> root.port-input;
+                                            compact: root.compact;
                                         }
-                                        LineEdit {
-                                            min-width: 0px;
-                                            horizontal-stretch: 2;
-                                            height: 38px;
-                                            text <=> root.username-input;
-                                            placeholder-text: root.text.username;
-                                            accessible-label: root.text.username;
-                                        }
-                                        for mode[index] in ["FTPS", "FTP"]: AppButton {
-                                            text: mode;
-                                            selected: (index == 0) == root.form-tls;
-                                            clicked => { root.form-tls = index == 0; }
+                                        HorizontalLayout {
+                                            spacing: Theme.small-gap;
+                                            for mode[index] in ["FTPS", "FTP"]: AppButton {
+                                                text: mode;
+                                                compact: root.compact;
+                                                selected: (index == 0) == root.form-tls;
+                                                clicked => { root.form-tls = index == 0; }
+                                            }
                                         }
                                     }
                                     if root.form-protocol == 1 && !root.form-tls: Label {
@@ -1224,42 +1294,27 @@ export component ShellWindow inherits Window {
                                         color: Theme.danger;
                                         font-size: 12px;
                                     }
-                                    if root.form-protocol == 2: LineEdit {
-                                        min-width: 0px;
-                                        height: 38px;
-                                        text <=> root.username-input;
-                                        placeholder-text: root.text.username;
-                                        accessible-label: root.text.username;
-                                    }
                                     if root.form-protocol == 3: VerticalLayout {
-                                        spacing: 10px;
-                                        LineEdit {
-                                            min-width: 0px;
-                                            height: 38px;
-                                            text <=> root.region-input;
-                                            placeholder-text: root.text.region;
-                                            accessible-label: root.text.region;
+                                        spacing: Theme.space-4;
+                                        ConnectionField {
+                                            label: root.text.region;
+                                            value <=> root.region-input;
+                                            compact: root.compact;
                                         }
-                                        LineEdit {
-                                            min-width: 0px;
-                                            height: 38px;
-                                            text <=> root.bucket-input;
-                                            placeholder-text: root.text.bucket;
-                                            accessible-label: root.text.bucket;
+                                        ConnectionField {
+                                            label: root.text.bucket;
+                                            value <=> root.bucket-input;
+                                            compact: root.compact;
                                         }
-                                        LineEdit {
-                                            min-width: 0px;
-                                            height: 38px;
-                                            text <=> root.prefix-input;
-                                            placeholder-text: root.text.prefix;
-                                            accessible-label: root.text.prefix;
+                                        ConnectionField {
+                                            label: root.text.prefix;
+                                            value <=> root.prefix-input;
+                                            compact: root.compact;
                                         }
-                                        LineEdit {
-                                            min-width: 0px;
-                                            height: 38px;
-                                            text <=> root.username-input;
-                                            placeholder-text: root.text.access-key;
-                                            accessible-label: root.text.access-key;
+                                        ConnectionField {
+                                            label: root.text.access-key;
+                                            value <=> root.username-input;
+                                            compact: root.compact;
                                         }
                                     }
                                     Rectangle { vertical-stretch: 1; }
@@ -1280,8 +1335,18 @@ export component ShellWindow inherits Window {
                                             text: root.text.save;
                                             primary: true;
                                             compact: root.compact;
-                                            enabled: !root.busy && !root.commands-open && !root.form-name-invalid && !root.form-address-invalid;
+                                            enabled: !root.busy && !root.commands-open;
                                             clicked => {
+                                                root.name-checked = true;
+                                                root.address-checked = true;
+                                                if root.form-name-invalid {
+                                                    connection-name.focus();
+                                                    return;
+                                                }
+                                                if root.form-address-invalid {
+                                                    root.address-focus += 1;
+                                                    return;
+                                                }
                                                 root.create-connection({
                                                     protocol: root.form-protocol,
                                                     name: root.name-input,
@@ -1319,9 +1384,39 @@ export component ShellWindow inherits Window {
                             height: root.compact ? Theme.touch-height : Theme.tab-height;
                             background: Theme.panel;
                             HorizontalLayout {
-                                padding: 2px;
+                                padding-left: 2px;
+                                padding-right: 2px;
                                 spacing: 3px;
-                                ScrollView {
+                                if root.phone-workspace: AppButton {
+                                    text: "";
+                                    accessible-name: root.text.back-to-connections;
+                                    icon: "back";
+                                    compact: true;
+                                    ghost: true;
+                                    enabled: !root.commands-open;
+                                    clicked => { root.page = 0; }
+                                }
+                                if root.phone-workspace && root.tab-labels.length == 1: Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: root.tab-labels[0];
+                                    color: Theme.foreground;
+                                    font-size: Theme.font-label;
+                                    font-weight: 650;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if root.phone-workspace && root.tab-labels.length > 1: ComboBox {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    height: Theme.touch-height;
+                                    accessible-label: root.text.workspace;
+                                    model: root.tab-labels;
+                                    current-index <=> root.active-tab;
+                                    enabled: !root.commands-open;
+                                    selected => { root.tab-selected(self.current-index); }
+                                }
+                                if !root.phone-workspace: ScrollView {
                                     horizontal-stretch: 1;
                                     min-width: 0px;
                                     HorizontalLayout {
@@ -1338,7 +1433,7 @@ export component ShellWindow inherits Window {
                                         }
                                     }
                                 }
-                                AppButton {
+                                if !root.phone-workspace: AppButton {
                                     text: "";
                                     accessible-name: root.text.new-tab;
                                     icon: "plus";
@@ -1348,8 +1443,8 @@ export component ShellWindow inherits Window {
                                     enabled: !root.busy && !root.commands-open;
                                     clicked => { root.new-tab-requested(); }
                                 }
-                                Rectangle { width: 1px; background: Theme.line; }
-                                ScrollView {
+                                if !root.phone-workspace: Rectangle { width: 1px; background: Theme.line; }
+                                if !root.phone-workspace: ScrollView {
                                     width: root.compact ? 144px : 156px;
                                     HorizontalLayout {
                                         spacing: 3px;
@@ -1435,7 +1530,7 @@ export component ShellWindow inherits Window {
                                     spacing: 0px;
                                     alignment: stretch;
                                     if root.panes.length > 1: Rectangle {
-                                        height: root.compact ? Theme.touch-height : Theme.dense-control-height;
+                                        height: root.compact ? Theme.touch-height : Theme.pointer-target;
                                         background: Theme.panel;
                                         HorizontalLayout {
                                             padding-left: 8px;
@@ -1460,15 +1555,37 @@ export component ShellWindow inherits Window {
                                             }
                                         }
                                     }
-                                    if item.terminal-frames.length == 0: Label {
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                        vertical-stretch: 1;
-                                        text: root.text.connecting;
-                                        color: Theme.subtle;
+                                    if item.terminal-frames.length == 0 || !item.state-label.is-empty: Rectangle {
+                                        vertical-stretch: item.terminal-frames.length == 0 ? 1 : 0;
+                                        min-height: session-state.preferred-height;
+                                        background: Theme.panel;
+                                        session-state := VerticalLayout {
+                                            padding: Theme.space-4;
+                                            spacing: Theme.small-gap;
+                                            alignment: center;
+                                            if root.panes.length == 1: Label {
+                                                horizontal-alignment: center;
+                                                text: item.title;
+                                            }
+                                            Label {
+                                                horizontal-alignment: center;
+                                                text: item.state-label.is-empty ? root.text.connecting : item.state-label;
+                                                color: item.retryable ? Theme.danger : Theme.subtle;
+                                            }
+                                            if item.cancellable || item.retryable: HorizontalLayout {
+                                                alignment: center;
+                                                AppButton {
+                                                    text: item.retryable ? root.text.reconnect-terminal : root.text.cancel-connection;
+                                                    compact: root.compact;
+                                                    primary: item.retryable;
+                                                    enabled: !root.commands-open && !root.busy;
+                                                    clicked => { root.terminal-session-action(item.id, item.retryable); }
+                                                }
+                                            }
+                                        }
                                     }
                                     if root.terminal-pane-count > 1 && item.terminal-frames.length > 0: Rectangle {
-                                        height: root.compact ? Theme.touch-height : Theme.dense-control-height;
+                                        height: root.compact ? Theme.touch-height : Theme.pointer-target;
                                         background: Theme.panel;
                                         CheckBox {
                                             width: 100%;
@@ -1548,8 +1665,11 @@ export component ShellWindow inherits Window {
                                     }
                                     if item.terminal-frames.length > 0: TerminalPaneInput {
                                         enabled: !root.commands-open;
-                                        can-capture: item.active;
+                                        can-capture: item.active && item.state-label.is-empty;
                                         compact: root.compact;
+                                        touch-layout: root.touch-platform && root.compact;
+                                        more-keys-label: root.text.terminal-more-keys;
+                                        paste-label: root.text.terminal-paste;
                                         capture-label: root.text.capture-terminal;
                                         release-label: root.text.release-terminal;
                                         input-label: root.text.terminal-input;
@@ -1558,6 +1678,9 @@ export component ShellWindow inherits Window {
                                         select-text => { return root.terminal-text(item.terminal-frames[0]); }
                                         find-result: item.active ? root.terminal-search-result : "";
                                         committed(text) => { root.terminal-committed(item.id, text); }
+                                        modified-committed(text, control, alt) => {
+                                            root.terminal-modified-committed(item.id, text, control, alt);
+                                        }
                                         pasted(text) => { root.terminal-pasted(item.id, text); }
                                         special-key(key) => { root.terminal-special-key(item.id, key); }
                                         find(query) => { root.terminal-search(item.id, query); }
@@ -1588,7 +1711,7 @@ export component ShellWindow inherits Window {
                             VerticalLayout {
                                 spacing: 0px;
                                 Rectangle {
-                                    height: root.compact ? Theme.touch-height : Theme.dense-control-height;
+                                    height: Theme.pointer-target;
                                     background: Theme.panel;
                                     HorizontalLayout {
                                         padding-left: 8px;
@@ -2607,15 +2730,91 @@ export component ShellWindow inherits Window {
             x: parent.width - (root.compact ? 52px : 38px);
             y: root.compact ? 0px : (root.page == 1 && root.tab-labels.length > 0 ? 1px : 6px);
             width: root.compact ? 48px : 32px;
-            height: root.compact ? Theme.touch-height : Theme.control-height;
+            height: root.compact ? Theme.touch-height : Theme.pointer-target;
             text: "";
-            accessible-name: root.text.commands;
-            icon: "commands";
+            accessible-name: root.phone-workspace && root.tab-labels.length > 0 ? root.text.session-actions : root.text.commands;
+            icon: root.phone-workspace && root.tab-labels.length > 0 ? "more" : "commands";
             focus-request: root.command-focus-revision;
             ghost: true;
             compact: root.compact;
             enabled: !root.commands-open;
-            clicked => { root.show-commands(); }
+            clicked => {
+                if root.phone-workspace && root.tab-labels.length > 0 {
+                    root.phone-actions-open = true;
+                    root.phone-menu-focus-revision += 1;
+                } else {
+                    root.show-commands();
+                }
+            }
+        }
+
+        if root.phone-workspace && root.phone-actions-open: TouchArea {
+            width: parent.width;
+            height: parent.height;
+            clicked => { root.close-phone-actions(); }
+        }
+
+        if root.phone-workspace && root.phone-actions-open: Rectangle {
+            x: parent.width - self.width - Theme.space-4;
+            y: Theme.touch-height;
+            width: min(248px, parent.width - 2 * Theme.space-4);
+            height: phone-menu.preferred-height;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.control-line;
+            border-radius: Theme.radius;
+            accessible-role: groupbox;
+            accessible-label: root.text.session-actions;
+            phone-menu := VerticalLayout {
+                padding: Theme.space-2;
+                spacing: Theme.space-1;
+                AppButton {
+                    text: root.text.open-connection;
+                    icon: "plus";
+                    ghost: true;
+                    centered: false;
+                    fill: true;
+                    compact: true;
+                    focus-request: root.phone-menu-focus-revision;
+                    clicked => {
+                        root.close-phone-actions();
+                        root.new-tab-requested();
+                    }
+                }
+                if root.files-supported: AppButton {
+                    text: root.text.open-files;
+                    icon: "files";
+                    ghost: true;
+                    centered: false;
+                    fill: true;
+                    compact: true;
+                    clicked => {
+                        root.close-phone-actions();
+                        root.active-files-requested();
+                    }
+                }
+                AppButton {
+                    text: root.text.close-tab;
+                    icon: "close";
+                    ghost: true;
+                    centered: false;
+                    fill: true;
+                    compact: true;
+                    clicked => {
+                        root.close-phone-actions();
+                        root.close-tab();
+                    }
+                }
+                AppButton {
+                    text: root.text.commands;
+                    icon: "commands";
+                    ghost: true;
+                    centered: false;
+                    fill: true;
+                    compact: true;
+                    clicked => { root.show-commands(); }
+                }
+            }
         }
 
         command-backdrop := Rectangle {

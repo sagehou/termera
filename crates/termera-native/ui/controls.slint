@@ -26,6 +26,9 @@ export component AppIcon inherits Rectangle {
             root.name == "commands" ? "M 7 4 L 4 7 L 7 10 M 17 14 L 20 17 L 17 20 M 14 4 H 20 V 10 M 10 20 H 4 V 14 M 9 15 L 15 9" :
             root.name == "terminal" ? "M 5 6 L 10 11 L 5 16 M 12 17 H 20" :
             root.name == "plus" ? "M 12 5 V 19 M 5 12 H 19" :
+            root.name == "back" ? "M 20 12 H 4 M 11 5 L 4 12 L 11 19" :
+            root.name == "more" ? "M 5 12 H 6 M 11.5 12 H 12.5 M 18 12 H 19" :
+            root.name == "check" ? "M 5 12 L 10 17 L 19 8" :
             root.name == "close" ? "M 6 6 L 18 18 M 18 6 L 6 18" :
             root.name == "close-pane" ? "M 4 5 H 20 V 19 H 4 Z M 9 9 L 15 15 M 15 9 L 9 15" :
             root.name == "split-right" ? "M 4 5 H 20 V 19 H 4 Z M 13 5 V 19" :
@@ -55,6 +58,7 @@ export component AppButton inherits Rectangle {
     in property <bool> dense: false;
     in property <bool> fill: false;
     in property <bool> centered: true;
+    in property <bool> take-focus: true;
     in property <int> focus-request: 0;
     in property <bool> focus-selected: true;
     in property <string> accessible-name: root.text;
@@ -72,23 +76,13 @@ export component AppButton inherits Rectangle {
             scope.focus();
         }
     }
-    min-width: layout.min-width;
-    preferred-width: layout.preferred-width;
-    min-height: root.compact ? Theme.touch-height : root.dense ? Theme.dense-control-height : Theme.control-height;
-    max-height: root.compact ? Theme.touch-height : root.dense ? Theme.dense-control-height : Theme.control-height;
+    min-width: max(layout.min-width, root.compact ? Theme.touch-height : Theme.pointer-target);
+    preferred-width: max(layout.preferred-width, self.min-width);
+    min-height: root.compact ? Theme.touch-height : Theme.pointer-target;
+    max-height: self.min-height;
     horizontal-stretch: root.fill ? 1 : 0;
     vertical-stretch: 0;
-    border-radius: Theme.small-radius;
-    border-width: root.ghost ? 0 : 1px;
-    border-color: !root.enabled ? Theme.line :
-        (scope.has-focus || root.selected) ? Theme.accent :
-        root.danger ? Theme.danger :
-        root.primary ? Theme.accent : Theme.line;
-    background: !root.enabled ? Theme.panel :
-        root.primary ? (touch.pressed ? Theme.accent-pressed : Theme.accent) :
-        (root.selected || touch.pressed) ? (root.danger ? Theme.danger-muted : Theme.accent-muted) :
-        touch.has-hover ? Theme.surface-hover :
-        root.ghost ? transparent : Theme.surface;
+    background: transparent;
     opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
     accessible-label: root.accessible-name;
@@ -99,6 +93,22 @@ export component AppButton inherits Rectangle {
         if root.enabled {
             root.clicked();
         }
+    }
+
+    Rectangle {
+        width: parent.width;
+        height: min(parent.height, root.compact ? Theme.touch-height : root.dense ? Theme.dense-control-height : Theme.control-height);
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.small-radius;
+        border-width: root.ghost && !root.selected ? 0px : 1px;
+        border-color: !root.enabled ? Theme.line :
+            (root.primary || root.selected) ? Theme.accent :
+            root.danger ? Theme.danger : Theme.control-line;
+        background: !root.enabled ? Theme.panel :
+            root.primary ? (touch.pressed ? Theme.accent-pressed : Theme.accent) :
+            (root.selected || touch.pressed) ? (root.danger ? Theme.danger-muted : Theme.accent-muted) :
+            touch.has-hover ? Theme.surface-hover :
+            root.ghost ? transparent : Theme.surface;
     }
 
     scope := FocusScope {
@@ -145,13 +155,19 @@ export component AppButton inherits Rectangle {
         }
     }
 
+    if scope.has-focus: Rectangle {
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: Theme.small-radius;
+    }
+
     touch := TouchArea {
         width: parent.width;
         height: parent.height;
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => {
-            scope.focus();
+            if root.take-focus { scope.focus(); }
             root.clicked();
         }
     }
@@ -237,15 +253,6 @@ export component NavItem inherits Rectangle {
         }
     }
 
-    if root.selected: Rectangle {
-        x: 0;
-        y: root.compact ? 12px : 8px;
-        width: 2px;
-        height: root.compact ? 20px : 18px;
-        border-radius: 2px;
-        background: Theme.accent;
-    }
-
     scope := FocusScope {
         width: parent.width;
         height: parent.height;
@@ -285,11 +292,17 @@ export component NavItem inherits Rectangle {
             wrap: no-wrap;
             overflow: elide;
         }
+        if !root.compact: AppIcon {
+            width: Theme.icon-small;
+            height: Theme.icon-small;
+            name: "check";
+            icon-color: root.selected ? Theme.accent : transparent;
+        }
     }
 
-    if scope.has-focus: Rectangle {
-        border-width: 1px;
-        border-color: Theme.accent;
+    if scope.has-focus || (root.compact && root.selected): Rectangle {
+        border-width: scope.has-focus ? 2px : 1px;
+        border-color: scope.has-focus ? Theme.accent : Theme.control-line;
         border-radius: Theme.small-radius;
     }
 
@@ -350,7 +363,7 @@ export component ConnectionCard inherits Rectangle {
 
     height: root.compact ? 52px : 38px;
     border-radius: Theme.small-radius;
-    border-width: 1px;
+    border-width: scope.has-focus ? 2px : 1px;
     border-color: scope.has-focus ? Theme.accent : transparent;
     background: root.selected ? Theme.surface : touch.has-hover ? Theme.panel-hover : transparent;
     accessible-role: button;
@@ -508,18 +521,9 @@ export component EmptyState inherits Rectangle {
 
     VerticalLayout {
         padding: 24px;
-        spacing: 14px;
+        spacing: Theme.gap;
         alignment: center;
 
-        HorizontalLayout {
-            alignment: center;
-            AppIcon {
-                width: 28px;
-                height: 28px;
-                name: root.icon;
-                icon-color: Theme.accent;
-            }
-        }
         Text {
             text: root.message;
             color: Theme.subtle;
@@ -531,7 +535,7 @@ export component EmptyState inherits Rectangle {
             alignment: center;
             AppButton {
                 text: root.action-label;
-                icon: "plus";
+                icon: root.icon;
                 primary: true;
                 compact: root.compact;
                 clicked => { root.action(); }

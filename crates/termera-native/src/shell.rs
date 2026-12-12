@@ -21,7 +21,7 @@ use termera_settings::{AppearanceSettings, SettingsDocument, UiTheme};
 use termera_storage::SqliteStore;
 
 #[cfg(not(feature = "terminal"))]
-use crate::domain::{CapabilityFuture, SessionProvider, SessionStart, SessionState};
+use crate::domain::{CapabilityFuture, SessionProvider, SessionStart};
 
 #[cfg(all(
     feature = "terminal",
@@ -39,8 +39,8 @@ use crate::{
     Application, AvailableConnection,
     domain::{
         Capability, ConnectionId, ConnectionOrganization, ConnectionProfile, ConnectionTarget,
-        Error, LocalShellKind, LocalePreference, Owner, RequestContext, SessionId, Store, TenantId,
-        UserId,
+        Error, LocalShellKind, LocalePreference, Owner, RequestContext, Session, SessionId,
+        SessionState, Store, TenantId, UserId,
     },
     workspace::{SplitDirection, Workspace},
 };
@@ -114,13 +114,19 @@ impl crate::domain::Connector for UnsupportedConnector {
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(not(feature = "terminal"))]
-#[derive(Default)]
-struct PreviewSessions(AtomicU64);
+struct PreviewSessions {
+    enabled: bool,
+    last_session: AtomicU64,
+}
 
 #[cfg(not(feature = "terminal"))]
 impl SessionProvider for PreviewSessions {
     fn capabilities(&self, _: &ConnectionTarget) -> &[Capability] {
-        &[Capability::Terminal]
+        if self.enabled {
+            &[Capability::Terminal]
+        } else {
+            &[]
+        }
     }
 
     fn start<'a>(
@@ -131,8 +137,11 @@ impl SessionProvider for PreviewSessions {
     ) -> CapabilityFuture<'a, SessionStart> {
         Box::pin(async move {
             request.check()?;
+            if !self.enabled {
+                return Err(Error::Unsupported);
+            }
             let id = self
-                .0
+                .last_session
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |number| {
                     number.checked_add(1)
                 })
@@ -326,6 +335,10 @@ impl Shell {
             appearance: message("shell-appearance"),
             theme: message("shell-theme"),
             no_connections: message("shell-no-connections"),
+            no_matching_connections: message("workspace-no-matches"),
+            clear_connection_filters: message("workspace-clear-search"),
+            back_to_connections: message("workspace-back-connections"),
+            session_actions: message("workspace-session-actions"),
             no_panes: message("shell-no-panes"),
             no_activity: message("shell-no-activity"),
             create_connection: message("shell-create-connection"),
@@ -340,6 +353,8 @@ impl Shell {
             reattach: message("shell-reattach"),
             end_session: message("shell-end-session"),
             cancel: message("shell-cancel"),
+            cancel_connection: message("workspace-cancel-connection"),
+            reconnect_terminal: message("workspace-reopen-host"),
             save: message("shell-save"),
             name: message("shell-name"),
             host: message("shell-host"),
@@ -364,6 +379,8 @@ impl Shell {
             terminal_input: message("shell-terminal-input"),
             terminal_select: message("shell-terminal-select"),
             terminal_find: message("shell-terminal-find"),
+            terminal_more_keys: message("terminal-more-keys"),
+            terminal_paste: message("terminal-paste"),
             terminal_broadcast: message("shell-terminal-broadcast"),
             terminal_open_link: message("shell-terminal-open-link"),
             ssh_login: message("shell-ssh-login"),
@@ -609,6 +626,13 @@ impl Shell {
         });
         window.set_panes(model(visible_panes.into_iter().map(|item| {
             let [x_ratio, y_ratio, width_ratio, height_ratio] = item.bounds;
+            let state = self
+                .workspace
+                .sessions()
+                .find(|(session, _)| session.id == item.pane.session)
+                .map_or(SessionState::Closed, |(session, _)| {
+                    self.session_state(session)
+                });
             #[cfg(feature = "terminal")]
             let terminal_frames = if window.get_page() == WINDOW_WORKSPACE
                 && self.workspace.is_terminal(item.pane.session)
@@ -628,20 +652,52 @@ impl Shell {
                 height_ratio,
                 active: item.active,
                 broadcast: item.pane.broadcast,
+                state_label: if state == SessionState::Active {
+                    SharedString::default()
+                } else {
+                    self.session_state_label(state)
+                },
+                cancellable: matches!(
+                    state,
+                    SessionState::Connecting | SessionState::Created | SessionState::Reconnecting
+                ),
+                retryable: matches!(state, SessionState::Failed(_) | SessionState::Closed),
                 terminal_frames,
             }
         })));
         window.set_sessions(model(self.workspace.sessions().map(|(session, views)| {
+            let state = self.session_state(session);
             ActivityRow {
                 title: self.profile_name(session.connection_id),
-                status: self.message(if views == 0 {
-                    "shell-detached"
+                status: if state == SessionState::Active && views == 0 {
+                    self.message("shell-detached")
                 } else {
-                    "shell-active"
-                }),
+                    self.session_state_label(state)
+                },
             }
         })));
         window.set_split_pending(self.split.is_some());
+    }
+
+    fn session_state(&self, session: &Session) -> SessionState {
+        #[cfg(feature = "terminal")]
+        if let Ok(live) = self.terminals.manager().snapshot(self.owner, session.id) {
+            return live.state;
+        }
+        session.state
+    }
+
+    fn session_state_label(&self, state: SessionState) -> SharedString {
+        self.message(match state {
+            SessionState::Created | SessionState::Connecting => "session-state-connecting",
+            SessionState::Active => "shell-active",
+            SessionState::Reconnecting => "session-state-reconnecting",
+            SessionState::Closing => "session-state-closing",
+            SessionState::Closed => "session-state-closed",
+            SessionState::Failed(Error::SshHostKeyChanged) => "shell-ssh-fingerprint-changed",
+            SessionState::Failed(Error::AuthenticationFailed) => "shell-ssh-auth-failed",
+            SessionState::Failed(_) => "session-state-failed",
+        })
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -1003,6 +1059,7 @@ fn connect_ssh(
         .await;
         let Some(window) = weak.upgrade() else { return };
         window.set_busy(false);
+        let opened = result.as_ref().ok().map(|(session, _)| session.id);
         let mut state = gui.borrow_mut();
         match result {
             Ok((session, profiles)) => {
@@ -1031,6 +1088,10 @@ fn connect_ssh(
                 window.set_status(text);
                 state.report(&window, error);
             }
+        }
+        drop(state);
+        if let Some(id) = opened {
+            observe_terminal_session(&window, &gui, id);
         }
     })
     .is_err()
@@ -1102,6 +1163,8 @@ fn open_session(window: &ShellWindow, state: &Gui, id: ConnectionId, capability:
         }
         let Some(window) = weak.upgrade() else { return };
         window.set_busy(false);
+        #[cfg(feature = "terminal")]
+        let opened = result.as_ref().ok().map(|session| session.id);
         with_action(&window, &gui, |state| {
             state.workspace.open_session(result?, state.split)?;
             state.split = None;
@@ -1111,12 +1174,49 @@ fn open_session(window: &ShellWindow, state: &Gui, id: ConnectionId, capability:
             window.set_page(WINDOW_WORKSPACE);
             Ok(())
         });
+        #[cfg(feature = "terminal")]
+        if let Some(id) = opened {
+            observe_terminal_session(&window, &gui, id);
+        }
     })
     .is_err()
     {
         window.set_busy(false);
         state.borrow().report(window, Error::Unavailable);
     }
+}
+
+#[cfg(feature = "terminal")]
+fn observe_terminal_session(window: &ShellWindow, state: &Gui, id: SessionId) {
+    let subscription = {
+        let shell = state.borrow();
+        shell.terminals.manager().subscribe(shell.owner, id)
+    };
+    let Ok(subscription) = subscription else {
+        return;
+    };
+    let weak_window = window.as_weak();
+    let weak_state = Rc::downgrade(state);
+    let mut states = subscription.state;
+    let _ = slint::spawn_local(async move {
+        // State subscriptions are independent of the visible pane and terminal frames.
+        loop {
+            let terminal_state = states.current().state;
+            let (Some(window), Some(state)) = (weak_window.upgrade(), weak_state.upgrade()) else {
+                return;
+            };
+            state.borrow().render_workspace(&window);
+            drop(state);
+            drop(window);
+            if matches!(
+                terminal_state,
+                SessionState::Failed(_) | SessionState::Closed
+            ) || states.recv().await.is_none()
+            {
+                return;
+            }
+        }
+    });
 }
 
 /// Split `host`, `host:port` or `[ipv6]:port` and fall back to the protocol default.
@@ -2136,6 +2236,32 @@ fn bind(window: &ShellWindow, state: &Gui) {
     });
     #[cfg(feature = "terminal")]
     {
+        bind!(on_terminal_session_action, |window, state, pane, retry| {
+            let session = {
+                let shell = state.borrow();
+                let session = shell
+                    .workspace
+                    .pane_layout(window.get_compact())
+                    .into_iter()
+                    .find(|item| item.pane.id == pane as u32)
+                    .map(|item| item.pane.session);
+                shell
+                    .workspace
+                    .sessions()
+                    .find(|(entry, _)| Some(entry.id) == session)
+                    .map(|(entry, _)| *entry)
+            };
+            let Some(session) = session else { return };
+            if retry {
+                start(&window, state, session.connection_id, session.capability);
+            } else {
+                with_action(&window, state, |shell| {
+                    shell.workspace.end_session(session.id)?;
+                    shell.terminals.close(shell.owner, session.id);
+                    Ok(())
+                });
+            }
+        });
         window.on_terminal_text(|frame| visible_text(&frame).into());
         bind!(on_terminal_search, |window, state, pane, query| {
             let _ = search_terminal(&window, state, pane, query);
@@ -2164,6 +2290,20 @@ fn bind(window: &ShellWindow, state: &Gui) {
                 TerminalInput::Commit(text.to_string()),
             );
         });
+        bind!(
+            on_terminal_modified_committed,
+            |window, state, pane, text, control, alt| {
+                let prefix = match (control, alt) {
+                    (true, true) => "ctrl-alt-",
+                    (true, false) => "ctrl-",
+                    (false, true) => "alt-",
+                    (false, false) => "",
+                };
+                let event = TerminalInput::parse_key(&format!("{prefix}{text}"))
+                    .unwrap_or_else(|| TerminalInput::Commit(text.to_string()));
+                send_terminal_input(&window, state, pane, event);
+            }
+        );
         bind!(on_terminal_pasted, |window, state, pane, text| {
             if !text.is_empty() {
                 send_terminal_input(&window, state, pane, TerminalInput::Paste(text.to_string()));
@@ -2280,7 +2420,10 @@ fn launch(
     let (terminals, sessions) =
         PreviewTerminals::new(runtime.handle().clone(), Arc::new(UnsupportedConnector))?;
     #[cfg(not(feature = "terminal"))]
-    let sessions: Arc<dyn SessionProvider> = Arc::new(PreviewSessions::default());
+    let sessions: Arc<dyn SessionProvider> = Arc::new(PreviewSessions {
+        enabled: mode != RunMode::Normal && !cfg!(target_os = "android"),
+        last_session: AtomicU64::new(0),
+    });
     let app = Application::new(store.clone(), sessions);
     let initial = runtime.block_on(app.locale_preference(Shell::request(owner)))?;
     let initial_settings = runtime.block_on(store.settings(Shell::request(owner)))?;
@@ -2301,6 +2444,7 @@ fn launch(
         target_os = "windows"
     )));
     window.set_files_system_picker(cfg!(target_os = "android"));
+    window.set_touch_platform(cfg!(target_os = "android"));
     window.set_terminal_links_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
     window.set_license(include_str!("../../../LICENSE").into());
     window.invoke_apply_theme(theme_index(initial_settings.appearance().theme()));
