@@ -2,13 +2,7 @@
 
 //! MCP handshake, authentication, permissions, tool calls and cancellation.
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 use termera_ai::{
@@ -24,6 +18,7 @@ use termera_ai::{
     },
 };
 use termera_domain::{CapabilityFuture, Error, Owner, SessionId, TenantId, UserId};
+use tokio::sync::mpsc;
 
 fn owner() -> Owner {
     Owner {
@@ -87,10 +82,25 @@ impl ToolExecutor for TextExecutor {
     }
 }
 
-struct SlowExecutor {
-    observed: Arc<AtomicBool>,
-    started: Arc<AtomicBool>,
-    iterations: usize,
+#[derive(Debug, Eq, PartialEq)]
+enum Event {
+    Started,
+    Dropped { cancelled: bool },
+}
+
+struct SlowExecutor(Option<mpsc::Sender<Event>>);
+
+struct Running<'a> {
+    events: &'a mpsc::Sender<Event>,
+    scope: &'a CallScope,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let _ = self.events.try_send(Event::Dropped {
+            cancelled: self.scope.cancellation().is_cancelled(),
+        });
+    }
 }
 
 impl ToolExecutor for SlowExecutor {
@@ -99,17 +109,24 @@ impl ToolExecutor for SlowExecutor {
         execution: &'a ToolExecution<'a>,
     ) -> CapabilityFuture<'a, ToolOutcome> {
         Box::pin(async move {
-            self.started.store(true, Ordering::SeqCst);
-            for _ in 0..self.iterations {
-                if execution.scope().cancellation().is_cancelled() {
-                    self.observed.store(true, Ordering::SeqCst);
-                    return Err(Error::Cancelled);
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            Ok(ToolOutcome::success("finished"))
+            let events = self.0.as_ref().expect("unexpected slow call");
+            let _running = Running {
+                events,
+                scope: execution.scope(),
+            };
+            events.try_send(Event::Started).unwrap();
+            // Force the dispatcher to interrupt a suspended future. It cannot
+            // rely on another poll of the executor to report cancellation.
+            std::future::pending().await
         })
     }
+}
+
+async fn event(events: &mut mpsc::Receiver<Event>) -> Event {
+    tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("executor event deadline")
+        .expect("executor event channel closed")
 }
 
 fn grants(allow_send: bool) -> ScopeGrant {
@@ -123,22 +140,7 @@ fn grants(allow_send: bool) -> ScopeGrant {
     grants
 }
 
-fn registry(slow: Option<Arc<AtomicBool>>) -> Arc<ToolRegistry> {
-    registry_with(slow, None)
-}
-
-fn registry_with(
-    slow: Option<Arc<AtomicBool>>,
-    started: Option<Arc<AtomicBool>>,
-) -> Arc<ToolRegistry> {
-    registry_with_iterations(slow, started, 300)
-}
-
-fn registry_with_iterations(
-    slow: Option<Arc<AtomicBool>>,
-    started: Option<Arc<AtomicBool>>,
-    iterations: usize,
-) -> Arc<ToolRegistry> {
+fn registry(events: Option<mpsc::Sender<Event>>) -> Arc<ToolRegistry> {
     let registry = Arc::new(ToolRegistry::new());
     registry
         .register(
@@ -171,11 +173,7 @@ fn registry_with_iterations(
                 TargetKind::Session,
             )
             .unwrap(),
-            Arc::new(SlowExecutor {
-                observed: slow.unwrap_or_default(),
-                started: started.unwrap_or_default(),
-                iterations,
-            }),
+            Arc::new(SlowExecutor(events)),
         )
         .unwrap();
     registry
@@ -433,44 +431,35 @@ async fn a_disabled_server_and_a_disallowed_tool_are_refused() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancellation_reaches_the_server_and_interrupts_the_tool() {
-    let observed = Arc::new(AtomicBool::new(false));
-    let started = Arc::new(AtomicBool::new(false));
-    // A long window keeps this test about cancellation, not about how quickly a
-    // loaded CI runner schedules the server's reader task.
-    let tools = registry_with_iterations(Some(observed.clone()), Some(started.clone()), 4_000);
-    let (transport, _server_task) = start(tools, grants(true), None);
+    let (tx, mut events) = mpsc::channel(2);
+    let (transport, server_task) = start(registry(Some(tx)), grants(true), None);
     let client = make_client(transport, McpPolicy::enabled());
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(10));
     client.initialize(&scope).await.unwrap();
     client.list_tools(&scope).await.unwrap();
 
-    let cancellation = scope.cancellation().clone();
-    let cancel = tokio::spawn(async move {
-        for _ in 0..200 {
-            if started.load(Ordering::SeqCst) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        cancellation.cancel();
-    });
-    let result = client
-        .call_tool(
-            &scope,
-            "terminal.slow",
-            json!({"session_id": session().to_string()}),
-        )
-        .await;
-    assert_eq!(result.unwrap_err(), Error::Cancelled);
-    cancel.await.unwrap();
+    let args = json!({"session_id": session().to_string()});
+    for _ in 0..16 {
+        let call = CallScope::with_timeout(owner(), Duration::from_secs(5));
+        let cancel = async {
+            assert_eq!(event(&mut events).await, Event::Started);
+            call.cancellation().cancel();
+        };
+        let slow = client.call_tool(&call, "terminal.slow", args.clone());
+        let (result, ()) = tokio::join!(slow, cancel);
+        assert_eq!(result.unwrap_err(), Error::Cancelled);
+        assert_eq!(event(&mut events).await, Event::Dropped { cancelled: true });
 
-    for _ in 0..120 {
-        if observed.load(Ordering::SeqCst) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // The previous cancellation response may still be in the stream.
+        let next = client
+            .call_tool(&scope, "terminal.read", args.clone())
+            .await
+            .unwrap();
+        assert_eq!(next.text().trim(), "terminal output");
     }
-    assert!(observed.load(Ordering::SeqCst));
+    drop(client);
+    assert_eq!(server_task.await.unwrap(), Ok(()));
+    assert_eq!(events.recv().await, None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -561,78 +550,74 @@ fn slow_call_frame(id: u64) -> Value {
     })
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn the_server_bounds_pending_requests() {
-    let (client_transport, server_transport) = duplex_pair();
+    let (tx, mut events) = mpsc::channel(2);
+    let (client, transport) = duplex_pair();
     let server = server_with_limits(
-        registry(None),
+        registry(Some(tx)),
         grants(true),
         McpServerLimits::new().with_max_pending(1).unwrap(),
     );
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(15));
-    let transport: Arc<dyn McpTransport> = Arc::new(server_transport);
-    let task = tokio::spawn(async move { server.serve(transport, None, &scope).await });
+    let task = tokio::spawn(async move { server.serve(Arc::new(transport), None, &scope).await });
 
-    client_transport
-        .send_frame(&request_frame(initialize_frame()))
-        .await
-        .unwrap();
-    assert_eq!(receive_value(&client_transport).await["id"], json!(1));
-    client_transport
-        .send_frame(&request_frame(slow_call_frame(2)))
-        .await
-        .unwrap();
-    client_transport
-        .send_frame(&request_frame(slow_call_frame(3)))
-        .await
-        .unwrap();
+    for frame in [initialize_frame(), slow_call_frame(2), slow_call_frame(3)] {
+        let id = frame["id"].as_u64().unwrap();
+        client.send_frame(&request_frame(frame)).await.unwrap();
+        match id {
+            1 => assert_eq!(receive_value(&client).await["id"], 1),
+            2 => assert_eq!(event(&mut events).await, Event::Started),
+            _ => {
+                let busy = receive_value(&client).await;
+                assert_eq!(busy["id"], 3);
+                assert_eq!(busy["error"]["message"], "too many pending requests");
+            }
+        }
+    }
 
-    let first = receive_value(&client_transport).await;
-    let second = receive_value(&client_transport).await;
-    assert!(
-        [first, second]
-            .iter()
-            .any(|value| value["error"]["message"] == "too many pending requests")
-    );
-    drop(client_transport);
-    let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
+    let cancel = json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled",
+        "params": {"requestId": 2},
+    });
+    client.send_frame(&request_frame(cancel)).await.unwrap();
+    assert_eq!(event(&mut events).await, Event::Dropped { cancelled: true });
+    let response = receive_value(&client).await;
+    assert_eq!(response["id"], 2);
+    assert_eq!(response["error"]["code"], -32800);
+
+    let list = json!({"jsonrpc": "2.0", "method": "tools/list", "id": 4});
+    client.send_frame(&request_frame(list)).await.unwrap();
+    let response = receive_value(&client).await;
+    assert_eq!(response["id"], 4);
+    assert!(response["result"]["tools"].is_array());
+    drop(client);
+    assert_eq!(task.await.unwrap(), Ok(()));
+    assert_eq!(events.recv().await, None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn closing_the_connection_cancels_an_in_flight_tool() {
-    let observed = Arc::new(AtomicBool::new(false));
-    let (client_transport, server_transport) = duplex_pair();
-    let server = server_with_limits(
-        registry(Some(observed.clone())),
-        grants(true),
-        McpServerLimits::new(),
-    );
-    let scope = CallScope::with_timeout(owner(), Duration::from_secs(15));
-    let transport: Arc<dyn McpTransport> = Arc::new(server_transport);
-    let task = tokio::spawn(async move { server.serve(transport, None, &scope).await });
-
-    client_transport
-        .send_frame(&request_frame(initialize_frame()))
+    let (tx, mut events) = mpsc::channel(2);
+    let (transport, task) = start(registry(Some(tx)), grants(true), None);
+    transport
+        .send(request_frame(initialize_frame()))
         .await
         .unwrap();
-    assert_eq!(receive_value(&client_transport).await["id"], json!(1));
-    client_transport
-        .send_frame(&request_frame(slow_call_frame(2)))
+    transport.receive().await.unwrap().unwrap();
+    transport
+        .send(request_frame(slow_call_frame(2)))
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    drop(client_transport);
+    assert_eq!(event(&mut events).await, Event::Started);
+    drop(transport);
 
     let result = tokio::time::timeout(Duration::from_secs(3), task)
         .await
         .expect("the server closes promptly")
         .expect("the server task joins");
     assert_eq!(result, Ok(()));
-    for _ in 0..40 {
-        if observed.load(Ordering::SeqCst) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(observed.load(Ordering::SeqCst));
+    assert_eq!(event(&mut events).await, Event::Dropped { cancelled: true });
+    assert_eq!(events.recv().await, None);
 }

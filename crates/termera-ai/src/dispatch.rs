@@ -320,6 +320,8 @@ impl Dispatcher {
                 }
             }
         }
+        // An approval may have been pending when the caller cancelled.
+        scope.check()?;
         sink.started(&definition, &target);
         let execution = ToolExecution::new(scope, &self.grants, &target, call, &definition);
         let mut running = Box::pin(self.registry.execute(&execution));
