@@ -1047,11 +1047,12 @@ fn open_session(window: &ShellWindow, state: &Gui, id: ConnectionId, capability:
         let opened = result.as_ref().ok().map(|session| session.id);
         with_action(&window, &gui, |state| {
             let session = result?;
-            if let Err(error) = state.workspace.open_session(session, state.split) {
-                #[cfg(feature = "terminal")]
+            let attached = state.workspace.open_session(session, state.split);
+            #[cfg(feature = "terminal")]
+            if attached.is_err() {
                 state.terminals.close(state.owner, session.id);
-                return Err(error);
             }
+            attached?;
             state.split = None;
             if !state.recent.contains(&id) {
                 state.recent.insert(0, id);
