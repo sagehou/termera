@@ -837,6 +837,30 @@ mod tests {
     }
 
     #[test]
+    fn saved_ssh_credentials_cannot_follow_a_different_account() {
+        let saved = ConnectionProfile::new(
+            ConnectionId::new(1).unwrap(),
+            "Remote".into(),
+            ConnectionTarget::Ssh {
+                host: "example.org".into(),
+                port: NonZeroU16::new(22).unwrap(),
+                username: Some("saved".into()),
+            },
+            Some(SecretRef::new(9).unwrap()),
+        )
+        .unwrap();
+        assert!(matches!(
+            Login::new(&saved, "other", "", ""),
+            Err(Error::AuthenticationFailed)
+        ));
+        let original = Login::new(&saved, "saved", "", "").unwrap();
+        assert_eq!(original.profile.credential(), saved.credential());
+        let typed = Login::new(&saved, "other", "fixture", "").unwrap();
+        assert_ne!(typed.profile.credential(), saved.credential());
+        assert!(typed.secret.is_some());
+    }
+
+    #[test]
     fn only_providers_that_refuse_an_existing_name_offer_changes() {
         for protocol in [
             RemoteProtocol::Sftp,

@@ -81,6 +81,23 @@ jobs:
       - name: Exercise live SSH and SFTP with the Windows terminal connector
         if: runner.os == 'Windows'
         run: cargo test --locked -p termera-test-fixtures --features native-terminal --test ssh
+      - name: Check terminal input and the scaled Windows framebuffer
+        if: runner.os == 'Windows'
+        env:
+          SLINT_SCALE_FACTOR: '2'
+        run: cargo run --locked -p termera-native --features shell-tests,terminal -- --terminal-smoke
+      - name: Capture Windows shell views using disposable fixtures
+        if: runner.os == 'Windows'
+        env:
+          TERMERA_SCREENSHOT_DIR: ${{ runner.temp }}/native-views
+        run: cargo run --locked -p termera-native --features shell-tests,terminal -- --visual-smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Windows'
+        with:
+          name: windows-native-fixture-views
+          path: ${{ runner.temp }}/native-views/*.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Exercise the native window on Linux
         if: runner.os == 'Linux'
         run: xvfb-run -a -s '-screen 0 1280x900x24' cargo run --locked -p termera-native --features shell-tests -- --smoke

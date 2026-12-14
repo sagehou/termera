@@ -30,7 +30,7 @@ async fn application_starts_a_session_from_a_sqlite_profile() {
         id,
         "Local fixture".into(),
         ConnectionTarget::LocalShell {
-            shell: LocalShellKind::Default,
+            shell: termera_domain::LocalShellKind::Default,
         },
         Some(reference),
     )

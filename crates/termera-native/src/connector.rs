@@ -265,7 +265,19 @@ fn spawn_shell(
             pixel_height: 0,
         })
         .map_err(|_| Error::Unavailable)?;
-    let mut command = CommandBuilder::new(program);
+    // Resolve system shells explicitly, even if the current directory contains
+    // a program with the same file name.
+    let root = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or(Error::Unavailable)?;
+    let system = root.join("System32");
+    let path = if program == "powershell.exe" {
+        system.join("WindowsPowerShell").join("v1.0").join(program)
+    } else {
+        system.join(program)
+    };
+    let mut command = CommandBuilder::new(path);
     for argument in arguments {
         command.arg(argument);
     }
@@ -280,8 +292,7 @@ fn spawn_shell(
         .map_err(|_| Error::Unavailable)?;
     // The slave handle must be dropped or the console never reports exit.
     drop(pair.slave);
-    // A ConPTY master is not `Send`, so it stays inside one thread that owns
-    // resizing, the child and both console handles.
+    // One thread owns resizing and the child while the I/O threads drain the pipes.
     let master = pair.master;
     let (output_tx, mut output_rx) = mpsc::channel::<Vec<u8>>(16);
     let (input_tx, mut input_rx) = mpsc::channel::<Vec<u8>>(16);

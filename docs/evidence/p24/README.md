@@ -70,4 +70,4 @@ The earlier audit remains the baseline. Compared with main a262cf9, ui/native-wo
 | Windows 2025 | Run `cargo test --locked -p termera-test-fixtures --features native-terminal --test ssh`. Reject wrong trust and credentials, read unique SSH output, interrupt both SFTP directions and retry with byte equality. | Loopback services, separate from UI smoke |
 | Windows device | Install, edit and remove a profile, cancel and retry, split SSH and local tabs, resize, search, paste, detach and end each session. Move between mixed-DPI displays and commit IME text once. Verify conflict handling, transfer digests and process cleanup. | Pending physical evidence under #81 and [#86](https://github.com/sagehou/termera/issues/86) |
 
-Record exact CI revisions and outcomes in #81. Never attach real host details, secrets or session contents. No Verified status is implied.
+The [P24B PR](https://github.com/sagehou/termera/pull/90) adds a scaled Windows input probe and a windows-native-fixture-views artifact with synthetic profiles and output. Record exact CI revisions and outcomes in #81. Never attach real host details, secrets or session contents. No Verified status is implied.

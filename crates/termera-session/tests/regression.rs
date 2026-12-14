@@ -79,7 +79,7 @@ fn profile() -> ConnectionProfile {
         ConnectionId::new(1).unwrap(),
         "Regression".into(),
         ConnectionTarget::LocalShell {
-            shell: LocalShellKind::Default,
+            shell: termera_domain::LocalShellKind::Default,
         },
         None,
     )

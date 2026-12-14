@@ -105,7 +105,7 @@ async fn start(manager: &SessionManager) -> Result<SessionId, Error> {
         ConnectionId::new(1).unwrap(),
         "Fixture".into(),
         ConnectionTarget::LocalShell {
-            shell: LocalShellKind::Default,
+            shell: termera_domain::LocalShellKind::Default,
         },
         None,
     )?;

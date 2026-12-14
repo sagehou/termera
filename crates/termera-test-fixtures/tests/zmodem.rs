@@ -141,7 +141,7 @@ async fn harness() -> (
         ConnectionId::new(1).unwrap(),
         "lrzsz fixture".into(),
         ConnectionTarget::LocalShell {
-            shell: LocalShellKind::Default,
+            shell: termera_domain::LocalShellKind::Default,
         },
         None,
     )

@@ -482,10 +482,8 @@ impl Shell {
                         ConnectionTarget::Ssh { host, port, .. } => {
                             let endpoint = if port.get() == 22 {
                                 host.clone()
-                            } else if host.contains(':') {
-                                format!("[{host}]:{port}")
                             } else {
-                                format!("{host}:{port}")
+                                ssh_address(host, *port)
                             };
                             (endpoint.into(), "SSH".into())
                         }
@@ -845,9 +843,15 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
         feature = "terminal",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))]
-    if let Some(profile) = profile
-        && matches!(profile.target(), ConnectionTarget::Ssh { .. })
-    {
+    let Some(profile) = profile else {
+        state.borrow().report(window, Error::NotFound);
+        return;
+    };
+    #[cfg(all(
+        feature = "terminal",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    if matches!(profile.target(), ConnectionTarget::Ssh { .. }) {
         if let Err(error) = ask_ssh(window, state, profile) {
             state.borrow().report(window, error);
         }
@@ -891,7 +895,7 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
     window.invoke_open_ssh_login(
         index,
         profile.name().into(),
-        format!("{}:{port}", endpoint.host()).into(),
+        ssh_address(endpoint.host(), *port).into(),
         username.as_deref().unwrap_or_default().into(),
         "".into(),
         false,
@@ -1042,7 +1046,12 @@ fn open_session(window: &ShellWindow, state: &Gui, id: ConnectionId, capability:
         #[cfg(feature = "terminal")]
         let opened = result.as_ref().ok().map(|session| session.id);
         with_action(&window, &gui, |state| {
-            state.workspace.open_session(result?, state.split)?;
+            let session = result?;
+            if let Err(error) = state.workspace.open_session(session, state.split) {
+                #[cfg(feature = "terminal")]
+                state.terminals.close(state.owner, session.id);
+                return Err(error);
+            }
             state.split = None;
             if !state.recent.contains(&id) {
                 state.recent.insert(0, id);
@@ -1120,7 +1129,6 @@ fn host_and_port(address: &str, default_port: NonZeroU16) -> Result<(String, Non
     Ok((address.into(), default_port))
 }
 
-/// The shells this host can start, in the order the form shows them.
 /// Map a form index back to the offered shell.
 fn shell_choice(index: i32) -> LocalShellKind {
     local_shell_kinds()
@@ -1433,6 +1441,14 @@ fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::Jo
     task.ok()
 }
 
+fn ssh_address(host: &str, port: NonZeroU16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 fn edit_fields(
     profile: &ConnectionProfile,
 ) -> (i32, String, String, String, String, String, String, bool) {
@@ -1443,7 +1459,7 @@ fn edit_fields(
             username,
         } => (
             0,
-            format!("{host}:{port}"),
+            ssh_address(host, *port),
             String::new(),
             username.clone().unwrap_or_default(),
             String::new(),
@@ -1569,6 +1585,7 @@ fn remove_profile(window: &ShellWindow, state: &Gui, id: ConnectionId) {
         match result {
             Ok(profiles) => {
                 state.profiles = profiles;
+                state.recent.retain(|entry| *entry != id);
                 window.set_status(state.message("shell-connection-deleted"));
                 state.render(&window);
             }
@@ -1947,7 +1964,7 @@ fn bind(window: &ShellWindow, state: &Gui) {
             .profiles
             .get(usize_index(index))
             .and_then(|item| match item.profile.target() {
-                ConnectionTarget::Ssh { host, port, .. } => Some(format!("{host}:{port}")),
+                ConnectionTarget::Ssh { host, port, .. } => Some(ssh_address(host, *port)),
                 ConnectionTarget::Ftp { host, port, .. } => Some(format!("ftp://{host}:{port}")),
                 ConnectionTarget::WebDav { url, .. } => Some(url.clone()),
                 ConnectionTarget::S3 { bucket, region, .. } => {
@@ -2401,7 +2418,9 @@ fn launch(
                 feature = "terminal",
                 not(target_os = "android")
             ))]
-            return run_visual_window(&window, &state);
+            {
+                run_visual_window(&window, &state)
+            }
             #[cfg(not(all(
                 feature = "shell-tests",
                 feature = "terminal",
@@ -2417,6 +2436,10 @@ fn launch(
     state.borrow().files.shutdown();
     #[cfg(feature = "terminal")]
     {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        if let Some((_, stop)) = state.borrow_mut().ssh_prompt.take() {
+            stop.cancel();
+        }
         let manager = state.borrow().terminals.manager().clone();
         let shutdown = runtime.block_on(manager.shutdown());
         result?;
@@ -3259,6 +3282,22 @@ mod tests {
         }
         assert_eq!(shell_choice(0), LocalShellKind::Default);
         assert_eq!(shell_choice(99), LocalShellKind::Default);
+    }
+
+    #[test]
+    fn editing_ipv6_preserves_the_original_endpoint() {
+        let saved = ConnectionProfile::new(
+            ConnectionId::new(1).unwrap(),
+            "Test".into(),
+            connection_target(&draft(0, "[2001:db8::3]:2223")).unwrap(),
+            None,
+        )
+        .unwrap();
+        let (protocol, address, ..) = edit_fields(&saved);
+        assert_eq!(
+            &connection_target(&draft(protocol, &address)).unwrap(),
+            saved.target()
+        );
     }
 
     #[test]

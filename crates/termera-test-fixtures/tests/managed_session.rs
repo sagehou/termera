@@ -61,7 +61,7 @@ async fn opening_via_web_v1_starts_the_managed_transport() {
         id,
         "Fixture".into(),
         ConnectionTarget::LocalShell {
-            shell: LocalShellKind::Default,
+            shell: termera_domain::LocalShellKind::Default,
         },
         None,
     )

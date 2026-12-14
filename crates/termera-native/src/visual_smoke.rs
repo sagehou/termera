@@ -143,8 +143,7 @@ async fn capture(
     window.set_connection_menu_open(false);
     settle().await?;
 
-    // The SSH sign-in sheet is drawn from real host-key state, so the capture
-    // shows the same fingerprint prompt a user sees on a new host.
+    // Use a synthetic endpoint and fingerprint for the first-contact sheet.
     window.invoke_open_ssh_login(
         101,
         "prod-web-01".into(),
