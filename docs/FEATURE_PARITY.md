@@ -8,10 +8,10 @@ Stages describe separate evidence. **Architecture** defines a contract. **Core**
 
 | Workflow | Shared implementation | Windows x64 | Docker Web | Android ARM64 |
 |---|---|---|---|---|
-| Profiles, trust and secrets | Core storage, vault and OS Provider | Integration for profile creation and Files trust, no complete credential editor | Integration for provisioned list and token login, no management UI | UI shell, secure remote login pending |
-| SSH, jump and tunnels | Provider with authentication, strict trust and forwarding | UI preview for terminal, no forwarding UI | Integration for provisioned password SSH only | UI preview |
-| VT, panes and recovery | Core session runtime and Ghostty adapter | UI preview with panes, selection and search | Integration for text and WebSocket reattach only | Compact shell UI, no live VT acceptance |
-| Local PTY and WSL | Architecture and target metadata | No live PowerShell, CMD or WSL on main | — | — |
+| Profiles, trust and secrets | Core storage, vault and OS Provider | Integration for profile CRUD, SSH and Files trust, no complete credential editor | Integration for provisioned list and token login, no management UI | UI shell, secure remote login pending |
+| SSH, jump and tunnels | Provider with authentication, strict trust and forwarding | Integration for direct SSH, no forwarding UI | Integration for provisioned password SSH only | UI preview |
+| VT, panes and recovery | Core session runtime and Ghostty adapter | Integration for live panes, selection, search and Activity reattach | Integration for text and WebSocket reattach only | Compact shell UI, no live VT acceptance |
+| Local PTY and WSL | Provider with platform PTY selection | Integration for PowerShell and CMD, WSL deferred | — | — |
 | Local files | Provider and transfer queue | Integration for rooted desktop operations | — | Integration for picker, listing and read-only preview |
 | Remote files | Providers per table below | Integration for SFTP, single-file SCP, read-only FTP/FTPS, WebDAV and S3 with provider limits | — | — |
 | Database workbench | Core schema, grid, transactions and Providers | — | — | — |
@@ -57,11 +57,11 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Mosh | validating | UDP transport and roaming behavior |
 | Raw TCP | planned | Raw byte stream |
 | Serial | validating | Platform device access and configuration |
-| Local shells | planned | PowerShell, CMD, bash, zsh, etc. |
+| Local shells | in-progress | PowerShell and CMD on Windows, bash on Unix. Physical desktop checks pending. |
 | VT terminal state and input encoding | in-progress | The pinned Ghostty parser publishes a bounded viewport and Slint displays styled cells. [Terminal runtime](TERMINAL.md) |
 | Inline terminal images | in-progress | Kitty RGB/RGBA placement and Slint composition are implemented. Sixel and iTerm2 image rendering remain deferred. [Terminal runtime](TERMINAL.md) |
 | WSL | planned | Windows only |
-| Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with preview sessions. [Native shell](NATIVE_SHELL.md). The session runtime verifies lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
+| Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with live desktop sessions and deterministic smoke fixtures. [Native shell](NATIVE_SHELL.md). The session runtime verifies lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
 | Broadcast input | in-progress | Visible terminal panes in an active tab can explicitly opt in. [Terminal runtime](TERMINAL.md) |
 | Search and selection | in-progress | The native pane copies selected viewport text and jumps to literal matches across retained output. P05 exercised literal search and selected-text formatting. [Terminal runtime](TERMINAL.md) |
 | Terminal hyperlinks | in-progress | The desktop pane previews OSC 8 HTTP and HTTPS destinations and opens them on request. [Terminal runtime](TERMINAL.md) |

@@ -60,6 +60,7 @@ pub(super) struct Server {
 #[derive(Clone)]
 enum SftpBackend {
     Fixture,
+    Upload(sftp::Published),
     #[cfg(target_os = "linux")]
     OpenSsh {
         program: std::path::PathBuf,
@@ -74,6 +75,10 @@ impl Server {
 
     pub async fn start_with_sftp() -> Self {
         Self::listen(None, None, Some(SftpBackend::Fixture)).await
+    }
+
+    pub async fn start_with_uploads(files: sftp::Published) -> Self {
+        Self::listen(None, None, Some(SftpBackend::Upload(files))).await
     }
 
     pub async fn start_with_x11(payload: Vec<u8>) -> Self {
@@ -327,6 +332,11 @@ impl server::Handler for Handler {
         }
         if let Some((channel, backend)) = self.sftp_channel.take().zip(self.sftp.as_ref()) {
             match backend {
+                SftpBackend::Upload(files) => {
+                    session.channel_success(id)?;
+                    let directory = sftp::Directory::writable(files.clone());
+                    russh_sftp::server::run(channel.into_stream(), directory).await;
+                }
                 SftpBackend::Fixture => {
                     session.channel_success(id)?;
                     russh_sftp::server::run(channel.into_stream(), sftp::Directory::default())

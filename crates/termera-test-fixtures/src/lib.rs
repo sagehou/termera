@@ -64,6 +64,21 @@ impl Store for MemoryStore {
         })
     }
 
+    fn delete_connection<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        id: ConnectionId,
+    ) -> CapabilityFuture<'a, ()> {
+        Box::pin(async move {
+            let mut connections = self.connections.lock().map_err(|_| Error::Internal)?;
+            request.check()?;
+            connections
+                .remove(&(request.owner(), id))
+                .map(|_| ())
+                .ok_or(Error::NotFound)
+        })
+    }
+
     fn locale_preference<'a>(
         &'a self,
         request: RequestContext<'a>,
@@ -125,7 +140,7 @@ impl MockSessionProvider {
 impl SessionProvider for MockSessionProvider {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
         match target {
-            ConnectionTarget::LocalShell => &[Capability::Terminal],
+            ConnectionTarget::LocalShell { .. } => &[Capability::Terminal],
             ConnectionTarget::Ssh { .. } => &[Capability::Terminal, Capability::FileTransfer],
             ConnectionTarget::Vnc { .. } => &[Capability::RemoteDesktop],
             ConnectionTarget::Rdp { .. }

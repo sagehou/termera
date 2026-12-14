@@ -38,3 +38,11 @@ termera-settings = { path = "crates/termera-settings" }
 termera-session = { path = "crates/termera-session" }
 termera-storage = { path = "crates/termera-storage" }
 termera-sync = { path = "crates/termera-sync" }
+
+# Keep the production work factor in encrypted vault and sync tests. Debug
+# builds otherwise spend minutes in the serialized scrypt block-mixing loop.
+[profile.test.package.scrypt]
+opt-level = 3
+
+[profile.test.package.salsa20]
+opt-level = 3

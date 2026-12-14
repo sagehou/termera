@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+native-terminal = ["terminal-runtime", "termera-native/terminal"]
 terminal-runtime = ["dep:termera-terminal"]
 
 [dependencies]

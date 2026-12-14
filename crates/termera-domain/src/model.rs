@@ -72,11 +72,54 @@ pub enum Capability {
     RemoteDesktop,
 }
 
+/// The local shell to start. `Default` follows the host: PowerShell on
+/// Windows, bash on macOS and Linux.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum LocalShellKind {
+    #[default]
+    Default,
+    Bash,
+    PowerShell,
+    Cmd,
+}
+
+impl LocalShellKind {
+    /// Whether this shell can run on the current host. `Default` always can,
+    /// because it resolves to the platform's own shell.
+    pub const fn available(self) -> bool {
+        match self {
+            Self::Default => true,
+            Self::Bash => cfg!(not(windows)),
+            Self::PowerShell | Self::Cmd => cfg!(windows),
+        }
+    }
+
+    /// The shell this host starts when the profile does not name one.
+    pub const fn platform_default() -> Self {
+        if cfg!(windows) {
+            Self::PowerShell
+        } else {
+            Self::Bash
+        }
+    }
+
+    /// Resolve `Default` to the host's shell.
+    pub const fn resolved(self) -> Self {
+        match self {
+            Self::Default => Self::platform_default(),
+            named => named,
+        }
+    }
+}
+
 /// A saved endpoint. Secret material is never part of a target; it is supplied
 /// through the owner-scoped secret store or typed when the connection opens.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConnectionTarget {
-    LocalShell,
+    /// A local shell; `shell` selects the program or the host default.
+    LocalShell {
+        shell: LocalShellKind,
+    },
     Ssh {
         host: String,
         port: NonZeroU16,
@@ -137,6 +180,81 @@ impl ConnectionTarget {
     }
 }
 
+/// Optional organization metadata for a saved connection.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ConnectionOrganization {
+    group: Option<String>,
+    tags: Vec<String>,
+    favorite: bool,
+}
+
+impl ConnectionOrganization {
+    /// Largest accepted group name.
+    pub const MAX_GROUP_CHARS: usize = 64;
+    /// Largest accepted number of tags.
+    pub const MAX_TAGS: usize = 8;
+    /// Largest accepted tag length.
+    pub const MAX_TAG_CHARS: usize = 32;
+
+    pub fn new(group: Option<String>, tags: Vec<String>) -> Result<Self, Error> {
+        Self::with_favorite(group, tags, false)
+    }
+
+    pub fn with_favorite(
+        group: Option<String>,
+        tags: Vec<String>,
+        favorite: bool,
+    ) -> Result<Self, Error> {
+        let group = group
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        if let Some(group) = &group
+            && (group.chars().count() > Self::MAX_GROUP_CHARS
+                || group.chars().any(char::is_control))
+        {
+            return Err(Error::InvalidInput);
+        }
+        if tags.len() > Self::MAX_TAGS {
+            return Err(Error::InvalidInput);
+        }
+        let mut cleaned = Vec::with_capacity(tags.len());
+        for tag in tags {
+            let tag = tag.trim().to_owned();
+            if tag.is_empty() {
+                continue;
+            }
+            if tag.chars().count() > Self::MAX_TAG_CHARS || tag.chars().any(char::is_control) {
+                return Err(Error::InvalidInput);
+            }
+            if !cleaned.contains(&tag) {
+                cleaned.push(tag);
+            }
+        }
+        Ok(Self {
+            group,
+            tags: cleaned,
+            favorite,
+        })
+    }
+
+    pub fn group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+
+    pub const fn favorite(&self) -> bool {
+        self.favorite
+    }
+
+    pub const fn with_favorite_flag(mut self, favorite: bool) -> Self {
+        self.favorite = favorite;
+        self
+    }
+}
+
 /// Saved metadata for a connection. Credentials are referenced by ID.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConnectionProfile {
@@ -144,6 +262,7 @@ pub struct ConnectionProfile {
     name: String,
     target: ConnectionTarget,
     credential: Option<SecretRef>,
+    organization: ConnectionOrganization,
 }
 
 impl ConnectionProfile {
@@ -153,6 +272,22 @@ impl ConnectionProfile {
         target: ConnectionTarget,
         credential: Option<SecretRef>,
     ) -> Result<Self, Error> {
+        Self::new_with_organization(
+            id,
+            name,
+            target,
+            credential,
+            ConnectionOrganization::default(),
+        )
+    }
+
+    pub fn new_with_organization(
+        id: ConnectionId,
+        name: String,
+        target: ConnectionTarget,
+        credential: Option<SecretRef>,
+        organization: ConnectionOrganization,
+    ) -> Result<Self, Error> {
         if !valid_label(&name) || !valid_target(&target) {
             return Err(Error::InvalidInput);
         }
@@ -161,6 +296,7 @@ impl ConnectionProfile {
             name,
             target,
             credential,
+            organization,
         })
     }
 
@@ -179,6 +315,15 @@ impl ConnectionProfile {
     pub const fn credential(&self) -> Option<SecretRef> {
         self.credential
     }
+
+    pub const fn organization(&self) -> &ConnectionOrganization {
+        &self.organization
+    }
+
+    pub fn with_organization(mut self, organization: ConnectionOrganization) -> Self {
+        self.organization = organization;
+        self
+    }
 }
 
 fn valid_label(text: &str) -> bool {
@@ -194,7 +339,7 @@ pub(crate) fn valid_host(host: &str) -> bool {
 
 fn valid_target(target: &ConnectionTarget) -> bool {
     match target {
-        ConnectionTarget::LocalShell => true,
+        ConnectionTarget::LocalShell { .. } => true,
         ConnectionTarget::Ssh { host, username, .. } => {
             valid_host(host) && username.as_deref().is_none_or(valid_label)
         }
@@ -455,9 +600,45 @@ mod tests {
             );
         }
         assert_eq!(
-            ConnectionProfile::new(id, " \n".into(), ConnectionTarget::LocalShell, None),
+            ConnectionProfile::new(
+                id,
+                " \n".into(),
+                ConnectionTarget::LocalShell {
+                    shell: LocalShellKind::Default
+                },
+                None
+            ),
             Err(Error::InvalidInput)
         );
+    }
+
+    #[test]
+    fn local_shell_default_follows_the_host() {
+        assert_eq!(
+            LocalShellKind::Default.resolved(),
+            LocalShellKind::platform_default()
+        );
+        let expected = if cfg!(windows) {
+            LocalShellKind::PowerShell
+        } else {
+            LocalShellKind::Bash
+        };
+        assert_eq!(LocalShellKind::platform_default(), expected);
+        // Only the host's own shells are offered, so no row can start a shell
+        // the platform cannot run.
+        assert_eq!(
+            LocalShellKind::Cmd.available(),
+            LocalShellKind::PowerShell.available()
+        );
+        // Default is offered on every host so the first menu entry is a real
+        // choice, not a silently rewritten shell.
+        assert!(LocalShellKind::Default.available());
+        assert!(LocalShellKind::Default.resolved().available());
+        if cfg!(windows) {
+            assert!(!LocalShellKind::Bash.available());
+        } else {
+            assert!(!LocalShellKind::Cmd.available());
+        }
     }
 
     #[test]
@@ -675,7 +856,12 @@ mod tests {
             },
         ];
         assert!(browsable.iter().all(ConnectionTarget::supports_files));
-        assert!(!ConnectionTarget::LocalShell.supports_files());
+        assert!(
+            !ConnectionTarget::LocalShell {
+                shell: LocalShellKind::Default
+            }
+            .supports_files()
+        );
         assert!(
             !ConnectionTarget::Vnc {
                 host: "host.example".into(),

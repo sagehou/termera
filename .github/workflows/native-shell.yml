@@ -1,6 +1,7 @@
 name: Native shell
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - '.github/workflows/native-shell.yml'
@@ -32,7 +33,7 @@ jobs:
   desktop:
     name: Native shell (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -48,8 +49,55 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libdbus-1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 xvfb xauth
+      # The desktop matrix builds Slint, Ghostty VT and the PTY adapters from
+      # scratch on three operating systems, so restore the same Cargo cache the
+      # workspace workflow uses.
+      - name: Cache Cargo dependencies and builds
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target
+          key: cargo-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - name: Prepare the pinned Ghostty VT library
+        shell: bash
+        run: |
+          ghostty_prefix="$RUNNER_TEMP/termera-ghostty"
+          python3 proofs/ghostty-vt/install-pinned.py "$ghostty_prefix"
+          echo "GHOSTTY_VT_DIR=$ghostty_prefix" >> "$GITHUB_ENV"
+          # Windows links the pinned engine as a DLL, so the test binaries need
+          # its directory on PATH to start at all.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            echo "$ghostty_prefix/bin" >> "$GITHUB_PATH"
+          fi
       - run: cargo clippy --locked -p termera-native --features shell-tests --all-targets -- -D warnings
       - run: cargo test --locked -p termera-native --features shell-tests
+      # The terminal feature carries the platform PTY adapter, so it must
+      # compile and pass on every desktop OS, not only Linux.
+      - run: cargo clippy --locked -p termera-native --features shell-tests,terminal --all-targets -- -D warnings
+      - run: cargo test --locked -p termera-native --features shell-tests,terminal -- --test-threads=1
+      - name: Exercise live SSH and SFTP with the Windows terminal connector
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p termera-test-fixtures --features native-terminal --test ssh
+      - name: Check terminal input and the scaled Windows framebuffer
+        if: runner.os == 'Windows'
+        env:
+          SLINT_SCALE_FACTOR: '2'
+        run: cargo run --locked -p termera-native --features shell-tests,terminal -- --terminal-smoke
+      - name: Capture Windows shell views using disposable fixtures
+        if: runner.os == 'Windows'
+        env:
+          TERMERA_SCREENSHOT_DIR: ${{ runner.temp }}/native-views
+        run: cargo run --locked -p termera-native --features shell-tests,terminal -- --visual-smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Windows'
+        with:
+          name: windows-native-fixture-views
+          path: ${{ runner.temp }}/native-views/*.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Exercise the native window on Linux
         if: runner.os == 'Linux'
         run: xvfb-run -a -s '-screen 0 1280x900x24' cargo run --locked -p termera-native --features shell-tests -- --smoke

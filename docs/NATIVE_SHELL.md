@@ -1,12 +1,16 @@
 # Native shell
 
-P10 implements the Connections, Workspace, Activity and Settings surfaces in Slint. The shell uses the scoped Rust application service and SQLite settings. On the [P24 audit baseline](evidence/p24/README.md), shell uses PreviewSessions and the terminal feature uses PreviewConnector. Desktop Files connects independently. P24B and P24D own live Windows and Android integration. [P10 / #7](https://github.com/sagehou/termera/issues/7) · [Interaction specification](PRODUCT_UX.md)
+P10 implements the Connections, Workspace, Activity and Settings surfaces in Slint. The shell uses the scoped Rust application service and SQLite settings. The desktop terminal build connects real sessions. The shell-only build disables live terminal actions. Android integration belongs to P24D. [P10 / #7](https://github.com/sagehou/termera/issues/7) · [Interaction specification](PRODUCT_UX.md)
 
 ## Run
 
 ```sh
-cargo run --locked -p termera-native --features shell
+cargo run --locked -p termera-native --features terminal
 ```
+
+Set up the [pinned Ghostty library](TERMINAL.md) first. On Windows add its bin directory to PATH. Save an SSH endpoint or choose PowerShell or CMD. Edit a saved endpoint to change the next connection. End all sessions for the profile in Activity before deleting it. Compare the SSH fingerprint with an independent source before trusting it. Cancel and start a new attempt to retry. Files opens a separate provider for the selected endpoint.
+
+Each pane attaches by owner and session ID. Closing a view detaches it. Use Activity to return to a running session or end it. Reopening a lost connection starts a new shell without resending commands. [P24B evidence](evidence/p24/README.md#p24b-windows-workstation)
 
 On Linux install the Fontconfig and D-Bus development packages. Termera opens its database under the platform's application data directory. Set `TERMERA_DATA_DIR` to use an alternate directory. The Android shell uses the application's internal directory and reads the ordered `LocaleList`. Set the interface language in Settings or select **System default**. About and legal shows the copyright, warranty and redistribution notice and the full GPLv3 license.
 

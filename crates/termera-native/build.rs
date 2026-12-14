@@ -7,6 +7,7 @@ fn main() {
             println!("cargo:rustc-link-arg-cdylib=-Wl,--no-undefined");
         }
         let config = slint_build::CompilerConfiguration::new()
+            .with_style("fluent".into())
             .with_debug_info(cfg!(feature = "shell-tests"));
         slint_build::compile_with_config("ui/shell.slint", config)
             .expect("compile the Termera native shell");

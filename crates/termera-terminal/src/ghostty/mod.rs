@@ -216,6 +216,24 @@ pub enum Key {
     Insert,
     Delete,
     Tab,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum KeyInput {
+    Named(Key),
+    Letter(u8),
 }
 
 /// An instance and all of its native state are confined to the owning thread.
@@ -452,9 +470,33 @@ impl Terminal {
     }
 
     pub fn key(&mut self, key: Key) -> Result<Vec<u8>, Error> {
+        self.encode_key(KeyInput::Named(key), false, false)
+    }
+
+    pub fn encode_key(
+        &mut self,
+        key: KeyInput,
+        control: bool,
+        alt: bool,
+    ) -> Result<Vec<u8>, Error> {
+        let (index, letter) = match key {
+            KeyInput::Named(key) => (key as u8, 0),
+            KeyInput::Letter(value) => (u8::MAX, value.to_ascii_lowercase()),
+        };
         buffer(64, |out, cap, len| {
             // SAFETY: The key enum maps to the bridge's indices and C retains no buffer.
-            unsafe { ffi::termera_vt_key(self.handle.as_ptr(), key as u8, out, cap, len) }
+            unsafe {
+                ffi::termera_vt_key(
+                    self.handle.as_ptr(),
+                    index,
+                    letter,
+                    control,
+                    alt,
+                    out,
+                    cap,
+                    len,
+                )
+            }
         })
     }
 

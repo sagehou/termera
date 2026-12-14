@@ -229,14 +229,21 @@ impl SessionManager {
         result
     }
 
-    fn start_session(
+    /// Admit a single operation with a connector scoped to this login attempt.
+    /// Registry ownership, quotas and shutdown remain shared across all sessions.
+    pub fn start_with_connector(
         &self,
+        connector: Arc<dyn Connector>,
         request: RequestContext<'_>,
         profile: ConnectionProfile,
         capability: Capability,
     ) -> Result<SessionStart, Error> {
         request.check()?;
-        if !self.capabilities(profile.target()).contains(&capability) {
+        if !self.capabilities(profile.target()).contains(&capability)
+            || !connector
+                .capabilities(profile.target())
+                .contains(&capability)
+        {
             return Err(Error::Unsupported);
         }
         let mut registry = self.registry.lock().map_err(|_| Error::Internal)?;
@@ -273,7 +280,7 @@ impl SessionManager {
         let (inputs, input) = watch::channel(None);
         let counters = Arc::new(Counters::default());
         let worker = Worker {
-            connector: Arc::clone(&self.connector),
+            connector,
             session,
             profile,
             policy: self.policy,
@@ -316,7 +323,9 @@ impl SessionProvider for SessionManager {
         profile: ConnectionProfile,
         capability: Capability,
     ) -> CapabilityFuture<'a, SessionStart> {
-        Box::pin(async move { self.start_session(request, profile, capability) })
+        Box::pin(async move {
+            self.start_with_connector(self.connector.clone(), request, profile, capability)
+        })
     }
 }
 

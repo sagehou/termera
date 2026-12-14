@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, io, sync::Arc};
 use axum::http::HeaderValue;
 use termera_core::domain::{
     Capability, CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error,
-    LocalePreference, Owner, RequestContext, Session, Store,
+    LocalShellKind, LocalePreference, Owner, RequestContext, Session, Store,
 };
 use termera_session::{
     CHUNK_BYTES, ConnectMode, Connector, SessionManager, SessionPolicy, Transport,
@@ -88,7 +88,9 @@ impl Profiles {
         let sample = ConnectionProfile::new(
             id,
             "Mock terminal".into(),
-            ConnectionTarget::LocalShell,
+            ConnectionTarget::LocalShell {
+                shell: LocalShellKind::Default,
+            },
             None,
         )?;
         Ok(Self(
@@ -134,6 +136,14 @@ impl Store for Profiles {
         Box::pin(async { Err(Error::Unsupported) })
     }
 
+    fn delete_connection<'a>(
+        &'a self,
+        _: RequestContext<'a>,
+        _: ConnectionId,
+    ) -> CapabilityFuture<'a, ()> {
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
     fn locale_preference<'a>(
         &'a self,
         request: RequestContext<'a>,
@@ -158,7 +168,7 @@ pub(super) struct Echo;
 impl Connector for Echo {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
         match target {
-            ConnectionTarget::LocalShell => &[Capability::Terminal],
+            ConnectionTarget::LocalShell { .. } => &[Capability::Terminal],
             _ => &[],
         }
     }

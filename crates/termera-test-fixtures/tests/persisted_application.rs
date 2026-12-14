@@ -29,7 +29,9 @@ async fn application_starts_a_session_from_a_sqlite_profile() {
     let profile = ConnectionProfile::new(
         id,
         "Local fixture".into(),
-        ConnectionTarget::LocalShell,
+        ConnectionTarget::LocalShell {
+            shell: termera_domain::LocalShellKind::Default,
+        },
         Some(reference),
     )
     .unwrap();

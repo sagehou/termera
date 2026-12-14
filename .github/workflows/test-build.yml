@@ -67,7 +67,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libdbus-1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 xvfb xauth
 
+      - name: Build the Windows terminal and stage its runtime
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          export GHOSTTY_VT_DIR="$RUNNER_TEMP/termera-ghostty"
+          python3 proofs/ghostty-vt/install-pinned.py "$GHOSTTY_VT_DIR"
+          cargo build --release --locked -p termera-native --features terminal
+          cp "$GHOSTTY_VT_DIR/bin/ghostty-vt.dll" target/release/
+          cp "$GHOSTTY_VT_DIR/LICENSE" target/release/GHOSTTY-LICENSE
       - name: Build the release shell
+        if: runner.os != 'Windows'
         run: cargo build --release --locked -p termera-native --features shell
 
       - name: Start the built shell once
@@ -89,6 +99,10 @@ jobs:
         run: |
           binary=target/release/termera
           if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          inputs=("$binary")
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            inputs+=(target/release/ghostty-vt.dll target/release/GHOSTTY-LICENSE)
+          fi
           python=""
           for candidate in python3 python; do
             if command -v "$candidate" >/dev/null &&
@@ -102,7 +116,7 @@ jobs:
             --platform "${{ matrix.platform }}" \
             --commit "$TEST_BUILD_COMMIT" \
             --output-dir dist \
-            "$binary"
+            "${inputs[@]}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

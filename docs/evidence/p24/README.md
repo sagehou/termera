@@ -57,3 +57,17 @@ The [first revision](https://github.com/sagehou/termera/actions/runs/49201000151
 | Android ARM64 | Signed APK, physical device, keyboard, network, storage and power | Pending |
 
 Append one record per target and journey with issue, commit, artifact digest, OS/device/browser, fixture versions, steps, expected and observed results, failure/retry outcome, redacted evidence URL and reviewer. Retain failed runs. Recheck changed paths before promoting any row to Verified.
+
+## P24B Windows workstation
+
+[Issue #81](https://github.com/sagehou/termera/issues/81) · [Source comparison](https://github.com/sagehou/termera/compare/a262cf9...0dba417) · [Native checks](../../../.github/workflows/native-shell.yml)
+
+The earlier audit remains the baseline. Compared with main a262cf9, ui/native-workbench 0dba417 supplied Slint panes, profile editing, platform PTYs, Ghostty rendering and Files controls. The port excludes the independent Web client changes. The original login sent an empty pin and shared pending credentials by owner. The port probes asynchronously, confirms first trust and binds each login to a profile snapshot. The Windows evaluation archive now carries the terminal build, Ghostty DLL and license.
+
+| Environment | Reproduction and expected result | Evidence boundary |
+|---|---|---|
+| Windows 2025 | Run native shell-tests with terminal enabled. Read calculated PowerShell and CMD results from Ghostty frames and close sessions. | Hosted runner, no installed desktop claim |
+| Windows 2025 | Run `cargo test --locked -p termera-test-fixtures --features native-terminal --test ssh`. Reject wrong trust and credentials, read unique SSH output, interrupt both SFTP directions and retry with byte equality. | Loopback services, separate from UI smoke |
+| Windows device | Install, edit and remove a profile, cancel and retry, split SSH and local tabs, resize, search, paste, detach and end each session. Move between mixed-DPI displays and commit IME text once. Verify conflict handling, transfer digests and process cleanup. | Pending physical evidence under #81 and [#86](https://github.com/sagehou/termera/issues/86) |
+
+The [P24B PR](https://github.com/sagehou/termera/pull/90) adds a scaled Windows input probe and a windows-native-fixture-views artifact with synthetic profiles and output. Record exact CI revisions and outcomes in #81. Never attach real host details, secrets or session contents. No Verified status is implied.

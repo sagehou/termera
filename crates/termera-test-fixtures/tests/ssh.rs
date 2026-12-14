@@ -1412,3 +1412,163 @@ async fn cancellation_and_timeout_release_a_socket_during_key_exchange() {
         .unwrap();
     manager.shutdown().await.unwrap();
 }
+
+#[cfg(feature = "native-terminal")]
+#[tokio::test]
+async fn native_login_binds_trust_and_credentials_to_one_attempt() {
+    use termera_domain::Store;
+    use termera_terminal::TerminalRuntime;
+
+    let server = Server::start(None, None).await;
+    let h = Harness::new();
+    let saved = profile(server.address, None);
+    let id = saved.id();
+    let user = owner(1);
+    h.trust
+        .save_connection(request(user), saved.clone())
+        .await
+        .unwrap();
+    let runtime = TerminalRuntime::new().unwrap();
+    let default = h.provider.connector(|_, _| Ok(SshOptions::default()));
+    let manager = SessionManager::new(
+        Handle::current(),
+        Arc::new(runtime.connector(Arc::new(default))),
+        SessionPolicy::default(),
+    );
+    let start = |pin, secret: &str| {
+        let source = termera_native::ssh_terminal(
+            user,
+            &saved,
+            h.trust.clone(),
+            USER,
+            secret,
+            &format_fingerprint(pin),
+        )
+        .unwrap();
+        manager
+            .start_with_connector(
+                Arc::new(runtime.connector(source)),
+                request(user),
+                saved.clone(),
+                Capability::Terminal,
+            )
+            .unwrap()
+            .id
+    };
+    let wrong = start([0; 32], PASSWORD);
+    let mut state = manager.subscribe(user, wrong).unwrap().state;
+    let failure = await_state(&mut state, |s| matches!(s, SessionState::Failed(_))).await;
+    assert_eq!(failure, SessionState::Failed(Error::SshHostKeyChanged));
+    assert_eq!(server.authenticated_passwords.load(Ordering::Relaxed), 0);
+
+    let active = start(server.pin, PASSWORD);
+    let mut state = manager.subscribe(user, active).unwrap().state;
+    await_state(&mut state, |s| s == SessionState::Active).await;
+    assert!(manager.subscribe(owner(2), active).is_err());
+    let rejected = start(server.pin, WRONG_PASSWORD);
+    let mut state = manager.subscribe(user, rejected).unwrap().state;
+    let failure = await_state(&mut state, |s| matches!(s, SessionState::Failed(_))).await;
+    assert_eq!(failure, SessionState::Failed(Error::AuthenticationFailed));
+    assert_eq!(h.trust.connection(request(user), id).await.unwrap(), saved);
+    h.trust.delete_connection(request(user), id).await.unwrap();
+    assert_eq!(
+        h.trust.connection(request(user), id).await,
+        Err(Error::NotFound)
+    );
+    let mut output = manager.subscribe(user, active).unwrap().output;
+    let marker = format!("live-{}", server.address.port());
+    manager.send_input(user, active, marker.as_bytes()).unwrap();
+    timeout(TEST_TIMEOUT, async {
+        let mut seen = Vec::new();
+        while !seen.ends_with(marker.as_bytes()) {
+            seen.extend_from_slice(output.recv().await.unwrap().bytes());
+        }
+    })
+    .await
+    .unwrap();
+    manager.close(user, active).await.unwrap();
+    manager.shutdown().await.unwrap();
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[tokio::test]
+async fn interrupted_sftp_transfers_retry_without_overwriting() {
+    struct Interrupt<'a>(&'a mut dyn FileReader, CancellationToken);
+
+    impl FileReader for Interrupt<'_> {
+        fn size(&self) -> Option<u64> {
+            self.0.size()
+        }
+
+        fn read_range<'a>(
+            &'a mut self,
+            request: RequestContext<'a>,
+            offset: u64,
+            limit: NonZeroU32,
+        ) -> CapabilityFuture<'a, Vec<u8>> {
+            if offset != 0 {
+                self.1.cancel();
+                return Box::pin(async { Err(Error::Cancelled) });
+            }
+            self.0.read_range(request, offset, limit)
+        }
+    }
+
+    let published = Arc::new(Mutex::new(None));
+    let server = Server::start_with_uploads(published.clone()).await;
+    let h = Harness::new();
+    h.trust(server.address, server.pin).await;
+    let user = owner(1);
+    let remote = SftpFiles::new(
+        h.provider.clone(),
+        user,
+        profile(server.address, Some(h.credential(1, PASSWORD))),
+        SshOptions::default(),
+        &h.stop,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let local = termera_files::LocalFiles::open(dir.path(), user, Handle::current()).unwrap();
+    let path = |name: &str| FilePath::default().join(FileName::new(name).unwrap());
+    let progress = || tokio::sync::watch::channel(0).0;
+    let source = path("entry-0");
+    let target = path("uploaded");
+    let mut file = remote.open_read(request(user), &source).await.unwrap();
+    let stop = CancellationToken::new();
+    let mut interrupted = Interrupt(&mut file, stop.clone());
+    assert_eq!(
+        local
+            .receive_new_file(request(user), &source, &mut interrupted, &stop, progress())
+            .await,
+        Err(Error::Cancelled)
+    );
+    assert!(!dir.path().join("entry-0").exists());
+    local
+        .receive_new_file(request(user), &source, &mut file, &h.stop, progress())
+        .await
+        .unwrap();
+    let data = std::fs::read(dir.path().join("entry-0")).unwrap();
+    assert!(data == sftp_file_range(0, SFTP_FILE_SIZE));
+
+    let mut file = local.open_read(request(user), &source).await.unwrap();
+    let stop = CancellationToken::new();
+    let mut interrupted = Interrupt(&mut file, stop.clone());
+    assert_eq!(
+        remote
+            .upload_new_file(request(user), &target, &mut interrupted, &stop, progress())
+            .await,
+        Err(Error::Cancelled)
+    );
+    assert!(published.lock().unwrap().is_none());
+    remote
+        .upload_new_file(request(user), &target, &mut file, &h.stop, progress())
+        .await
+        .unwrap();
+    assert_eq!(
+        remote
+            .upload_new_file(request(user), &target, &mut file, &h.stop, progress())
+            .await,
+        Err(Error::Conflict)
+    );
+    assert!(published.lock().unwrap().as_ref() == Some(&data));
+}

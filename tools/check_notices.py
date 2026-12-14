@@ -58,6 +58,7 @@ ALLOWED = {
     "Apache-2.0/MIT": "Select Apache-2.0.",
     "Apache-2.0 / MIT": "Select Apache-2.0.",
     "BSD-2-Clause": "Permissive, GPLv3-compatible.",
+    "BSD-2-Clause OR Apache-2.0": "Select BSD-2-Clause; both alternatives are GPLv3-compatible.",
     "BSD-2-Clause OR Apache-2.0 OR MIT": "Permissive, GPLv3-compatible.",
     "BSD-3-Clause": "Permissive, GPLv3-compatible.",
     "BSD-3-Clause OR Apache-2.0": "Permissive, GPLv3-compatible.",
