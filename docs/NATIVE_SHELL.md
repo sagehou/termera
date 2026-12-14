@@ -1,6 +1,6 @@
 # Native shell
 
-P10 implements the Connections, Workspace, Activity and Settings surfaces in Slint. The shell uses the scoped Rust application service and SQLite settings. The first shell opens preview sessions so the workspace can be exercised before SSH and terminal integration. [P10 / #7](https://github.com/sagehou/termera/issues/7) · [Interaction specification](https://github.com/sagehou/termera/blob/docs/p10b-workflows/docs/PRODUCT_UX.md)
+P10 implements the Connections, Workspace, Activity and Settings surfaces in Slint. The shell uses the scoped Rust application service and SQLite settings. On the [P24 audit baseline](evidence/p24/README.md), shell uses PreviewSessions and the terminal feature uses PreviewConnector. Desktop Files connects independently. P24B and P24D own live Windows and Android integration. [P10 / #7](https://github.com/sagehou/termera/issues/7) · [Interaction specification](PRODUCT_UX.md)
 
 ## Run
 

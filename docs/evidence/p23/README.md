@@ -1,5 +1,7 @@
 # P23 release readiness evidence
 
+> Historical snapshot preserved at its original baseline. #20 is closed. [P24 disposition](../../RELEASE.md#p23-disposition-for-p24) maps the items below to current gates. Add new results to [P24 evidence](../p24/README.md).
+
 This is the review summary for [#20](https://github.com/sagehou/termera/issues/20). It records what the hosted checks demonstrate on the current `main`, which release claims those checks support, and what still needs a device, a signing identity or an owner decision. The procedure an operator follows is in [RELEASE.md](../../RELEASE.md); the release gate itself stays open until the open items below are closed.
 
 The findings here are honest about scope: **a hosted build proves compilation, unit and fixture behaviour, and packaging on the runner's architecture. It does not prove an installed application on a physical device.** Nothing in this document converts a hosted job into a device acceptance result.

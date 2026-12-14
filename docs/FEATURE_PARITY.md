@@ -1,8 +1,28 @@
 # Feature parity matrix
 
-This is a scope and acceptance inventory based on the public uniTerm README and roadmap. It is a feature reference, not a design specification. Every row requires implementation evidence and tests before being marked complete.
+## P24 integration audit
 
-Status: `planned`, `validating`, `in-progress`, `verified`, or `deferred`.
+[Release priorities](PLATFORM_CAPABILITIES.md#p24-release-scope) · [Code, test and CI evidence](evidence/p24/README.md) · [Delivery order](EXECUTION_ORDER.md)
+
+Stages describe separate evidence. **Architecture** defines a contract. **Core** implements shared behavior. **Provider** implements an adapter. **UI** means an exposed control or view, including previews. **Integration** connects that view to a real service for the named subset. **Verified** requires recorded target acceptance including failures and recovery. No row below is Verified at main 6f0fac8. A dash means no integrated workflow identified on main.
+
+| Workflow | Shared implementation | Windows x64 | Docker Web | Android ARM64 |
+|---|---|---|---|---|
+| Profiles, trust and secrets | Core storage, vault and OS Provider | Integration for profile creation and Files trust, no complete credential editor | Integration for provisioned list and token login, no management UI | UI shell, secure remote login pending |
+| SSH, jump and tunnels | Provider with authentication, strict trust and forwarding | UI preview for terminal, no forwarding UI | Integration for provisioned password SSH only | UI preview |
+| VT, panes and recovery | Core session runtime and Ghostty adapter | UI preview with panes, selection and search | Integration for text and WebSocket reattach only | Compact shell UI, no live VT acceptance |
+| Local PTY and WSL | Architecture and target metadata | No live PowerShell, CMD or WSL on main | — | — |
+| Local files | Provider and transfer queue | Integration for rooted desktop operations | — | Integration for picker, listing and read-only preview |
+| Remote files | Providers per table below | Integration for SFTP, single-file SCP, read-only FTP/FTPS, WebDAV and S3 with provider limits | — | — |
+| Database workbench | Core schema, grid, transactions and Providers | — | — | — |
+| Docker, Podman and Kubernetes | Providers, bounded logs, exec and plans | — | — | — |
+| Monitoring and diagnostics | Linux monitor and firewall Providers, scoped diagnostics | No Windows monitor or tools view | — | — |
+| AI, Skills and MCP | Core, Providers and assistant API | — | Routes only, no chat or approval UI | — |
+| RDP and VNC | Providers and optional frame adapter | Missing complete pane and trust workflow | — | — |
+| Sync, archives, themes and keybindings | Core and sync Providers | No complete configuration UI | — | — |
+| Locale and legal | Core catalogs | Integration for shell settings and license | Integration for locale and license footer | Shell UI, device checks pending |
+
+The detailed inventory retains component status. Read planned, validating, blocked, deferred and in-progress at the layer named in each note. A protocol test or signature check never promotes a client workflow.
 
 ## Platform support policy
 
@@ -18,7 +38,7 @@ The [workspace and interaction specification](PRODUCT_UX.md) defines how clients
 |---|---|---|
 | Windows x64 | Desktop | in-progress. The shell, workspace suite and window smoke pass on `windows-2025`; no installed-application or device check exists. [P23 evidence](evidence/p23/README.md#platform-build-coverage) |
 | Windows ARM64 | Desktop | planned. No build or device result. |
-| macOS Apple Silicon | Desktop | in-progress. Proof builds run on Apple Silicon; the shipping shell is only cross-checked from the Intel host. |
+| macOS Apple Silicon | Desktop | in-progress. Proof builds run on Apple Silicon; evaluation packages also build on Apple Silicon. Compatibility only. |
 | macOS Intel | Desktop | in-progress. Shell tests and window smoke pass on `macos-15-intel`; no installed-application check. |
 | Linux x64 | Desktop | in-progress. Shell tests and window smoke pass under Xvfb; no installed-application check. |
 | Linux ARM64 | Desktop | planned. The proof builds run on `ubuntu-24.04-arm`; the shipping shell is not built for this target. |
@@ -60,7 +80,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | WebDAV | in-progress | Desktop Files mounts a saved collection and offers browsing, preview, queued downloads, folder creation, single-entry rename, confirmed delete, uploads published with `MOVE`/`Overwrite: F`, and conditional saves with `If-Match`. A WsgiDAV loopback job exercises cancellation, conflicts, bounds and staging cleanup. Uploads cannot resume and save-over needs a strong entity tag. [File providers](FILES.md#webdav-browsing-and-mutations) |
 | S3-compatible storage | in-progress | Desktop Files mounts a saved bucket prefix and offers browsing, preview, queued downloads, directory markers, create-only uploads, single-key deletion and conditional saves on deployments with verified PUT preconditions. Rename and empty-prefix deletion stay unavailable because a general-purpose bucket has no atomic no-overwrite move. Linux CI checks both conditional PUT headers on pinned MinIO. [File providers](FILES.md#s3-compatible-browsing-and-mutations) |
 | Local filesystem | in-progress | Desktop Files supports rooted browsing, cancellable copy, folder creation and confirmed batch deletion. Linux and macOS provide no-overwrite rename. Android Files supports read-only browsing of a tree chosen through the system picker. [File providers](FILES.md) |
-| WSL filesystem | planned |
+| WSL filesystem | planned | Windows follow-up |
 | ZMODEM | in-progress | Explicitly armed batch receive and send in the terminal runtime, up to 1024 files per arm with 1 GiB per file. Receive publishes each file with no-overwrite into the open local folder, answers a file the sink will not open with `ZSKIP` and continues; send streams an ordered file list to a remote `rz` with CRC negotiation, `ZRPOS` restarts and `ZSKIP` handling. Both directions are offered from the native command palette with progress, cancellation and a completed-file count, and sending arms every regular file selected in the open local folder. The Linux fixtures exercise `sz` and `rz` from lrzsz with two files. User-selected resume offsets are pending. [ZMODEM receive](TERMINAL.md#zmodem-receive) · [ZMODEM send](TERMINAL.md#zmodem-send) |
 | Dual-pane file manager | in-progress | The desktop shell browses a selected local root and one optional remote endpoint (SFTP, FTP/FTPS, WebDAV or S3). Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |
 | Transfer queue | in-progress | Desktop local copies and SFTP downloads can resume a retained partial in the current session. SFTP upload resume requires the server's `copy-data` extension. [File provider checks](FILES.md#resuming-an-interrupted-transfer) |
@@ -97,8 +117,8 @@ Database scope includes connection profiles, schema/tree navigation, query edito
 
 ## Containers and infrastructure
 
-| Feature | Status |
-|---|---|
+| Feature | Status | Notes |
+|---|---|---|
 | Kubernetes | in-progress | UI-independent adapter for kubeconfig contexts, namespaces, pods, deployments and services, bounded logs, exec over `v5.channel.k8s.io` (read-write profiles only), pod metrics, and confirmed restart/scale/delete actions. Hosted run [48021911631](https://github.com/sagehou/termera/actions/runs/48021911631) passed. [Container providers](CONTAINERS.md) |
 | Docker | in-progress | Engine API adapter over a Unix socket or TLS TCP with version negotiation, listings, container inspection, statistics, bounded logs, exec (read-write profiles only), lifecycle actions, confirmation and audit. Hosted run [48021911631](https://github.com/sagehou/termera/actions/runs/48021911631) passed. [Container providers](CONTAINERS.md) |
 | Podman | in-progress | Independent provider over the Docker-compatible Engine API served by `podman system service`, sharing Docker's API version window with its own engine identity. Hosted run [48021911631](https://github.com/sagehou/termera/actions/runs/48021911631) passed. [Container providers](CONTAINERS.md) |
@@ -109,7 +129,7 @@ Database scope includes connection profiles, schema/tree navigation, query edito
 | Network and port scan | in-progress | Owner-authorized TCP reachability diagnostics with explicit target allowlists, deadlines, cancellation, bounded resolution, and audit. Broader discovery and port sweeps are planned. [Host operations](OPERATIONS.md) |
 | Packet capture | validating | Permissions and platform differences are documented; no capture adapter or privileged helper is shipped in this increment. [Host operations](OPERATIONS.md#packet-capture-permissions-and-platform-differences) |
 | Firewall management (firewalld / UFW) | in-progress | firewalld and UFW plans show the exact command vector and effect, require confirmation, expire, and run at most once. Linux command adapters and the recording-runner suite are implemented; privileged hosted mutation is planned. [Host operations](OPERATIONS.md) |
-| Local network services | planned |
+| Local network services | planned | Outside P24 |
 
 Container scope includes provider profiles, resource trees, logs, exec, image and lifecycle actions, metrics, and confirmation with an audit history. The provider framework, Docker/Podman and Kubernetes adapters, and their bounded streams are in progress; the native/Web views, image pull/create, watch-based updates, and the containerd and WSLC adapters are planned. Hosted results for the runtime and cluster fixtures passed in run 48021911631 and are recorded in the container providers document.
 
@@ -135,17 +155,17 @@ P20 starts with the UI-independent AI layer. Both provider protocols stream into
 
 ## Productivity, data and UX
 
-| Feature | Status |
-|---|---|
-| Connection groups, search, batch management | planned |
+| Feature | Status | Notes |
+|---|---|---|
+| Connection groups, search, batch management | planned | Profile CRUD is P0. Group and batch controls can follow. |
 | Import/export and migration from common SSH clients | in-progress | P09 implements versioned, encryptable metadata archives. P21 adds archive version 2 with settings, version 1 compatibility, deterministic merge and credential-preserving replacement. External formats have a migration design. [Persistence contract](PERSISTENCE.md) · [Settings contract](SETTINGS.md) |
 | Encrypted sync via Git, WebDAV, SFTP, S3, SMB | in-progress | UI-independent append-only revisions with age encryption, three-way merge, reported conflicts, resumable journal, and Git, WebDAV, SFTP and S3 transports. SMB is blocked by the released-crypto dependency in [#63](https://github.com/sagehou/termera/issues/63). Hosted checks exercise a local Git repository and loopback WebDAV, MinIO and OpenSSH servers. [Sync contract](SYNC.md) · [Hosted sync run](https://github.com/sagehou/termera/actions/runs/48107783634) |
 | Themes, terminal themes, custom backgrounds | in-progress | Validated interface themes, built-in and custom ANSI terminal palettes with a 3:1 contrast floor, solid-colour and local image backgrounds, versioned migration, persistence and archive support. Native and Web theme editors and background rendering are pending. [Settings contract](SETTINGS.md) |
 | Custom keybindings | in-progress | Stable command ids, platform defaults, canonical chords, duplicate detection and versioned migration. The native and Web shortcut recorders are pending. [Settings contract](SETTINGS.md) |
 | Internationalization: system/browser locale detection, explicit override, runtime switching, BCP 47/script-aware fallback, shared translation resources | in-progress | P10A covers shared catalogs, preference persistence and switching proofs. P21 adds a manifest-driven pipeline, a configurable per-message fallback locale, complete English, Simplified Chinese, Traditional Chinese and Japanese catalogs, partial German, French, Spanish, Brazilian Portuguese, Russian and Korean catalogs, and a catalog validator. [Interface language](I18N.md) |
-| History, quick commands, notes, command send | planned |
-| Updater and signed releases | planned | P21 records the update-channel requirements: signed manifest and payload, explicit channel and digest, staged verification, anti-rollback and recoverable failure. Implementation stays in #20. P23 adds the operator procedure and records the missing signing identities. [Settings contract](SETTINGS.md#update-channel-requirements) · [Release procedure](RELEASE.md) |
-| Third-party notices and Corresponding Source | in-progress | `THIRD_PARTY_NOTICES.md` is generated from `Cargo.lock` for all six release targets, and `tools/check_notices.py` fails in CI on unreviewed terms or a drifted file. The notices are not yet shipped with a binary and no build has been conveyed, so §4/§6 distribution obligations are still open. [License strategy](LICENSE_STRATEGY.md) · [P23 evidence](evidence/p23/README.md) |
+| History, quick commands, notes, command send | planned | Mobile quick commands and history are P1. |
+| Updater and signed releases | planned | P21 records the update-channel requirements: signed manifest and payload, explicit channel and digest, staged verification, anti-rollback and recoverable failure. P24H owns signing. Automatic updates are outside P0. P23 adds the operator procedure and records the missing signing identities. [Settings contract](SETTINGS.md#update-channel-requirements) · [Release procedure](RELEASE.md) |
+| Third-party notices and Corresponding Source | in-progress | `THIRD_PARTY_NOTICES.md` is generated from `Cargo.lock` for all six inventory targets, and `tools/check_notices.py` fails in CI on unreviewed terms or a drifted file. The notices are not yet shipped with a binary and no build has been conveyed, so §4/§6 distribution obligations are still open. [License strategy](LICENSE_STRATEGY.md) · [P23 evidence](evidence/p23/README.md) |
 | Multi-tenant Web deployment | in-progress | Operator-provisioned SSH profiles, owner-scoped sessions and an encrypted server vault. [Web service](WEB_SERVICE.md) |
 
-A row is only `verified` when its acceptance tests run successfully on every platform claimed for that feature. The current per-platform hosted coverage, and the missing device evidence, is recorded in [the P23 evidence](evidence/p23/README.md#platform-build-coverage).
+A row is only `verified` when its acceptance tests run successfully on every platform claimed for that feature. [P24](evidence/p24/README.md) supersedes the historical [P23 build inventory](evidence/p23/README.md#platform-build-coverage) for release decisions.

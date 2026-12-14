@@ -2,11 +2,9 @@
 
 **A cross-platform infrastructure workstation.**
 
-Termera brings remote access, terminals, file transfer, databases, containers, infrastructure operations, and AI-assisted workflows into one native workspace.
+Termera is building a native Windows workstation, an Android operations companion and an independent Docker-hosted Web workstation on a shared Rust core.
 
-The project is a clean-room product implementation. Existing products are used as feature references only; Termera will have its own information architecture, interaction model, visual language, and implementation.
-
-> Status: architecture and technical validation. Not production-ready.
+> **Not production-ready.** P24 [#79](https://github.com/sagehou/termera/issues/79) tracks the first production release. [Main audit](docs/evidence/p24/README.md) · [Feature status](docs/FEATURE_PARITY.md)
 
 ## Product goals
 
@@ -14,7 +12,7 @@ The project is a clean-room product implementation. Existing products are used a
 - A shared Rust core for sessions, protocols, storage, security, automation, and integrations.
 - A purpose-designed Slint interface for desktop and Android.
 - A separate Svelte web client backed by the same Rust service layer.
-- Full feature coverage for the published uniTerm capability set, subject to explicit compatibility validation.
+- Independent design and evidence-backed support for each workflow.
 - Strong local-first security, predictable resource use, and reliable long-running sessions.
 - Environment-aware internationalization with automatic OS/browser language detection, persistent user override, and runtime language switching.
 
@@ -35,13 +33,11 @@ The terminal engine and terminal renderer are separate concerns: `libghostty-vt`
 
 ## Target platforms
 
-- Windows (x64 / ARM64)
-- macOS (Apple Silicon / Intel)
-- Linux (x64 / ARM64)
-- Android
-- Docker-hosted Web deployment
+1. **Windows x64** leads delivery with native terminals, files, data, infrastructure, monitoring and AI.
+2. **Docker Web** provides a multi-user remote workstation on Linux with independent browser workflows.
+3. **Android ARM64** prioritizes touch-first SSH, reconnect, scoped SFTP and AI assistance.
 
-iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
+macOS, Linux desktop and Windows ARM64 retain compatibility paths outside the release gate. iOS and HarmonyOS remain future evaluations.
 
 ## Documentation
 
@@ -65,9 +61,9 @@ iOS and HarmonyOS are future evaluation targets, not initial parity commitments.
 
 ## Development status
 
-M0 establishes a reproducible Rust build and collects evidence for the native UI, terminal engine, cross-platform packaging, licensing, and performance. UI-independent core development can begin as soon as the toolchain baseline is available.
+Main has a Slint shell, integrated desktop file operations, Android folder browsing and a browser client for provisioned SSH sessions. Native terminals use preview sessions. Database, infrastructure and AI services still need product views. [Evaluation builds](docs/RELEASE.md#test-builds) are for testing only.
 
-Start with the [local contributor checks](AGENTS.md#local-checks). The [execution order](docs/EXECUTION_ORDER.md) lists the P-number priority and hard prerequisites for each GitHub issue. P01 engineering bootstrap and P10B product UX start together.
+Start with [contributor checks](AGENTS.md#local-checks) and the [P24 dependency map](docs/EXECUTION_ORDER.md).
 
 ## License
 

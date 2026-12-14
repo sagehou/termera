@@ -1,16 +1,29 @@
 # Execution order and dependency map
 
-This document is the authoritative order for the 25 implementation issues.
+## P24 delivery order
 
-Early milestones can close with reproducible automated tests, hosted runner results or documented technical findings. P22 owns performance comparisons on reference hardware. P23 owns device-specific input, accessibility, rendering and release validation. [P22 / #19](https://github.com/sagehou/termera/issues/19) · [P23 / #20](https://github.com/sagehou/termera/issues/20) · [release procedure](RELEASE.md) · [P23 evidence](evidence/p23/README.md)
+[Milestone](https://github.com/sagehou/termera/milestone/1) · [#79](https://github.com/sagehou/termera/issues/79) · [Audit](evidence/p24/README.md) · [Scope](PLATFORM_CAPABILITIES.md) · [Quality](QUALITY.md) · [Release](RELEASE.md)
 
-## How numbering works
+P24A–H are stable work packages. P0–P2 indicate release priority independently of the historical P numbers. All eight packages own P0 outcomes. Pick the first ready slice in this order. Hard dependencies apply to acceptance, so service and fixture work can start early.
 
-GitHub issue numbers are permanent and cannot be changed. Each issue title therefore carries a project priority prefix `[P01]` through `[P23]`, plus P10A localization and P10B product UX/platform specification. Follow the P-number, not the GitHub issue ID, when choosing the next task.
+| Package | Owner of outcome | Requires | Start independently |
+|---|---|---|---|
+| P24A [#80](https://github.com/sagehou/termera/issues/80) | MCP cancellation and shared bounds | None | Trace the failed assertion and add deterministic regressions |
+| P24B [#81](https://github.com/sagehou/termera/issues/81) | Windows sessions, PTY and Files | None | Review unmerged SSH work, wire trust and live transports |
+| P24C [#82](https://github.com/sagehou/termera/issues/82) | Docker Web identity, VT and files | None | Define scoped routes and browser tests |
+| P24D [#83](https://github.com/sagehou/termera/issues/83) | Android sessions and SFTP | None | Exercise mobile input, lifecycle and document grants |
+| P24E [#84](https://github.com/sagehou/termera/issues/84) | SQL and infrastructure on Windows/Web, Windows monitoring | B, C | Route shared operations now. Land each UI against its own client contract |
+| P24F [#85](https://github.com/sagehou/termera/issues/85) | AI tools and approvals | A, B, C, D | Implement scoped executor fixtures now. Integrate each client separately |
+| P24G [#86](https://github.com/sagehou/termera/issues/86) | Device, deployment, security and performance evidence | A–F | Reserve devices, establish baselines and rehearse fixtures |
+| P24H [#87](https://github.com/sagehou/termera/issues/87) | Distribution and recovery | G for sign-off | Prepare candidate builds, keys, notices and restore drills before G |
 
-The order is a priority sequence, **not a single-file waterfall**. Start an issue as soon as its listed hard prerequisites are ready. Parallel tracks are intentional. A proof-of-concept or licensing question must not stop independent Rust core, storage, benchmark, or protocol work.
+B–D own session and credential integration. E and F own their module views and shared routing. Reuse one owner, timeout, cancellation and error contract in [Core](CORE_API.md). G tests private candidates supplied by H. H verifies matching digests before distribution. A change to the tested bits requires affected checks again.
 
-## Ordered issue list
+If blocked, record the missing contract, owner and reproducer on the issue and pick an independent slice. Keep preview data in tests. Link each PR to its issue and add evidence per target. Do not close a package on partial integration. SMB #63, SPICE and compatibility-only targets block no P0 path.
+
+## Historical issue order
+
+The original P01–P23 dependencies below explain the earlier program. Keep GitHub IDs and closed issues intact. The [P23 record](evidence/p23/README.md) is historical.
 
 | Priority | GitHub issue | Work | Hard prerequisites |
 |---:|---:|---|---|
@@ -40,62 +53,6 @@ The order is a priority sequence, **not a single-file waterfall**. Start an issu
 | P22 | [#19](https://github.com/sagehou/termera/issues/19) | Full performance, reliability, security regression | #21 baseline; extend incrementally from #6 onward |
 | P23 | [#20](https://github.com/sagehou/termera/issues/20) | Release readiness and verified platform/feature matrix | All implementation and validation issues |
 
-## Parallel workstreams
-
-### Start in parallel from day one
-- P01 engineering bootstrap.
-- P10B (#25) product UX and platform capability specification.
-
-### Start as soon as the P01 toolchain baseline is available
-- P02 licensing/dependency review.
-- P03 reference benchmark harness and rehearsal.
-- P04 Slint proof.
-- P05 Ghostty VT adapter and protocol fixtures.
-- P07 Rust workspace/domain model.
-
-### After P05
-- P08 session lifecycle and P09 storage can proceed in parallel.
-- P10A localization foundation can proceed once the shared domain preference model is available.
-- P10B product UX/platform specification can start immediately and run alongside P07–P10A.
-- P10 native shell can proceed once P04, P07, P10A, and P10B have defined its core workflows.
-- P13 Web proof can proceed once P07 and P08 are ready.
-
-### Feature implementation
-Once the shared core and relevant capability interfaces exist, these tracks can run in parallel:
-- Terminal and SSH: P11–P12 (renderer can start with mock stream; SSH transport is integrated when ready).
-- Web: P13–P14.
-- Files: P15 (local filesystem first; network providers added independently).
-- Databases: P16 (provider/query services can start before the full native UI).
-- Containers/Kubernetes: P17 (Docker/Kubernetes first; other runtimes independent).
-- Monitoring/network: P18.
-- Remote desktop: P19 (RDP, VNC, and SPICE are separate adapters).
-- AI: P20, adding tools incrementally as providers become available.
-- Sync and UX: P21 (themes/settings and encrypted sync are separate subtracks).
-
-A protocol/provider is not a blocker for unrelated providers. For example, WSLC does not block Docker/Kubernetes; SPICE does not block RDP; ZMODEM does not block local/SFTP file management.
-
-## Localization and product UX are cross-cutting foundations
-
-P10A and P10B are deliberately placed before the native shell, not at the end of the project. The locale service and translation pipeline must be established before UI components proliferate. #7 and #23 integrate it into Slint and Svelte. #18 expands translation coverage and adds further locales. #25 defines the original workflows and platform boundaries that #7 implements. Localization must not block UI-independent protocol/core work.
-
-## M0 is not a global development freeze
-
-The following require a decision before production distribution or final integration:
-- Dependency compatibility review for GPL-3.0-only, including Slint's GPLv3 option, third-party libraries, assets, and binary source-distribution obligations. The root LICENSE is already present; no Royalty-free confirmation is required.
-- Ghostty VT license, pinned version, packaging and required terminal compatibility.
-- Native rendering path for remote desktop protocols.
-- Secure Web service boundary and tenant model.
-
-However, these decisions do **not** block the UI-independent Rust workspace, session state machine, storage schema, baseline benchmarks, or mock-based Web/API work.
-
-If a proof fails:
-1. Record the result and affected capability.
-2. Select a fallback for that capability only.
-3. Update the architecture decision and feature matrix.
-4. Continue unrelated work.
-
-Do not hold the whole project because one optional protocol or platform is unresolved.
-
 ## CI policy: intentionally lightweight
 
 Required on normal pull requests:
@@ -106,6 +63,4 @@ Required on normal pull requests:
 
 Keep the default workflow small and deterministic. Do not run full OS × architecture matrices, Android emulators, performance benchmarks, long soak tests, mutation tests, or full integration stacks on every PR. Use focused platform smoke builds when native code changes, and run expensive performance/soak checks manually or on a schedule. Dependency/license review is owned by P02 and should not be duplicated by a complex CI pipeline.
 
-## Definition of ready to start M1 feature work
-
-M1 core work may start after P01. It does not wait for every M0 proof. Production adoption of a specific framework or native library waits only for the relevant proof and license decision. The final M0 review consolidates the evidence; it is not a single gate that blocks all parallel work.
+Hosted Windows and macOS compatibility jobs remain useful. Investigate shared failures on any runner. Use dedicated workflows for live fixtures, hardware and long runs.

@@ -1,5 +1,13 @@
 # Workspace and interaction specification
 
+## P24 interaction priorities
+
+These are design requirements. Apply the [release scope](PLATFORM_CAPABILITIES.md) before enabling the broader interactions below.
+
+- Windows leads with keyboard-driven panes, visible focus, shortcut conflict handling and stable scaling across monitors.
+- Web starts with authenticated connections and server-owned activity. Keep account administration separate from resource actions. After reload distinguish a live session, an expired login and a stopped server session.
+- Android opens one active target with a thumb-accessible session switcher and modifier bar. Keep composition visible above the keyboard. Surface reconnect, transfer progress and permission recovery without requiring a second pane.
+
 ## Navigation
 
 | Destination | What the user can do |
@@ -74,4 +82,4 @@ Target availability and restrictions are tracked per capability and platform. Th
 | Partial failure | Preserve successful results, show the status of each failed item, and scope retries to the user's selected items. |
 | Timeout or unknown outcome | Show the last confirmed state. Offer a status refresh before repeating a write or destructive operation. |
 
-P10 implements the native shell and checks keyboard navigation and focus recovery. P13 checks Web reload and session reattachment. P23 records installed-app accessibility, IME and display behavior for the release targets. [Native shell](https://github.com/sagehou/termera/issues/7) · [Web proof](https://github.com/sagehou/termera/issues/23) · [Release tests](https://github.com/sagehou/termera/issues/20)
+See [native behavior](NATIVE_SHELL.md), [Web provisioning](WEB_SERVICE.md) and [P24 acceptance](QUALITY.md#release-gate) for implementation limits and device checks.
