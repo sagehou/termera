@@ -229,3 +229,13 @@ Each acceptance criterion in the P15 issue maps to a hosted check, so a claim of
 ## Windows transfer acceptance
 
 Open the saved SSH profile in Files, check the host key and mount SFTP. Queue a copy in each direction. Cancel during progress, confirm no final destination was published, then retry to a free name. Keep an existing destination intact on conflict. Compare the complete downloaded and uploaded bytes with the source. The [P24B fixture](evidence/p24/README.md#p24b-windows-workstation) exercises providers and transfer cancellation separately from Slint window tests.
+
+## Docker Web SFTP
+
+[Browser API](CORE_API.md#docker-web-workstation-routes) · [Service](WEB_SERVICE.md)
+
+Select an approved SSH profile. The server uses the same owner-scoped provider, pin and encrypted credential as the shell. Paths are arrays relative to the remote working directory. Reject empty names, dot segments, separators, colons, control characters, depth above 64 or components over 255 bytes. Enforce filesystem isolation on the SSH host, including symlinks and shell access.
+
+List reads at most 16 provider pages and displays UTF-8 entries. Use mkdir, rename with a destination array, remove or rmdir for individual changes. Upload includes a lowercase SHA-256 digest checked before create-only publication. Download returns x-content-sha256, checked in the browser before saving. Digests cover the browser-to-service payload. The deployment test also compares uploaded and downloaded bytes.
+
+One operation per owner and eight per service can run concurrently. Each has a 60-second budget. Transfers buffer up to 4 MiB per file. Stop cancels the request and signals its ticket. Retry restarts the transfer from zero. Refresh after uncertain publication and inspect the destination before retrying. Existing files are never silently replaced.

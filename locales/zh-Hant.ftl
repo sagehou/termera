@@ -374,3 +374,16 @@ sync-transport-sftp = SFTP
 sync-transport-s3 = S3
 sync-transport-smb = SMB
 sync-smb-unavailable = 在上游相依套件發行前，無法使用 SMB 同步。
+
+web-approved = 已核准的 SSH 目標
+web-users = 使用者權限
+web-manage = 使用及管理連線
+web-use = 使用現有連線
+web-disabled = 撤銷存取
+web-limit = 請選擇不超過 4 MiB 的檔案。
+web-ended = 服務重新啟動後工作階段已結束。
+web-delete = 刪除此連線？
+web-vt = 互動終端機
+web-transcript = 文字記錄
+web-check = SHA-256 驗證失敗。
+web-refresh = 取消變更後，請重新整理再重試。

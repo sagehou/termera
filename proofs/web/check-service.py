@@ -18,6 +18,7 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[2]
 CLIENT = ROOT / "proofs/i18n-web"
 ORIGIN = "http://127.0.0.1:8080"
+PUBLIC = "https://127.0.0.1:8443"
 OWNER = {"tenant_id": f"{1:032x}", "user_id": f"{1:032x}"}
 PASSWORD = b"disposable-fixture-password"
 INPUT = "disposable browser session"
@@ -61,6 +62,10 @@ def run(args, folder, address, fingerprint):
     ]
     accounts = [{**owner, "token_sha256": hashlib.sha256(token.encode()).hexdigest()}
                 for owner, token in principals]
+    accounts[2]["admin"] = True
+    expired = secrets.token_hex(32)
+    accounts.append({**OWNER, "user_id": f"{3:032x}", "expires_at": 1,
+                     "token_sha256": hashlib.sha256(expired.encode()).hexdigest()})
     (folder / "principals.json").write_text(json.dumps(accounts))
     (folder / "passphrase").write_text(passphrase)
     host, port = address.split(":")
@@ -69,7 +74,7 @@ def run(args, folder, address, fingerprint):
         "username": "fixture", "fingerprint": fingerprint,
     }))
     container = f"termera-web-{secrets.token_hex(5)}"
-    env = dict(os.environ, TERMERA_WEB_BIND="127.0.0.1:8080", TERMERA_WEB_ORIGIN=ORIGIN)
+    env = dict(os.environ, TERMERA_WEB_BIND="127.0.0.1:8080", TERMERA_WEB_ORIGIN=PUBLIC)
     settings = {
         "TERMERA_WEB_DATA_DIR": "state",
         "TERMERA_WEB_PRINCIPALS_FILE": "principals.json",
@@ -99,9 +104,16 @@ def run(args, folder, address, fingerprint):
 
     browser_env = dict(
         env, TERMERA_WEB_E2E_TOKEN=owner_token, TERMERA_WEB_E2E_OTHER_TOKEN=other_token,
-        TERMERA_WEB_E2E_COWORKER_TOKEN=coworker_token, TERMERA_WEB_E2E_URL=ORIGIN,
+        TERMERA_WEB_E2E_COWORKER_TOKEN=coworker_token, TERMERA_WEB_E2E_URL=PUBLIC,
+        TERMERA_WEB_E2E_EXPIRED=expired,
     )
     for verify_browser in (True, False):
+        if not verify_browser:
+            manifest = json.loads((folder / "ssh.json").read_text())
+            manifest.update(tenant_id=f"{2:032x}", id=f"{2:032x}", name="Untrusted",
+                            fingerprint="SHA256:" + "A" * 43)
+            (folder / "ssh.json").write_text(json.dumps(manifest))
+            subprocess.run(provision, input=PASSWORD, env=env, check=True, timeout=20)
         with tempfile.TemporaryFile() as log:
             server = subprocess.Popen(serve, env=env, stdout=log, stderr=log)
             try:
@@ -117,17 +129,20 @@ def run(args, folder, address, fingerprint):
                         time.sleep(1)
                     assert health == "healthy"
                 assert [item["name"] for item in profile_list(owner_token)] == ["Fixture SSH"]
-                assert profile_list(other_token) == profile_list(coworker_token) == []
+                assert profile_list(coworker_token) == []
                 if verify_browser:
-                    test = subprocess.run(
-                        ["node_modules/.bin/playwright", "test", "--config", "playwright.service.config.js"],
-                        cwd=CLIENT, env=browser_env, capture_output=True, text=True, timeout=55,
-                    )
-                    output = test.stdout + test.stderr
-                    for secret in (owner_token, other_token, coworker_token):
-                        output = output.replace(secret, "[redacted]")
-                    print(output, end="")
-                    test.check_returncode()
+                    assert profile_list(other_token) == []
+                selection = "--grep-invert" if verify_browser else "--grep"
+                test = subprocess.run(
+                    ["node_modules/.bin/playwright", "test", "--config", "playwright.service.config.js",
+                     selection, "post-restart"],
+                    cwd=CLIENT, env=browser_env, capture_output=True, text=True, timeout=150,
+                )
+                output = test.stdout + test.stderr
+                for secret in (expired, owner_token, other_token, coworker_token):
+                    output = output.replace(secret, "[redacted]")
+                print(output, end="")
+                test.check_returncode()
             finally:
                 if args.image:
                     subprocess.run(["docker", "stop", "--timeout", "12", container], timeout=20, check=True)
@@ -137,7 +152,7 @@ def run(args, folder, address, fingerprint):
             assert server.returncode == 0
             log.seek(0)
             contents = log.read().decode()
-            for secret in (owner_token, other_token, coworker_token, passphrase, PASSWORD.decode(), INPUT):
+            for secret in (expired, owner_token, other_token, coworker_token, passphrase, PASSWORD.decode(), INPUT):
                 assert secret not in contents
             if verify_browser:
                 events = [json.loads(line) for line in contents.splitlines() if line.startswith("{")]
@@ -148,6 +163,42 @@ def run(args, folder, address, fingerprint):
     print("Scoped provisioning, encrypted storage, audit redaction, restart and SIGTERM passed")
 
 
+def reverse_proxy(path):
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-subj", "/CN=localhost", "-keyout", "key", "-out", "cert"],
+                   cwd=path, check=True, capture_output=True, timeout=10)
+    (path / "nginx.conf").write_text("""
+pid nginx.pid;
+error_log error.log;
+events {}
+http {
+    access_log off;
+    client_body_temp_path client;
+    proxy_temp_path proxy;
+    fastcgi_temp_path fastcgi;
+    uwsgi_temp_path uwsgi;
+    scgi_temp_path scgi;
+    server {
+        listen 127.0.0.1:8443 ssl;
+        ssl_certificate cert;
+        ssl_certificate_key key;
+        client_max_body_size 5m;
+        location / {
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host $http_host;
+            proxy_buffering off;
+            proxy_request_buffering off;
+            proxy_pass http://127.0.0.1:8080;
+        }
+    }
+}
+""")
+    return subprocess.Popen(["nginx", "-p", str(path) + "/", "-c", str(path / "nginx.conf"),
+                             "-e", "stderr", "-g", "daemon off;"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture", required=True)
@@ -155,6 +206,27 @@ def main():
     mode.add_argument("--binary")
     mode.add_argument("--image")
     args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="termera-proxy-") as tmp:
+        path = Path(tmp)
+        (path / "remote").mkdir()
+        program = path / "sftp"
+        program.write_text("""#!/bin/sh
+if test -e "$2/../pause"; then
+    touch "$2/../started"
+    while test -e "$2/../pause"; do sleep 0.02; done
+fi
+exec /usr/lib/openssh/sftp-server "$@"
+""")
+        program.chmod(0o700)
+        os.environ.update(TERMERA_FIXTURE_PROGRAM=str(program), TERMERA_FIXTURE_ROOT=str(path / "remote"))
+        proxy = reverse_proxy(path)
+        try:
+            exercise(args)
+        finally:
+            stop(proxy)
+
+
+def exercise(args):
     fixture = subprocess.Popen([args.fixture], stdout=subprocess.PIPE, text=True)
     try:
         if not select.select([fixture.stdout], [], [], 5)[0]:

@@ -69,6 +69,20 @@ export class ApiError extends Error {
   }
 }
 
+function readSessionSnapshot(data: unknown, status: number): SessionSnapshot {
+  const record = (data ?? {}) as Record<string, unknown>;
+  const state = normalizeStateSnapshot(record.state);
+  if (
+    typeof record.id !== 'string' ||
+    typeof record.connection_id !== 'string' ||
+    typeof record.capability !== 'string' ||
+    state === null
+  ) {
+    throw new ApiError('internal', status);
+  }
+  return { id: record.id, connection_id: record.connection_id, capability: record.capability, state };
+}
+
 const TOKEN_PATTERN = /^[0-9a-fA-F]{64}$/;
 const DECIMAL_SEQUENCE_PATTERN = /^\d+$/;
 
@@ -266,7 +280,7 @@ export class WorkspaceApiClient {
     init: RequestInit,
     callerSignal?: AbortSignal,
     readJson = false,
-  ): Promise<{ status: number; data: unknown }> {
+  ): Promise<{ status: number; data: unknown; workstation: boolean }> {
     const controller = new AbortController();
     let timedOut = false;
 
@@ -319,7 +333,7 @@ export class WorkspaceApiClient {
           throw new ApiError('internal', response.status);
         }
       }
-      return { status: response.status, data };
+      return { status: response.status, data, workstation: response.headers?.get('x-termera-workstation') === '1' };
     } catch (error) {
       if (error instanceof ApiError) {
         throw error;
@@ -337,8 +351,8 @@ export class WorkspaceApiClient {
     }
   }
 
-  async authenticate(token: string, signal?: AbortSignal): Promise<void> {
-    await this.request(
+  async authenticate(token: string, signal?: AbortSignal): Promise<boolean> {
+    const result = await this.request(
       `${API_PREFIX}/auth`,
       {
         method: 'POST',
@@ -348,6 +362,7 @@ export class WorkspaceApiClient {
       },
       signal,
     );
+    return result.workstation;
   }
 
   async listConnections(token: string, signal?: AbortSignal): Promise<ConnectionSummary[]> {
@@ -404,23 +419,18 @@ export class WorkspaceApiClient {
       true,
     );
 
-    const record = (data ?? {}) as Record<string, unknown>;
-    const state = normalizeStateSnapshot(record.state);
-    if (
-      typeof record.id !== 'string' ||
-      typeof record.connection_id !== 'string' ||
-      typeof record.capability !== 'string' ||
-      state === null
-    ) {
-      throw new ApiError('internal', status);
-    }
+    return readSessionSnapshot(data, status);
+  }
 
-    return {
-      id: record.id,
-      connection_id: record.connection_id,
-      capability: record.capability,
-      state,
-    };
+  async listAttachableSessions(token: string, signal?: AbortSignal): Promise<SessionSnapshot[]> {
+    const { data, status } = await this.request(
+      `${API_PREFIX}/sessions`,
+      { method: 'GET', headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } },
+      signal,
+      true,
+    );
+    if (!Array.isArray(data)) throw new ApiError('internal', status);
+    return data.map(entry => readSessionSnapshot(entry, status));
   }
 
   async deleteSession(token: string, sessionId: string, signal?: AbortSignal): Promise<void> {
@@ -446,7 +456,7 @@ export interface WebSocketLike {
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: Event) => void) | null;
   onclose: ((event: CloseEvent) => void) | null;
-  send(data: Uint8Array): void;
+  send(data: Uint8Array | string): void;
   close(code?: number, reason?: string): void;
 }
 
@@ -606,20 +616,36 @@ export class SessionStreamConnection {
     };
   }
 
+  resize(columns: number, rows: number): void {
+    const frame = JSON.stringify({kind: 'terminal.resize', columns, rows});
+    const ws = this.socket;
+    if (ws?.readyState === WS_OPEN && ws.bufferedAmount + frame.length <= this.maxBufferedBytes) ws.send(frame);
+  }
+
+  sendRaw(text: string): SendInputResult {
+    const bytes = new TextEncoder().encode(text);
+    if (!bytes.length || bytes.byteLength > MAX_INPUT_BYTES) return {ok: false, reason: 'too_long'};
+    return this.sendBytes(bytes);
+  }
+
   sendInput(rawLine: string): SendInputResult {
     const encoded = encodeTerminalInput(rawLine);
     if (!encoded.ok) {
       return { ok: false, reason: 'too_long' };
     }
+    return this.sendBytes(encoded.bytes);
+  }
+
+  private sendBytes(bytes: Uint8Array): SendInputResult {
     const ws = this.socket;
     if (!ws || ws.readyState !== WS_OPEN) {
       return { ok: false, reason: 'not_connected' };
     }
-    if (ws.bufferedAmount + encoded.bytes.byteLength > this.maxBufferedBytes) {
+    if (ws.bufferedAmount + bytes.byteLength > this.maxBufferedBytes) {
       return { ok: false, reason: 'queue_busy' };
     }
-    ws.send(encoded.bytes);
-    return { ok: true, byteLength: encoded.bytes.byteLength };
+    ws.send(bytes);
+    return { ok: true, byteLength: bytes.byteLength };
   }
 
   close(): void {

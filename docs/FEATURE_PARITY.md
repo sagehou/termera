@@ -8,12 +8,12 @@ Stages describe separate evidence. **Architecture** defines a contract. **Core**
 
 | Workflow | Shared implementation | Windows x64 | Docker Web | Android ARM64 |
 |---|---|---|---|---|
-| Profiles, trust and secrets | Core storage, vault and OS Provider | Integration for profile CRUD, SSH and Files trust, no complete credential editor | Integration for provisioned list and token login, no management UI | UI shell, secure remote login pending |
+| Profiles, trust and secrets | Core storage, vault and OS Provider | Integration for profile CRUD, SSH and Files trust, no complete credential editor | Integration for token login, tenant grants and CRUD using approved accounts | UI shell, secure remote login pending |
 | SSH, jump and tunnels | Provider with authentication, strict trust and forwarding | Integration for direct SSH, no forwarding UI | Integration for provisioned password SSH only | UI preview |
-| VT, panes and recovery | Core session runtime and Ghostty adapter | Integration for live panes, selection, search and Activity reattach | Integration for text and WebSocket reattach only | Compact shell UI, no live VT acceptance |
+| VT, panes and recovery | Core session runtime and Ghostty adapter | Integration for live panes, selection, search and Activity reattach | Integration for browser VT, PTY resize, live session discovery and reattach | Compact shell UI, no live VT acceptance |
 | Local PTY and WSL | Provider with platform PTY selection | Integration for PowerShell and CMD, WSL deferred | — | — |
 | Local files | Provider and transfer queue | Integration for rooted desktop operations | — | Integration for picker, listing and read-only preview |
-| Remote files | Providers per table below | Integration for SFTP, single-file SCP, read-only FTP/FTPS, WebDAV and S3 with provider limits | — | — |
+| Remote files | Providers per table below | Integration for SFTP, single-file SCP, read-only FTP/FTPS, WebDAV and S3 with provider limits | [SFTP integration](FILES.md#docker-web-sftp) up to 4 MiB | — |
 | Database workbench | Core schema, grid, transactions and Providers | — | — | — |
 | Docker, Podman and Kubernetes | Providers, bounded logs, exec and plans | — | — | — |
 | Monitoring and diagnostics | Linux monitor and firewall Providers, scoped diagnostics | No Windows monitor or tools view | — | — |

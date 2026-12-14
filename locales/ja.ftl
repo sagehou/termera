@@ -366,3 +366,16 @@ sync-transport-sftp = SFTP
 sync-transport-s3 = S3
 sync-transport-smb = SMB
 sync-smb-unavailable = 上流の依存関係がリリースされるまで SMB 同期は利用できません。
+
+web-approved = 承認済み SSH 接続先
+web-users = ユーザー権限
+web-manage = 接続の利用と管理
+web-use = 既存の接続を利用
+web-disabled = アクセスを取り消す
+web-limit = 4 MiB 以下のファイルを選択してください。
+web-ended = サービスの再起動によりセッションが終了しました。
+web-delete = この接続を削除しますか？
+web-vt = 対話型端末
+web-transcript = テキスト履歴
+web-check = SHA-256 の検証に失敗しました。
+web-refresh = 変更をキャンセルしたら更新してから再試行してください。

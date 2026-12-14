@@ -42,6 +42,9 @@ struct Principal {
     tenant_id: String,
     user_id: String,
     token_sha256: String,
+    #[serde(default)]
+    admin: bool,
+    expires_at: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +139,9 @@ fn owner(tenant: &str, user: &str) -> Result<Owner, Error> {
     })
 }
 
-fn parse_principals(contents: &[u8]) -> Result<Credentials, Error> {
+type Principals = (Credentials, web::workstation::Accounts);
+fn parse_principals(contents: &[u8]) -> Result<Principals, Error> {
+    let mut rules = web::workstation::Accounts::new();
     let accounts: Vec<Principal> =
         serde_json::from_slice(contents).map_err(|_| Error::InvalidInput)?;
     if accounts.is_empty() || accounts.len() > MAX_PRINCIPALS {
@@ -146,15 +151,16 @@ fn parse_principals(contents: &[u8]) -> Result<Credentials, Error> {
     let mut digests = BTreeSet::new();
     for account in accounts {
         let owner = owner(&account.tenant_id, &account.user_id)?;
+        rules.insert(owner, (account.admin, account.expires_at));
         let digest = decode_digest(&account.token_sha256).ok_or(Error::InvalidInput)?;
         if !digests.insert(digest) || credentials.insert(owner, digest).is_some() {
             return Err(Error::Conflict);
         }
     }
-    Ok(credentials)
+    Ok((credentials, rules))
 }
 
-fn principals() -> Result<Credentials, Box<dyn std::error::Error>> {
+fn principals() -> Result<Principals, Box<dyn std::error::Error>> {
     let path = required_path("TERMERA_WEB_PRINCIPALS_FILE")?;
     Ok(parse_principals(&read_file(&path, MAX_PRINCIPAL_BYTES)?)?)
 }
@@ -244,7 +250,7 @@ pub async fn serve(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let listener = Listener::from_env()?;
     validate_origin(listener.bind.ip(), &listener.origin)?;
-    let credentials = principals()?;
+    let (credentials, rules) = principals()?;
     let state = State::from_env().await?;
     let ssh = SshProvider::new(state.store.clone(), state.vault.clone());
     let connector = ssh.connector(|_, _| Ok(SshOptions::default()));
@@ -253,15 +259,23 @@ pub async fn serve(
         Arc::new(connector),
         SessionPolicy::default(),
     ));
-    let web = Web::new(
+    let mut web = Web::new(
         listener.origin.clone(),
         credentials,
         state.store.clone(),
         sessions,
         true,
     )?;
+    web.workstation = Some(web::workstation::Workstation::new(
+        state.store.clone(),
+        ssh,
+        rules,
+        required_path("TERMERA_WEB_DATA_DIR")?,
+    )?);
     configure_assistant(&web)?;
-    web::run(listener, Arc::new(web), shutdown).await
+    let web = Arc::new(web);
+    web::workstation::watch_expiry(&web);
+    web::run(listener, web, shutdown).await
 }
 
 /// Add one operator-approved password SSH profile while the service is stopped.
@@ -270,7 +284,7 @@ pub async fn provision_ssh(path: &Path) -> Result<(), Box<dyn std::error::Error>
     let metadata: SshProfile = serde_json::from_slice(&read_file(path, 4096)?)
         .map_err(|_| invalid_config("invalid SSH profile manifest"))?;
     let owner = owner(&metadata.tenant_id, &metadata.user_id)?;
-    if !principals()?.contains_key(&owner) {
+    if !principals()?.0.contains_key(&owner) {
         return Err(Error::PermissionDenied.into());
     }
     let id: ConnectionId = metadata.id.parse()?;
@@ -347,7 +361,7 @@ mod tests {
             principal(1, 2, 22),
             principal(2, 1, 33)
         ]);
-        let credentials = parse_principals(accounts.to_string().as_bytes()).unwrap();
+        let (credentials, _) = parse_principals(accounts.to_string().as_bytes()).unwrap();
         assert_eq!(credentials.len(), 3);
         assert_eq!(
             credentials[&owner(&format!("{:032x}", 1), &format!("{:032x}", 2)).unwrap()],

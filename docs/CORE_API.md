@@ -62,3 +62,18 @@ python3 -B tools/check_workspace.py
 ```
 
 The integration tests pass native and v1 requests to the same application instance. They exercise ownership, credential-reference handling, capability selection, deadline and cancellation, preference reset, and lossless event identifiers and sequences. CI also runs on Windows x64 and macOS ARM64 and checks Android ARM64 compilation.
+
+## Docker Web workstation routes
+
+The production auth response advertises `x-termera-workstation: 1`. All routes below use the authenticated owner under `/api/v1`. Never accept a caller-supplied tenant. [Deployment and permissions](WEB_SERVICE.md)
+
+| Request | Contract |
+|---|---|
+| GET /workstation | Instance, account, role, scoped SSH profiles with pins, and administrable users. No secret bytes or vault handles. |
+| POST /access | Tenant administrator supplies user ID and role (manage, use or disabled). |
+| POST /profiles | Save with action save, optional personal id, approved source ID and name. Delete with action delete and personal id. No endpoint overrides. |
+| GET /sessions | Discover the authenticated owner's attachable sessions. Reauthenticate and attach explicitly via the session stream. |
+| POST /files/{profile}/{ticket} | A JSON line under 4096 bytes with action and path components, then raw upload bytes if applicable. [Limits and actions](FILES.md#docker-web-sftp) |
+| DELETE /transfers/{ticket} | Cancel an active operation by its owner-scoped 32-hex ticket. |
+
+WebSocket binary input carries raw terminal bytes. A text frame of the form `{"kind":"terminal.resize","columns":100,"rows":30}` shares the bounded input queue with keystrokes. The session manager validates columns 1–400 and rows 1–200. Server output preserves the binary generation envelope. P24E and P24F should reuse the same owner, revocation and audit boundaries when exposing their own capabilities.

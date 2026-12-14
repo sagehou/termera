@@ -104,7 +104,7 @@ test('the workspace keeps its session while switching languages and reconnecting
   const access = page.getByLabel('Access token', { exact: true });
   await access.fill(token);
   await page.getByRole('button', { name: 'Authenticate', exact: true }).click();
-  await page.getByRole('button', { name: 'Connect to Mock terminal', exact: true }).click();
+  await page.getByRole('button', { name: 'Open terminal · Mock terminal', exact: true }).click();
 
   const input = page.getByRole('textbox', { name: 'Terminal input', exact: true });
   const output = () => page.getByText('browser 界 <pane>', { exact: false });
@@ -113,11 +113,15 @@ test('the workspace keeps its session while switching languages and reconnecting
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(output()).toBeVisible();
 
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Language', { exact: true }).selectOption('zh-Hans');
+  await page.getByRole('button', { name: '工作区', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hans');
   await expect(output()).toBeVisible();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByLabel('界面语言', { exact: true }).selectOption('en');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await page.getByRole('button', { name: 'Workspace', exact: true }).click();
 
   await page.evaluate(() => window.disconnectTerminalForTest());
   await page.getByRole('button', { name: 'Reconnect', exact: true }).click();
@@ -126,7 +130,10 @@ test('the workspace keeps its session while switching languages and reconnecting
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByText('after reconnect', { exact: false })).toBeVisible();
   expect(streams).toEqual([streams[0], streams[0]]);
+  await page.getByLabel('Session actions', { exact: true }).click();
   await page.getByRole('button', { name: 'End session', exact: true }).click();
+  await page.getByRole('dialog', { name: 'End session' })
+    .getByRole('button', { name: 'End session', exact: true }).click();
   await expect(page.getByText('No active terminal session.', { exact: true })).toBeVisible();
 
   const persisted = await page.evaluate(() => [

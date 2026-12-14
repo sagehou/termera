@@ -6,6 +6,8 @@ mod lease;
 mod stream;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "web-service")]
+pub(crate) mod workstation;
 
 use std::{
     collections::BTreeMap,
@@ -34,7 +36,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use termera_core::{
     Application,
-    domain::{Error, Owner, RequestContext, SessionId, Store},
+    domain::{Error, Owner, RequestContext, SessionId, SessionState, Store},
 };
 use termera_session::{MAX_SESSIONS, SessionManager};
 use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
@@ -125,6 +127,8 @@ pub(crate) fn decode_digest(digest: &str) -> Option<[u8; 32]> {
 }
 
 pub(crate) struct Web {
+    #[cfg(feature = "web-service")]
+    pub(crate) workstation: Option<workstation::Workstation>,
     app: Application,
     assistant: Arc<Assistant>,
     sessions: Arc<SessionManager>,
@@ -158,6 +162,8 @@ impl Web {
             BTreeMap::new()
         };
         Ok(Self {
+            #[cfg(feature = "web-service")]
+            workstation: None,
             app: Application::new(store, sessions.clone()),
             assistant: Arc::new(Assistant::new(AssistantConfig::default())),
             sessions,
@@ -184,10 +190,16 @@ impl Web {
 
     fn owner(&self, token: Option<&str>) -> Result<Owner, ApiError> {
         let digest = token.and_then(token_digest).ok_or(ApiError::UNAUTHORIZED)?;
-        self.credentials
+        let owner = self
+            .credentials
             .iter()
             .find_map(|(owner, expected)| bool::from(digest.ct_eq(expected)).then_some(*owner))
-            .ok_or(ApiError::UNAUTHORIZED)
+            .ok_or(ApiError::UNAUTHORIZED)?;
+        #[cfg(feature = "web-service")]
+        if let Some(service) = &self.workstation {
+            service.access(owner)?;
+        }
+        Ok(owner)
     }
 
     fn http_owner(&self, headers: &HeaderMap) -> Result<Owner, ApiError> {
@@ -282,6 +294,13 @@ impl Web {
             .await?;
         let id = session.id.parse()?;
         let lease = Arc::new(Lease::new(owner, RECONNECT_GRACE));
+        #[cfg(feature = "web-service")]
+        if let Some(service) = &self.workstation
+            && service.access(owner).is_err()
+        {
+            self.sessions.close(owner, id).await?;
+            return Err(ApiError::UNAUTHORIZED);
+        }
         let registered = self
             .leases
             .lock()
@@ -299,6 +318,12 @@ impl Web {
         }
 
         session.id = format!("{}{id}", self.id_prefix);
+        #[cfg(feature = "web-service")]
+        if let Some(service) = &self.workstation
+            && service.access(owner).is_err()
+        {
+            lease.close();
+        }
         let wire_id = session.id.clone();
         let web = self.clone();
         self.tasks.spawn(async move {
@@ -341,7 +366,11 @@ impl From<v1::ErrorResponse> for ApiError {
             "invalid_input" => StatusCode::BAD_REQUEST,
             "not_found" => StatusCode::NOT_FOUND,
             "conflict" => StatusCode::CONFLICT,
-            "permission_denied" => StatusCode::FORBIDDEN,
+            "permission_denied"
+            | "ssh_host_key_changed"
+            | "ssh_host_unknown"
+            | "authentication_failed" => StatusCode::FORBIDDEN,
+            "source_changed" => StatusCode::CONFLICT,
             "unsupported" => StatusCode::UNPROCESSABLE_ENTITY,
             "resource_exhausted" => StatusCode::TOO_MANY_REQUESTS,
             "deadline_exceeded" => StatusCode::GATEWAY_TIMEOUT,
@@ -367,12 +396,16 @@ impl IntoResponse for ApiError {
 async fn authenticate(
     State(web): State<Arc<Web>>,
     headers: HeaderMap,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     let owner = web
         .http_owner(&headers)
         .inspect_err(|error| web.record_denial("auth", None, error))?;
     web.audit("auth", Some(owner), None, "accepted");
-    Ok(StatusCode::NO_CONTENT)
+    #[cfg(feature = "web-service")]
+    if web.workstation.is_some() {
+        return Ok((StatusCode::NO_CONTENT, [("x-termera-workstation", "1")]).into_response());
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn connections(
@@ -387,6 +420,42 @@ async fn connections(
         .list_connections(web.request(owner, &cancelled))
         .await?;
     Ok(Json(connections))
+}
+
+async fn attachable_sessions(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<v1::Session>>, ApiError> {
+    let owner = web
+        .http_owner(&headers)
+        .inspect_err(|error| web.record_denial("sessions.list", None, error))?;
+    let ids: Vec<_> = web
+        .leases
+        .lock()
+        .map_err(|_| Error::Internal)?
+        .iter()
+        .filter(|(_, lease)| lease.owner == owner && lease.attachable())
+        .map(|(&id, _)| id)
+        .collect();
+    let sessions = ids
+        .into_iter()
+        .filter_map(|id| web.sessions.snapshot(owner, id).ok())
+        .filter(|session| {
+            matches!(
+                session.state,
+                SessionState::Created
+                    | SessionState::Connecting
+                    | SessionState::Active
+                    | SessionState::Reconnecting
+            )
+        })
+        .map(|session| {
+            let mut wire = v1::Session::from(session);
+            wire.id = format!("{}{}", web.id_prefix, wire.id);
+            wire
+        })
+        .collect();
+    Ok(Json(sessions))
 }
 
 async fn open_session(
@@ -647,12 +716,12 @@ fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
         format!("ws://{}", origin.trim_start_matches("http://"))
     };
     let csp = HeaderValue::from_str(&format!(
-        "default-src 'self'; connect-src 'self' {websocket_origin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        "default-src 'self'; style-src-elem 'self' 'unsafe-inline'; connect-src 'self' {websocket_origin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     )).expect("validated content security policy");
     let api = Router::new()
         .route("/auth", post(authenticate))
         .route("/connections", get(connections))
-        .route("/sessions", post(open_session))
+        .route("/sessions", get(attachable_sessions).post(open_session))
         .route("/sessions/{id}", delete(close_session))
         .route("/sessions/{id}/stream", get(upgrade))
         .route("/assistant/conversations", post(assistant_conversation))
@@ -680,14 +749,24 @@ fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
                     .await
                     .unwrap_or_else(|_| ApiError::from(Error::DeadlineExceeded).into_response())
             },
-        ))
-        .with_state(web);
+        ));
+    #[cfg(feature = "web-service")]
+    let api = if web.workstation.is_some() {
+        api.merge(workstation::routes())
+    } else {
+        api
+    };
+    let api = api.with_state(web);
     Router::new()
         .nest(v1::PATH_PREFIX, api)
         .route("/healthz", get(|| async { "ok\n" }))
         .route(
             "/LICENSE",
             get(|| async { include_str!("../../../../LICENSE") }),
+        )
+        .route(
+            "/THIRD_PARTY_NOTICES.md",
+            get(|| async { include_str!("../../../../THIRD_PARTY_NOTICES.md") }),
         )
         .route_service("/", ServeFile::new(bundle.join("workspace.html")))
         .nest_service(

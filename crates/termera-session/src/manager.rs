@@ -115,11 +115,18 @@ struct Registry {
     entries: BTreeMap<SessionId, Entry>,
 }
 
+pub(crate) enum Input {
+    Bytes(Arc<[u8]>),
+    Resize(PtySize),
+}
+
+type InputChannel = watch::Receiver<Option<mpsc::Sender<Input>>>;
+
 struct Entry {
     session: Session,
     state: watch::Receiver<SessionEvent>,
     output: broadcast::WeakSender<OutputChunk>,
-    input: watch::Receiver<Option<mpsc::Sender<Arc<[u8]>>>>,
+    input: InputChannel,
     stop: CancellationToken,
     task: AbortHandle,
     counters: Arc<Counters>,
@@ -172,9 +179,34 @@ impl SessionManager {
 
     /// Queue bytes for the current transport. Delivery can fail on disconnect.
     pub fn send_input(&self, owner: Owner, id: SessionId, bytes: &[u8]) -> Result<(), Error> {
+        self.queue(
+            owner,
+            id,
+            || Input::Bytes(Arc::from(bytes)),
+            !bytes.is_empty() && bytes.len() <= CHUNK_BYTES,
+        )
+    }
+
+    /// Resize in the same bounded FIFO as input. Never replay on reconnect.
+    pub fn resize(&self, owner: Owner, id: SessionId, size: PtySize) -> Result<(), Error> {
+        self.queue(
+            owner,
+            id,
+            || Input::Resize(size),
+            (1..=400).contains(&size.columns) && (1..=200).contains(&size.rows),
+        )
+    }
+
+    fn queue(
+        &self,
+        owner: Owner,
+        id: SessionId,
+        event: impl FnOnce() -> Input,
+        valid: bool,
+    ) -> Result<(), Error> {
         let registry = self.registry.lock().map_err(|_| Error::Internal)?;
         let entry = registry.entry(owner, id)?;
-        if bytes.is_empty() || bytes.len() > CHUNK_BYTES {
+        if !valid {
             return Err(Error::InvalidInput);
         }
         let input = entry.input.borrow();
@@ -184,7 +216,7 @@ impl SessionManager {
             .ok_or(Error::Unavailable)?;
         match sender.try_reserve() {
             Ok(slot) => {
-                slot.send(Arc::from(bytes));
+                slot.send(event());
                 Ok(())
             }
             Err(mpsc::error::TrySendError::Full(_)) => {

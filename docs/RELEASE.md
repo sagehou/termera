@@ -140,7 +140,7 @@ sets out. For a Termera release that means:
 4. Ship `THIRD_PARTY_NOTICES.md` beside the source and make it reachable from
    the application's Legal surface. The native shell already shows the full
    license; the notices file is not yet surfaced there, and the Web service
-   serves `/LICENSE` but not the notices.
+   serves `/LICENSE`, `/THIRD_PARTY_NOTICES.md` and the xterm.js license texts.
 5. For a binary the user can install in a User Product, check §6 installation
    information: do not lock down the installation in a way that denies the
    recipient the ability to run a modified version.

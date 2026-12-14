@@ -223,6 +223,21 @@ async fn resume_with_a_new_queue_does_not_replay_old_input() {
     wait_state(&mut subscription, SessionState::Active).await;
     assert_eq!(attempts.try_recv(), Ok((id, ConnectMode::Start)));
 
+    let size = termera_session::PtySize {
+        columns: 100,
+        rows: 32,
+        width_px: 0,
+        height_px: 0,
+    };
+    assert_eq!(manager.resize(owner(2), id, size), Err(Error::NotFound));
+    assert_eq!(
+        manager.resize(
+            owner(1),
+            id,
+            termera_session::PtySize { columns: 0, ..size }
+        ),
+        Err(Error::InvalidInput)
+    );
     for _ in 0..INPUT_CAPACITY {
         manager.send_input(owner(1), id, b"old").unwrap();
     }
