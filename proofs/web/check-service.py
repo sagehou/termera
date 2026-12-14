@@ -108,6 +108,12 @@ def run(args, folder, address, fingerprint):
         TERMERA_WEB_E2E_EXPIRED=expired,
     )
     for verify_browser in (True, False):
+        if not verify_browser:
+            manifest = json.loads((folder / "ssh.json").read_text())
+            manifest.update(tenant_id=f"{2:032x}", id=f"{2:032x}", name="Untrusted",
+                            fingerprint="SHA256:" + "A" * 43)
+            (folder / "ssh.json").write_text(json.dumps(manifest))
+            subprocess.run(provision, input=PASSWORD, env=env, check=True, timeout=20)
         with tempfile.TemporaryFile() as log:
             server = subprocess.Popen(serve, env=env, stdout=log, stderr=log)
             try:
@@ -123,17 +129,20 @@ def run(args, folder, address, fingerprint):
                         time.sleep(1)
                     assert health == "healthy"
                 assert [item["name"] for item in profile_list(owner_token)] == ["Fixture SSH"]
-                assert profile_list(other_token) == profile_list(coworker_token) == []
+                assert profile_list(coworker_token) == []
                 if verify_browser:
-                    test = subprocess.run(
-                        ["node_modules/.bin/playwright", "test", "--config", "playwright.service.config.js"],
-                        cwd=CLIENT, env=browser_env, capture_output=True, text=True, timeout=150,
-                    )
-                    output = test.stdout + test.stderr
-                    for secret in (expired, owner_token, other_token, coworker_token):
-                        output = output.replace(secret, "[redacted]")
-                    print(output, end="")
-                    test.check_returncode()
+                    assert profile_list(other_token) == []
+                selection = "--grep-invert" if verify_browser else "--grep"
+                test = subprocess.run(
+                    ["node_modules/.bin/playwright", "test", "--config", "playwright.service.config.js",
+                     selection, "post-restart"],
+                    cwd=CLIENT, env=browser_env, capture_output=True, text=True, timeout=150,
+                )
+                output = test.stdout + test.stderr
+                for secret in (expired, owner_token, other_token, coworker_token):
+                    output = output.replace(secret, "[redacted]")
+                print(output, end="")
+                test.check_returncode()
             finally:
                 if args.image:
                     subprocess.run(["docker", "stop", "--timeout", "12", container], timeout=20, check=True)

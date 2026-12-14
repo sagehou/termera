@@ -1498,7 +1498,7 @@
 
   {#if !authenticated || view === 'settings'}
     <footer class="workspace-footer">
-      <p>{msg('workspace-footer', { date: catalog.date.format(releaseDate) })} <span aria-hidden="true">·</span> <a href="/LICENSE">{msg('workspace-license-link')}</a></p>
+      <p>{msg('workspace-footer', { date: catalog.date.format(releaseDate) })} <span aria-hidden="true">·</span> <a href="/LICENSE">{msg('workspace-license-link')}</a> · <a href="/assets/terminal-licenses.txt">xterm.js (MIT)</a></p>
     </footer>
   {/if}
 </div>

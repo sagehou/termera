@@ -366,7 +366,11 @@ impl From<v1::ErrorResponse> for ApiError {
             "invalid_input" => StatusCode::BAD_REQUEST,
             "not_found" => StatusCode::NOT_FOUND,
             "conflict" => StatusCode::CONFLICT,
-            "permission_denied" => StatusCode::FORBIDDEN,
+            "permission_denied"
+            | "ssh_host_key_changed"
+            | "ssh_host_unknown"
+            | "authentication_failed" => StatusCode::FORBIDDEN,
+            "source_changed" => StatusCode::CONFLICT,
             "unsupported" => StatusCode::UNPROCESSABLE_ENTITY,
             "resource_exhausted" => StatusCode::TOO_MANY_REQUESTS,
             "deadline_exceeded" => StatusCode::GATEWAY_TIMEOUT,

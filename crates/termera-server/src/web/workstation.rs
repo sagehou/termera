@@ -140,11 +140,12 @@ pub(crate) fn watch_expiry(web: &Arc<Web>) {
     for (&owner, &(_, expires)) in &service.accounts {
         if let Some(at) = expires {
             let state = web.clone();
-            web.tasks.spawn(async move{
-                while now()<at {
-                    tokio::select!{
-                        _=state.stop.cancelled()=>return,
-                        _=tokio::time::sleep(Duration::from_secs(at.saturating_sub(now()).min(3600)))=>{}
+            web.tasks.spawn(async move {
+                while now() < at {
+                    let remaining = at.saturating_sub(now()).min(3600);
+                    tokio::select! {
+                        _ = state.stop.cancelled() => return,
+                        _ = tokio::time::sleep(Duration::from_secs(remaining)) => {}
                     }
                 }
                 state.revoke(owner);

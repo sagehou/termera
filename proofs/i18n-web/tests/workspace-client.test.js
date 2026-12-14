@@ -344,6 +344,10 @@ test('isolates stale socket events across reconnect and close and never resends 
   first.bufferedAmount = 0;
   assert.deepEqual(stream.sendInput('pwd'), { ok: true, byteLength: 4 });
   assert.equal(first.sent.length, 1);
+  assert.deepEqual(stream.sendRaw('界'), {ok:true, byteLength:3});
+  assert.equal(new TextDecoder().decode(first.sent[1]), '界');
+  stream.resize(110,35);
+  assert.deepEqual(JSON.parse(first.sent[2]), {kind:'terminal.resize',columns:110,rows:35});
 
   // Reconnect isolates first socket; late events from first socket are ignored and nothing is resent.
   stream.connect(SAMPLE_TOKEN);
