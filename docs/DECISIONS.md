@@ -84,7 +84,7 @@ Termera will establish its own information architecture, visual language, naviga
 
 **Status:** Accepted
 
-M0 uses reproducible builds, automated proofs, license reviews and synthetic measurements to make integration decisions. Record an owner and fallback for each remaining capability gap. P22 owns matched hardware measurements and P23 owns device-specific release checks. [Execution order](EXECUTION_ORDER.md)
+M0 uses reproducible builds, automated proofs, license reviews and synthetic measurements to make integration decisions. Record an owner and fallback for each remaining capability gap. P22 and P23 recorded the original measurement and device gaps. P24G carries forward those applicable to the first release. [Execution order](EXECUTION_ORDER.md)
 
 
 ## ADR-010: Shared internationalization and environment-aware locale selection

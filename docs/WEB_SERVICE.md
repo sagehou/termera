@@ -2,6 +2,12 @@
 
 Termera Web serves the Svelte workspace and its versioned API from one origin. It reuses the shared Rust application, session manager, SQLite store and SSH provider. [P14 / #11](https://github.com/sagehou/termera/issues/11) · [API v1 and streaming contract](evidence/m0/web/README.md#api-v1)
 
+## Production boundary
+
+The [P24 audit](evidence/p24/README.md) separates the current service from the independent workstation target. P24C owns browser profiles, permissions, VT and files. P24E and F own data, infrastructure and AI views. Assistant routes alone do not expose tools to browser users.
+
+For P24H rehearse a stopped backup of state and principals with the original passphrase held separately in protected storage. Restore to an empty host using the recorded image digest and account IDs. Check permissions, health, HTTPS and WebSocket upgrades, profile ownership, an authorized new login and cross-tenant denial before cutover. A stream can reattach only while its session remains alive. Record restart, rollback and recovery times in [P24 evidence](evidence/p24/README.md).
+
 ## Provision an installation
 
 The current service gives each account an isolated set of operator-approved SSH connections. The browser can list those profiles, open a password-authenticated SSH session, send text, reconnect the stream and end the session. The workspace only offers capabilities returned by the server. The terminal currently displays bounded text output. [Feature matrix](FEATURE_PARITY.md)

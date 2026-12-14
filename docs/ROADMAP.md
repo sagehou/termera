@@ -1,8 +1,14 @@
 # Roadmap
 
-Work is ordered by dependency and priority. GitHub issue numbers are permanent; issue titles use `[P01]` through `[P23]` plus `[P10A]` for localization and `[P10B]` for product UX/platform specification to show the recommended execution order.
+## P24 — First Production Release
 
-See [Execution order and dependency map](EXECUTION_ORDER.md) for the complete ordered list, hard prerequisites, parallel tracks, fallback rules, and lightweight CI policy.
+[Milestone](https://github.com/sagehou/termera/milestone/1) · [Tracker](https://github.com/sagehou/termera/issues/79) · [Audit](evidence/p24/README.md) · [Dependency map](EXECUTION_ORDER.md)
+
+1. Resolve shared safety defects. Integrate Windows x64 first, Docker Web and Android ARM64 in parallel where independent.
+2. Deliver database and infrastructure workflows on Windows and Web, plus scoped AI assistance across the three clients.
+3. Accept real workflows, resource baselines and recovery. Release signed artifacts with source and notices after owner approval.
+
+The [P0 matrix](PLATFORM_CAPABILITIES.md) governs this release. P1 and P2 remain follow-ups. Keep compatibility code and tests. The M0–M6 sections record the original program and its broader ambitions, including goals still open after P23.
 
 ## M0 — Engineering foundations and risk retirement
 
@@ -72,4 +78,4 @@ P01 engineering bootstrap and P10B product UX specification start in parallel. M
 
 **Exit:** supported platform builds and feature matrix are verified; release checklist is complete.
 
-P23 prepares the release without shipping one. The operator procedure, the signing and Corresponding Source obligations, the upgrade, rollback, import and recovery steps, the diagnostics limits and the support policy are in [RELEASE.md](RELEASE.md). The hosted coverage per target and the open device, signing and legal items are in [the P23 evidence](evidence/p23/README.md). The gate stays open until those items are closed.
+[P23](evidence/p23/README.md) closed with a readiness inventory. [P24 release gates](RELEASE.md) carry forward applicable work.

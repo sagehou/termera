@@ -402,6 +402,8 @@ The native and Web workbench UI, virtualized table rendering, query-editor contr
 
 ## Next increments
 
+P24E starts with PostgreSQL on Windows and Web. Test the complete path from a protected profile to a cancellable query and bounded results before extending the UI to additional engines. [P24 delivery order](EXECUTION_ORDER.md#p24-delivery-order)
+
 1. Route saved database profiles and `Capability::Database` through the shared application boundary.
 2. Add the native and Web workbench views that consume `SchemaNavigator`, `ResultGrid`, `QueryHistory`, transactions and row mutations.
 3. Add custom CA and client-certificate profile fields, then positive TLS fixtures for every network engine.

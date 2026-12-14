@@ -48,7 +48,7 @@ The native Settings surface lists the manifest's languages instead of a hardcode
 
 ## Update channel requirements
 
-The update channel itself belongs to P23 [#20](https://github.com/sagehou/termera/issues/20). P21 records the requirements that the settings and sync model impose:
+Automatic updates remain outside the [P24 release gate](RELEASE.md#p23-disposition-for-p24). P21 records the requirements that the settings and sync model impose:
 
 - An update payload is authenticated with a platform release signature and a manifest signature before installation.
 - The manifest names the exact version, channel, platform, architecture and artifact digest. A downgrade without an explicit operator decision is refused.
