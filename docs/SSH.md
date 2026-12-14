@@ -27,3 +27,7 @@ cargo test --locked -p termera-storage
 ```
 
 The integration tests use disposable loopback SSH servers. They cover authentication, host-key rejection and rotation, one-hop proxying, local and remote forwarding, SOCKS5, the SFTP channel, credential-safe diagnostics, cancellation, timeouts and recovery with a fresh session after network loss. Linux runs the selected-key test with a temporary OpenSSH agent. CI also exercises desktop workspace builds and Android ARM64 compilation.
+
+## Windows terminal login
+
+The [native shell](NATIVE_SHELL.md) inspects the host key before requesting authentication. First contact requires explicit fingerprint confirmation. A changed pin blocks authentication. Files and terminals share owner-scoped trust. A typed secret belongs to one connector and one profile snapshot. Its temporary reference never replaces the saved SQLite credential. Changing the saved target drops its credential reference. Supply a fresh secret for a different account. Cancelling a prompt discards the attempt. Reconnect requires a fresh login.

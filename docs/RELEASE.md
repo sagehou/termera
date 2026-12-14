@@ -6,7 +6,7 @@
 
 | Artifact | Target | Required inputs |
 |---|---|---|
-| Signed installer and executables | Windows x64 | Locked release build with live SSH, local PTY, Ghostty and all P0 workspaces enabled. The shell-only evaluation command is insufficient. |
+| Signed installer and executables | Windows x64 | Locked release build with live SSH, local PTY, Ghostty and all P0 workspaces enabled. Evaluation packages still need installer and signing checks. |
 | Release APK | Android ARM64 | Production feature set, ARM64 native libraries, owner-managed release keystore and upgrade-compatible identity |
 | Service image | Linux amd64 | Pinned base, service target of proofs/web/Dockerfile, browser bundle and persistent state. Add other architectures after validation. |
 | Corresponding Source and notices | Every artifact | Exact revision, build inputs, scripts, interface definitions and license materials |
@@ -89,7 +89,7 @@ beside a `.sha256` file:
 | Artifact | Built with | Signature |
 |---|---|---|
 | `linux-x64` | `cargo build --release --locked -p termera-native --features shell` | unsigned |
-| `windows-x64` | the same build on `windows-2025` | unsigned, no Authenticode timestamp |
+| `windows-x64` | `cargo build --release --locked -p termera-native --features terminal` on `windows-2025` with the pinned Ghostty DLL and license | unsigned, no Authenticode timestamp |
 | `macos-x64` | the same build on `macos-15-intel` | unsigned and not notarised |
 | `macos-arm64` | the same build on `macos-15` | unsigned and not notarised |
 | `android-arm64` | `scripts/android/build-debug-apk.sh aarch64-linux-android` | debug keystore |

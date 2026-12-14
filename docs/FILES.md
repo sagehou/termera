@@ -225,3 +225,7 @@ Each acceptance criterion in the P15 issue maps to a hosted check, so a claim of
 | Symlink and path traversal | The local provider denies symlink escape; every adapter rejects `.`, `..`, separators and control characters before a request | Covered |
 | Overwrite safety | Local, SFTP, SCP, WebDAV and S3 each have a no-overwrite publication path with a conflict test | Covered |
 | ZMODEM against rz/sz | [ZMODEM workflow](../.github/workflows/zmodem.yml) exercises both `sz` receive and `rz` send with real peers | Runtime interoperability tests in both directions. Live client acceptance pending |
+
+## Windows transfer acceptance
+
+Open the saved SSH profile in Files, check the host key and mount SFTP. Queue a copy in each direction. Cancel during progress, confirm no final destination was published, then retry to a free name. Keep an existing destination intact on conflict. Compare the complete downloaded and uploaded bytes with the source. The [P24B fixture](evidence/p24/README.md#p24b-windows-workstation) exercises providers and transfer cancellation separately from Slint window tests.

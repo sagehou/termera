@@ -57,23 +57,23 @@ PLATFORMS = {
         label="Linux x64",
         suffix=".tar.gz",
         build="cargo build --release --locked -p termera-native --features shell",
-        features="workspace, Files and preview sessions; the optional `terminal` and `remote-desktop` features are not enabled",
+        features="workspace and Files; terminal fixtures only in smoke mode",
         requires="an X11 or Wayland session, Fontconfig, and the D-Bus library for Secret Service",
         signature="unsigned (no code signing on Linux)",
     ),
     "windows-x64": Platform(
         label="Windows x64",
         suffix=".zip",
-        build="cargo build --release --locked -p termera-native --features shell",
-        features="workspace, Files and preview sessions; the optional `terminal` and `remote-desktop` features are not enabled",
-        requires="Windows 10 or later on x64",
+        build="cargo build --release --locked -p termera-native --features terminal",
+        features="Ghostty VT, SSH, PowerShell and CMD via ConPTY, workspace and Files",
+        requires="Windows x64 with ConPTY and the included ghostty-vt.dll beside termera.exe",
         signature="unsigned (no Authenticode signature and no timestamp counter-signature)",
     ),
     "macos-x64": Platform(
         label="macOS Intel",
         suffix=".zip",
         build="cargo build --release --locked -p termera-native --features shell",
-        features="workspace, Files and preview sessions; the optional `terminal` and `remote-desktop` features are not enabled",
+        features="workspace and Files; terminal fixtures only in smoke mode",
         requires="macOS 12 or later on Intel",
         signature="unsigned and not notarised (no Developer ID, no stapled ticket)",
     ),
@@ -81,7 +81,7 @@ PLATFORMS = {
         label="macOS Apple Silicon",
         suffix=".zip",
         build="cargo build --release --locked -p termera-native --features shell",
-        features="workspace, Files and preview sessions; the optional `terminal` and `remote-desktop` features are not enabled",
+        features="workspace and Files; terminal fixtures only in smoke mode",
         requires="macOS 12 or later on Apple Silicon",
         signature="unsigned and not notarised (no Developer ID, no stapled ticket)",
     ),
@@ -232,6 +232,10 @@ def package(platform, version, commit, inputs, output_dir, root: Path = ROOT) ->
         if not pattern.match(value):
             raise ValueError(f"invalid {label}: {value}")
     members = collect(inputs, root)
+    if platform == "windows-x64":
+        required = {"termera.exe", "ghostty-vt.dll", "GHOSTTY-LICENSE"}
+        if required.difference(name for name, _ in members):
+            raise ValueError("Windows builds require the executable, Ghostty DLL and license")
     files = entries(members, notice(platform, version, commit, outputs(members)))
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)

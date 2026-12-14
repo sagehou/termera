@@ -64,7 +64,7 @@ class NoticeTests(unittest.TestCase):
     def test_the_notice_states_the_signature_and_the_build_command(self):
         windows = package.notice("windows-x64", "0.1.0", COMMIT, ["termera.exe"])
         self.assertIn("unsigned", windows.lower())
-        self.assertIn("cargo build --release --locked -p termera-native --features shell", windows)
+        self.assertIn("cargo build --release --locked -p termera-native --features terminal", windows)
         android = package.notice("android-arm64", "0.1.0", COMMIT, ["termera-native.apk"])
         self.assertIn("debug-signed", android)
 
@@ -131,7 +131,16 @@ class ArchiveTests(unittest.TestCase):
         self.binary.write_bytes(b"\x7fELF payload")
 
     def build(self, platform, output="dist"):
-        return package.package(platform, "0.1.0", COMMIT, [self.binary], self.base / output, self.root)
+        inputs = [self.binary]
+        if platform == "windows-x64":
+            inputs = [self.base / name for name in ("termera.exe", "ghostty-vt.dll", "GHOSTTY-LICENSE")]
+            for path in inputs:
+                path.write_bytes(self.binary.read_bytes())
+        return package.package(platform, "0.1.0", COMMIT, inputs, self.base / output, self.root)
+
+    def test_windows_requires_the_terminal_runtime(self):
+        with self.assertRaisesRegex(ValueError, "Ghostty DLL"):
+            package.package("windows-x64", "0.1.0", COMMIT, [self.binary], self.base, self.root)
 
     def readme(self, archive, platform):
         top = package.top_directory(platform, "0.1.0")
@@ -176,9 +185,9 @@ class ArchiveTests(unittest.TestCase):
         with zipfile.ZipFile(archive) as opened:
             self.assertEqual(
                 sorted(opened.namelist()),
-                sorted(f"{top}/{name}" for name in (package.README_NAME, self.binary.name, *package.LEGAL_FILES)),
+                sorted(f"{top}/{name}" for name in (package.README_NAME, "termera.exe", "ghostty-vt.dll", "GHOSTTY-LICENSE", *package.LEGAL_FILES)),
             )
-            self.assertEqual(opened.read(f"{top}/termera"), b"\x7fELF payload")
+            self.assertEqual(opened.read(f"{top}/termera.exe"), b"\x7fELF payload")
 
     def test_the_same_inputs_produce_the_same_bytes(self):
         first, _ = self.build("macos-arm64", "a")
@@ -188,9 +197,10 @@ class ArchiveTests(unittest.TestCase):
     def test_every_platform_embeds_the_same_notice(self):
         for platform in package.PLATFORMS:
             archive, _ = self.build(platform, platform)
+            files = ["GHOSTTY-LICENSE", "ghostty-vt.dll", "termera.exe"] if platform == "windows-x64" else ["termera"]
             self.assertEqual(
                 self.readme(archive, platform),
-                package.notice(platform, "0.1.0", COMMIT, ["termera"]).encode(),
+                package.notice(platform, "0.1.0", COMMIT, files).encode(),
             )
 
     def test_an_unknown_platform_is_rejected(self):

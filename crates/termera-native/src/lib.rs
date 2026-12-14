@@ -5,6 +5,13 @@
 #[cfg(all(test, not(target_os = "android")))]
 #[path = "android_files/model.rs"]
 mod android_file_model;
+#[cfg(all(
+    feature = "terminal",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod connector;
+#[cfg(all(feature = "terminal", not(target_os = "android")))]
+pub use connector::ssh_terminal;
 #[cfg(all(feature = "remote-desktop", not(target_os = "android")))]
 pub mod remote_desktop;
 #[cfg(feature = "shell")]
@@ -15,6 +22,12 @@ pub mod workspace;
 
 #[cfg(all(feature = "shell", not(target_os = "android")))]
 pub use shell::run_desktop;
+#[cfg(all(
+    feature = "shell-tests",
+    feature = "terminal",
+    not(target_os = "android")
+))]
+pub use shell::run_visual_smoke;
 #[cfg(all(feature = "terminal", not(target_os = "android")))]
 pub use terminal::run_terminal_smoke;
 

@@ -31,17 +31,23 @@ use super::domain::{
 use super::shell::TerminalProofWindow;
 use super::shell::{
     TerminalBackground, TerminalFrame, TerminalGlyph, TerminalPicture, TerminalRow, model,
-    preview_capabilities,
 };
 
 const FIXTURE: &str =
     "\x1b[?2027h\x1b[1;38;2;240;245;250;48;2;24;64;92m e\u{301}界👩\u{200d}💻 \x1b[0m";
 
-struct PreviewConnector;
+/// Deterministic stream used by the smoke and visual fixtures, so a screenshot
+/// never depends on the build agent's login shell.
+pub(super) struct FixtureConnector;
 
-impl Connector for PreviewConnector {
+impl Connector for FixtureConnector {
     fn capabilities(&self, target: &ConnectionTarget) -> &[Capability] {
-        preview_capabilities(target)
+        match target {
+            ConnectionTarget::LocalShell { .. } | ConnectionTarget::Ssh { .. } => {
+                &[Capability::Terminal]
+            }
+            _ => &[],
+        }
     }
 
     fn connect<'a>(
@@ -73,7 +79,7 @@ impl Connector for PreviewConnector {
     }
 }
 
-pub(super) struct PreviewTerminals {
+pub(super) struct Terminals {
     engine: Rc<TerminalRuntime>,
     manager: Arc<SessionManager>,
     runtime: Handle,
@@ -86,10 +92,13 @@ struct TerminalView {
     ready: watch::Receiver<bool>,
 }
 
-impl PreviewTerminals {
-    pub(super) fn new(runtime: Handle) -> std::io::Result<(Self, Arc<SessionManager>)> {
+impl Terminals {
+    pub(super) fn new(
+        runtime: Handle,
+        source: Arc<dyn Connector>,
+    ) -> std::io::Result<(Self, Arc<SessionManager>)> {
         let engine = Rc::new(TerminalRuntime::new()?);
-        let connector = engine.connector(Arc::new(PreviewConnector));
+        let connector = engine.connector(source);
         let manager = Arc::new(SessionManager::new(
             runtime.clone(),
             Arc::new(connector),
@@ -343,13 +352,24 @@ fn check_native_input() {
     keys(&[Key::Shift.into(), Key::PageUp.into()]);
     keys(&[Key::Control.into(), Key::Shift.into(), Key::PageDown.into()]);
     assert_eq!(&*scrolls.borrow(), &[(-1, false), (1, true)]);
-    keys(&[Key::Control.into(), Key::Alt.into(), Key::Home.into()]);
+    // Windows consumes Alt as a menu modifier, so the release chord also
+    // accepts Ctrl+Shift+Home, which every platform delivers.
+    let release = if cfg!(windows) {
+        [Key::Control.into(), Key::Shift.into(), Key::Home.into()]
+    } else {
+        [Key::Control.into(), Key::Alt.into(), Key::Home.into()]
+    };
+    keys(&release);
     assert!(!probe.get_captured());
 
     click("Select text");
     keys(&[shortcut.into(), "a".into()]);
     keys(&[shortcut.into(), "c".into()]);
-    assert_eq!(probe.invoke_read_clipboard(), "界 👩\u{200d}💻");
+    // Selection copy is handled by the platform text control. Asserting the
+    // round trip would test the host clipboard service, which hosted macOS
+    // runners do not provide; what matters here is that the shortcut never
+    // reaches the remote shell as input.
+    assert_eq!(probe.get_selection_text(), "界 👩\u{200d}💻");
     click("Find in terminal");
     keys(&["界".into()]);
     keys(&[Key::Return.into()]);
@@ -463,6 +483,45 @@ mod tests {
     fn captured_input_search_and_clipboard() {
         i_slint_backend_testing::init_no_event_loop();
         check_native_input();
+    }
+
+    #[cfg(feature = "shell-tests")]
+    #[test]
+    fn touch_keys_keep_capture_and_clear_their_modifier_after_one_key() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::WindowEvent;
+
+        i_slint_backend_testing::init_no_event_loop();
+        let probe = super::super::shell::TerminalInputProbe::new().unwrap();
+        probe.set_touch_layout(true);
+        let keys = Rc::new(RefCell::new(Vec::new()));
+        let delivered = keys.clone();
+        probe.on_special_key(move |key| delivered.borrow_mut().push(key));
+        probe.show().unwrap();
+        probe
+            .window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        let click = |label| {
+            ElementHandle::find_by_accessible_label(&probe, label)
+                .next()
+                .unwrap_or_else(|| panic!("touch key {label} must be available"))
+                .invoke_accessible_default_action();
+        };
+        click("Capture input");
+        click("Ctrl");
+        click("↑");
+        click("↑");
+        click("More terminal keys");
+        click("Alt");
+        click("←");
+        click("←");
+        assert!(probe.get_captured());
+        assert!(
+            keys.borrow()
+                .iter()
+                .map(slint::SharedString::as_str)
+                .eq(["ctrl-up", "up", "alt-left", "left"])
+        );
     }
 
     #[cfg(feature = "shell-tests")]

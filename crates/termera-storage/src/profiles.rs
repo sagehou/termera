@@ -5,8 +5,8 @@ use std::num::NonZeroU16;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use termera_domain::{
-    CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, LocalePreference,
-    Owner, RequestContext, SecretRef, Store,
+    CapabilityFuture, ConnectionId, ConnectionProfile, ConnectionTarget, Error, LocalShellKind,
+    LocalePreference, Owner, RequestContext, SecretRef, Store,
 };
 
 use crate::{SqliteStore, database::database_error};
@@ -14,17 +14,79 @@ use crate::{SqliteStore, database::database_error};
 pub(crate) const MAX_PROFILES: usize = 512;
 const MAX_METADATA_BYTES: usize = 4096;
 
+/// The persisted spelling of a local shell choice. An unknown value falls back
+/// to the host default rather than rejecting the whole saved profile.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum StoredShell {
+    #[default]
+    Default,
+    Bash,
+    PowerShell,
+    Cmd,
+}
+
+impl From<LocalShellKind> for StoredShell {
+    fn from(shell: LocalShellKind) -> Self {
+        match shell {
+            LocalShellKind::Default => Self::Default,
+            LocalShellKind::Bash => Self::Bash,
+            LocalShellKind::PowerShell => Self::PowerShell,
+            LocalShellKind::Cmd => Self::Cmd,
+        }
+    }
+}
+
+impl From<StoredShell> for LocalShellKind {
+    fn from(shell: StoredShell) -> Self {
+        match shell {
+            StoredShell::Default => Self::Default,
+            StoredShell::Bash => Self::Bash,
+            StoredShell::PowerShell => Self::PowerShell,
+            StoredShell::Cmd => Self::Cmd,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProfileMetadata {
     name: String,
     target: Target,
+    /// Added after the first schema. Older documents decode with no organization.
+    #[serde(default, skip_serializing_if = "Organization::is_empty")]
+    organization: Organization,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Organization {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    favorite: bool,
+}
+
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl Organization {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.group.is_none() && self.tags.is_empty() && !self.favorite
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "protocol", rename_all = "snake_case", deny_unknown_fields)]
 enum Target {
-    LocalShell,
+    #[serde(rename = "local_shell")]
+    LocalShell {
+        #[serde(default)]
+        shell: StoredShell,
+    },
     Ssh {
         host: String,
         port: NonZeroU16,
@@ -74,7 +136,9 @@ enum Target {
 impl ProfileMetadata {
     pub(crate) fn from_profile(profile: &ConnectionProfile) -> Self {
         let target = match profile.target() {
-            ConnectionTarget::LocalShell => Target::LocalShell,
+            ConnectionTarget::LocalShell { shell } => Target::LocalShell {
+                shell: StoredShell::from(*shell),
+            },
             ConnectionTarget::Ssh {
                 host,
                 port,
@@ -144,6 +208,11 @@ impl ProfileMetadata {
         Self {
             name: profile.name().to_owned(),
             target,
+            organization: Organization {
+                group: profile.organization().group().map(str::to_owned),
+                tags: profile.organization().tags().to_vec(),
+                favorite: profile.organization().favorite(),
+            },
         }
     }
 
@@ -153,7 +222,9 @@ impl ProfileMetadata {
         credential: Option<SecretRef>,
     ) -> Result<ConnectionProfile, Error> {
         let target = match self.target {
-            Target::LocalShell => ConnectionTarget::LocalShell,
+            Target::LocalShell { shell } => ConnectionTarget::LocalShell {
+                shell: shell.into(),
+            },
             Target::Ssh {
                 host,
                 port,
@@ -211,7 +282,14 @@ impl ProfileMetadata {
                 access_key,
             },
         };
-        ConnectionProfile::new(id, self.name, target, credential)
+        let organization = termera_domain::ConnectionOrganization::with_favorite(
+            self.organization.group,
+            self.organization.tags,
+            self.organization.favorite,
+        )
+        .map_err(|_| Error::Internal)?;
+        ConnectionProfile::new_with_organization(id, self.name, target, credential, organization)
+            .map_err(|_| Error::Internal)
     }
 }
 
@@ -238,6 +316,29 @@ impl Store for SqliteStore {
     ) -> CapabilityFuture<'a, ()> {
         Box::pin(self.write(request, move |db, owner| {
             save_connection(db, owner, &profile)
+        }))
+    }
+
+    fn delete_connection<'a>(
+        &'a self,
+        request: RequestContext<'a>,
+        id: ConnectionId,
+    ) -> CapabilityFuture<'a, ()> {
+        Box::pin(self.write(request, move |db, owner| {
+            let changed = db
+                .execute(
+                    "DELETE FROM connection_profiles WHERE tenant = ?1 AND user = ?2 AND id = ?3",
+                    params![
+                        owner.tenant_id.to_string(),
+                        owner.user_id.to_string(),
+                        id.to_string()
+                    ],
+                )
+                .map_err(database_error)?;
+            if changed == 0 {
+                return Err(Error::NotFound);
+            }
+            Ok(())
         }))
     }
 
@@ -394,4 +495,103 @@ pub(crate) fn connection_exists(
         |row| row.get(0),
     )
     .map_err(database_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile_with(name: &str, group: Option<&str>, tags: &[&str]) -> ConnectionProfile {
+        let organization = termera_domain::ConnectionOrganization::new(
+            group.map(str::to_owned),
+            tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        )
+        .unwrap();
+        ConnectionProfile::new_with_organization(
+            ConnectionId::new(7).unwrap(),
+            name.to_owned(),
+            ConnectionTarget::Ssh {
+                host: "host.example".into(),
+                port: NonZeroU16::new(22).unwrap(),
+                username: Some("deploy".into()),
+            },
+            None,
+            organization,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn organization_round_trips_and_stays_bounded() {
+        let profile = profile_with("prod", Some("Production"), &["web", "eu"]);
+        let metadata = ProfileMetadata::from_profile(&profile);
+        let json = serde_json::to_string(&metadata).unwrap();
+        let decoded: ProfileMetadata = serde_json::from_str(&json).unwrap();
+        let restored = decoded.into_profile(profile.id(), None).unwrap();
+        assert_eq!(restored.organization().group(), Some("Production"));
+        assert_eq!(restored.organization().tags(), ["web", "eu"]);
+        assert!(!restored.organization().favorite());
+        assert!(json.contains("Production"));
+    }
+
+    #[test]
+    fn documents_without_organization_still_decode() {
+        let legacy =
+            r#"{"name":"old","target":{"protocol":"ssh","host":"h","port":22,"username":null}}"#;
+        let decoded: ProfileMetadata = serde_json::from_str(legacy).unwrap();
+        let profile = decoded
+            .into_profile(ConnectionId::new(9).unwrap(), None)
+            .unwrap();
+        assert_eq!(profile.organization().group(), None);
+        assert!(profile.organization().tags().is_empty());
+        assert!(!profile.organization().favorite());
+    }
+
+    #[test]
+    fn local_shell_choice_round_trips_and_legacy_rows_default() {
+        for shell in [
+            LocalShellKind::Default,
+            LocalShellKind::Bash,
+            LocalShellKind::PowerShell,
+            LocalShellKind::Cmd,
+        ] {
+            let profile = ConnectionProfile::new(
+                ConnectionId::new(3).unwrap(),
+                "Local".into(),
+                ConnectionTarget::LocalShell { shell },
+                None,
+            )
+            .unwrap();
+            let json = serde_json::to_string(&ProfileMetadata::from_profile(&profile)).unwrap();
+            let restored: ProfileMetadata = serde_json::from_str(&json).unwrap();
+            assert_eq!(
+                restored.into_profile(profile.id(), None).unwrap().target(),
+                &ConnectionTarget::LocalShell { shell }
+            );
+        }
+        // A profile saved before shells were selectable has no `shell` field.
+        let legacy = r#"{"name":"old","target":{"protocol":"local_shell"}}"#;
+        let decoded: ProfileMetadata = serde_json::from_str(legacy).unwrap();
+        assert_eq!(
+            decoded
+                .into_profile(ConnectionId::new(4).unwrap(), None)
+                .unwrap()
+                .target(),
+            &ConnectionTarget::LocalShell {
+                shell: LocalShellKind::Default
+            }
+        );
+    }
+
+    #[test]
+    fn organization_rejects_control_characters_and_excess_entries() {
+        assert!(
+            termera_domain::ConnectionOrganization::new(Some("bad\nname".into()), Vec::new())
+                .is_err()
+        );
+        let too_many: Vec<String> = (0..=termera_domain::ConnectionOrganization::MAX_TAGS)
+            .map(|index| format!("t{index}"))
+            .collect();
+        assert!(termera_domain::ConnectionOrganization::new(None, too_many).is_err());
+    }
 }

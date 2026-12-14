@@ -61,7 +61,7 @@ macOS, Linux desktop and Windows ARM64 retain compatibility paths outside the re
 
 ## Development status
 
-Main has a Slint shell, integrated desktop file operations, Android folder browsing and a browser client for provisioned SSH sessions. Native terminals use preview sessions. Database, infrastructure and AI services still need product views. [Evaluation builds](docs/RELEASE.md#test-builds) are for testing only.
+Main has a Slint shell, integrated desktop file operations, Android folder browsing and a browser client for provisioned SSH sessions. The Windows terminal build connects saved SSH profiles and runs PowerShell and CMD through ConPTY. [Windows acceptance](docs/evidence/p24/README.md#p24b-windows-workstation) remains open. Database, infrastructure and AI services still need product views. [Evaluation builds](docs/RELEASE.md#test-builds) are for testing only.
 
 Start with [contributor checks](AGENTS.md#local-checks) and the [P24 dependency map](docs/EXECUTION_ORDER.md).
 

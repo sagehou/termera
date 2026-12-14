@@ -419,7 +419,7 @@ impl From<AvailableConnection> for Connection {
     fn from(connection: AvailableConnection) -> Self {
         let profile = connection.profile;
         let protocol = match profile.target() {
-            ConnectionTarget::LocalShell => "local_shell",
+            ConnectionTarget::LocalShell { .. } => "local_shell",
             ConnectionTarget::Ssh { .. } => "ssh",
             ConnectionTarget::Vnc { .. } => "vnc",
             ConnectionTarget::Rdp { .. } => "rdp",

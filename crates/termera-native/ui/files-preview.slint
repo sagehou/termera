@@ -20,12 +20,13 @@ component PreviewContentEditor inherits VerticalLayout {
     in property <bool> editor-read-only: true;
     in property <bool> interactive: true;
     in property <int> focus-revision: 0;
+    in property <bool> compact: false;
     in-out property <string> content;
 
     vertical-stretch: 1;
     horizontal-stretch: 1;
     min-width: 0px;
-    min-height: 72px;
+    min-height: root.compact ? 48px : 72px;
 
     changed focus-revision => {
         if root.focus-revision > 0 && root.interactive && !root.editor-read-only {
@@ -37,7 +38,7 @@ component PreviewContentEditor inherits VerticalLayout {
         vertical-stretch: 1;
         horizontal-stretch: 1;
         min-width: 0px;
-        min-height: 72px;
+        min-height: root.compact ? 48px : 72px;
         read-only: root.editor-read-only;
         enabled: root.interactive;
         text <=> root.content;
@@ -349,6 +350,7 @@ export component FilesPreview inherits Rectangle {
                 editor-read-only: !root.editing || root.busy;
                 interactive: root.interactive;
                 focus-revision: root.content-focus-revision;
+                compact: root.compact;
                 content <=> root.content;
             }
 

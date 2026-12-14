@@ -14,7 +14,7 @@ mod preview;
 #[path = "files_view/preview_smoke.rs"]
 mod preview_smoke;
 #[path = "files_view/remote.rs"]
-mod remote;
+pub(super) mod remote;
 #[path = "files_view/scp.rs"]
 mod scp;
 #[path = "files_view/selection.rs"]
@@ -872,7 +872,7 @@ fn browse_request(owner: Owner) -> RequestContext<'static> {
     RequestContext::new(owner, Instant::now() + BROWSE_TIMEOUT, &|| false)
 }
 
-fn mount(window: &ShellWindow, gui: &Gui, path: PathBuf) {
+pub(super) fn mount(window: &ShellWindow, gui: &Gui, path: PathBuf) {
     let (owner, runtime, remote) = {
         let shell = gui.borrow();
         if shell.files.browsing_blocked() {
@@ -955,7 +955,7 @@ pub(super) fn select_remote(window: &ShellWindow, gui: &Gui, id: ConnectionId) {
         ConnectionTarget::S3 { access_key, .. } => access_key,
         ConnectionTarget::Rdp { username, .. } => username,
         ConnectionTarget::X11 { username, .. } => username.as_deref().unwrap_or_default(),
-        ConnectionTarget::LocalShell
+        ConnectionTarget::LocalShell { .. }
         | ConnectionTarget::Vnc { .. }
         | ConnectionTarget::Spice { .. } => return,
     };

@@ -409,7 +409,8 @@ GhosttyResult termera_vt_memory(const Vt *vt, uint64_t *grid, uint64_t *images) 
     return GHOSTTY_SUCCESS;
 }
 
-GhosttyResult termera_vt_key(Vt *vt, uint8_t key, uint8_t *bytes, size_t cap, size_t *len) {
+GhosttyResult termera_vt_key(Vt *vt, uint8_t key, uint8_t letter, bool control, bool alt,
+                            uint8_t *bytes, size_t cap, size_t *len) {
     GhosttyKeyEncoder encoder = NULL;
     GhosttyKeyEvent event = NULL;
     const GhosttyKey keys[] = {
@@ -417,13 +418,27 @@ GhosttyResult termera_vt_key(Vt *vt, uint8_t key, uint8_t *bytes, size_t cap, si
         GHOSTTY_KEY_ARROW_DOWN, GHOSTTY_KEY_ARROW_LEFT, GHOSTTY_KEY_ARROW_RIGHT,
         GHOSTTY_KEY_HOME, GHOSTTY_KEY_END, GHOSTTY_KEY_PAGE_UP, GHOSTTY_KEY_PAGE_DOWN,
         GHOSTTY_KEY_INSERT, GHOSTTY_KEY_DELETE, GHOSTTY_KEY_TAB,
+        GHOSTTY_KEY_F1, GHOSTTY_KEY_F2, GHOSTTY_KEY_F3, GHOSTTY_KEY_F4,
+        GHOSTTY_KEY_F5, GHOSTTY_KEY_F6, GHOSTTY_KEY_F7, GHOSTTY_KEY_F8,
+        GHOSTTY_KEY_F9, GHOSTTY_KEY_F10, GHOSTTY_KEY_F11, GHOSTTY_KEY_F12,
     };
-    if (key >= sizeof(keys) / sizeof(keys[0])) return GHOSTTY_INVALID_VALUE;
+    if (!letter && key >= sizeof(keys) / sizeof(keys[0])) return GHOSTTY_INVALID_VALUE;
+    if (letter && (letter < 'a' || letter > 'z')) return GHOSTTY_INVALID_VALUE;
+    GhosttyKey physical = letter ? (GhosttyKey)(GHOSTTY_KEY_A + letter - 'a') : keys[key];
+    GhosttyMods mods = (control ? GHOSTTY_MODS_CTRL : 0) | (alt ? GHOSTTY_MODS_ALT : 0);
     TRY(ghostty_key_encoder_new(NULL, &encoder));
     GhosttyResult code = ghostty_key_event_new(NULL, &event);
     if (code == GHOSTTY_SUCCESS) code = ghostty_key_encoder_set_from_terminal(encoder, vt->terminal);
     if (code == GHOSTTY_SUCCESS) code = ghostty_key_event_set_action(event, GHOSTTY_KEY_ACTION_PRESS);
-    if (code == GHOSTTY_SUCCESS) code = ghostty_key_event_set_key(event, keys[key]);
+    if (code == GHOSTTY_SUCCESS) code = ghostty_key_event_set_key(event, physical);
+    if (code == GHOSTTY_SUCCESS) code = ghostty_key_event_set_mods(event, mods);
+    if (code == GHOSTTY_SUCCESS && letter) {
+        code = ghostty_key_event_set_unshifted_codepoint(event, letter);
+        if (code == GHOSTTY_SUCCESS) {
+            GhosttyString utf8 = { .ptr = &letter, .len = 1 };
+            code = ghostty_key_event_set_utf8(event, utf8);
+        }
+    }
     if (code == GHOSTTY_SUCCESS) code = ghostty_key_encoder_encode(encoder, event, bytes, cap, len);
     ghostty_key_event_free(event);
     ghostty_key_encoder_free(encoder);

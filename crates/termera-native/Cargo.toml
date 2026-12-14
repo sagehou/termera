@@ -14,20 +14,21 @@ path = "src/main.rs"
 required-features = ["shell"]
 
 [features]
-shell = ["dep:getrandom", "dep:jni", "dep:slint", "dep:slint-build", "dep:termera-files", "dep:termera-i18n", "dep:termera-protocols", "dep:termera-security", "dep:termera-storage", "dep:tokio", "dep:tokio-util"]
-shell-tests = ["shell", "dep:i-slint-backend-testing", "dep:i-slint-core", "dep:tempfile"]
+shell = ["dep:getrandom", "dep:jni", "dep:slint", "dep:slint-build", "dep:termera-files", "dep:termera-i18n", "dep:termera-protocols", "dep:termera-security", "dep:termera-settings", "dep:termera-storage", "dep:tokio", "dep:tokio-util"]
+shell-tests = ["shell", "dep:i-slint-backend-testing", "dep:i-slint-core", "dep:png", "dep:tempfile"]
 android-files-smoke = ["shell"]
 remote-desktop = ["shell", "dep:termera-remote"]
-terminal = ["shell", "dep:termera-session", "dep:termera-terminal", "dep:url", "tokio/rt-multi-thread", "tokio/time"]
+terminal = ["shell", "dep:termera-session", "dep:termera-terminal", "dep:url", "dep:pty-process", "dep:portable-pty", "tokio/rt-multi-thread", "tokio/time"]
 
 [dependencies]
 getrandom = { version = "0.4.3", optional = true }
-i-slint-backend-testing = { version = "1.19.1", optional = true }
+i-slint-backend-testing = { version = "1.19.1", features = ["renderer-software"], optional = true }
 i-slint-core = { version = "1.19.1", default-features = false, optional = true }
 termera-core.workspace = true
 termera-i18n = { workspace = true, optional = true }
 termera-remote = { path = "../termera-remote", optional = true }
 termera-session = { workspace = true, optional = true }
+termera-settings = { workspace = true, optional = true }
 termera-storage = { path = "../termera-storage", optional = true }
 termera-terminal = { path = "../termera-terminal", features = ["runtime"], optional = true }
 tokio = { version = "1.54.1", features = ["rt"], optional = true }
@@ -37,13 +38,22 @@ url = { version = "2.5.9", optional = true }
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"], optional = true }
 sys-locale = "0.3.2"
 
+[target.'cfg(windows)'.dependencies]
+# ConPTY is the only supported Windows pseudo-console API; older consoles fall
+# back to Unsupported rather than a pipe that cannot carry a TUI.
+portable-pty = { version = "0.9.0", optional = true }
+
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+png = { version = "0.18.1", optional = true }
 tempfile = { version = "3.27.0", optional = true }
 termera-files = { path = "../termera-files", optional = true }
 termera-protocols = { path = "../termera-protocols", optional = true }
 termera-security = { path = "../termera-security", optional = true }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"], optional = true }
 tokio-util = { version = "0.7.20", features = ["rt"], optional = true }
+
+[target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
+pty-process = { version = "0.5.4", features = ["async"], optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.22.4", optional = true }

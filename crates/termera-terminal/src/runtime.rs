@@ -30,7 +30,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     Screen, Viewport,
-    ghostty::{Error as VtError, Key, Limits, MouseButtonEvent, SearchMatch, Snapshot},
+    ghostty::{Error as VtError, Key, KeyInput, Limits, MouseButtonEvent, SearchMatch, Snapshot},
     zmodem::{self, Kind, ZmodemFile, ZmodemSink, ZmodemStatus},
 };
 
@@ -46,21 +46,39 @@ type Sessions = Arc<Mutex<BTreeMap<(Owner, SessionId), Entry>>>;
 #[derive(Clone)]
 pub enum TerminalInput {
     Key(Key),
+    ModifiedKey {
+        key: KeyInput,
+        control: bool,
+        alt: bool,
+    },
     Commit(String),
     Paste(String),
     Focus(bool),
     Interrupt,
-    MousePress { x: f32, y: f32 },
+    MousePress {
+        x: f32,
+        y: f32,
+    },
     MouseButton(MouseButtonEvent),
-    Resize { columns: u16, rows: u16 },
-    Scroll { delta: i32, prompts: bool },
+    Resize {
+        columns: u16,
+        rows: u16,
+    },
+    Scroll {
+        delta: i32,
+        prompts: bool,
+    },
 }
 
 impl TerminalInput {
     pub fn can_broadcast(&self) -> bool {
         matches!(
             self,
-            Self::Commit(_) | Self::Paste(_) | Self::Key(_) | Self::Interrupt
+            Self::Commit(_)
+                | Self::Paste(_)
+                | Self::Key(_)
+                | Self::ModifiedKey { .. }
+                | Self::Interrupt
         ) && self.validate().is_ok()
     }
 
@@ -77,6 +95,15 @@ impl TerminalInput {
     }
 
     pub fn parse_key(name: &str) -> Option<Self> {
+        let (control, alt, name) = if let Some(name) = name.strip_prefix("ctrl-alt-") {
+            (true, true, name)
+        } else if let Some(name) = name.strip_prefix("ctrl-") {
+            (true, false, name)
+        } else if let Some(name) = name.strip_prefix("alt-") {
+            (false, true, name)
+        } else {
+            (false, false, name)
+        };
         let key = match name {
             "enter" => Key::Enter,
             "backspace" => Key::Backspace,
@@ -92,10 +119,40 @@ impl TerminalInput {
             "insert" => Key::Insert,
             "tab" => Key::Tab,
             "escape" => Key::Escape,
-            "interrupt" => return Some(Self::Interrupt),
+            "f1" => Key::F1,
+            "f2" => Key::F2,
+            "f3" => Key::F3,
+            "f4" => Key::F4,
+            "f5" => Key::F5,
+            "f6" => Key::F6,
+            "f7" => Key::F7,
+            "f8" => Key::F8,
+            "f9" => Key::F9,
+            "f10" => Key::F10,
+            "f11" => Key::F11,
+            "f12" => Key::F12,
+            "interrupt" if !control && !alt => return Some(Self::Interrupt),
+            _ if (control || alt)
+                && name.len() == 1
+                && name.as_bytes()[0].is_ascii_alphabetic() =>
+            {
+                return Some(Self::ModifiedKey {
+                    key: KeyInput::Letter(name.as_bytes()[0]),
+                    control,
+                    alt,
+                });
+            }
             _ => return None,
         };
-        Some(Self::Key(key))
+        if control || alt {
+            Some(Self::ModifiedKey {
+                key: KeyInput::Named(key),
+                control,
+                alt,
+            })
+        } else {
+            Some(Self::Key(key))
+        }
     }
 }
 
@@ -715,6 +772,9 @@ fn prepare_input(
     };
     let bytes = match command.event {
         TerminalInput::Key(key) => screen.engine().key(key),
+        TerminalInput::ModifiedKey { key, control, alt } => {
+            screen.engine().encode_key(key, control, alt)
+        }
         TerminalInput::Commit(text) => Ok(text.into_bytes()),
         TerminalInput::Paste(text) => screen.engine().paste(&text),
         TerminalInput::Focus(active) => screen.engine().focus(active),

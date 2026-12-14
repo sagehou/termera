@@ -78,7 +78,9 @@ fn profile() -> ConnectionProfile {
     ConnectionProfile::new(
         ConnectionId::new(1).unwrap(),
         "Regression".into(),
-        ConnectionTarget::LocalShell,
+        ConnectionTarget::LocalShell {
+            shell: LocalShellKind::Default,
+        },
         None,
     )
     .unwrap()

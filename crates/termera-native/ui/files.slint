@@ -3,6 +3,7 @@
 import { Button, LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { FilesPreviewStrings } from "files-preview.slint";
 import { Theme } from "tokens.slint";
+import { AppButton } from "controls.slint";
 
 export enum FileSelectionAction {
     toggle,
@@ -933,13 +934,13 @@ component PaneActionSegment inherits Rectangle {
 
     private property <bool> active-state: root.action-enabled && (scope.has-focus || touch.has-hover);
 
-    min-height: root.compact ? 42px : 30px;
+    min-height: root.compact ? Theme.touch-height : Theme.pointer-target;
     min-width: root.equal-width ? 0px : label-layout.min-width;
     preferred-width: root.equal-width ? 0px : label-layout.preferred-width;
     horizontal-stretch: root.equal-width ? 1 : 0;
     clip: root.equal-width;
     background: root.active-state ? Theme.surface : transparent;
-    border-width: (root.action-enabled && scope.has-focus) ? 1px : 0px;
+    border-width: (root.action-enabled && scope.has-focus) ? 2px : 0px;
     border-color: root.destructive ? Theme.danger : Theme.accent;
     border-radius: Theme.radius - 2px;
     accessible-role: button;
@@ -1013,13 +1014,13 @@ component PaneToggleSegment inherits Rectangle {
         root.toggled(root.checked);
     }
 
-    min-height: root.compact ? 42px : 30px;
+    min-height: root.compact ? Theme.touch-height : Theme.pointer-target;
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
     clip: true;
     background: (root.checked || root.active-state) ? Theme.surface : transparent;
-    border-width: (root.checked || (root.action-enabled && scope.has-focus)) ? 1px : 0px;
+    border-width: (root.action-enabled && scope.has-focus) ? 2px : root.checked ? 1px : 0px;
     border-color: Theme.accent;
     border-radius: Theme.radius - 2px;
     accessible-role: checkbox;
@@ -1226,6 +1227,7 @@ component FilePane inherits Rectangle {
     in property <bool> can-rename: false;
     in property <bool> can-preview: false;
     in property <bool> read-only: false;
+    in property <bool> chrome: true;
     in property <int> focus-revision: 0;
 
     callback activate();
@@ -1345,9 +1347,11 @@ component FilePane inherits Rectangle {
         spacing: Theme.small-gap;
 
         HorizontalLayout {
+            height: root.compact ? Theme.touch-height : 36px;
+            vertical-stretch: 0;
             spacing: Theme.small-gap;
 
-            if !root.compact && !root.pane-label.is-empty: Rectangle {
+            if root.chrome && !root.compact && !root.pane-label.is-empty: Rectangle {
                 min-height: 36px;
                 background: root.active ? Theme.surface : Theme.canvas;
                 border-color: root.active ? Theme.accent : Theme.line;
@@ -1507,15 +1511,19 @@ component FilePane inherits Rectangle {
         }
 
         ScrollView {
-            height: root.compact ? Theme.touch-height : 38px;
+            height: root.compact ? Theme.touch-height : 32px;
 
             HorizontalLayout {
-                spacing: Theme.small-gap;
+                spacing: 4px;
                 alignment: start;
 
-                Button {
-                    text: root.strings.go-up;
-                    min-height: root.compact ? Theme.touch-height : 36px;
+                AppButton {
+                    text: "";
+                    accessible-name: root.strings.go-up;
+                    icon: "up";
+                    ghost: true;
+                    dense: true;
+                    compact: root.compact;
                     enabled: root.interactive && !root.busy && root.can-up;
                     clicked => {
                         root.activate();
@@ -1524,9 +1532,13 @@ component FilePane inherits Rectangle {
                     }
                 }
 
-                if !root.preview-label.is-empty: Button {
-                    text: root.preview-label;
-                    min-height: root.compact ? Theme.touch-height : 36px;
+                if !root.preview-label.is-empty: AppButton {
+                    text: "";
+                    accessible-name: root.preview-label;
+                    icon: "preview";
+                    ghost: true;
+                    dense: true;
+                    compact: root.compact;
                     enabled: root.interactive && root.can-preview-selection;
                     clicked => {
                         root.activate();
@@ -1537,9 +1549,13 @@ component FilePane inherits Rectangle {
                     }
                 }
 
-                Button {
-                    text: root.strings.open;
-                    min-height: root.compact ? Theme.touch-height : 36px;
+                AppButton {
+                    text: "";
+                    accessible-name: root.strings.open;
+                    icon: "folder-open";
+                    ghost: true;
+                    dense: true;
+                    compact: root.compact;
                     enabled: root.interactive && root.can-open-cursor;
                     clicked => {
                         root.activate();
@@ -1550,9 +1566,13 @@ component FilePane inherits Rectangle {
                     }
                 }
 
-                if root.rows.length > 0 || root.read-only: Button {
-                    text: root.strings.refresh;
-                    min-height: root.compact ? Theme.touch-height : 36px;
+                if root.rows.length > 0 || root.read-only: AppButton {
+                    text: "";
+                    accessible-name: root.strings.refresh;
+                    icon: "refresh";
+                    ghost: true;
+                    dense: true;
+                    compact: root.compact;
                     enabled: root.interactive && !root.busy;
                     clicked => {
                         root.activate();
@@ -1561,10 +1581,14 @@ component FilePane inherits Rectangle {
                     }
                 }
 
-                if !root.read-only: Button {
-                    text: root.copy-label.is-empty ? root.strings.copy-to-other : root.copy-label;
+                if !root.read-only: AppButton {
+                    text: "";
+                    accessible-name: root.copy-label.is-empty ? root.strings.copy-to-other : root.copy-label;
+                    icon: "copy";
+                    ghost: true;
+                    dense: true;
+                    compact: root.compact;
                     primary: root.can-copy-selection;
-                    min-height: root.compact ? Theme.touch-height : 36px;
                     enabled: root.interactive && root.can-copy-selection;
                     clicked => {
                         root.activate();
@@ -1577,7 +1601,7 @@ component FilePane inherits Rectangle {
             }
         }
 
-        if root.compact && root.show-selection-bar: SelectionActionGroup {
+        if root.chrome && root.compact && root.show-selection-bar: SelectionActionGroup {
             min-height: Theme.touch-height;
             strings: root.selection-strings;
             interactive: root.interactive;
@@ -1610,7 +1634,7 @@ component FilePane inherits Rectangle {
             }
         }
 
-        if !root.read-only: ScrollView {
+        if !root.read-only && root.chrome: ScrollView {
             height: root.compact ? Theme.touch-height : 36px;
 
             HorizontalLayout {
@@ -2090,7 +2114,10 @@ export component FileWorkspace inherits Rectangle {
     in property <FilesRemoteStrings> remote-strings;
     in property <bool> left-mounted: true;
     in property <bool> single-pane: false;
+    // Which pane fills a single-pane surface. 0 = left, 1 = right.
+    in property <int> single-side: 0;
     in property <bool> read-only: false;
+    in property <bool> docked: false;
     in property <bool> left-can-modify: true;
     in property <bool> right-can-modify: true;
     in property <bool> remote-connected: false;
@@ -2254,7 +2281,7 @@ export component FileWorkspace inherits Rectangle {
 
     public function switch-side(side: int) {
         if root.single-pane {
-            root.active-side = 0;
+            root.active-side = root.single-side;
         } else if !root.left-mounted {
             root.active-side = 1;
         } else {
@@ -2321,7 +2348,7 @@ export component FileWorkspace inherits Rectangle {
                 vertical-stretch: 1;
                 spacing: Theme.gap;
 
-                if root.left-mounted && (root.single-pane || !root.compact || root.active-side == 0): FilePane {
+                if root.left-mounted && !root.single-pane && (!root.compact || root.active-side == 0): FilePane {
                     horizontal-stretch: 1;
                     pane-label: root.file-strings.left-pane;
                     strings: root.file-strings;
@@ -2349,6 +2376,7 @@ export component FileWorkspace inherits Rectangle {
                     can-rename: root.left-can-rename;
                     can-preview: root.left-mounted && root.left-can-preview;
                     read-only: root.read-only || !root.left-can-modify;
+                    chrome: !root.docked;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 0; }
                     focus-changed(focused) => { root.left-focused-state = focused; }
@@ -2363,7 +2391,7 @@ export component FileWorkspace inherits Rectangle {
                     preview-request => { root.preview-request(0); }
                 }
 
-                if !root.single-pane && (!root.left-mounted || !root.compact || root.active-side == 1): FilePane {
+                if !root.left-mounted || (root.single-pane ? root.single-side == 1 : (!root.compact || root.active-side == 1)): FilePane {
                     horizontal-stretch: 1;
                     pane-label: root.file-strings.right-pane;
                     strings: root.file-strings;
@@ -2391,6 +2419,7 @@ export component FileWorkspace inherits Rectangle {
                     can-rename: root.right-can-rename;
                     can-preview: root.right-can-preview;
                     read-only: root.read-only || !root.right-can-modify;
+                    chrome: !root.docked;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 1; }
                     focus-changed(focused) => { root.right-focused-state = focused; }
