@@ -165,13 +165,19 @@
       const prior = JSON.parse(sessionStorage.getItem('termera.sessions.' + catalog.account) ?? 'null');
       if (prior && prior.instance !== catalog.instance && Array.isArray(prior.profiles)) {
         ended = catalog.profiles.filter(p => prior.profiles.includes(p.id)).map(p => p.id);
-        for (const item of sessions) {
-          item.state = { name: 'failed', error: {code:'not_found'} };
-          item.streamStatus = 'closed';
-        }
       }
     } catch { /* No recovery metadata. */ }
+    // Also handle restart in an open tab with session storage disabled.
+    for (const item of sessions) {
+      if (item.id.startsWith(catalog.instance)) continue;
+      item.state = { name: 'failed', error: {code:'not_found'} };
+      item.streamStatus = 'closed';
+      item.draftInput = '';
+      reconnectingSessions.delete(item.id);
+      if (!ended.includes(item.connectionId)) ended.push(item.connectionId);
+    }
     service = catalog;
+    if (catalog.role !== 'manage') editing = null;
     if (!catalog.profiles.some(p => p.id === fileProfile)) fileProfile = catalog.profiles[0]?.id ?? '';
   }
 
@@ -710,7 +716,10 @@
         const name = connections.find(profile => profile.id === item.connection_id)?.name ?? item.connection_id;
         sessions.push(newSession(item, name, true));
       }
-      if (restored.length && view === 'connections') goTo('activity');
+      if (restored.length) {
+        rememberSessions();
+        if (view === 'connections') goTo('activity');
+      }
     } catch (error) {
       if (!(error instanceof ApiError && error.code === 'not_found')) handleApiFailure(error);
     }
@@ -1498,7 +1507,7 @@
 
   {#if !authenticated || view === 'settings'}
     <footer class="workspace-footer">
-      <p>{msg('workspace-footer', { date: catalog.date.format(releaseDate) })} <span aria-hidden="true">·</span> <a href="/LICENSE">{msg('workspace-license-link')}</a> · <a href="/assets/terminal-licenses.txt">xterm.js (MIT)</a></p>
+      <p>{msg('workspace-footer', { date: catalog.date.format(releaseDate) })} <span aria-hidden="true">·</span> <a href="/LICENSE">{msg('workspace-license-link')}</a> · <a href="/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES.md</a> · <a href="/assets/terminal-licenses.txt">xterm.js (MIT)</a></p>
     </footer>
   {/if}
 </div>

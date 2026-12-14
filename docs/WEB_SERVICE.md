@@ -10,11 +10,17 @@ For P24H rehearse a stopped backup of state and principals with the original pas
 
 ## Provision an installation
 
-The current service gives each account an isolated set of operator-approved SSH connections. The browser can list those profiles, open a password-authenticated SSH session, send text, reconnect the stream and end the session. The workspace only offers capabilities returned by the server. The terminal currently displays bounded text output. [Feature matrix](FEATURE_PARITY.md)
+Each account starts with operator-approved SSH destinations. In Connections, create a personal profile by choosing a destination and entering a name. Editing can change the name or select another approved account. Deleting the personal profile leaves the original and its vault entry intact. Operators provision or rotate secrets offline. A mismatched fingerprint blocks connection. [Feature matrix](FEATURE_PARITY.md)
+
+The service uses xterm.js for VT rendering, keyboard input, IME, selection and paste. Fit reports geometry to the SSH PTY. The interactive view retains 1,500 scrollback lines and rejects OSC 52 clipboard requests. Search uses bounded text history. A disconnected tab can reconnect during the server grace period. After a reload authenticate again and choose Reattach. Detached output can be lost. Input is never replayed. Only instance and profile identifiers are saved per account in session storage. With this metadata available, a different service instance marks the previous sessions ended. Open a new terminal explicitly.
+
+Files opens [SFTP](FILES.md#docker-web-sftp) on the selected account. The SSH server enforces remote filesystem permissions. For independent user data, give users distinct restricted remote accounts. Browser permissions cannot isolate two shells sharing the same Unix account.
 
 Use a private data directory with mode `0700`. The service creates `termera.sqlite3` and an encrypted `vault/` there. A volume lock excludes concurrent servers and provisioning commands. Supply the vault passphrase through a read-only file from the deployment's secret manager and keep it available for recovery. The application holds it in memory while the vault is unlocked.
 
 For each account, generate a random 32-byte token, encode it as 64 hexadecimal characters, and supply the SHA-256 of that text in the principals file. Use distinct digests and canonical, nonzero 32-character hexadecimal tenant and user IDs. Deliver the original token to its account holder through a secure channel. The file accepts 1–128 accounts. Change or remove a digest and restart to revoke the old credential and its sessions.
+
+The optional principal fields `admin` (default false) and `expires_at` (Unix seconds, omitted for no expiry) control administration and token lifetime. Settings lets an administrator change grants for existing non-administrators in the same tenant. The default `manage` permits personal profile changes. The `use` grant allows terminals and file changes but prevents profile edits. Choose `disabled` to revoke access, terminate leases and cancel transfers. Expiry also terminates access. Account creation and administrator changes stay in the principals file. Include the access JSON files in backups. Restore them before starting the server to preserve restrictions.
 
 | Environment | Purpose |
 |---|---|
@@ -51,13 +57,17 @@ docker start termera-web
 
 The image runs as UID and GID 65532. Make the state directory writable and the identity mount readable by that account. Run an ephemeral container with the same mounts and `--interactive` for `provision-ssh`. Mount the profile manifest read-only and pass its path after the command. Use the runtime's deployment-managed secret input for the password. Stop the main container before provisioning.
 
-Terminate TLS in the reverse proxy and route the HTTPS site to the loopback-published listener. Forward the exact browser Origin and both WebSocket upgrade and subprotocol headers. Give upgraded connections an idle timeout above the server's 15-second heartbeat. Apply a request rate limit to login and session opening at the proxy. Keep the proxy's request and response body logging disabled, and exclude `Authorization` and `Sec-WebSocket-Protocol` from logs. The application accepts HTTP only when both the listener and public browser origin are loopback, for local development.
+Terminate TLS in the reverse proxy and route the HTTPS site to the loopback-published listener. Forward the exact browser Origin and both WebSocket upgrade and subprotocol headers. Give upgraded connections an idle timeout above the server's 15-second heartbeat. Allow 5 MiB requests and at least 60 seconds for file operations. Disable request buffering to propagate cancellation. Apply a request rate limit to login and session opening at the proxy. Keep the proxy's request and response body logging disabled, and exclude `Authorization` and `Sec-WebSocket-Protocol` from logs. The application accepts HTTP only when both the listener and public browser origin are loopback, for local development.
 
 The service allows one stream per session, eight live sessions per principal and 32 per process. Each WebSocket uses the documented frame, queue and reconnect bounds. Session ownership is derived from the authenticated credential on each HTTP request and upgrade. The WebSocket subprotocol response selects `termera.v1`. Browser tokens stay in memory and the Web responses use `Cache-Control: no-store`.
 
 The container health check calls `GET /healthz`. Use SIGTERM and allow a 12-second stop window for active streams and owned sessions to shut down. Stop the service before backing up the entire state directory and save the principals file independently. Restore the directory as a unit with the original vault passphrase and original account IDs. Rotate tokens by updating the principals file and restarting.
 
 ## Audit and verification
+
+The Linux harness needs Nginx, OpenSSL and OpenSSH sftp-server. It creates a temporary certificate for loopback HTTPS and WSS. Only the deployment test browser accepts the self-signed certificate. Run on a disposable, isolated host.
+
+The browser uses the official MIT packages `@xterm/xterm` 6.0.0 and `@xterm/addon-fit` 0.11.0. The first handles VT parsing and rendering, the second measures browser cells. Neither runs in Rust or the native client. The bundle includes both license texts under `/assets/terminal-licenses.txt`. Review upstream releases, lockfile integrity, browser compatibility and security advisories on upgrades. The dynamic renderer requires inline style elements. Script sources remain restricted to the same origin.
 
 The service emits JSON audit records to stderr for authentication, session admission, attachments, detachment, explicit close and reclamation. An event contains an instance-scoped identifier, timestamp, known tenant and user, known session ID and outcome. Failed ownership checks record the authenticated owner without recording the unverified session ID. Collect the stream in the deployment's audit sink. Terminal content, passwords, vault passphrases and bearer tokens stay outside these records.
 
@@ -72,3 +82,7 @@ python3 -B proofs/web/check-service.py --binary target/debug/termera-web \
 ```
 
 On 2026-12-03, the Linux deployment test provisioned a real loopback SSH connection, denied access to two other principals, reattached to the same session, restarted the service with the same data directory, and checked audit redaction. GitHub Actions runs these checks against the service image. Serve the corresponding source and third-party notices with any distributed build. The workspace footer links directly to the project's full GPLv3 license. [License strategy](LICENSE_STRATEGY.md)
+
+## Evaluation image
+
+For changes under the Web client, server or deployment directories, the Web service workflow on main saves the tested image in the seven-day `test-build-web-container` artifact. Download it from the successful run and extract the Actions ZIP. Check `sha256sum -c *.sha256`, unpack the tar.gz, then run `docker load -i termera-web-service.tar` from the unpacked directory. Substitute the loaded `termera-test-web` tag for the build in the deployment example. The archive includes source, legal files and a sanitized acceptance summary. This unsigned evaluation image has no registry publication or production support.

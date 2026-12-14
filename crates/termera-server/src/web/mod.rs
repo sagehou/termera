@@ -764,6 +764,10 @@ fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
             "/LICENSE",
             get(|| async { include_str!("../../../../LICENSE") }),
         )
+        .route(
+            "/THIRD_PARTY_NOTICES.md",
+            get(|| async { include_str!("../../../../THIRD_PARTY_NOTICES.md") }),
+        )
         .route_service("/", ServeFile::new(bundle.join("workspace.html")))
         .nest_service(
             "/assets",

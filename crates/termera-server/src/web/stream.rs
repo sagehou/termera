@@ -92,7 +92,11 @@ pub(super) async fn drive(
                 }
                 Some(Ok(Message::Text(text))) => {
                     let result = match serde_json::from_str(&text) {
-                        Ok(Control::Resize{columns,rows}) => web.sessions.resize(lease.owner,id,termera_session::PtySize{columns,rows,width_px:0,height_px:0}),
+                        Ok(Control::Resize { columns, rows }) => web.sessions.resize(
+                            lease.owner,
+                            id,
+                            termera_session::PtySize { columns, rows, width_px: 0, height_px: 0 },
+                        ),
                         Err(_) => Err(termera_core::domain::Error::InvalidInput),
                     };
                     if let Err(error) = result && !event(&mut socket, Notice::Error { code: error.code() }).await {

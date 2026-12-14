@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: '24.23.0'
@@ -60,3 +61,43 @@ jobs:
         run: |
           test "$(docker image inspect --format '{{.Config.User}}' termera-web-service)" = 65532:65532
           python3 -B proofs/web/check-service.py --image termera-web-service --fixture target/debug/examples/web-ssh-fixture
+      - name: Record deployment acceptance
+        run: |
+          {
+            echo "Revision $GITHUB_SHA"
+            echo "Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "Ubuntu 24.04 / Chromium / Nginx HTTPS and WSS / OpenSSH SFTP"
+            docker image inspect --format '{{.Id}}' termera-web-service
+            echo "Passed profile CRUD, trust, expiry, revocation and tenant isolation"
+            echo "Passed VT, resize, composition, selection, paste, reattach and restart"
+            echo "Passed SFTP mutation, cancellation, retry, byte equality and queue bounds"
+            echo "Passed vault, audit redaction, health and SIGTERM"
+          } | tee web-acceptance.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-acceptance
+          path: web-acceptance.txt
+          retention-days: 14
+      - name: Package the tested image for Web changes on main
+        id: package
+        if: github.event_name == 'push'
+        run: |
+          if git diff --quiet HEAD^ HEAD -- proofs/web proofs/i18n-web crates/termera-server; then
+            exit 0
+          fi
+          image="termera-test-web:${GITHUB_SHA:0:7}"
+          docker tag termera-web-service "$image"
+          docker save "$image" --output "$RUNNER_TEMP/termera-web-service.tar"
+          git archive --format=tar.gz --prefix=termera/ HEAD > "$RUNNER_TEMP/source.tar.gz"
+          python3 scripts/test-build/package.py --platform web-container \
+            --commit "$GITHUB_SHA" --output-dir dist \
+            "$RUNNER_TEMP/termera-web-service.tar" "$RUNNER_TEMP/source.tar.gz" web-acceptance.txt
+          (cd dist && sha256sum -c *.sha256)
+          echo "built=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.package.outputs.built == 'true'
+        with:
+          name: test-build-web-container
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

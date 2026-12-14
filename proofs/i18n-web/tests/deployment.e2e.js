@@ -133,6 +133,10 @@ test('the workspace footer opens the GPLv3 terms with the keyboard before sign-i
   await page.goto('/');
   const footer = page.locator('footer');
   await expect(footer).toHaveCount(1);
+  for (const [href, expected] of [['/THIRD_PARTY_NOTICES.md','Third-party notices'],['/assets/terminal-licenses.txt','@xterm/addon-fit']]) {
+    await expect(footer.locator('a[href="' + href + '"]')).toHaveCount(1);
+    expect(await (await page.request.get(href)).text()).toContain(expected);
+  }
   const license = footer.getByRole('link', { name: /GPL/ });
   await expect(license).toHaveAttribute('href', '/LICENSE');
   await license.press('Enter');
@@ -182,6 +186,11 @@ test('OpenSSH SFTP operations enforce owner, bounds, interruption and integrity'
   });
   for (const token of [other,coworker]) expect((await list(token)).status()).toBe(404);
   expect((await list(owner,['..'])).status()).toBe(400);
+  const corrupted = await request.post('/api/v1/files/' + fixture + '/' + fixture, {
+    headers: auth(owner),
+    data: Buffer.from(JSON.stringify({action:'upload',path:['invalid'],digest:'0'.repeat(64)})+'\nwrong')
+  });
+  expect((await corrupted.json()).code).toBe('source_changed');
   await login(page);
   await button(page,'Open files').click();
   const create = button(page,'New folder');
@@ -223,7 +232,17 @@ test('expiry and tenant administrator revocation stop admission and active strea
   expect((await catalog(process.env.TERMERA_WEB_E2E_EXPIRED)).status()).toBe(401);
   const grant = (token, role) => request.post('/api/v1/access',{headers:auth(token),data:{user:fixture,role}});
   expect((await grant(other,'disabled')).status()).toBe(403);
-  expect((await grant(coworker,'use')).status()).toBe(204);
+  const admin = await page.context().newPage();
+  await admin.goto('/');
+  await admin.locator('#access-token').fill(coworker);
+  await button(admin,'Authenticate').click();
+  await button(admin,'Settings').click();
+  const picker = admin.locator('label.setting-row').filter({hasText:fixture}).locator('select');
+  const changed = admin.waitForResponse(r => r.url().endsWith('/api/v1/access'));
+  await picker.selectOption('use');
+  expect((await changed).status()).toBe(204);
+  await expect(picker).toHaveValue('use');
+  await admin.close();
   try {
     expect((await request.post('/api/v1/profiles',{headers:auth(owner),data:{action:'save',source:fixture,name:'blocked'}})).status()).toBe(403);
     await login(page);

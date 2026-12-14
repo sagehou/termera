@@ -71,3 +71,25 @@ The earlier audit remains the baseline. Compared with main a262cf9, ui/native-wo
 | Windows device | Install, edit and remove a profile, cancel and retry, split SSH and local tabs, resize, search, paste, detach and end each session. Move between mixed-DPI displays and commit IME text once. Verify conflict handling, transfer digests and process cleanup. | Pending physical evidence under #81 and [#86](https://github.com/sagehou/termera/issues/86) |
 
 The [P24B PR](https://github.com/sagehou/termera/pull/90) adds a scaled Windows input probe and a windows-native-fixture-views artifact with synthetic profiles and output. Record exact CI revisions and outcomes in #81. Never attach real host details, secrets or session contents. No Verified status is implied.
+
+## P24C Docker Web workstation
+
+[Issue #82](https://github.com/sagehou/termera/issues/82) · [PR #91 and check results](https://github.com/sagehou/termera/pull/91/checks) · [Deployment workflow](../../../.github/workflows/web-service.yml)
+
+At main c5eaa29 the browser used provisioned SSH and bounded text. The audit of ui/native-workbench 0dba417 identified reusable Svelte navigation, themes, tabs, Activity, session discovery and lease tests. Its text view and line input did not cover interactive VT, authorization administration or SFTP. The port preserves P24B and excludes unrelated native and visual workflow changes.
+
+Run [check-service.py](../../../proofs/web/check-service.py) with the fresh Linux service image and the loopback fixture as in CI. The [browser suite](../../../proofs/i18n-web/tests/deployment.e2e.js) uses Chromium, ephemeral Nginx HTTPS/WSS, disposable SSH and OpenSSH SFTP.
+
+| Exercise | Expected evidence |
+|---|---|
+| Personal profile lifecycle, forged destination, wrong pin, expired token, tenant and user boundaries | Denials, owner-only discovery and active socket closure on revocation |
+| Cursor overwrite, alternate screen, PTY resize, selection, paste and composition | Rendered cells, selected clipboard text and SSH echo |
+| Disconnect, reload, authenticate and reattach, then SIGTERM and restart | Same live stream before restart, ended indication and explicit new session afterwards |
+| Create and rename folder, transfer both ways, stop at SFTP startup and retry | Traversal rejection, concurrent operation refused, byte equality and deletion |
+| Audit and state | No test credentials or terminal input in service logs, encrypted vault survives restart |
+
+Record exact revisions and results on #82. This covers a hosted fixture. Independent production proxy, load, physical IME, backup restore and release evidence remain with #86 and #87. Keep the matrix at Integration.
+
+The [8e99ccf deployment](https://github.com/sagehou/termera/actions/runs/49247078927/job/151507582226) passed both initial Chromium cases including interactive VT over WSS and reattachment. Later runs add file, permission, selection and restart scenarios. Use the `web-acceptance` artifact for the image ID and successful workflow revision.
+
+At [c39bd9a](https://github.com/sagehou/termera/actions/runs/49247754166/job/151509857501) the expanded deployment suite passed on Ubuntu 24.04. Both interrupted SFTP directions retried with matching bytes. The same-tenant administrator revoked a live stream. Chromium recovered the live session after reload, then required a new connection across container restart. The alternate tenant's incorrect pin was rejected.

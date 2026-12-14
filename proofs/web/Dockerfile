@@ -10,7 +10,7 @@ RUN npm run build
 
 FROM rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS backend
 WORKDIR /source
-COPY Cargo.lock Cargo.toml LICENSE ./
+COPY Cargo.lock Cargo.toml LICENSE THIRD_PARTY_NOTICES.md ./
 COPY crates crates
 
 FROM backend AS proof-backend

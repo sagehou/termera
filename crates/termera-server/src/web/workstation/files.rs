@@ -107,9 +107,9 @@ async fn transfer(
     };
     let result = tokio::select! {
         biased;
-        _=stop.cancelled()=>Err(Error::Cancelled),
-        _=tokio::time::sleep(BUDGET)=>Err(Error::DeadlineExceeded),
-        result=Box::pin(work)=>result,
+        _ = stop.cancelled() => Err(Error::Cancelled),
+        _ = tokio::time::sleep(BUDGET) => Err(Error::DeadlineExceeded),
+        result = Box::pin(work) => result,
     };
     web.audit(
         "files.operation",
@@ -197,7 +197,11 @@ async fn execute(
                     let Some(name) = item.name.as_os_str().to_str() else {
                         continue;
                     };
-                    rows.push(json!({"name":name,"size":item.size,"directory":item.kind==FileKind::Directory,"regular":item.kind==FileKind::File}));
+                    rows.push(json!({
+                        "name": name, "size": item.size,
+                        "directory": item.kind == FileKind::Directory,
+                        "regular": item.kind == FileKind::File,
+                    }));
                 }
                 if !page.has_more {
                     return Ok(Json(rows).into_response());
