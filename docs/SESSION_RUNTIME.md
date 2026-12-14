@@ -12,6 +12,8 @@
 
 Connector futures must yield while waiting for I/O. Dropping a pending connection or live transport releases that attempt's resources. The request deadline governs admission to the runtime. After admission, the session policy and explicit close govern the session. Session IDs are scoped to the manager instance. A server deployment must distinguish instances before accepting an old session ID.
 
+A [tool call](AI.md#mcp) targeting a live session has its own cancellation scope. Dropping a suspended call must release its per-call resources. Keep the underlying session alive until its owner ends it or the runtime shuts down. Verify cancellation using server-side teardown and a subsequent request on the same connection.
+
 ## Resource budgets
 
 | Resource | Bound and pressure behavior |

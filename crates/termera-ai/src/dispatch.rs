@@ -289,8 +289,18 @@ impl Dispatcher {
                 .with_preview(definition.description(), call.arguments());
                 let plan = self.approvals.propose(plan)?;
                 sink.proposed(&plan);
-                match approver.decide(&ApprovalRequest::new(plan.clone())).await? {
-                    ApprovalDecision::Approve => {
+                let request = ApprovalRequest::new(plan.clone());
+                let decision = tokio::select! {
+                    biased;
+                    error = scope.interrupted() => Err(error),
+                    result = approver.decide(&request) => result,
+                };
+                match decision {
+                    Err(error) => {
+                        self.approvals.deny(self.owner, plan.id())?;
+                        return Err(error);
+                    }
+                    Ok(ApprovalDecision::Approve) => {
                         let consent = self.approvals.approve(self.owner, plan.id())?;
                         self.approvals.consume(&consent)?;
                         approved = true;
@@ -302,7 +312,7 @@ impl Dispatcher {
                             Some(&plan.to_string()),
                         );
                     }
-                    ApprovalDecision::Deny { reason } => {
+                    Ok(ApprovalDecision::Deny { reason }) => {
                         self.approvals.deny(self.owner, plan.id())?;
                         let reason = bounded_text(
                             &single_line(&redact_text(&reason), MAX_DENIAL_CHARS),

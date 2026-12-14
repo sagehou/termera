@@ -429,8 +429,60 @@ async fn a_disabled_server_and_a_disallowed_tool_are_refused() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn cancellation_while_waiting_for_consent_releases_the_plan() {
+    use termera_ai::tools::{ApprovalDecision, ApprovalRequest, Approver};
+
+    struct Waiting;
+    impl Approver for Waiting {
+        fn decide<'a>(
+            &'a self,
+            _request: &'a ApprovalRequest,
+        ) -> CapabilityFuture<'a, ApprovalDecision> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    let approvals = Arc::new(Approvals::new());
+    let dispatcher = Dispatcher::new(DispatcherConfig {
+        owner: owner(),
+        conversation: None,
+        registry: registry(None),
+        policy: ApprovalPolicy::ask(),
+        grants: grants(true),
+        approvals: approvals.clone(),
+        audit: Arc::new(AuditLog::new()),
+        limits: DispatchLimits::new(),
+    })
+    .unwrap();
+    let call = ToolCall::new(
+        "call_1",
+        "terminal.send",
+        json!({"session_id": session().to_string(), "text": "echo"}),
+    )
+    .unwrap();
+    let scope = CallScope::with_timeout(owner(), Duration::from_secs(5));
+    let mut sink = NoopToolSink;
+    let mut work = std::pin::pin!(dispatcher.dispatch(&call, &scope, &Waiting, &mut sink));
+    tokio::select! {
+        biased;
+        _ = &mut work => panic!("call completed without consent"),
+        _ = std::future::ready(()) => {}
+    }
+    assert_eq!(approvals.pending(owner()).len(), 1);
+    scope.cancellation().cancel();
+    let result = tokio::time::timeout(Duration::from_secs(1), work).await;
+    assert_eq!(result.unwrap().unwrap_err(), Error::Cancelled);
+    assert!(approvals.pending(owner()).is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancellation_reaches_the_server_and_interrupts_the_tool() {
+    // Independent connections reuse the same request IDs under contention.
+    tokio::join!(cancel_and_read(), cancel_and_read(), cancel_and_read());
+}
+
+async fn cancel_and_read() {
     let (tx, mut events) = mpsc::channel(2);
     let (transport, server_task) = start(registry(Some(tx)), grants(true), None);
     let client = make_client(transport, McpPolicy::enabled());
@@ -550,6 +602,36 @@ fn slow_call_frame(id: u64) -> Value {
     })
 }
 
+#[tokio::test(start_paused = true)]
+async fn server_deadline_drops_the_executor_without_a_client_cancel() {
+    let (tx, mut events) = mpsc::channel(2);
+    let (client, transport) = duplex_pair();
+    let limits = McpServerLimits::new()
+        .with_request_timeout(Duration::from_secs(1))
+        .unwrap();
+    let server = server_with_limits(registry(Some(tx)), grants(true), limits);
+    let scope = CallScope::with_timeout(owner(), Duration::from_secs(15));
+    let task = tokio::spawn(async move { server.serve(Arc::new(transport), None, &scope).await });
+    client
+        .send_frame(&request_frame(initialize_frame()))
+        .await
+        .unwrap();
+    assert_eq!(receive_value(&client).await["id"], 1);
+    client
+        .send_frame(&request_frame(slow_call_frame(2)))
+        .await
+        .unwrap();
+    assert_eq!(event(&mut events).await, Event::Started);
+    tokio::time::advance(Duration::from_secs(2)).await;
+    assert_eq!(event(&mut events).await, Event::Dropped { cancelled: false });
+    let response = receive_value(&client).await;
+    assert_eq!(response["id"], 2);
+    assert_eq!(response["error"]["code"], -32800);
+    assert_eq!(response["error"]["message"], "request deadline exceeded");
+    drop(client);
+    assert_eq!(task.await.unwrap(), Ok(()));
+}
+
 #[tokio::test]
 async fn the_server_bounds_pending_requests() {
     let (tx, mut events) = mpsc::channel(2);
@@ -562,19 +644,23 @@ async fn the_server_bounds_pending_requests() {
     let scope = CallScope::with_timeout(owner(), Duration::from_secs(15));
     let task = tokio::spawn(async move { server.serve(Arc::new(transport), None, &scope).await });
 
-    for frame in [initialize_frame(), slow_call_frame(2), slow_call_frame(3)] {
-        let id = frame["id"].as_u64().unwrap();
-        client.send_frame(&request_frame(frame)).await.unwrap();
-        match id {
-            1 => assert_eq!(receive_value(&client).await["id"], 1),
-            2 => assert_eq!(event(&mut events).await, Event::Started),
-            _ => {
-                let busy = receive_value(&client).await;
-                assert_eq!(busy["id"], 3);
-                assert_eq!(busy["error"]["message"], "too many pending requests");
-            }
-        }
-    }
+    client
+        .send_frame(&request_frame(initialize_frame()))
+        .await
+        .unwrap();
+    assert_eq!(receive_value(&client).await["id"], 1);
+    client
+        .send_frame(&request_frame(slow_call_frame(2)))
+        .await
+        .unwrap();
+    assert_eq!(event(&mut events).await, Event::Started);
+    client
+        .send_frame(&request_frame(slow_call_frame(3)))
+        .await
+        .unwrap();
+    let busy = receive_value(&client).await;
+    assert_eq!(busy["id"], 3);
+    assert_eq!(busy["error"]["message"], "too many pending requests");
 
     let cancel = json!({
         "jsonrpc": "2.0",

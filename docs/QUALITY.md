@@ -60,6 +60,7 @@ The deterministic bounds run in ordinary CI; the longer soak and physical-device
 | Reconnect storm bounded by the retry policy | same suite |
 | 8 MiB terminal stream, 500-line scrollback and 40 resizes | `cargo test -p termera-terminal --features runtime --test regression` |
 | 100k-row result grid, 65,536-row cap, 16-page cache | `cargo test -p termera-databases --test regression` |
+| MCP queued cancellation, pending approval, in-flight drop, late replies, capacity and disconnect | `cargo test --locked -p termera-ai` including client unit tests and `--test mcp` integration cases |
 | Context size, approval scope, single-use consent and redacted audit | `cargo test -p termera-ai --test regression` |
 | Path traversal and foreign-owner local access | `cargo test -p termera-files --test security` |
 | Monitoring demand and cache release | `cargo test -p termera-ops` |

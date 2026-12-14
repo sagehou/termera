@@ -1083,7 +1083,10 @@ mod tests {
             if expected == Error::Cancelled {
                 scope.cancellation().cancel();
             }
-            assert_eq!(request.await.unwrap_err(), expected);
+            let result = tokio::time::timeout(std::time::Duration::from_secs(6), request)
+                .await
+                .expect("queued request must finish while the lock is held");
+            assert_eq!(result.unwrap_err(), expected);
         }
         drop(guard);
         assert!(transport.frames.lock().unwrap().is_empty());

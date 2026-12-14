@@ -147,7 +147,7 @@ P20 starts with the UI-independent AI layer. Both provider protocols stream into
 | Server assistant entry (v1 and Web routes) | in-progress |
 | Configurable command risk and confirmation policy | in-progress |
 | MCP server | in-progress |
-| MCP client | in-progress |
+| MCP client | in-progress, [request cancellation regression](evidence/p24/README.md#p24a-cancellation-regression) at the Rust boundary |
 | Skills and prompt library | in-progress |
 | File attachments | in-progress, text context only; images pending |
 | Natural-language database queries | planned |
