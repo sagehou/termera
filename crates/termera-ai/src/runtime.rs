@@ -19,7 +19,13 @@ use termera_domain::{Error, Owner};
 /// A shared cancellation flag.
 #[derive(Clone, Debug, Default)]
 pub struct Cancellation {
-    flag: Arc<AtomicBool>,
+    state: Arc<CancelState>,
+}
+
+#[derive(Debug, Default)]
+struct CancelState {
+    flag: AtomicBool,
+    wake: tokio::sync::Notify,
 }
 
 impl Cancellation {
@@ -28,11 +34,12 @@ impl Cancellation {
     }
 
     pub fn cancel(&self) {
-        self.flag.store(true, Ordering::Release);
+        self.state.flag.store(true, Ordering::Release);
+        self.state.wake.notify_waiters();
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.flag.load(Ordering::Acquire)
+        self.state.flag.load(Ordering::Acquire)
     }
 }
 
@@ -72,6 +79,18 @@ impl CallScope {
     /// Remaining time before the deadline, never negative.
     pub fn remaining(&self) -> Duration {
         self.deadline.saturating_duration_since(Instant::now())
+    }
+
+    /// Register before checking the sticky flag so a concurrent broadcast cannot be lost.
+    pub(crate) async fn interrupted(&self) -> Error {
+        let wake = self.cancellation.state.wake.notified();
+        if let Err(error) = self.check() {
+            return error;
+        }
+        tokio::select! {
+            _ = wake => Error::Cancelled,
+            _ = tokio::time::sleep_until(self.deadline.into()) => Error::DeadlineExceeded,
+        }
     }
 
     pub fn check(&self) -> Result<(), Error> {

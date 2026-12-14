@@ -2,10 +2,7 @@
 
 //! The MCP client: handshake, discovery, bounded calls and cancellation.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use termera_domain::{CapabilityFuture, Error, Owner};
@@ -47,7 +44,6 @@ pub const MAX_RESOURCES: usize = 128;
 pub const MAX_PROMPTS: usize = 64;
 /// Most pages followed for one listing.
 pub const MAX_PAGES: usize = 8;
-const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The server's handshake answer.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -832,7 +828,13 @@ impl McpClient {
     ) -> Result<Value, Error> {
         self.check_enabled()?;
         self.check_scope(scope)?;
-        let _guard = self.in_flight.lock().await;
+        let _guard = tokio::select! {
+            guard = self.in_flight.lock() => guard,
+            error = scope.interrupted() => return Err(error),
+        };
+        // Admission may have changed while another request owned the stream.
+        self.check_enabled()?;
+        self.check_scope(scope)?;
         let id = {
             let mut state = lock(&self.state);
             state.next_id = state.next_id.saturating_add(1);
@@ -867,17 +869,14 @@ impl McpClient {
     }
 
     async fn receive(&self, scope: &CallScope) -> Result<Option<JsonRpcFrame>, Error> {
-        let mut next = Box::pin(self.transport.receive());
-        let mut tick = tokio::time::interval(CANCEL_POLL_INTERVAL);
-        loop {
-            tokio::select! {
-                result = &mut next => {
-                    let Some(bytes) = result? else { return Ok(None) };
-                    return parse_bytes(&bytes, self.max_message_bytes)
-                        .map(Some)
-                        .map_err(|error| error.domain_error());
-                }
-                _ = tick.tick() => scope.check()?,
+        tokio::select! {
+            biased;
+            error = scope.interrupted() => Err(error),
+            result = self.transport.receive() => {
+                let Some(bytes) = result? else { return Ok(None) };
+                parse_bytes(&bytes, self.max_message_bytes)
+                    .map(Some)
+                    .map_err(|error| error.domain_error())
             }
         }
     }
@@ -901,7 +900,15 @@ impl McpClient {
         ) else {
             return;
         };
-        let _ = self.send_value(&notification.to_value()).await;
+        if self.send_value(&notification.to_value()).await.is_err() {
+            self.audit.record(
+                self.owner,
+                AuditCategory::Mcp,
+                "mcp.cancel",
+                "send_failed",
+                None,
+            );
+        }
     }
 }
 
@@ -1058,6 +1065,31 @@ mod tests {
             })
             .unwrap(),
         )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_cancellation_and_deadline_never_write_a_request() {
+        let transport = Arc::new(RecordingTransport::default());
+        let client = client_with(transport.clone(), McpAuth::None);
+        let guard = client.in_flight.lock().await;
+        for expected in [Error::Cancelled, Error::DeadlineExceeded] {
+            let scope = CallScope::with_timeout(owner(1), std::time::Duration::from_secs(5));
+            let mut request = std::pin::pin!(client.request(&scope, "tools/list", None));
+            tokio::select! {
+                biased;
+                _ = &mut request => panic!("request bypassed serialization"),
+                _ = std::future::ready(()) => {}
+            }
+            if expected == Error::Cancelled {
+                scope.cancellation().cancel();
+            }
+            let result = tokio::time::timeout(std::time::Duration::from_secs(6), request)
+                .await
+                .expect("queued request must finish while the lock is held");
+            assert_eq!(result.unwrap_err(), expected);
+        }
+        drop(guard);
+        assert!(transport.frames.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

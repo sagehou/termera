@@ -118,7 +118,7 @@ The client and server speak JSON-RPC 2.0 over newline-delimited frames. `PROTOCO
 - `call_tool` requires the tool to be discovered, validates the arguments against the advertised schema, sends `tools/call`, accepts text content or structured content, bounds the result, redacts it and maps `isError`. A binary resource is `unsupported`.
 - `McpPolicy` is disabled until the operator enables the server. It decides whether tools, resources and prompts are available, limits the tool count and result size, records the risk assigned to MCP tools (a mutation by default), and can allowlist tool names. A disabled server or a disallowed tool returns `permission_denied` without I/O.
 - Every method checks that the call scope belongs to the client owner and refuses a foreign scope with `permission_denied` before sending a frame.
-- Cancellation sends `notifications/cancelled` with the request id and returns `cancelled`; a deadline behaves the same way. The in-flight request is serialized per client so a response cannot be matched to the wrong call.
+- A queued request waits for the stream lock, cancellation or deadline. Recheck scope and client state before assigning an ID. A queued interruption writes no request. During response reads, cancellation wakes the client and the deadline has its own timer. The client awaits a `notifications/cancelled` write for the active ID and returns the original interruption. Failed notification writes produce a payload-free audit event. Delivery remains best effort on a broken transport. Ignore replies for earlier IDs.
 - `McpAuth` is the connection credential. `initialize` calls `McpTransport::authenticate` before the handshake, so an HTTP adapter sets its authorization header and a stdio adapter can validate a launch token. The token is never placed in a JSON-RPC frame.
 - `definitions` namespaces each tool as `mcp__<server>__<tool>` (lowercase, at most 64 bytes) and `register_into` registers the definitions with one executor. The namespaced name must be granted before the agent can call it, and the call still goes through the shared dispatch path.
 
@@ -129,6 +129,7 @@ The client and server speak JSON-RPC 2.0 over newline-delimited frames. `PROTOCO
 - `tools/list` exposes only tools registered in the server registry and granted to the connection, at most 64.
 - `tools/call` builds a tool call, dispatches it through the same schema, scope, policy, approval and audit path, and returns text content with `isError`. A policy denial is an error result; a cancelled or timed-out request is JSON-RPC `-32800`.
 - Requests run concurrently, at most 8 at a time. Admission checks the limit, rejects a duplicate request id and inserts under one lock, so no request can bypass the bound. A `notifications/cancelled` frame sets the matching request's cancellation flag, and the dispatcher's 100 ms poll interrupts the executor. Exceeding the pending limit returns an internal error instead of blocking the reader.
+- Interrupting an approval releases its pending plan. A dispatcher can drop a suspended executor before it polls the cancellation flag again. Executors must release owned resources on drop and avoid detached work that can outlive the call. A cancelled result does not guarantee rollback of effects already committed.
 - Closing the connection marks the server closed and cancels every pending request; a request task checks the flag before dispatch and before sending, so work cannot continue or write to a closed transport after `serve` returns.
 
 ## Audit and redaction
@@ -137,7 +138,7 @@ The audit log keeps one ring of at most 256 entries per owner and at most 64 own
 
 ## Platform support and pending integration
 
-P24A must resolve the [shared MCP cancellation failure](evidence/p24/README.md#hosted-checks-on-6f0fac8). P24F owns client conversations, scoped session tools and approvals. Skills and MCP management views can follow. [P24 delivery order](EXECUTION_ORDER.md#p24-delivery-order)
+[P24A](evidence/p24/README.md#p24a-cancellation-regression) covers the shared MCP cancellation failure. P24F owns client conversations, scoped session tools and approvals. Skills and MCP management views can follow. [P24 delivery order](EXECUTION_ORDER.md#p24-delivery-order)
 
 The crate and the server entry are platform-neutral and are compiled and tested on Linux, Windows and macOS. Provider streaming over TLS, file paths, MCP frames, the server approval/Skills/MCP path and cross-owner isolation are covered by the hosted suite. The following remain later increments:
 

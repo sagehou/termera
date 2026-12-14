@@ -34,7 +34,19 @@ See the [per-client inventory](../../FEATURE_PARITY.md#p24-integration-audit) fo
 | [Test build](https://github.com/sagehou/termera/actions/runs/48253807448) | Passed for evaluation archives. Desktop builds use shell alone. Android uses a debug key. |
 | [Regression](https://github.com/sagehou/termera/actions/runs/49022442347) | Passed scheduled checks. No matched hardware baseline follows from this result. |
 
-The same assertion failed in [earlier Linux CI](https://github.com/sagehou/termera/actions/runs/48231539081/job/148056323312). P23 also records Windows failures. In [the test](../../../crates/termera-ai/tests/mcp.rs#L435-L473) the start polling loop can expire without asserting start. The client returns Cancelled but the final executor flag is false. The [client](../../../crates/termera-ai/src/mcp/client.rs) awaits the notification send and ignores its result. The [server](../../../crates/termera-ai/src/mcp/server.rs) looks up the pending request by ID. These facts leave the cause open. [P24A](https://github.com/sagehou/termera/issues/80) must distinguish dispatch timing, failed delivery and executor drop using ordered observations. Increasing a sleep or dropping macOS coverage would leave the shared failure unresolved.
+The same assertion failed in [earlier Linux CI](https://github.com/sagehou/termera/actions/runs/48231539081/job/148056323312). P23 also records Windows failures. The [original test](https://github.com/sagehou/termera/blob/6f0fac8a3787c54c32d336d28bd7af136ed7b74f/crates/termera-ai/tests/mcp.rs#L435-L473) polled for entry without requiring it, then asserted that the executor had set an observation flag. [PR #88](https://github.com/sagehou/termera/pull/88) reproduced this on macOS. A successful rerun alone cannot resolve the race.
+
+## P24A cancellation regression
+
+[Issue #80](https://github.com/sagehou/termera/issues/80) · [PR #89 checks](https://github.com/sagehou/termera/pull/89/checks) · [MCP tests](../../../crates/termera-ai/tests/mcp.rs)
+
+The server sets the matching pending request's flag. The [dispatcher](../../../crates/termera-ai/src/dispatch.rs) can observe it on its 100 ms tick while the old executor sleeps between 5 ms polls. Returning from dispatch drops that future, so it never sets the old observation flag. Waiting longer cannot wake a dropped future. The historical logs cannot establish the exact scheduling of each run. The new fixture forces this ordering by suspending indefinitely after signalling entry and reporting the server flag from a drop guard.
+
+- Run three connections concurrently with 16 cancel/read cycles each. Require entry, client cancellation, exactly one drop with the server flag set, and correct readback despite any stale reply. Peer close exercises the same drop guard.
+- With one pending slot, admit ID 2, reject ID 3, cancel ID 2, require its JSON-RPC -32800 response and admit ID 4. A separate virtual-clock deadline drops the executor with the cancellation flag clear.
+- Hold the client lock through cancellation and expiry and require zero outgoing frames. Cancel a suspended consent request and verify no plan remains. The runtime now wakes waiting clients, checks scope after lock acquisition and records failed notification writes without logging arguments.
+
+The [first revision](https://github.com/sagehou/termera/actions/runs/49201000151) passed the 16-cycle test on Linux, Windows and macOS. Use the final PR checks for the expanded concurrent and virtual-clock cases. These are hosted runtime checks only.
 
 ## Candidate evidence register
 
