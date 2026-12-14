@@ -2677,6 +2677,18 @@ async fn wait_for_terminal(state: &Gui, id: SessionId) -> Result<(), Box<dyn Std
 }
 
 #[cfg(feature = "terminal")]
+fn visible_marker(frame: &termera_terminal::Viewport, marker: &str) -> bool {
+    // A split or DPI change can reflow an echoed marker across several rows.
+    frame
+        .rows
+        .iter()
+        .flat_map(|row| &row.glyphs)
+        .map(|glyph| glyph.text.as_str())
+        .collect::<String>()
+        .contains(marker)
+}
+
+#[cfg(feature = "terminal")]
 async fn check_output_load(
     window: &ShellWindow,
     state: &Gui,
@@ -2739,15 +2751,9 @@ async fn check_output_load(
         let _ = interacted.send(());
         frames
             .wait_for(|frame| {
-                frame.as_ref().is_some_and(|frame| {
-                    frame.rows.iter().any(|row| {
-                        row.glyphs
-                            .iter()
-                            .map(|glyph| glyph.text.as_str())
-                            .collect::<String>()
-                            .contains(MARKER)
-                    })
-                })
+                frame
+                    .as_ref()
+                    .is_some_and(|frame| visible_marker(frame, MARKER))
             })
             .await?;
         Ok::<_, Box<dyn StdError>>(())
@@ -2798,26 +2804,43 @@ async fn check_broadcast(
     for pane in panes {
         window.invoke_terminal_broadcast(pane.pane.id as i32, true);
     }
+    // Subscribe before dispatch. Check both independent echo streams, even
+    // when a layout notification reflows the active view between frames.
+    let manager = state.borrow().terminals.manager().clone();
+    let mut outputs = [
+        manager.subscribe(owner, first)?.output,
+        manager.subscribe(owner, second.id)?.output,
+    ];
     window.invoke_terminal_committed(window.get_active_pane_id(), MARKER.into());
-    let engine = state.borrow().terminals.engine();
     let (elapsed, deadline) = tokio::sync::oneshot::channel();
     slint::Timer::single_shot(Duration::from_secs(5), move || {
         let _ = elapsed.send(());
     });
     let verify = async {
-        for id in [first, second.id] {
+        let engine = state.borrow().terminals.engine();
+        for (id, output) in [first, second.id].into_iter().zip(&mut outputs) {
+            let mut received = Vec::new();
+            loop {
+                let chunk = output
+                    .recv()
+                    .await
+                    .map_err(|_| "broadcast stream interrupted")?;
+                received.extend_from_slice(chunk.bytes());
+                if received
+                    .windows(MARKER.len())
+                    .any(|part| part == MARKER.as_bytes())
+                {
+                    break;
+                }
+                let discard = received.len().saturating_sub(MARKER.len() - 1);
+                received.drain(..discard);
+            }
             let mut frames = engine.attach(owner, id)?;
             frames
                 .wait_for(|frame| {
-                    frame.as_ref().is_some_and(|frame| {
-                        frame.rows.iter().any(|row| {
-                            row.glyphs
-                                .iter()
-                                .map(|glyph| glyph.text.as_str())
-                                .collect::<String>()
-                                .contains(MARKER)
-                        })
-                    })
+                    frame
+                        .as_ref()
+                        .is_some_and(|frame| visible_marker(frame, MARKER))
                 })
                 .await?;
         }
@@ -3283,6 +3306,18 @@ mod tests {
         }
         assert_eq!(shell_choice(0), LocalShellKind::Default);
         assert_eq!(shell_choice(99), LocalShellKind::Default);
+    }
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn smoke_output_can_wrap_across_narrow_terminal_rows() {
+        use termera_terminal::{Screen, ghostty::Limits};
+        let mut screen = Screen::new(8, 6, Limits::default()).unwrap();
+        let now = Instant::now();
+        screen.ingest(b"terminal-output-complete", now).unwrap();
+        let frame = screen.viewport(now).unwrap().unwrap();
+        assert!(visible_marker(&frame, "terminal-output-complete"));
+        assert!(!visible_marker(&frame, "terminal-output-missing"));
     }
 
     #[test]
