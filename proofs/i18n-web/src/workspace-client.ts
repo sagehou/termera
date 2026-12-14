@@ -280,7 +280,7 @@ export class WorkspaceApiClient {
     init: RequestInit,
     callerSignal?: AbortSignal,
     readJson = false,
-  ): Promise<{ status: number; data: unknown }> {
+  ): Promise<{ status: number; data: unknown; workstation: boolean }> {
     const controller = new AbortController();
     let timedOut = false;
 
@@ -333,7 +333,7 @@ export class WorkspaceApiClient {
           throw new ApiError('internal', response.status);
         }
       }
-      return { status: response.status, data };
+      return { status: response.status, data, workstation: response.headers?.get('x-termera-workstation') === '1' };
     } catch (error) {
       if (error instanceof ApiError) {
         throw error;
@@ -351,8 +351,8 @@ export class WorkspaceApiClient {
     }
   }
 
-  async authenticate(token: string, signal?: AbortSignal): Promise<void> {
-    await this.request(
+  async authenticate(token: string, signal?: AbortSignal): Promise<boolean> {
+    const result = await this.request(
       `${API_PREFIX}/auth`,
       {
         method: 'POST',
@@ -362,6 +362,7 @@ export class WorkspaceApiClient {
       },
       signal,
     );
+    return result.workstation;
   }
 
   async listConnections(token: string, signal?: AbortSignal): Promise<ConnectionSummary[]> {
@@ -455,7 +456,7 @@ export interface WebSocketLike {
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: Event) => void) | null;
   onclose: ((event: CloseEvent) => void) | null;
-  send(data: Uint8Array): void;
+  send(data: Uint8Array | string): void;
   close(code?: number, reason?: string): void;
 }
 
@@ -615,20 +616,36 @@ export class SessionStreamConnection {
     };
   }
 
+  resize(columns: number, rows: number): void {
+    const frame = JSON.stringify({kind: 'terminal.resize', columns, rows});
+    const ws = this.socket;
+    if (ws?.readyState === WS_OPEN && ws.bufferedAmount + frame.length <= this.maxBufferedBytes) ws.send(frame);
+  }
+
+  sendRaw(text: string): SendInputResult {
+    const bytes = new TextEncoder().encode(text);
+    if (!bytes.length || bytes.byteLength > MAX_INPUT_BYTES) return {ok: false, reason: 'too_long'};
+    return this.sendBytes(bytes);
+  }
+
   sendInput(rawLine: string): SendInputResult {
     const encoded = encodeTerminalInput(rawLine);
     if (!encoded.ok) {
       return { ok: false, reason: 'too_long' };
     }
+    return this.sendBytes(encoded.bytes);
+  }
+
+  private sendBytes(bytes: Uint8Array): SendInputResult {
     const ws = this.socket;
     if (!ws || ws.readyState !== WS_OPEN) {
       return { ok: false, reason: 'not_connected' };
     }
-    if (ws.bufferedAmount + encoded.bytes.byteLength > this.maxBufferedBytes) {
+    if (ws.bufferedAmount + bytes.byteLength > this.maxBufferedBytes) {
       return { ok: false, reason: 'queue_busy' };
     }
-    ws.send(encoded.bytes);
-    return { ok: true, byteLength: encoded.bytes.byteLength };
+    ws.send(bytes);
+    return { ok: true, byteLength: bytes.byteLength };
   }
 
   close(): void {

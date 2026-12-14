@@ -165,7 +165,12 @@ impl FileReader for Upload {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    use std::fmt::Write;
+    let mut encoded = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        write!(encoded, "{byte:02x}").expect("writing into String");
+    }
+    encoded
 }
 
 async fn execute(

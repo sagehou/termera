@@ -18,6 +18,7 @@ test('a provisioned SSH workspace reconnects over a tenant-scoped WebSocket', as
     window.WebSocket = class extends BrowserSocket {
       constructor(...args) {
         super(...args);
+        window.sendFixture = data => this.send(new TextEncoder().encode(data));
         window.detachFixtureStream = () => this.close();
       }
     };
@@ -47,13 +48,37 @@ test('a provisioned SSH workspace reconnects over a tenant-scoped WebSocket', as
   await page.getByRole('button', { name: 'Authenticate', exact: true }).click();
   await page.getByRole('button', { name: `Open terminal · ${title}`, exact: true }).click();
 
-  const input = page.getByRole('textbox', { name: 'Terminal input', exact: true });
+  const input = page.locator('#terminal-input');
   const output = page.getByRole('region', { name: `Terminal output for ${title}`, exact: true });
   await expect(input).toBeEnabled({ timeout: 12_000 });
   await input.fill(text);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(output).toContainText(text);
   expect(sockets).toHaveLength(1);
+
+  expect(sockets[0]).toMatch(/^wss:/);
+  await page.evaluate(() => window.sendFixture('\x1b[2J\x1b[HABCD\rZ'));
+  await expect(output).toContainText('ZBCD');
+  await page.evaluate(() => window.sendFixture('\x1b[?1049hALT'));
+  await expect(output).toContainText('ALT');
+  await expect(output).not.toContainText('ZBCD');
+  await page.evaluate(() => window.sendFixture('\x1b[?1049l'));
+  await expect(output).toContainText('ZBCD');
+  await page.setViewportSize({width: 1080, height: 820});
+  await expect(output).toContainText('pty:');
+  await output.locator('textarea').focus();
+  await page.keyboard.type('raw');
+  await expect(output).toContainText('raw');
+  await output.locator('textarea').evaluate(el => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'pasted');
+    el.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, bubbles:true}));
+  });
+  await expect(output).toContainText('pasted');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', {text:'入力',selectionStart:2,selectionEnd:2});
+  await cdp.send('Input.insertText', {text:'入力'});
+  await expect(output).toContainText('入力');
 
   const stream = new URL(sockets[0]).pathname;
   const session = stream.replace(/\/stream$/, '');

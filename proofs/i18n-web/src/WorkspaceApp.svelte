@@ -3,6 +3,9 @@
 <script lang="ts">
   import type { FluentVariable } from '@fluent/bundle';
   import { tick } from 'svelte';
+  import { Viewport } from './vt';
+  import { call, type Catalog, type Profile } from './workstation';
+  import RemoteFiles from './RemoteFiles.svelte';
   import { catalogs, languages } from './catalog.generated.ts';
   import type { Language } from './catalog.generated.ts';
   import { resolveLanguage } from './matching';
@@ -21,7 +24,7 @@
   } from './workspace-client';
 
   type StreamStatus = 'connecting' | 'connected' | 'disconnected' | 'closed';
-  type View = 'connections' | 'workspace' | 'activity' | 'settings';
+  type View = 'files' | 'connections' | 'workspace' | 'activity' | 'settings';
   type Theme = 'system' | 'light' | 'dark';
   type StatusTone = 'neutral' | 'error';
   type InputErrorKey =
@@ -111,6 +114,86 @@
   let sessions: WorkspaceSession[] = $state([]);
   let activeSessionId: string | null = $state(null);
   let statusDescriptor: StatusDescriptor | null = $state(null);
+
+  let service = $state<Catalog | null>(null);
+  let production = $state(false);
+  let fileProfile = $state('');
+  let selectedFileProfile = $derived(service?.profiles.find(p => p.id === fileProfile));
+  let approved = $derived(service?.profiles.filter(p => !p.personal) ?? []);
+  let editing = $state<string | null>(null);
+  let source = $state('');
+  let profileName = $state('');
+  let saving = $state(false);
+  let history = $state(false);
+  let ended = $state<string[]>([]);
+  const terminals = new Map<string, Viewport>();
+
+  function viewport(id: string) {
+    let terminal = terminals.get(id);
+    if (!terminal) {
+      terminal = new Viewport(data => {
+        const target = sessions.find(item => item.id === id);
+        if (!target || !isSessionWritable(target)) return;
+        const sent = streamControllers.get(id)?.sendRaw(data);
+        target.inputErrorKey = sent?.ok ? null : sent?.reason === 'too_long' ? 'terminal-input-too-long' : 'terminal-input-busy';
+      }, (cols, rows) => {
+        const target = sessions.find(item => item.id === id);
+        if (target && isSessionWritable(target)) streamControllers.get(id)?.resize(cols, rows);
+      });
+      terminals.set(id, terminal);
+    }
+    return terminal;
+  }
+
+  function mountVT(node: HTMLElement, id: string) {
+    return viewport(id).attach(node);
+  }
+
+  function rememberSessions() {
+    if (!service) return;
+    try {
+      sessionStorage.setItem('termera.sessions.' + service.account, JSON.stringify({
+        instance: service.instance, profiles: sessions.map(item => item.connectionId),
+      }));
+    } catch { /* Private browsing can disable session storage. */ }
+  }
+
+  async function refreshService(token: string, signal: AbortSignal) {
+    const catalog: Catalog = await (await call(token, 'workstation', signal)).json();
+    if (signal.aborted || token !== authToken) return;
+    try {
+      const prior = JSON.parse(sessionStorage.getItem('termera.sessions.' + catalog.account) ?? 'null');
+      if (prior && prior.instance !== catalog.instance && Array.isArray(prior.profiles)) {
+        ended = catalog.profiles.filter(p => prior.profiles.includes(p.id)).map(p => p.id);
+        for (const item of sessions) {
+          item.state = { name: 'failed', error: {code:'not_found'} };
+          item.streamStatus = 'closed';
+        }
+      }
+    } catch { /* No recovery metadata. */ }
+    service = catalog;
+    if (!catalog.profiles.some(p => p.id === fileProfile)) fileProfile = catalog.profiles[0]?.id ?? '';
+  }
+
+  function edit(profile?: Profile) {
+    editing = profile?.id ?? '';
+    profileName = profile?.name ?? '';
+    source = approved.find(p => p.host === profile?.host && p.port === profile.port && p.username === profile.username)?.id ?? approved[0]?.id ?? '';
+  }
+
+  async function update(path: 'profiles' | 'access', body: object) {
+    if (!authToken || saving) return;
+    const req = trackRequest();
+    saving = true;
+    try {
+      await call(authToken, path, req.signal, body);
+      if (req.signal.aborted) return;
+      editing = null;
+      await loadConnections();
+    } catch (error) {
+      if (!req.signal.aborted) handleApiFailure(error);
+    } finally { saving = false; finishRequest(req); }
+  }
 
   let authenticated = $derived(authToken !== null);
   let tabs = $derived(sessions.filter(item => !item.detached));
@@ -219,6 +302,7 @@
   }
 
   function resetTerminalTools(): void {
+    history = false;
     findOpen = false;
     findQuery = '';
     matchIndex = -1;
@@ -389,19 +473,20 @@
   }
 
   async function copyOutput(): Promise<void> {
-    if (!activeSession || !terminalScreenEl) return;
+    if (!activeSession) return;
     const screen = terminalScreenEl;
+    const selected = terminals.get(activeSession.id)?.selection();
     const selection = document.getSelection();
-    const text = selection?.anchorNode && screen.contains(selection.anchorNode)
+    const text = selected || (selection?.anchorNode && screen?.contains(selection.anchorNode)
       ? selection.toString() || activeSession.output
-      : activeSession.output;
+      : activeSession.output);
     closeTerminalActions();
     try {
       await navigator.clipboard.writeText(text);
       statusDescriptor = { tone: 'neutral', key: 'workspace-output-copied' };
     } catch {
       if (screen === terminalScreenEl) {
-        screen.focus();
+        screen?.focus();
         statusDescriptor = { tone: 'error', key: 'workspace-copy-unavailable' };
       }
     }
@@ -441,12 +526,24 @@
       stream.close();
     }
     streamControllers.clear();
+    for (const terminal of terminals.values()) terminal.dispose();
+    terminals.clear();
     reconnectingSessions.clear();
     pendingFocusSessions.clear();
   }
 
   function clearWorkspace(): void {
     shutdownAll();
+    if (service) {
+      try { sessionStorage.removeItem('termera.sessions.' + service.account); } catch { /* unavailable */ }
+    }
+    service = null;
+    production = false;
+    editing = null;
+    profileName = '';
+    source = '';
+    ended = [];
+    fileProfile = '';
     authToken = null;
     connections = [];
     sessions = [];
@@ -464,9 +561,12 @@
     const next = tabs[index + 1] ?? tabs[index - 1];
     streamControllers.get(sessionId)?.close();
     streamControllers.delete(sessionId);
+    terminals.get(sessionId)?.dispose();
+    terminals.delete(sessionId);
     reconnectingSessions.delete(sessionId);
     pendingFocusSessions.delete(sessionId);
     sessions = sessions.filter(session => session.id !== sessionId);
+    rememberSessions();
     if (activeSessionId === sessionId) {
       if (view === 'workspace') recoverTabFocus(next?.id);
       else activeSessionId = next?.id ?? null;
@@ -552,9 +652,10 @@
     authBusy = true;
     const req = trackRequest();
     try {
-      await apiClient.authenticate(normalized, req.signal);
+      const available = await apiClient.authenticate(normalized, req.signal);
       if (req.signal.aborted) return;
       if (authToken !== null && authToken !== normalized) clearWorkspace();
+      production = available;
       authToken = normalized;
       tokenInput = '';
       tokenEdited = false;
@@ -588,6 +689,7 @@
     const req = trackRequest();
     try {
       const loaded = await apiClient.listConnections(token, req.signal);
+      if (production) await refreshService(token, req.signal);
       if (!req.signal.aborted) connections = loaded;
     } catch (error) {
       handleApiFailure(error);
@@ -661,6 +763,12 @@
           const target = sessions.find(item => item.id === sessionId);
           if (!target || !chunk) return;
 
+          if (production && !viewport(sessionId).write(chunk)) {
+            target.missedOutput = true;
+            streamControllers.get(sessionId)?.close();
+            target.streamStatus = 'disconnected';
+            return;
+          }
           const updated = appendBoundedOutput(target.output, chunk, MAX_OUTPUT_CHARS);
           target.output = updated.text;
           if (updated.truncated) {
@@ -681,6 +789,7 @@
           const target = sessions.find(item => item.id === sessionId);
           if (!target) return;
           target.state = nextState;
+          if (production && nextState.name === 'active') viewport(sessionId).report();
 
           if (nextState.name === 'closed') {
             removeSession(sessionId);
@@ -754,7 +863,10 @@
     if (!isSessionWritable(session) || !pendingFocusSessions.delete(session.id)) return;
     if (window.matchMedia('(pointer: coarse)').matches) return;
     void tick().then(() => {
-      if (view === 'workspace' && activeSessionId === session.id) terminalInputEl?.focus();
+      if (view === 'workspace' && activeSessionId === session.id) {
+        if (production) viewport(session.id).focus();
+        else terminalInputEl?.focus();
+      }
     });
   }
 
@@ -780,6 +892,8 @@
       if (req.signal.aborted) return;
       const entry = newSession(created, connection.name);
       sessions.push(entry);
+      ended = ended.filter(id => id !== connection.id);
+      rememberSessions();
       activateSession(entry.id);
       pendingFocusSessions.add(entry.id);
       statusDescriptor = {
@@ -843,7 +957,16 @@
     target.streamStatus = 'connecting';
     target.inputErrorKey = null;
     reconnectingSessions.add(sessionId);
-    attachSessionStream(sessionId, authToken);
+    if (production) {
+      const token = authToken;
+      const req = trackRequest();
+      void refreshService(token, req.signal).then(() => {
+        if (!req.signal.aborted && service && sessionId.startsWith(service.instance)) attachSessionStream(sessionId, token);
+      }).catch(error => {
+        target.streamStatus = 'disconnected';
+        if (!req.signal.aborted) handleApiFailure(error);
+      }).finally(() => finishRequest(req));
+    } else attachSessionStream(sessionId, authToken);
   }
 
   async function endSession(sessionId: string, cancelConnection = false): Promise<void> {
@@ -853,6 +976,8 @@
     const stream = streamControllers.get(sessionId);
     stream?.close();
     streamControllers.delete(sessionId);
+    terminals.get(sessionId)?.dispose();
+    terminals.delete(sessionId);
     reconnectingSessions.delete(sessionId);
     pendingFocusSessions.delete(sessionId);
 
@@ -1060,6 +1185,11 @@
               <span class="rail-text">{msg(destination.label)}</span>
             </button>
           {/each}
+          {#if service}
+            <button type="button" aria-current={view === 'files' ? 'page' : undefined} aria-label={msg('files-title')} onclick={() => goTo('files')}>
+              {@render icon('M3 5H10L12 8H21V19H3Z')}<span class="rail-text">{msg('files-title')}</span>
+            </button>
+          {/if}
         </nav>
       </aside>
 
@@ -1067,6 +1197,9 @@
         {#if view === 'connections'}
           <header class="page-bar">
             <h1 tabindex="-1" bind:this={mainHeadingEl}>{msg('connections-heading')}</h1>
+            {#if service?.role === 'manage' && approved.length}
+              <button class="primary" onclick={() => edit()}>{msg('shell-create-connection')}</button>
+            {/if}
             {#if visibleConnections.length}
               <button type="button" aria-label={msg('connections-refresh')} class="icon-btn" disabled={connectionsBusy} onclick={() => void loadConnections()}>
                 {@render icon('M20 12A8 8 0 1 1 17 6M20 4V12H12')}
@@ -1074,6 +1207,24 @@
             {/if}
           </header>
           <div class="page-body" aria-busy={connectionsBusy}>
+            {#if editing !== null}
+              <form class="editor" onsubmit={event => {
+                event.preventDefault();
+                void update('profiles', {action:'save', id:editing || null, source, name:profileName});
+              }}>
+                <label>{msg('shell-name')}<input required maxlength="128" bind:value={profileName}/></label>
+                <label>{msg('web-approved')}
+                  <select bind:value={source}>
+                    {#each approved as p}<option value={p.id}>{p.name} · {p.username}@{p.host}:{p.port}</option>{/each}
+                  </select>
+                </label>
+                <code>{approved.find(p => p.id === source)?.fingerprint}</code>
+                <div class="record-actions">
+                  <button type="submit" class="primary" disabled={saving || !profileName.trim()}>{msg('shell-save')}</button>
+                  <button type="button" onclick={() => editing = null}>{msg('shell-cancel')}</button>
+                </div>
+              </form>
+            {/if}
             {#if connections.length}
               <label class="search-field">
                 {@render icon('M10 4A6 6 0 1 0 10 16A6 6 0 1 0 10 4M14.5 14.5L20 20')}
@@ -1084,11 +1235,25 @@
             {#if visibleConnections.length}
               <ul class="record-list">
                 {#each visibleConnections as connection (connection.id)}
+                  {@const profile = service?.profiles.find(p => p.id === connection.id)}
                   <li>
                     <div class="record-name">
                       <bdi title={connection.name}>{connection.name}</bdi>
                       <span>{formatProtocol(connection.protocol)}</span>
                     </div>
+                    {#if profile}
+                      {#if ended.includes(profile.id)}<span>{msg('web-ended')}</span>{/if}
+                      <details><summary>{profile.username}@{profile.host}:{profile.port}</summary>
+                        <code>{msg('shell-ssh-fingerprint')} · {profile.fingerprint}</code>
+                      </details>
+                      {#if profile.personal && service?.role === 'manage'}
+                        <button onclick={() => edit(profile)}>{msg('shell-edit-connection')}</button>
+                        <button class="danger" disabled={saving} onclick={() => {
+                          if (confirm(msg('web-delete'))) void update('profiles', {action:'delete',id:profile.id});
+                        }}>{msg('shell-delete-connection')}</button>
+                      {/if}
+                      <button onclick={() => { fileProfile = profile.id; goTo('files'); }}>{msg('shell-open-files')}</button>
+                    {/if}
                     {#if openingConnectionId === connection.id}
                       <div class="record-actions">
                         <span class="record-state">{msg('session-state-connecting')}</span>
@@ -1163,6 +1328,9 @@
                     {@render icon('M5 12H6M11.5 12H12.5M18 12H19')}
                   </summary>
                   <div class="action-menu">
+                    {#if production}
+                      <button onclick={() => { history = !history; closeTerminalActions(); }}>{msg(history ? 'web-vt':'web-transcript')}</button>
+                    {/if}
                     <button type="button" onclick={toggleFind}>{msg('shell-terminal-find')}</button>
                     <button type="button" disabled={!session.output} onclick={() => void copyOutput()}>{msg('workspace-copy-output')}</button>
                     <button type="button" onclick={() => { closeTerminalActions(); detachTab(session); }}>{msg('shell-close-tab')}</button>
@@ -1195,11 +1363,15 @@
                   </form>
                 {/if}
                 <div class="terminal-viewport">
+                  {#if production && !history && !findOpen}
+                    <div class="live-vt" role="region" aria-label={msg('terminal-output-label', {profile:session.connectionName})} use:mountVT={session.id}></div>
+                  {:else}
                   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable terminal output supports keyboard scrolling and selection.) -->
                   <pre class="terminal-screen" role="region" aria-label={msg('terminal-output-label', { profile: session.connectionName })}
                     tabindex="0" bind:this={terminalScreenEl} onscroll={rememberScroll}><code>{#if matchIndex >= 0}{output.slice(0, matchIndex)}<mark>{output.slice(matchIndex, matchIndex + findQuery.length)}</mark>{output.slice(matchIndex + findQuery.length)}{:else}{output}{/if}</code></pre>
                   {#if !session.followsOutput || selectedOutput !== null}
                     <button type="button" class="jump-latest" onclick={followOutput}>{msg('workspace-output-latest')}</button>
+                  {/if}
                   {/if}
                 </div>
                 {#if session.inputErrorKey}
@@ -1247,6 +1419,19 @@
               <button id="open-connection" type="button" class="primary" onclick={() => goTo('connections')}>{msg('shell-open-connection')}</button>
             </div>
           {/if}
+        {:else if view === 'files' && service && authToken}
+          <header class="page-bar"><h1 tabindex="-1" bind:this={mainHeadingEl}>{msg('files-title')}</h1>
+            <select aria-label={msg('files-remote-choose')} bind:value={fileProfile}>
+              {#each service.profiles as p}<option value={p.id}>{p.name}</option>{/each}
+            </select>
+          </header>
+          <div class="page-body">
+            {#if selectedFileProfile}
+              {#key fileProfile}<RemoteFiles token={authToken} profile={selectedFileProfile} {msg} onExpired={clearWorkspace}/>{/key}
+            {:else}
+              <p>{msg('connections-empty')}</p><button onclick={() => goTo('connections')}>{msg('shell-open-connection')}</button>
+            {/if}
+          </div>
         {:else if view === 'activity'}
           <header class="page-bar"><h1 tabindex="-1" bind:this={mainHeadingEl}>{msg('shell-activity')}</h1></header>
           <div class="page-body">
@@ -1277,6 +1462,20 @@
         {:else}
           <header class="page-bar"><h1 tabindex="-1" bind:this={mainHeadingEl}>{msg('settings-title')}</h1></header>
           <div class="page-body settings">
+            {#if service?.users.length}
+              <h2>{msg('web-users')}</h2>
+              {#each service.users as user}
+                <label class="setting-row"><code>{user.user}</code>
+                  <select disabled={saving} value={user.role} onchange={e => {
+                    const role = e.currentTarget.value;
+                    e.currentTarget.value = user.role;
+                    void update('access',{user:user.user,role});
+                  }}>
+                    {#each ['manage','use','disabled'] as role}<option value={role}>{msg('web-'+role)}</option>{/each}
+                  </select>
+                </label>
+              {/each}
+            {/if}
             <div class="setting-row">
               {@render languagePicker('workspace-language')}
             </div>
@@ -1512,6 +1711,10 @@
     border-block-end: 1px solid var(--line);
     min-block-size: 2.625rem;
   }
+  .live-vt { position:absolute; inset:0; overflow:hidden; padding:.5rem; background:#080e13; }
+  .editor { display:grid; gap:.75rem; max-width:36rem; padding:1rem; background:var(--panel); border:1px solid var(--line); }
+  .editor label { display:grid; gap:.25rem; }
+  .editor code, .setting-row code, .record-list details { overflow-wrap:anywhere; min-width:0; }
   .page-body { padding: .75rem; display: grid; gap: 1rem; }
   .search-field { display: flex; align-items: center; gap: .5rem; max-inline-size: 24rem; color: var(--subtle); }
   .search-field input { inline-size: 100%; }

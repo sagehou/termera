@@ -394,3 +394,16 @@ sync-transport-sftp = SFTP
 sync-transport-s3 = S3
 sync-transport-smb = SMB
 sync-smb-unavailable = SMB sync is unavailable until the upstream dependency is released.
+
+web-approved = Approved SSH destination
+web-users = User permissions
+web-manage = Use and manage profiles
+web-use = Use existing profiles
+web-disabled = Revoke access
+web-limit = Choose a file of at most 4 MiB.
+web-ended = Session ended after service restart.
+web-delete = Delete this connection?
+web-vt = Interactive terminal
+web-transcript = Text history
+web-check = SHA-256 verification failed.
+web-refresh = Refresh before retrying a cancelled change.
