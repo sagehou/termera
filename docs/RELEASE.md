@@ -1,30 +1,28 @@
 # Release procedure
 
-This is the operator procedure for a Termera release and the record of what is
-still missing. It implements the release scope of [#20](https://github.com/sagehou/termera/issues/20)
-and the obligations in [LICENSE_STRATEGY.md](LICENSE_STRATEGY.md). The current
-status, with the hosted run for each claim, is in
-[the P23 evidence](evidence/p23/README.md).
-
-> **No release has been made.** No tag, GitHub release, installer, published
-> image or store listing exists. Until the blocking items in
-> [the evidence](evidence/p23/README.md#open-items) are closed, the only
-> supported way to run Termera is from source, and the README's
-> “Not production-ready” status stands.
+**No production release has been made.** P24 [#79](https://github.com/sagehou/termera/issues/79) carries forward the [P23 evidence](evidence/p23/README.md). Use [P24G](QUALITY.md#release-gate) for target acceptance and P24H [#87](https://github.com/sagehou/termera/issues/87) for distribution under the [license strategy](LICENSE_STRATEGY.md).
 
 ## Scope of a release
 
-| Artifact | Target | Build source |
+| Artifact | Target | Required inputs |
 |---|---|---|
-| Desktop archive and installer | Windows x64 | `cargo build --release --locked -p termera-native --features shell` |
-| Desktop app bundle and installer | macOS Intel and Apple Silicon | the same build, then the platform packaging step below |
-| Desktop archive, package | Linux x64 | the same build, then the distribution package |
-| Android APK / AAB | Android ARM64 | `scripts/android/build-debug-apk.sh` today; a release keystore replaces the debug key |
-| Container image | `linux/amd64`, and `linux/arm64` once validated | `proofs/web/Dockerfile`, target `service` |
-| Corresponding Source | every artifact above | the tagged commit, plus the interface definitions that build it |
+| Signed installer and executables | Windows x64 | Locked release build with live SSH, local PTY, Ghostty and all P0 workspaces enabled. The shell-only evaluation command is insufficient. |
+| Release APK | Android ARM64 | Production feature set, ARM64 native libraries, owner-managed release keystore and upgrade-compatible identity |
+| Service image | Linux amd64 | Pinned base, service target of proofs/web/Dockerfile, browser bundle and persistent state. Add other architectures after validation. |
+| Corresponding Source and notices | Every artifact | Exact revision, build inputs, scripts, interface definitions and license materials |
 
-Windows ARM64 and Linux ARM64 are not release targets yet: neither has a build
-or a device result. Do not add them to a download page.
+### P23 disposition for P24
+
+| Historical item | First-release decision |
+|---|---|
+| AI-CANCEL-1 | [#80](https://github.com/sagehou/termera/issues/80) blocks release regardless of failing runner |
+| DEV-ANDROID, DEV-INSTALL, DEV-INPUT, PERF-REF | [#86](https://github.com/sagehou/termera/issues/86) requires physical Android, installed Windows and target-specific input, accessibility and measured workloads including Docker Web |
+| SIGN-WIN, SIGN-APK, LEGAL-1, LEGAL-2, DOC-UPGRADE, SUPPORT-1 | [#87](https://github.com/sagehou/termera/issues/87) requires signatures, source and in-app notices, rehearsed recovery and an approved support and security contact |
+| REL-IMAGE | Required for Docker delivery. Publish a verifiable digest and signed checksum manifest |
+| DEV-WIN-ARM, DEV-LINUX-ARM, DEV-MAC-ARM, SIGN-MAC, DEV-RDP-VNC | Outside P0. No Windows ARM64, Linux desktop, macOS distribution, notarization, device or remote desktop certification gate. iOS is unscheduled |
+| UPDATE-1, DIAG-1 | Manual updates and documented opt-in manual diagnostics suffice |
+
+Prepare private packages for testing before final sign-off. Record the candidate revision and digests in the [evidence register](evidence/p24/README.md). Only the owner authorizes tagging and publication. Recheck any changed artifact before distribution.
 
 ## Version and tag
 
@@ -53,24 +51,18 @@ python3 -B tools/check_locales.py
 python3 -B tools/check_notices.py
 ```
 
-`check_notices.py` resolves all six release targets from `Cargo.lock` and fails
+`check_notices.py` resolves all six inventory targets from `Cargo.lock` and fails
 if a crate carries unreviewed terms or if `THIRD_PARTY_NOTICES.md` has drifted.
 Regenerate the file with `python3 -B tools/check_notices.py --write` after a
 dependency change, then read the diff before committing it.
 
-The hosted workflows that must be green on the tag on every advertised target
-are listed in [the P23 evidence matrix](evidence/p23/README.md#hosted-ci-matrix-on-the-baseline).
-A red job on an advertised target blocks the release for that target only; it
-does not block the others, and the release notes must say which target is
-withheld.
+Require green shared checks and applicable native, Android, service, provider and regression workflows for the release revision. Classify failures by cause. Compatibility-only packaging and UI failures do not block P24. Shared defects found on any runner do. Record the evidence for all three targets before declaring P24 complete.
 
 ## Packaging and signing
 
 | Platform | Requirement | State |
 |---|---|---|
 | Windows x64 | Code-sign the installer and every executable with an EV or OV certificate; timestamp the signature; verify the result with `signtool verify /pa`. | **Not done.** No signing identity is available. |
-| macOS | Sign with a Developer ID Application certificate, build a `.dmg` or `.pkg`, notarize with `notarytool` and staple the ticket (`xcrun stapler staple`). Verify with `spctl --assess` on a clean account. | **Not done.** No Developer ID or notarization credentials are available. |
-| Linux x64 | Publish an archive, an AppImage, or a distribution package. Sign the checksum file with a project key. Document the runtime library requirements: Fontconfig, the D-Bus development library for Secret Service, and an X11 or Wayland session. | **Not done.** No packaging format is chosen yet. |
 | Android ARM64 | Build with a release keystore, not the debug key. Verify with `apksigner verify`. | **Not done.** No release keystore is available. |
 | Container image | Pin the base image by digest, run as uid 65532, mount the state directory, and publish the image digest next to the source link. | The image builds and passes its deployment check; it is not published under a tag. |
 
@@ -89,7 +81,7 @@ nothing under a release, signs nothing and uploads nothing to a registry.
 gh workflow run test-build.yml --ref main
 ```
 
-Each job builds one advertised target from the checked-out commit and packages
+Each job builds one evaluation target from the checked-out commit and packages
 the output with [`scripts/test-build/package.py`](../scripts/test-build/package.py),
 which writes `termera-test-<version>-<platform>-<commit>.tar.gz` or `.zip`
 beside a `.sha256` file:
@@ -115,12 +107,12 @@ artifacts, keep each archive beside its `.sha256` file and check it with
 `sha256sum -c`, `shasum -a 256 -c` or `Get-FileHash`. Artifacts expire with the
 retention setting; there is no permanent download page.
 
-A test build is not a release, and it does not shorten the list above:
+Evaluation builds leave these production checks open.
 
 - Nothing is tagged, so no release revision exists for it and it is not the
   Corresponding Source publication that `LEGAL-1` requires, even though its
   notice names the commit it was built from.
-- Nothing is signed or notarised, so the platform checks under
+- No production signing takes place, so the platform checks under
   [Packaging and signing](#packaging-and-signing) do not apply to it and it must
   not be installed on a user's machine as a supported application.
 - It runs on hosted runners only. No `DEV-*` device item, no `PERF-REF` sampling
@@ -164,11 +156,9 @@ In-place upgrade is only defined for the Web service today:
 2. Back up the state directory, including `termera.sqlite3` and the `vault/`.
 3. Start the new image against the same state directory and the same passphrase
    file. Schema migrations run on startup in one transaction.
-4. Verify the health route and one restored session before returning traffic.
+4. Verify health, restored profile ownership and a new SSH login before returning traffic. Live SSH processes do not survive a server restart.
 
-Desktop and Android have no updater; see [Update channel](#update-channel). An
-upgrade is a manual replacement of the installed application, and the
-configuration archive is the supported way to carry profiles across it.
+For Windows and Android rehearse a manual signed upgrade with the same publisher or APK identity. Back up state first, retain profiles and trust, and verify credential access after migration. On Windows test both retaining user data and explicit removal of app-owned data and credential references. Document residual backups. No automatic updater is required.
 
 ## Rollback
 
@@ -176,13 +166,12 @@ configuration archive is the supported way to carry profiles across it.
 |---|---|
 | Web service, new image is faulty | Stop the container, start the previous image digest against the restored state backup. Schema migrations are forward-only, so a rollback across a schema version needs the backup taken before the upgrade. |
 | Web service, no backup | The previous image runs only if its schema version matches. Check the recorded schema version before deciding. |
-| Desktop or Android | Reinstall the previous package. The database is forward-migrated: keep the backup taken before the upgrade and restore it, which [PERSISTENCE.md](PERSISTENCE.md#sqlite) documents. |
+| Windows or Android | Preserve a protected pre-upgrade backup. Restore compatible state with a trusted package. Android may reject a lower version code. Rehearse a signed corrective upgrade and avoid uninstalling before recovery is proven. See [persistence](PERSISTENCE.md#sqlite). |
 | Configuration mistake | Restore the archive taken before the change, or the database backup. Credential references survive an archive import, but the secret material must be re-entered because archives never carry it. |
 
 ## Import and migration
 
-The supported import path is the versioned configuration archive, plus a preview
-for external clients:
+Rehearse the versioned archive at the storage boundary. Advertise client import only after the corresponding UI passes. For supported formats use this procedure.
 
 1. Export from the source installation with the configuration archive
    (version 2) and keep it outside the application directory.
@@ -273,7 +262,7 @@ contact before the first public release.
 
 ## Documentation a release must carry
 
-- This procedure and [the evidence](evidence/p23/README.md).
+- This procedure and [the P24 evidence](evidence/p24/README.md).
 - [Feature parity](FEATURE_PARITY.md) and [platform capabilities](PLATFORM_CAPABILITIES.md),
   with `verified` used only where the acceptance tests passed on that platform.
 - [Web service deployment](WEB_SERVICE.md), including the TLS proxy, principal
@@ -288,10 +277,9 @@ contact before the first public release.
 
 Copy this into the release issue and tick each line with a link to its evidence.
 
-- [ ] Every hard prerequisite issue is closed.
-- [ ] No open `blocking` item in [the P23 evidence](evidence/p23/README.md#open-items).
+- [ ] P24A–G have linked evidence and all applicable [P23 carryovers](#p23-disposition-for-p24) have owners and results.
 - [ ] The pre-release checks are green on the tag for every advertised target.
-- [ ] Windows, macOS, Linux and Android artifacts are built from the tag.
+- [ ] Windows x64, Android ARM64 and Docker Web artifacts are built from the tag.
 - [ ] Each artifact is signed, and the signature is verified on a clean machine.
 - [ ] The container image is pinned by digest and passes its deployment check.
 - [ ] `python3 -B tools/check_notices.py` passes on the tag, and the notices are
@@ -301,6 +289,6 @@ Copy this into the release issue and tick each line with a link to its evidence.
 - [ ] The support policy is confirmed and names a security contact.
 - [ ] The feature matrix uses `verified` only for platforms with released device
       evidence, and every other row explains its limit.
-- [ ] Performance gates are met, or a documented exception is approved.
+- [ ] Measured baselines and reviewed per-target budgets are attached and met.
 - [ ] The release notes list the version, tag, artifact digests, the withheld
       targets, and the known limitations.

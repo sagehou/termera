@@ -1,8 +1,29 @@
 # Platform capability matrix
 
-Use this matrix to decide which actions the client should offer. Enable a capability once its provider reports availability for the current platform, host and permissions. Release claims require implementation evidence for each target.
+## P24 release scope
 
-These are intended workflows, not release claims. Which target actually builds, runs on hosted hardware, or has device evidence is recorded in [the P23 evidence](evidence/p23/README.md#platform-build-coverage); a capability stays a target until that evidence exists.
+[P24 tracker](https://github.com/sagehou/termera/issues/79) · [Actual integration](FEATURE_PARITY.md#p24-integration-audit) · [Acceptance](QUALITY.md#release-gate)
+
+P0 blocks first delivery on the named target. P1 improves the first workflows without blocking release. P2 belongs to a later version. Deferred has no current implementation commitment. These are targets. Gate actions on actual provider, platform and permission checks.
+
+| Priority | Windows x64 · lead desktop | Docker Web · Linux server and browser | Android ARM64 · mobile companion |
+|---|---|---|---|
+| P0 access | Profile CRUD, credential references, host trust, SSH, PowerShell and CMD | User and permission management, authorized profiles, vault and SSH | Touch profile management, secure authentication and SSH |
+| P0 terminal | Ghostty VT, tabs, splits, search, selection, clipboard, reconnect, IME and shortcuts | VT screen and input, resize, selection, clipboard, reload and scoped reattachment | Touch selection, modifier bar, IME, rotation, session switch and recovery |
+| P0 files | Local and SFTP browse, changes and transfer | Remote SFTP management and browser upload/download | System picker and scoped SFTP browse and transfer |
+| P0 operations | PostgreSQL workbench, Docker Engine, Kubernetes, host overview | PostgreSQL workbench, Docker Engine and Kubernetes through the server | Session and transfer activity |
+| P0 assistance | Scoped AI chat, tool review, approval, denial and cancellation | Same guarantees per user and tenant | Explicit context, assistance and touch approvals |
+| P0 delivery | Signed installer, upgrade, rollback, uninstall and data choice | Persistent image deployment, HTTPS/WSS, backup, restore and graceful shutdown | Signed APK, install and upgrade on physical hardware, power and lifecycle tests |
+| P1 | Jump hosts, tunnels, WSL, SCP, FTP/FTPS, WebDAV, S3, Podman, network diagnostics, import/export, themes and binding editor | More database engines, Podman, additional file transports and monitoring | Kubernetes inspection and common actions, monitoring, compact queries, quick commands and history |
+| P2 | RDP/VNC, X11, privileged operations and additional terminal protocols | Remote desktop and advanced fleet operations | Advanced layouts and peripheral protocols |
+
+All clients require accessible controls, English and Simplified Chinese, bounded work, secure storage or explicit prompts, audit redaction and recovery. PostgreSQL is the initial remote SQL acceptance fixture. P1 includes additional existing database engines, Skills and MCP management UI and encrypted sync UI on Windows and Web. Automatic updates are P2. Existing features outside P0 retain tests and safety requirements.
+
+**Deferred** covers SMB [#63](https://github.com/sagehou/termera/issues/63), SPICE, macOS-specific work, Linux desktop distribution, Windows ARM64 certification and iOS development. Preserve existing compatibility paths and CI. Linux remains a required Web host. A shared defect found on any OS still counts.
+
+## Longer-term capability targets
+
+The following design inventory includes compatibility and future options. Full and partial targets here do not expand P24. See [P23](evidence/p23/README.md#platform-build-coverage) for historical build evidence.
 
 - **Full target** describes the intended workflow.
 - **Partial target** describes an intended workflow with a named platform limit.
@@ -51,9 +72,9 @@ P21 adds encrypted configuration sync. The Git, WebDAV, SFTP and S3 transports a
 | Proof | What passed | Product integration |
 |---|---|---|
 | Dependency review | Slint's GPLv3 option and Ghostty VT's MIT terms support evaluation builds. Preserve each release's locked source and notices. [P02 review](https://github.com/sagehou/termera/pull/28) | Select and review the shipped features and native packaging in the owning issues. |
-| Slint | Window smoke on Windows x64, macOS ARM64 and Linux x64. Android ARM64 APK build and verification. [P04 evidence](https://github.com/sagehou/termera/blob/dev/p04-slint-native-proof/docs/evidence/m0/slint/README.md) | P10 covers the shell and keyboard workflows. P23 tracks installed-app release checks. |
+| Slint | Window smoke on Windows x64, macOS ARM64 and Linux x64. Android ARM64 APK build and verification. [P04 evidence](https://github.com/sagehou/termera/blob/dev/p04-slint-native-proof/docs/evidence/m0/slint/README.md) | P10 covers the shell and keyboard workflows. P24G owns installed-app release checks. |
 | Ghostty VT | Terminal protocol fixtures on hosted desktop targets, including Linux x64/ARM64 and macOS ARM64/Intel. Android ARM64 APK link and signature. Kitty Graphics inline RGB placements passed at the engine boundary. [P05 evidence](https://github.com/sagehou/termera/blob/dev/p05-ghostty-vt-proof/docs/evidence/m0/ghostty/README.md) | P12 integrates the renderer and owns Kitty composition. Keep Sixel and iTerm2 image actions disabled. |
-| Remote desktop | Synthetic frame and input checks on hosted Windows x64, macOS ARM64 and Linux x64. Raw VNC frame and input readback against a loopback endpoint on Linux. P19 adds the VNC/RDP providers, SSH X11 forwarding and a blocked SPICE boundary. [P06 evidence](https://github.com/sagehou/termera/blob/dev/p06-remote-desktop-proof/docs/evidence/m0/remote-desktop/README.md) · [P19](REMOTE_DESKTOP.md) | RDP/VNC device and additional-server acceptance remains P23; SPICE awaits an approved provider and fixture. |
+| Remote desktop | Synthetic frame and input checks on hosted Windows x64, macOS ARM64 and Linux x64. Raw VNC frame and input readback against a loopback endpoint on Linux. P19 adds the VNC/RDP providers, SSH X11 forwarding and a blocked SPICE boundary. [P06 evidence](https://github.com/sagehou/termera/blob/dev/p06-remote-desktop-proof/docs/evidence/m0/remote-desktop/README.md) · [P19](REMOTE_DESKTOP.md) | RDP/VNC device and additional-server acceptance remains pending outside P24; SPICE awaits an approved provider and fixture. |
 
 ## Platform-specific principles
 
@@ -71,12 +92,12 @@ P15 adds the rooted desktop adapter and SFTP v3 transfer support. Local no-overw
 - Do not assume every protocol dependency ships an ARM64 binary.
 
 ### macOS
-- Support Apple Silicon first; Intel support is a compatibility target. The proof builds run on Apple Silicon, while the shipping shell is tested on the Intel runner and only cross-checked for Apple Silicon.
+- Retain Apple Silicon and Intel compatibility. The [evaluation builds](RELEASE.md#test-builds) include both architectures.
 - Account for signing, notarization, Keychain, sandboxing, and system permission prompts.
 - X11 forwarding may require an external X server and should be labeled accordingly.
 
 ### Linux
-- Support common x64 desktop environments first; ARM64 is a target. The proof builds run on `ubuntu-24.04-arm`; the shipping shell is not built for that target yet.
+- Retain desktop compatibility on x64 and future ARM64 options. The proof builds run on `ubuntu-24.04-arm`; the shipping shell is not built for that target yet.
 - Document X11/Wayland and GPU backend differences.
 - Native libraries must be packaged or built reproducibly; do not assume distribution-independent ABI compatibility.
 
@@ -97,4 +118,4 @@ P15 adds the rooted desktop adapter and SFTP v3 transfer support. Local no-overw
 
 - Record the test, platform and provider for each implementation claim.
 - Reflect platform limitations in the client, documentation and feature parity matrix.
-- Track device-dependent release checks in [P23](https://github.com/sagehou/termera/issues/20).
+- Record device-dependent release checks in [P24 evidence](evidence/p24/README.md).

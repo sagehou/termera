@@ -137,6 +137,8 @@ The audit log keeps one ring of at most 256 entries per owner and at most 64 own
 
 ## Platform support and pending integration
 
+P24A must resolve the [shared MCP cancellation failure](evidence/p24/README.md#hosted-checks-on-6f0fac8). P24F owns client conversations, scoped session tools and approvals. Skills and MCP management views can follow. [P24 delivery order](EXECUTION_ORDER.md#p24-delivery-order)
+
 The crate and the server entry are platform-neutral and are compiled and tested on Linux, Windows and macOS. Provider streaming over TLS, file paths, MCP frames, the server approval/Skills/MCP path and cross-owner isolation are covered by the hosted suite. The following remain later increments:
 
 - Native and Web views for the AI conversation, approval dialog, Skills and MCP settings; the server routes exist but the Svelte views do not.

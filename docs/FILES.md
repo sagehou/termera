@@ -209,6 +209,8 @@ The hosted job runs MinIO `RELEASE.2025-09-07T16-13-09Z`. It checks that `If-Non
 
 ## Acceptance coverage for #13
 
+P24B–D require SFTP journeys on each target, including browser delivery and Android document grants. Preserve the desktop adapters and the unresolved [SMB investigation](https://github.com/sagehou/termera/issues/63) outside P0. [P24 delivery order](EXECUTION_ORDER.md#p24-delivery-order)
+
 Each acceptance criterion in the P15 issue maps to a hosted check, so a claim of support can be traced to an automation run.
 
 | Criterion | Evidence | State |
@@ -222,4 +224,4 @@ Each acceptance criterion in the P15 issue maps to a hosted check, so a claim of
 | Large directory responsiveness | `Files large directory` builds 100,000 entries, pages 128 at a time, scripts ten scroll pages over three trials and bounds both the browse deadline and the event-loop gap | Covered for the local provider; remote panes share the same page and retained-row limits |
 | Symlink and path traversal | The local provider denies symlink escape; every adapter rejects `.`, `..`, separators and control characters before a request | Covered |
 | Overwrite safety | Local, SFTP, SCP, WebDAV and S3 each have a no-overwrite publication path with a conflict test | Covered |
-| ZMODEM against rz/sz | `ZMODEM` workflow runs real `sz` against the runtime; the sender side is in progress | Receive verified, sending pending |
+| ZMODEM against rz/sz | [ZMODEM workflow](../.github/workflows/zmodem.yml) exercises both `sz` receive and `rz` send with real peers | Runtime interoperability tests in both directions. Live client acceptance pending |

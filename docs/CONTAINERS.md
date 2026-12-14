@@ -291,6 +291,8 @@ Neither engine is registered in `ContainerProviders`, and a profile for WSLC is 
 
 ## Next increments
 
+P24E prioritizes Docker Engine over TLS and Kubernetes on Windows and Web. Prove namespace and target selection, stream shutdown and mutation consent through each client. Podman UI can follow. [P24 delivery order](EXECUTION_ORDER.md#p24-delivery-order)
+
 1. Route saved infrastructure profiles and container operations through the shared application boundary.
 2. Add the native and Web container views that consume listings, logs, exec, metrics, and confirmation dialogs.
 3. Add image pull, container create, and network mutations with the same plan/consent contract.

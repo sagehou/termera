@@ -176,5 +176,5 @@ The repository evidence summary is [P19 evidence](evidence/p19/README.md).
 1. RDP interoperability against a hosted xrdp server, plus additional VNC encodings and server variants.
 2. SPICE provider and QEMU fixture after the packaging/licensing review.
 3. Native credential prompt, saved-profile editor, desktop pane, touch/IME mapping, and Web frame streaming.
-4. Real-device platform checks on Windows, macOS, Android, and physical GPU renderers, owned by P23.
+4. Real-device and GPU checks before claiming a desktop protocol on any target, outside [P24 P0](PLATFORM_CAPABILITIES.md#p24-release-scope).
 5. Performance measurement of frame latency, input latency, CPU, memory, and GPU uploads on target hardware.

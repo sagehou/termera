@@ -244,6 +244,8 @@ Hosted evidence for this increment:
 
 ## Next increments
 
+P24E prioritizes a Windows host overview and bounded watch lifecycle. macOS-specific adapters and privileged tools do not gate this release. [P24 delivery order](EXECUTION_ORDER.md#p24-delivery-order)
+
 1. Route monitoring, diagnostics, and firewall plans through `termera-native::Application` and the Web v1 service, including the confirmation dialog.
 2. Add native macOS, Windows, and server host adapters behind the existing platform reports.
 3. Add packet capture with the privilege, duration, and platform rules above.

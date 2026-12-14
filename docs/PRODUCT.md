@@ -19,7 +19,9 @@ It is not merely an SSH client and is not a visual clone of any existing product
 
 ## Platform scope
 
-The intended platform set is Windows, macOS, Linux, Android, and Docker-hosted Web. Platform support is capability-specific; there is no promise that every feature exists on every platform. The detailed planning matrix is maintained in [PLATFORM_CAPABILITIES.md](PLATFORM_CAPABILITIES.md). Browser restrictions, Android permission/lifecycle constraints, and OS-specific APIs must be reflected in the UI rather than hidden behind false parity claims.
+Windows x64 is the lead desktop workstation. Docker Web is a complete remote workstation with server-enforced user isolation on Linux. Android ARM64 is a mobile companion for connection management, SSH, recovery, SFTP and AI. Preserve macOS, Linux desktop and Windows ARM64 compatibility without making their distribution or devices P24 gates. iOS has no scheduled development.
+
+The [platform matrix](PLATFORM_CAPABILITIES.md) defines the release minimum. The [integration audit](FEATURE_PARITY.md#p24-integration-audit) records what exists. Share Rust services and provider capabilities across independent interfaces. Expose only operations supported for the target, permissions and current session.
 
 ## Product principles
 
@@ -61,9 +63,9 @@ The intended platform set is Windows, macOS, Linux, Android, and Docker-hosted W
 
 ## Success criteria
 
-- All features in the parity matrix are implemented or explicitly documented as unsupported with a product decision.
+- Every P0 workflow passes on its named target with linked evidence. Later targets remain visible without a support claim.
 - Core sessions remain stable when views are switched, hidden, or destroyed.
-- Native UI has materially lower idle and multi-session memory use than the measured reference application.
+- Resource budgets follow repeatable measurements on each target under the [quality protocol](QUALITY.md).
 - Desktop and Android use the shared Rust core.
 - Web uses the same domain services without sharing native UI rendering code.
-- Configuration import/export and migration are tested, documented, and non-destructive.
+- Upgrade and recovery preserve data. Test import/export before advertising any format.
