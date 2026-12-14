@@ -10,6 +10,13 @@ use tokio::time::{Instant, interval_at, timeout};
 
 use super::{Lease, Web, v1};
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+enum Control {
+    #[serde(rename = "terminal.resize")]
+    Resize { columns: u16, rows: u16 },
+}
+
 const SEND_TIMEOUT: Duration = Duration::from_secs(3);
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 
@@ -83,8 +90,12 @@ pub(super) async fn drive(
                         break;
                     }
                 }
-                Some(Ok(Message::Text(_))) => {
-                    if !event(&mut socket, Notice::Error { code: "invalid_input" }).await {
+                Some(Ok(Message::Text(text))) => {
+                    let result = match serde_json::from_str(&text) {
+                        Ok(Control::Resize{columns,rows}) => web.sessions.resize(lease.owner,id,termera_session::PtySize{columns,rows,width_px:0,height_px:0}),
+                        Err(_) => Err(termera_core::domain::Error::InvalidInput),
+                    };
+                    if let Err(error) = result && !event(&mut socket, Notice::Error { code: error.code() }).await {
                         break;
                     }
                 }

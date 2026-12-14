@@ -27,6 +27,7 @@ test.describe('Termera Web workspace UI', () => {
     let authHeader = null;
     let authBody = null;
     let deletedSession = false;
+    let listAfterRefresh = false;
     const receivedFrames = [];
     const serverSockets = [];
 
@@ -62,6 +63,15 @@ test.describe('Termera Web workspace UI', () => {
 
     await page.route('**/api/v1/sessions', async route => {
       const req = route.request();
+      if (req.method() === 'GET') {
+        await route.fulfill({ json: listAfterRefresh ? [{
+          id: SESSION_ID,
+          connection_id: CONN_ID,
+          capability: 'terminal',
+          state: { name: 'active', error: null },
+        }] : [] });
+        return;
+      }
       expect(req.method()).toBe('POST');
       expect(req.postDataJSON()).toEqual({
         connection_id: CONN_ID,
@@ -133,7 +143,7 @@ test.describe('Termera Web workspace UI', () => {
     // Valid 64-hex token authenticates and loads connections.
     await tokenField.fill(VALID_TOKEN);
     await page.getByRole('button', { name: 'Authenticate' }).click();
-    const connect = page.getByRole('button', { name: 'Connect to Mock terminal', exact: true });
+    const connect = page.getByRole('button', { name: 'Open terminal · Mock terminal', exact: true });
     await expect(connect).toBeVisible();
     expect(authHeader).toBe(`Bearer ${VALID_TOKEN}`);
     expect(authBody).toBeNull();
@@ -163,10 +173,33 @@ test.describe('Termera Web workspace UI', () => {
     serverSockets[0].send(binaryChunk(1, splitUtf8.subarray(2)));
     await expect(screen).toContainText('你好');
 
+    serverSockets[0].send(binaryChunk(1, 'history line\n'.repeat(140)));
+    await expect.poll(() => screen.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    await screen.evaluate(element => { element.scrollTop = 0; });
+    const latest = page.getByRole('button', { name: 'Return to latest output' });
+    await expect(latest).toBeVisible();
+    serverSockets[0].send(binaryChunk(1, 'new output\n'));
+    await expect(screen).toContainText('new output');
+    expect(await screen.evaluate(element => element.scrollTop)).toBe(0);
+    await latest.click();
+    await expect(latest).not.toBeVisible();
+
     await input.fill('echo termera');
     await page.getByRole('button', { name: 'Send' }).click();
     await expect(screen).toContainText('echo termera');
     expect(receivedFrames).toEqual(['echo termera\n']);
+
+    // The workbench keeps the session alive when its view is closed.
+    const tabs = page.getByRole('tablist', { name: 'Open sessions' });
+    await expect(tabs.getByRole('tab', { name: 'Mock terminal' })).toHaveAttribute('aria-selected', 'true');
+    const actions = page.getByLabel('Session actions', { exact: true });
+    await actions.click();
+    await page.getByRole('button', { name: 'Close tab', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Open connection', exact: true })).toBeFocused();
+    await page.getByRole('button', { name: 'Activity', exact: true }).click();
+    await page.getByRole('button', { name: 'Reattach', exact: true }).click();
+    await expect(screen).toContainText('echo termera');
+    expect(serverSockets).toHaveLength(1);
 
     // Simulate server stream drop: UI flags missed output and allows manual reconnect without resending input.
     serverSockets[0].close();
@@ -181,8 +214,28 @@ test.describe('Termera Web workspace UI', () => {
     expect(serverSockets.length).toBe(2);
     expect(receivedFrames).toEqual(['echo termera\n']);
 
+    // Refresh requires authentication before the owner can discover the session again.
+    listAfterRefresh = true;
+    await page.reload();
+    await tokenField.fill(VALID_TOKEN);
+    await page.getByRole('button', { name: 'Authenticate' }).click();
+    await page.getByRole('button', { name: 'Reattach', exact: true }).click();
+    await expect(input).toBeEnabled();
+    expect(serverSockets).toHaveLength(3);
+    expect(receivedFrames).toEqual(['echo termera\n']);
+
     // Explicitly end session -> DELETE /api/v1/sessions/{id} (204).
+    await actions.click();
     await page.getByRole('button', { name: 'End session' }).click();
+    const confirmation = page.getByRole('dialog', { name: 'End session' });
+    await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(confirmation).not.toBeVisible();
+    await expect(actions).toBeFocused();
+    expect(deletedSession).toBe(false);
+    await actions.click();
+    await page.getByRole('button', { name: 'End session' }).click();
+    await confirmation.getByRole('button', { name: 'End session' }).click();
     await expect(page.getByText('No active terminal session.', { exact: true })).toBeVisible();
     expect(deletedSession).toBe(true);
     await expect(page.getByRole('status')).toContainText('Ended terminal session for Mock terminal.');
@@ -276,7 +329,63 @@ test.describe('Termera Web workspace UI', () => {
     await tokenInput.fill(VALID_TOKEN);
     await page.keyboard.press('Enter');
 
-    await page.getByRole('button', { name: 'Connect to Mock terminal', exact: true }).click();
+    await page.getByRole('button', { name: 'Open terminal · Mock terminal', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('Connection or session was not found.');
+  });
+});
+
+test.describe('Touch SSH workspace', () => {
+  test.use({ locale: 'en-US', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('a connection opens a dedicated terminal without opening the keyboard', async ({ page }) => {
+    const secondConnection = '00000000000000000000000000000002';
+    const secondSession = '000000000000000000000000000000bb';
+    await page.route('**/api/v1/auth', route => route.fulfill({ status: 204 }));
+    await page.route('**/api/v1/connections', route => route.fulfill({
+      json: [
+        { id: CONN_ID, name: 'Phone SSH', protocol: 'ssh', capabilities: ['terminal'] },
+        { id: secondConnection, name: 'Second SSH', protocol: 'ssh', capabilities: ['terminal'] },
+      ],
+    }));
+    await page.route('**/api/v1/sessions', route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: [] });
+      const connection = route.request().postDataJSON().connection_id;
+      return route.fulfill({
+        status: 201,
+        json: {
+          id: connection === CONN_ID ? SESSION_ID : secondSession,
+          connection_id: connection,
+          capability: 'terminal',
+          state: { name: 'active', error: null },
+        },
+      });
+    });
+    await page.routeWebSocket(`**/api/v1/sessions/${SESSION_ID}/stream`, ws => {
+      ws.send(binaryChunk(1, 'Phone terminal output'));
+    });
+    await page.routeWebSocket(`**/api/v1/sessions/${secondSession}/stream`, ws => {
+      ws.send(binaryChunk(1, 'Second terminal output'));
+    });
+
+    await page.goto('/workspace.html');
+    await page.getByLabel('Access token').fill(VALID_TOKEN);
+    await page.getByRole('button', { name: 'Authenticate' }).tap();
+    await page.getByRole('button', { name: 'Open terminal · Phone SSH' }).tap();
+    const output = page.getByRole('region', { name: 'Terminal output for Phone SSH' });
+    const input = page.getByRole('textbox', { name: 'Terminal input' });
+    await expect(output).toContainText('Phone terminal output');
+    await expect(input).toBeEnabled();
+    await expect(input).not.toBeFocused();
+    await expect(page.getByRole('navigation', { name: 'Workspace navigation' })).not.toBeVisible();
+    await page.getByRole('button', { name: 'Back to connections' }).tap();
+    await page.getByRole('button', { name: 'Open terminal · Second SSH' }).tap();
+    await expect(page.getByRole('region', { name: 'Terminal output for Second SSH' })).toContainText('Second terminal output');
+    await page.getByRole('combobox', { name: 'Open sessions', exact: true }).selectOption(SESSION_ID);
+    await expect(output).toContainText('Phone terminal output');
+    await page.getByRole('button', { name: 'Back to connections' }).tap();
+    await page.getByRole('button', { name: 'Workspace', exact: true }).tap();
+    await expect(output).toContainText('Phone terminal output');
+    await expect(input).not.toBeFocused();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });

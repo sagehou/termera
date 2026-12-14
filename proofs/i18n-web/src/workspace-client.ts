@@ -69,6 +69,20 @@ export class ApiError extends Error {
   }
 }
 
+function readSessionSnapshot(data: unknown, status: number): SessionSnapshot {
+  const record = (data ?? {}) as Record<string, unknown>;
+  const state = normalizeStateSnapshot(record.state);
+  if (
+    typeof record.id !== 'string' ||
+    typeof record.connection_id !== 'string' ||
+    typeof record.capability !== 'string' ||
+    state === null
+  ) {
+    throw new ApiError('internal', status);
+  }
+  return { id: record.id, connection_id: record.connection_id, capability: record.capability, state };
+}
+
 const TOKEN_PATTERN = /^[0-9a-fA-F]{64}$/;
 const DECIMAL_SEQUENCE_PATTERN = /^\d+$/;
 
@@ -404,23 +418,18 @@ export class WorkspaceApiClient {
       true,
     );
 
-    const record = (data ?? {}) as Record<string, unknown>;
-    const state = normalizeStateSnapshot(record.state);
-    if (
-      typeof record.id !== 'string' ||
-      typeof record.connection_id !== 'string' ||
-      typeof record.capability !== 'string' ||
-      state === null
-    ) {
-      throw new ApiError('internal', status);
-    }
+    return readSessionSnapshot(data, status);
+  }
 
-    return {
-      id: record.id,
-      connection_id: record.connection_id,
-      capability: record.capability,
-      state,
-    };
+  async listAttachableSessions(token: string, signal?: AbortSignal): Promise<SessionSnapshot[]> {
+    const { data, status } = await this.request(
+      `${API_PREFIX}/sessions`,
+      { method: 'GET', headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } },
+      signal,
+      true,
+    );
+    if (!Array.isArray(data)) throw new ApiError('internal', status);
+    return data.map(entry => readSessionSnapshot(entry, status));
   }
 
   async deleteSession(token: string, sessionId: string, signal?: AbortSignal): Promise<void> {

@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     SessionEvents,
-    manager::{ConnectMode, Connector, SessionPolicy, Transport},
+    manager::{ConnectMode, Connector, Input, SessionPolicy, TerminalTransport},
     stream::{CHUNK_BYTES, Counters, INPUT_CAPACITY, OutputChunk},
 };
 
@@ -24,7 +24,7 @@ pub(crate) struct Worker {
     pub(crate) policy: SessionPolicy,
     pub(crate) stop: CancellationToken,
     pub(crate) events: SessionEvents,
-    pub(crate) inputs: watch::Sender<Option<mpsc::Sender<Arc<[u8]>>>>,
+    pub(crate) inputs: watch::Sender<Option<mpsc::Sender<Input>>>,
     pub(crate) out: broadcast::Sender<OutputChunk>,
     pub(crate) counters: Arc<Counters>,
     // Shutdown waits for this sender to drop, after transport and output ownership.
@@ -61,7 +61,8 @@ impl Worker {
             };
             let attempt = timeout(
                 self.policy.connect_timeout,
-                self.connector.connect(self.session, &self.profile, mode),
+                self.connector
+                    .connect_terminal(self.session, &self.profile, mode),
             )
             .await
             .unwrap_or(Err(Error::DeadlineExceeded));
@@ -93,11 +94,11 @@ impl Worker {
 
     async fn pump(
         &self,
-        transport: Box<dyn Transport>,
+        transport: TerminalTransport,
         generation: u16,
-        inputs: &mut mpsc::Receiver<Arc<[u8]>>,
+        inputs: &mut mpsc::Receiver<Input>,
     ) -> Error {
-        let (mut reader, mut writer) = io::split(transport);
+        let (mut reader, mut writer) = io::split(transport.io);
         let receive = async {
             let mut scratch = [0; CHUNK_BYTES];
             loop {
@@ -128,7 +129,18 @@ impl Worker {
             }
         };
         let transmit = async {
-            while let Some(bytes) = inputs.recv().await {
+            while let Some(event) = inputs.recv().await {
+                let bytes = match event {
+                    Input::Bytes(bytes) => bytes,
+                    Input::Resize(size) => {
+                        if let Some(resize) = &transport.resize_pty {
+                            timeout(self.policy.write_timeout, resize(size))
+                                .await
+                                .map_err(|_| Error::DeadlineExceeded)??;
+                        }
+                        continue;
+                    }
+                };
                 let write = timeout(self.policy.write_timeout, async {
                     writer.write_all(&bytes).await?;
                     writer.flush().await
