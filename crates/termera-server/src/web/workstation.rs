@@ -201,7 +201,7 @@ async fn catalog(State(web): State<Arc<Web>>, headers: HeaderMap) -> Result<Json
         }
     }
     Ok(Json(
-        json!({"profiles":profiles,"users":users,"role":service.access(owner)?,"instance":web.id_prefix}),
+        json!({"profiles":profiles,"users":users,"role":service.access(owner)?,"instance":web.id_prefix,"account":format!("{}-{}",owner.tenant_id,owner.user_id)}),
     ))
 }
 

@@ -133,10 +133,12 @@ impl Worker {
                 let bytes = match event {
                     Input::Bytes(bytes) => bytes,
                     Input::Resize(size) => {
-                        if let Some(resize) = &transport.resize_pty {
-                            timeout(self.policy.write_timeout, resize(size))
+                        if let Some(resize) = &transport.resize_pty
+                            && let Err(error) = timeout(self.policy.write_timeout, resize(size))
                                 .await
-                                .map_err(|_| Error::DeadlineExceeded)??;
+                                .unwrap_or(Err(Error::DeadlineExceeded))
+                        {
+                            return error;
                         }
                         continue;
                     }

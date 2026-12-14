@@ -392,12 +392,16 @@ impl IntoResponse for ApiError {
 async fn authenticate(
     State(web): State<Arc<Web>>,
     headers: HeaderMap,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     let owner = web
         .http_owner(&headers)
         .inspect_err(|error| web.record_denial("auth", None, error))?;
     web.audit("auth", Some(owner), None, "accepted");
-    Ok(StatusCode::NO_CONTENT)
+    #[cfg(feature = "web-service")]
+    if web.workstation.is_some() {
+        return Ok((StatusCode::NO_CONTENT, [("x-termera-workstation", "1")]).into_response());
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn connections(
@@ -708,7 +712,7 @@ fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
         format!("ws://{}", origin.trim_start_matches("http://"))
     };
     let csp = HeaderValue::from_str(&format!(
-        "default-src 'self'; connect-src 'self' {websocket_origin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        "default-src 'self'; style-src-elem 'self' 'unsafe-inline'; connect-src 'self' {websocket_origin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     )).expect("validated content security policy");
     let api = Router::new()
         .route("/auth", post(authenticate))
