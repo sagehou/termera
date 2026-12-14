@@ -623,7 +623,10 @@ async fn server_deadline_drops_the_executor_without_a_client_cancel() {
         .unwrap();
     assert_eq!(event(&mut events).await, Event::Started);
     tokio::time::advance(Duration::from_secs(2)).await;
-    assert_eq!(event(&mut events).await, Event::Dropped { cancelled: false });
+    assert_eq!(
+        event(&mut events).await,
+        Event::Dropped { cancelled: false }
+    );
     let response = receive_value(&client).await;
     assert_eq!(response["id"], 2);
     assert_eq!(response["error"]["code"], -32800);
