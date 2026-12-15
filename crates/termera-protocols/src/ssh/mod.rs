@@ -3,6 +3,7 @@
 //! SSH client for owned terminal sessions and explicitly configured forwarding.
 
 mod auth;
+mod password;
 mod scp;
 mod sftp;
 mod transport;
@@ -10,6 +11,7 @@ mod tunnel;
 mod x11;
 
 pub use auth::{Authentication, Challenge, ChallengeResponder, Prompt};
+pub use password::{PasswordTerminal, PromptPin};
 pub use scp::{ScpFile, ScpFiles};
 pub use sftp::{SftpFile, SftpFiles, SftpUpload};
 pub use tunnel::{Tunnel, TunnelMode};
