@@ -157,7 +157,7 @@ async function login(page) {
   await page.goto('/');
   await page.locator('#access-token').fill(owner);
   await button(page, 'Authenticate').click();
-  await expect(button(page, 'Open files').first()).toBeVisible();
+  await expect(page.getByRole('navigation', {name:'Workspace navigation'}).getByRole('button', {name:'Settings',exact:true})).toBeVisible();
 }
 
 test('personal profiles inherit an approved owner destination and cannot change trust', async ({page,request}) => {
