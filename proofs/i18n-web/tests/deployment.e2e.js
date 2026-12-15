@@ -85,6 +85,18 @@ test('a provisioned SSH workspace reconnects over a tenant-scoped WebSocket', as
   await cdp.send('Input.insertText', {text:'入力'});
   await expect(output).toContainText('入力');
 
+  // The VT and text history have separate sinks. Switching views must neither
+  // lose already decoded frames nor replay input into the SSH session.
+  await page.getByLabel('Session actions', {exact: true}).click();
+  await button(page, 'Text history').click();
+  await expect(output.locator('code')).toContainText('入力');
+  await page.evaluate(() => window.sendFixture('during-history'));
+  await expect(output.locator('code')).toContainText('during-history');
+  await page.getByLabel('Session actions', {exact: true}).click();
+  await button(page, 'Interactive terminal').click();
+  await expect(output.locator('.xterm-screen')).toContainText('during-history');
+  expect(sockets).toHaveLength(1);
+
   const stream = new URL(sockets[0]).pathname;
   const session = stream.replace(/\/stream$/, '');
   for (const token of [other, coworker]) {

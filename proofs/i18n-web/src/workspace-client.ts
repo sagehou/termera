@@ -104,24 +104,43 @@ export function encodeTerminalInput(line: string): EncodedInputResult {
   return { ok: true, bytes };
 }
 
-export function appendBoundedOutput(
-  current: string,
-  chunk: string,
-  maxChars: number = MAX_OUTPUT_CHARS,
-): { text: string; truncated: boolean } {
-  if (!chunk) {
-    return { text: current, truncated: false };
+// The live VT consumes each frame directly. Keep its separate text history in
+// blocks so trimming a busy stream doesn't flatten the entire transcript for
+// every WebSocket message. Only the text view, search and copy need a string.
+export class TerminalTranscript {
+  private readonly blocks: readonly string[];
+  readonly length: number;
+  readonly trimmed: boolean;
+
+  constructor(blocks: readonly string[] = [], length = 0, trimmed = false) {
+    this.blocks = blocks;
+    this.length = length;
+    this.trimmed = trimmed;
   }
-  const combined = current + chunk;
-  if (combined.length <= maxChars) {
-    return { text: combined, truncated: false };
+
+  append(chunk: string): TerminalTranscript {
+    if (!chunk) return this;
+    const blocks = this.blocks.slice();
+    const last = blocks.length - 1;
+    // Coalesce short frames, including keystroke echoes. Adjacent complete
+    // blocks always span more than 4096 code units, bounding the block count.
+    if (last >= 0 && blocks[last].length + chunk.length <= 4096) blocks[last] += chunk;
+    else blocks.push(chunk);
+
+    const length = this.length + chunk.length;
+    let drop = length - MAX_OUTPUT_CHARS;
+    if (drop <= 0) return new TerminalTranscript(blocks, length);
+    while (drop >= blocks[0].length) drop -= blocks.shift()!.length;
+    const code = blocks[0].charCodeAt(drop);
+    const skip = code >= 0xdc00 && code <= 0xdfff ? 1 : 0;
+    blocks[0] = blocks[0].slice(drop + skip);
+    if (!blocks[0]) blocks.shift();
+    return new TerminalTranscript(blocks, MAX_OUTPUT_CHARS - skip, true);
   }
-  let start = combined.length - maxChars;
-  const code = combined.charCodeAt(start);
-  if (code >= 0xdc00 && code <= 0xdfff) {
-    start += 1;
+
+  text(): string {
+    return this.blocks.join('');
   }
-  return { text: combined.slice(start), truncated: true };
 }
 
 export class TerminalStreamDecoder {

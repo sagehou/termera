@@ -93,3 +93,27 @@ Record exact revisions and results on #82. This covers a hosted fixture. Indepen
 The [8e99ccf deployment](https://github.com/sagehou/termera/actions/runs/49247078927/job/151507582226) passed both initial Chromium cases including interactive VT over WSS and reattachment. Later runs add file, permission, selection and restart scenarios. Use the `web-acceptance` artifact for the image ID and successful workflow revision.
 
 At [c39bd9a](https://github.com/sagehou/termera/actions/runs/49247754166/job/151509857501) the expanded deployment suite passed on Ubuntu 24.04. Both interrupted SFTP directions retried with matching bytes. The same-tenant administrator revoked a live stream. Chromium recovered the live session after reload, then required a new connection across container restart. The alternate tenant's incorrect pin was rejected.
+
+## Web live transcript retention
+
+The browser feeds binary stream frames to the live VT independently from the
+bounded transcript used for history, search and copy. The revised transcript
+keeps bounded blocks rather than copying the entire retained string with each
+frame. It materializes text only when read. The UTF-16 cap and surrogate-pair
+boundary behavior are unchanged.
+
+Reproduce against PR #92's original revision and the candidate in one Node
+process. Use the same Node release and alternate revision order on each repeat:
+
+```sh
+git show a8aab607f086b8f24a9fb339727bd09f7e8d6fcc:proofs/i18n-web/src/workspace-client.ts > /tmp/termera-before.ts
+cd proofs/i18n-web
+node scripts/bench-terminal-history.mjs /tmp/termera-before.ts
+```
+
+One hosted Linux measurement (Node 24.24.0; 3 warmups and 9 timed repeats)
+used 8,192 small UTF-8 frames totaling 582,986 bytes, comparing eight
+transcript snapshots for exact text equality for each repeat. Median time for frame
+decoding, retention and snapshot reads fell from 844.77 ms to 10.15 ms
+(83.2×). The observed ranges were 705.48–974.17 ms and 6.82–14.89 ms.
+These numbers are not a browser latency, paint, memory or whole-app claim.

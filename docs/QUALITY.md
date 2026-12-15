@@ -50,6 +50,24 @@ Platform measurement notes:
 
 Never compare one app's main process against another app's full process tree. Do not hide helper processes, GPU allocations, or caches to make results look better.
 
+### Compare repeated samples
+
+Use `python3 scripts/benchmarks/compare_runs.py baseline.json candidate.json`
+to compare one metric at a time. Save the raw sampler output separately; give
+each input JSON object a `revision` and a `samples` array with at least five
+repeat observations. Record matching `scenario`, `fixture` (version or digest),
+`machine`, `software` (OS, runtime and renderer versions other than the revision
+under test), `configuration`, `metric`, `unit` and `direction` (`lower` or
+`higher`). Match the number of repeats and alternate run order when possible.
+For example, use one p95 input-to-render latency per repeated run, not one
+observation per keyboard event.
+
+The comparison reports medians, ranges and a nearest-rank p95 **across
+repeats**. A factor above 1 favors the candidate, below 1 favors baseline;
+zero-valued medians do not produce a factor. Overlapping ranges indicate
+that variability deserves inspection; separated ranges do not by themselves
+prove significance or a whole-application speedup.
+
 ## Automated regression suite
 
 The deterministic bounds run in ordinary CI; the longer soak and physical-device sampling run on the [regression schedule](../.github/workflows/regression.yml), by manual dispatch, or when regression-suite and sampler files change.

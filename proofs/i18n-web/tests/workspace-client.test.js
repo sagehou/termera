@@ -11,7 +11,7 @@ import {
   SessionStreamConnection,
   TerminalStreamDecoder,
   WorkspaceApiClient,
-  appendBoundedOutput,
+  TerminalTranscript,
   buildSessionStreamUrl,
   buildStreamProtocols,
   encodeTerminalInput,
@@ -252,15 +252,33 @@ test('decodes big-endian generation frames, streams split UTF-8, and resets on g
   assert.deepEqual(resumed, { generation: 2, text: 'ok\n', generationChanged: true });
 });
 
-test('bounds session output to cap without splitting UTF-16 surrogate pairs', () => {
-  const base = 'a'.repeat(MAX_OUTPUT_CHARS - 1) + '🚀';
-  assert.equal(base.length, MAX_OUTPUT_CHARS + 1);
-  const result = appendBoundedOutput('', base, MAX_OUTPUT_CHARS);
-  assert.equal(result.truncated, true);
-  assert.equal(result.text.length <= MAX_OUTPUT_CHARS, true);
-  assert.equal(result.text.endsWith('🚀'), true);
-  const firstCode = result.text.charCodeAt(0);
-  assert.equal(firstCode >= 0xdc00 && firstCode <= 0xdfff, false);
+test('bounds session output at a surrogate pair across block and frame boundaries', () => {
+  const initial = new TerminalTranscript().append('x'.repeat(4096)).append('🚀');
+  const next = initial.append('a'.repeat(MAX_OUTPUT_CHARS - 1));
+  assert.equal(next.trimmed, true);
+  assert.equal(next.text(), 'a'.repeat(MAX_OUTPUT_CHARS - 1));
+  assert.equal(next.length, MAX_OUTPUT_CHARS - 1);
+  assert.equal(initial.text(), 'x'.repeat(4096) + '🚀');
+  const exact = next.append('界');
+  assert.equal(exact.trimmed, false);
+  assert.equal(exact.length, MAX_OUTPUT_CHARS);
+  assert.equal(exact.append('').text(), exact.text());
+});
+
+test('retains the same rolling text across short echoes, block drops and oversized chunks', () => {
+  let history = new TerminalTranscript();
+  let reference = '';
+  for (const chunk of ['a'.repeat(MAX_OUTPUT_CHARS + 10), ...Array(5000).fill('x'),
+                       ...Array(100).fill(['🚀', '终端', 'b'.repeat(4093), 'abc\r\n']).flat()]) {
+    const combined = reference + chunk;
+    const trimmed = combined.length > MAX_OUTPUT_CHARS;
+    reference = combined.slice(-MAX_OUTPUT_CHARS).replace(/^[\udc00-\udfff]/, '');
+    history = history.append(chunk);
+    assert.equal(history.trimmed, trimmed);
+    assert.equal(history.length, reference.length);
+    if (chunk !== 'x') assert.equal(history.text(), reference);
+  }
+  assert.equal(history.text(), reference);
 });
 
 test('encodes terminal input with LF and enforces 4096-byte UTF-8 ceiling', () => {

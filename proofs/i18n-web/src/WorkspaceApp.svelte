@@ -15,7 +15,7 @@
     MAX_OUTPUT_CHARS,
     SessionStreamConnection,
     WorkspaceApiClient,
-    appendBoundedOutput,
+    TerminalTranscript,
     normalizeAccessToken,
     stripBidiIsolates,
     type ConnectionSummary,
@@ -44,7 +44,7 @@
     connectionName: string;
     state: SessionStateSnapshot;
     streamStatus: StreamStatus;
-    output: string;
+    output: TerminalTranscript;
     truncated: boolean;
     missedOutput: boolean;
     skippedChunks: string | null;
@@ -445,7 +445,7 @@
     const selection = document.getSelection();
     if (terminalScreenEl && activeSession && selection && !selection.isCollapsed &&
         selection.anchorNode && terminalScreenEl.contains(selection.anchorNode)) {
-      selectedOutput ??= activeSession.output;
+      selectedOutput ??= activeSession.output.text();
       activeSession.followsOutput = false;
     } else {
       selectedOutput = null;
@@ -468,7 +468,7 @@
     event.preventDefault();
     if (!activeSession || !findQuery) return;
     searched = true;
-    const output = selectedOutput ?? activeSession.output;
+    const output = selectedOutput ?? activeSession.output.text();
     const previous = matchIndex > 0 ? output.lastIndexOf(findQuery, matchIndex - 1) : -1;
     matchIndex = previous < 0 ? output.lastIndexOf(findQuery) : previous;
     if (matchIndex >= 0) {
@@ -484,8 +484,8 @@
     const selected = terminals.get(activeSession.id)?.selection();
     const selection = document.getSelection();
     const text = selected || (selection?.anchorNode && screen?.contains(selection.anchorNode)
-      ? selection.toString() || activeSession.output
-      : activeSession.output);
+      ? selection.toString() || activeSession.output.text()
+      : activeSession.output.text());
     closeTerminalActions();
     try {
       await navigator.clipboard.writeText(text);
@@ -732,7 +732,7 @@
       connectionName: name,
       state: snapshot.state,
       streamStatus: detached ? 'disconnected' : 'connecting',
-      output: '',
+      output: new TerminalTranscript(),
       truncated: false,
       missedOutput: detached,
       skippedChunks: null,
@@ -778,14 +778,13 @@
             target.streamStatus = 'disconnected';
             return;
           }
-          const updated = appendBoundedOutput(target.output, chunk, MAX_OUTPUT_CHARS);
-          target.output = updated.text;
-          if (updated.truncated) {
+          target.output = target.output.append(chunk);
+          if (target.output.trimmed) {
             target.truncated = true;
             if (sessionId === activeSessionId) matchIndex = -1;
           }
 
-          if (target.followsOutput && activeSessionId === sessionId && selectedOutput === null) {
+          if (terminalScreenEl && target.followsOutput && activeSessionId === sessionId && selectedOutput === null) {
             void tick().then(() => {
               if (terminalScreenEl && activeSessionId === sessionId &&
                   target.followsOutput && selectedOutput === null) {
@@ -1341,7 +1340,7 @@
                       <button onclick={() => { history = !history; closeTerminalActions(); }}>{msg(history ? 'web-vt':'web-transcript')}</button>
                     {/if}
                     <button type="button" onclick={toggleFind}>{msg('shell-terminal-find')}</button>
-                    <button type="button" disabled={!session.output} onclick={() => void copyOutput()}>{msg('workspace-copy-output')}</button>
+                    <button type="button" disabled={!session.output.length} onclick={() => void copyOutput()}>{msg('workspace-copy-output')}</button>
                     <button type="button" onclick={() => { closeTerminalActions(); detachTab(session); }}>{msg('shell-close-tab')}</button>
                     <button type="button" class="danger" onclick={() => requestEnd(session)} disabled={session.ending}>{msg('session-end')}</button>
                   </div>
@@ -1356,7 +1355,6 @@
           {/each}
           {#if activeSession}
             {@const session = activeSession}
-            {@const output = selectedOutput ?? session.output}
             {#key session.id}
               <div id={'panel-' + session.id} class="terminal-pane" role="tabpanel" aria-labelledby={'tab-' + session.id}>
                 {#if findOpen}
@@ -1375,6 +1373,7 @@
                   {#if production && !history && !findOpen}
                     <div class="live-vt" role="region" aria-label={msg('terminal-output-label', {profile:session.connectionName})} use:mountVT={session.id}></div>
                   {:else}
+                  {@const output = selectedOutput ?? session.output.text()}
                   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable terminal output supports keyboard scrolling and selection.) -->
                   <pre class="terminal-screen" role="region" aria-label={msg('terminal-output-label', { profile: session.connectionName })}
                     tabindex="0" bind:this={terminalScreenEl} onscroll={rememberScroll}><code>{#if matchIndex >= 0}{output.slice(0, matchIndex)}<mark>{output.slice(matchIndex, matchIndex + findQuery.length)}</mark>{output.slice(matchIndex + findQuery.length)}{:else}{output}{/if}</code></pre>
