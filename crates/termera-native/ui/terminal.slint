@@ -125,6 +125,24 @@ export component TerminalViewport inherits Rectangle {
     }
 }
 
+component KeyHint inherits Rectangle {
+    in property <string> chord;
+    width: hint.preferred-width + 2 * Theme.space-3;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: Theme.status-height;
+        border-radius: Theme.small-radius;
+        background: Theme.surface;
+        hint := Text {
+            text: root.chord;
+            font-size: Theme.font-body-small;
+            color: Theme.subtle;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
 component TerminalPaneInputContent inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <bool> can-capture: true;
@@ -138,6 +156,10 @@ component TerminalPaneInputContent inherits VerticalLayout {
     in property <string> select-label;
     in property <string> find-label;
     in property <string> find-result;
+    // A split can be narrow even when the entire window is wide.
+    private property <bool> icon-tools: root.touch-layout || root.width < 520px;
+    private property <bool> show-shortcuts: !root.touch-layout && root.width >= 720px
+        && root.enabled && root.can-capture;
     private property <bool> selecting;
     private property <bool> finding;
     private property <bool> resume-after-find;
@@ -160,7 +182,7 @@ component TerminalPaneInputContent inherits VerticalLayout {
 
     spacing: 0px;
     accessible-role: groupbox;
-    accessible-description: root.input-label + " · Ctrl+Alt+Home";
+    accessible-description: root.input-label + " · " + root.release-label + " · Ctrl+Shift+Home";
     changed captured => {
         if !root.captured {
             root.more-keys = false;
@@ -208,15 +230,20 @@ component TerminalPaneInputContent inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        spacing: 4px;
-        alignment: start;
+        spacing: Theme.space-2;
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
         capture := AppButton {
-            text: root.captured ? root.release-label : root.capture-label;
+            accessible-name: root.captured ? root.release-label : root.capture-label;
+            text: root.width < 240px ? "" : self.accessible-name;
             focus-request: root.capture-focus-request;
-            icon: root.captured ? "" : "terminal";
-            // Entering capture is the primary action; leaving it is a release.
-            primary: !root.captured;
-            ghost: root.captured;
+            icon: "terminal";
+            // Read source.has-focus before moving focus. AppButton would
+            // otherwise focus itself first and turn Release back into Capture.
+            take-focus: false;
+            primary: !root.captured && !root.selecting && !root.finding;
+            selected: root.captured;
+            ghost: !self.primary;
             dense: true;
             compact: root.compact;
             enabled: root.enabled && root.can-capture;
@@ -230,9 +257,23 @@ component TerminalPaneInputContent inherits VerticalLayout {
                 }
             }
         }
+        if root.show-shortcuts && !root.captured: Rectangle { width: Theme.space-3; }
+        if root.show-shortcuts && !root.captured: Text {
+            text: root.release-label;
+            color: Theme.subtle;
+            font-size: Theme.font-body-small;
+            vertical-alignment: center;
+            overflow: elide;
+            min-width: 0px;
+            horizontal-stretch: 0;
+        }
+        if root.show-shortcuts: KeyHint {
+            chord: "Ctrl+Shift+Home";
+        }
+        Rectangle { horizontal-stretch: 1; }
         select := AppButton {
-            text: root.touch-layout ? "" : root.select-label;
-            icon: root.touch-layout ? "copy" : "";
+            text: root.icon-tools ? "" : root.select-label;
+            icon: "copy";
             accessible-name: root.select-label;
             focus-request: root.select-focus-request;
             ghost: true;
@@ -251,8 +292,8 @@ component TerminalPaneInputContent inherits VerticalLayout {
             }
         }
         find := AppButton {
-            text: root.touch-layout ? "" : root.find-label;
-            icon: root.touch-layout ? "search" : "";
+            text: root.icon-tools ? "" : root.find-label;
+            icon: "search";
             accessible-name: root.find-label;
             focus-request: root.find-focus-request;
             ghost: true;
@@ -267,14 +308,10 @@ component TerminalPaneInputContent inherits VerticalLayout {
                 } else { root.open-find(false); }
             }
         }
-        if root.captured && !root.touch-layout: Text {
-            min-width: 0px;
-            overflow: elide;
-            visible: root.width > 520px;
-            text: "Ctrl+Shift+F";
-            color: Theme.subtle;
-            font-size: Theme.font-body-small;
-            vertical-alignment: center;
+        if root.show-shortcuts: KeyHint {
+            // Reserve the hint's space to keep both pointer targets steady.
+            visible: root.captured;
+            chord: "Ctrl+Shift+F";
         }
     }
 
@@ -284,6 +321,15 @@ component TerminalPaneInputContent inherits VerticalLayout {
         height: root.selecting ? 96px : 0px;
         min-width: 0px;
         read-only: true;
+        key-pressed(event) => {
+            if event.text == Key.Escape && !root.touch-layout && root.selecting {
+                root.selecting = false;
+                root.selected-text = "";
+                root.select-focus-request += 1;
+                return accept;
+            }
+            return reject;
+        }
         text: root.selected-text;
         accessible-label: root.select-label;
     }
@@ -313,6 +359,8 @@ component TerminalPaneInputContent inherits VerticalLayout {
     // status lives on the interface panel, not the dark terminal background.
     if root.finding: HorizontalLayout {
         height: Theme.status-height;
+        padding-left: Theme.space-4;
+        padding-right: Theme.space-4;
         spacing: Theme.space-3;
         Text {
             horizontal-stretch: 1;
@@ -424,7 +472,8 @@ component TerminalPaneInputContent inherits VerticalLayout {
         }
         color: transparent;
         single-line: true;
-        height: root.captured ? 1px : 0px;
+        // Keep the PTY viewport steady when focus changes.
+        height: 1px;
         horizontal-stretch: 1;
         wrap: no-wrap;
 
@@ -552,6 +601,8 @@ export component TerminalPaneInput inherits Rectangle {
     horizontal-stretch: 1;
     vertical-stretch: 0;
     content := TerminalPaneInputContent {
+        // Width follows the pane, not the preferred size of its button labels.
+        x: 0;
         width: parent.width;
         height: parent.height;
         enabled: root.enabled;
