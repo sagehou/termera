@@ -4,6 +4,9 @@
 #[path = "ssh/server.rs"]
 mod server;
 
+#[path = "ssh/password.rs"]
+mod password;
+
 use std::{
     net::SocketAddr,
     num::{NonZeroU16, NonZeroU32},

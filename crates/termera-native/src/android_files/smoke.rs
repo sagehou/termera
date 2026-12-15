@@ -80,6 +80,15 @@ async fn run(window: &ShellWindow, state: &Gui) -> Result<(), &'static str> {
         "parent navigation did not restore the root",
     )?;
 
+    let nested = row(window, "nested").ok_or("root lost nested folder")?;
+    window.invoke_files_select(0, nested);
+    window.invoke_files_refresh(0);
+    applied(&mut finished).await?;
+    check(
+        Some(window.get_files_left_selected()) == row(window, "nested"),
+        "refresh lost the selected document",
+    )?;
+
     let (runtime, platform, tree) = {
         let shell = state.borrow();
         let browser = &shell.files;
@@ -101,6 +110,49 @@ async fn run(window: &ShellWindow, state: &Gui) -> Result<(), &'static str> {
     check(
         matches!(result, Err(Error::PermissionDenied | Error::NotFound)),
         "selected grant allowed a document outside its tree",
+    )?;
+
+    // Exercise both UI error paths deterministically, without changing emulator
+    // permissions globally. The final recovery goes through DocumentsUI again.
+    for scope in [super::ReadScope::Picker, super::ReadScope::Current] {
+        super::run(
+            window,
+            state,
+            scope,
+            |_| async { Err::<(), _>(Error::PermissionDenied) },
+            |_, _, ()| unreachable!(),
+        );
+        applied(&mut finished).await?;
+        check(window.get_files_notice_error(), "missing denial notice")?;
+        if scope == super::ReadScope::Picker {
+            check(
+                window.get_files_mounted()
+                    && Some(window.get_files_left_selected()) == row(window, "nested"),
+                "denied replacement discarded the existing tree",
+            )?;
+        }
+    }
+    check(
+        !window.get_files_mounted()
+            && !window.get_files_local_mounted()
+            && window.get_files_left_selected() == -1
+            && window.get_files_left_rows().row_count() == 0
+            && window.get_files_left_path().is_empty()
+            && !window.get_files_left_more()
+            && !window.get_files_left_up()
+            && !window.get_files_left_can_preview()
+            && window.get_files_preview_content().is_empty(),
+        "denied active read left stale state",
+    )?;
+    smoke_log("recover-picker");
+    window.invoke_files_pick_folder();
+    applied(&mut finished).await?;
+    check(
+        window.get_files_mounted()
+            && !window.get_files_notice_error()
+            && window.get_files_left_selected() == -1
+            && row(window, "nested").is_some(),
+        "reselected tree did not recover cleanly",
     )
 }
 

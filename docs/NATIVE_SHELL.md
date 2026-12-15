@@ -19,7 +19,9 @@ Build the Android ARM64 debug APK with `bash scripts/android/build-debug-apk.sh`
 ## Components
 
 - Use the canvas behind the panels, subtle borders for inactive panes and the mint accent for active panes and focus. Spacing and radius come from [the Slint theme](../crates/termera-native/ui/tokens.slint). Labels and headings wrap. Surface controls use the built-in Slint semantics and platform focus behavior.
-- The navigation bar and tab strip scroll horizontally. At widths below 720 logical pixels the workspace shows the active pane and a pane selector.
+- On desktop, the navigation bar and tab strip scroll horizontally. Below 720 logical pixels the workspace shows the active pane and a pane selector.
+- In compact touch mode, tap the active title to switch tabs or panes. Back returns to Connections without ending the session. The single 48 dp header keeps state beside the title. The overflow menu opens Commands, Settings and, when available, Files. It scrolls in short viewports.
+- During touch input the key row replaces the capture toolbar. **More terminal keys** switches banks in place; swipe horizontally for overflow keys. Release input to select text or search. The compact shell tests use synthetic terminal frames. Android SSH, IME behavior on a device, and SFTP still require separate [P24D acceptance](https://github.com/sagehou/termera/issues/83).
 - The command palette opens with its button or `Ctrl+Shift+P` on Windows/Linux and `⌘⇧P` on macOS. Arrow keys select, Enter opens the result and Escape returns focus to Commands.
 - Split right or below opens the connection list for the new pane. Closing a pane or tab detaches it. Activity can focus or reattach a session and confirms its target before ending it.
 - Use the shared [catalog manifest](I18N.md) for controls and messages. The language selector lists every manifest language with its native label; incomplete catalogs fall back per message to the configured fallback locale. Profile names and addresses retain their saved text.
@@ -66,3 +68,7 @@ The preview smoke checks UTF-8, the byte limit, cancelling an active read, and s
 The Android Files workflow runs an x86_64 emulator on GitHub Actions. The test opens the system picker, cancels a selection, then grants the app a disposable document tree. It exercises directory navigation, pagination, UTF-8 preview and rejection of access outside that tree. [Android Files workflow](../.github/workflows/android-files.yml)
 
 The shell uses Slint 1.19.1 and the platform backends validated in P04. The `shell-tests` feature adds the matching Slint test backend for accessibility probes. Android uses `jni` 0.22.4, also used by the P04 Android backend. [Slint platform proof](https://github.com/sagehou/termera/pull/30) · [GPLv3 dependency review](https://github.com/sagehou/termera/pull/28)
+
+### P24 approved settings and compact workspace
+
+The approved [design baseline](https://github.com/sagehou/termera/issues/94) keeps the desktop Settings entry at the lower left and returns to the prior page when leaving Settings. Language, fallback language, high-contrast appearance and legal/license are grouped in a dedicated page. The phone workspace keeps one compact header, an explicit tab/pane chooser and one terminal key bank rather than a permanently visible set of desktop controls. Narrow-view and software-rendered integration evidence is distinct from an Android ARM64 physical-device run. This change does not wire Android SSH or add a production AI pane to the native clients.

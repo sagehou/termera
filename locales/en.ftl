@@ -5,6 +5,8 @@
 settings-title = Settings
 language-label = Language
 language-system-default = System default
+language-fallback = Fallback language for missing translations
+shell-theme-high-contrast = High contrast
 language-english = English
 language-simplified-chinese = 简体中文
 

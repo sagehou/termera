@@ -92,6 +92,9 @@ use tokio_util::sync::CancellationToken;
 mod visual_smoke;
 
 slint::include_modules!();
+#[cfg(all(test, feature = "shell-tests", not(target_os = "android")))]
+#[path = "phone_tests.rs"]
+mod phone_tests;
 
 /// Android has no PTY or SSH adapter in this shell yet, so it advertises no
 /// terminal capability instead of opening a preview session that cannot reach
@@ -373,6 +376,7 @@ impl Shell {
             access_key: message("shell-access-key"),
             insecure_ftp: message("shell-insecure-ftp"),
             language: message("language-label"),
+            fallback_language: message("language-fallback"),
             legal: message("shell-legal"),
             license_text: message("shell-license-text"),
             about_copyright: message("shell-copyright"),
@@ -415,6 +419,8 @@ impl Shell {
                     .map_or(0, |index| index + 1)
             }
         };
+        window.set_fallback_labels(model(choices[1..].iter().cloned()));
+        window.set_selected_fallback(fallback_index(&self.text));
         window.set_language_labels(model(choices));
         window.set_selected_language(language_index);
         let mut group_labels = vec![message("shell-all-groups")];
@@ -431,6 +437,7 @@ impl Shell {
             message("shell-theme-system"),
             message("shell-theme-light"),
             message("shell-theme-dark"),
+            message("shell-theme-high-contrast"),
         ]));
         // Only shells this host can actually start are offered; the label
         // order is the same order `shell_choice` reads back.
@@ -1381,7 +1388,8 @@ fn theme_index(theme: UiTheme) -> i32 {
     match theme {
         UiTheme::System => 0,
         UiTheme::Light => 1,
-        UiTheme::Dark | UiTheme::HighContrast => 2,
+        UiTheme::Dark => 2,
+        UiTheme::HighContrast => 3,
     }
 }
 
@@ -1389,21 +1397,8 @@ fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::Jo
     if window.get_busy() {
         return None;
     }
-    let theme = match index {
-        0 => UiTheme::System,
-        1 => UiTheme::Light,
-        2 => UiTheme::Dark,
-        _ => return None,
-    };
-    let (store, owner, settings, previous) = {
-        let state = state.borrow();
-        (
-            state.store.clone(),
-            state.owner,
-            state.settings.clone(),
-            theme_index(state.settings.appearance().theme()),
-        )
-    };
+    let theme = *UiTheme::ALL.get(usize::try_from(index).ok()?)?;
+    let settings = state.borrow().settings.clone();
     let appearance = AppearanceSettings::new(
         theme,
         settings.appearance().terminal_theme().clone(),
@@ -1416,7 +1411,43 @@ fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::Jo
         settings.locale_fallback().to_owned(),
     )
     .ok()?;
+    save_preferences(window, state, updated, "shell-theme-save-error")
+}
 
+fn fallback_index(text: &Translations) -> i32 {
+    supported_languages()
+        .position(|tag| tag == text.fallback_language())
+        .and_then(|index| i32::try_from(index).ok())
+        .unwrap_or_default()
+}
+
+fn save_fallback(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::JoinHandle<()>> {
+    if window.get_busy() {
+        return None;
+    }
+    let tag = supported_languages().nth(usize::try_from(index).ok()?)?;
+    let settings = state.borrow().settings.clone();
+    let updated = SettingsDocument::new(
+        settings.appearance().clone(),
+        settings.keybindings().clone(),
+        tag.to_owned(),
+    )
+    .ok()?;
+    save_preferences(window, state, updated, "locale-save-error")
+}
+
+// Both editors replace the same owner-scoped document. Disable both until the
+// transaction completes, then render the committed values (including rollback).
+fn save_preferences(
+    window: &ShellWindow,
+    state: &Gui,
+    updated: SettingsDocument,
+    error_key: &'static str,
+) -> Option<slint::JoinHandle<()>> {
+    let (store, owner) = {
+        let state = state.borrow();
+        (state.store.clone(), state.owner)
+    };
     window.set_busy(true);
     let weak = window.as_weak();
     let gui = state.clone();
@@ -1426,18 +1457,21 @@ fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::Jo
         window.set_busy(false);
         let mut state = gui.borrow_mut();
         if result.is_ok() {
+            state.text.set_fallback(Some(updated.locale_fallback()));
             state.settings = updated;
             window.set_status(SharedString::default());
         } else {
-            window.invoke_apply_theme(previous);
-            window.set_status(state.message("shell-theme-save-error"));
+            window.set_status(state.message(error_key));
         }
+        window.invoke_apply_theme(theme_index(state.settings.appearance().theme()));
+        state.render(&window);
     });
     if task.is_err() {
         window.set_busy(false);
-        window.invoke_apply_theme(previous);
         let state = state.borrow();
-        window.set_status(state.message("shell-theme-save-error"));
+        window.invoke_apply_theme(theme_index(state.settings.appearance().theme()));
+        state.render(window);
+        window.set_status(state.message(error_key));
     }
     task.ok()
 }
@@ -2101,6 +2135,9 @@ fn bind(window: &ShellWindow, state: &Gui) {
     bind!(on_language_selected, |window, state, index| {
         let _ = save_language(&window, state, index);
     });
+    bind!(on_fallback_selected, |window, state, index| {
+        let _ = save_fallback(&window, state, index);
+    });
     bind!(on_theme_selected, |window, state, index| {
         let _ = save_theme(&window, state, index);
     });
@@ -2115,6 +2152,7 @@ fn bind(window: &ShellWindow, state: &Gui) {
             .nth(usize_index(index));
         window.invoke_close_commands();
         match selected {
+            Some(Command::Page(3)) => window.invoke_open_settings(),
             Some(Command::Page(page)) => window.set_page(page),
             Some(Command::Open(id, capability)) => start(&window, state, id, capability),
             Some(Command::Session(id)) => with_action(&window, state, |shell| {
@@ -2330,7 +2368,11 @@ fn launch(
     let initial = runtime.block_on(app.locale_preference(Shell::request(owner)))?;
     let initial_settings = runtime.block_on(store.settings(Shell::request(owner)))?;
     let environment = languages();
-    let mut text = Translations::new(&initial, environment.iter().map(String::as_str))?;
+    let mut text = Translations::new_with_fallback(
+        &initial,
+        environment.iter().map(String::as_str),
+        Some(initial_settings.locale_fallback()),
+    )?;
     text.set_pseudo(std::env::var_os("TERMERA_PSEUDO_LOCALE").is_some());
     let profiles = runtime.block_on(app.list_connections(Shell::request(owner)))?;
     let recent = runtime
@@ -2627,6 +2669,31 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
     let stored = store.settings(Shell::request(owner)).await?;
     assert_eq!(stored.appearance().theme(), UiTheme::Light);
     assert_eq!(stored.appearance().terminal_theme(), &terminal_theme);
+    let previous_fallback = fallback_index(&state.borrow().text);
+    let chinese = supported_languages()
+        .position(|tag| tag == "zh-Hans")
+        .unwrap();
+    save_fallback(window, state, i32::try_from(chinese)?)
+        .ok_or("unable to change fallback")?
+        .await;
+    assert_eq!(state.borrow().text.fallback_language(), "zh-Hans");
+    assert_eq!(state.borrow().settings.appearance(), stored.appearance());
+    assert_eq!(
+        app.locale_preference(Shell::request(owner)).await?.tag(),
+        None
+    );
+    window.invoke_apply_theme(3);
+    save_theme(window, state, 3)
+        .ok_or("unable to select high contrast")?
+        .await;
+    let committed = store.settings(Shell::request(owner)).await?;
+    assert_eq!(committed.appearance().theme(), UiTheme::HighContrast);
+    assert_eq!(committed.appearance().terminal_theme(), &terminal_theme);
+    assert_eq!(committed.locale_fallback(), "zh-Hans");
+    assert_eq!(committed.keybindings(), stored.keybindings());
+    save_fallback(window, state, previous_fallback)
+        .ok_or("unable to restore fallback")?
+        .await;
     window.invoke_apply_theme(0);
     save_theme(window, state, 0)
         .ok_or("unable to restore the system interface theme")?
@@ -4450,9 +4517,10 @@ mod tests {
         assert_eq!(theme_index(UiTheme::System), 0);
         assert_eq!(theme_index(UiTheme::Light), 1);
         assert_eq!(theme_index(UiTheme::Dark), 2);
-        // The existing persisted high-contrast value remains valid. The native
-        // editor currently presents it as dark until its dedicated UI lands.
-        assert_eq!(theme_index(UiTheme::HighContrast), 2);
+        assert_eq!(theme_index(UiTheme::HighContrast), 3);
+        for (index, theme) in UiTheme::ALL.into_iter().enumerate() {
+            assert_eq!(theme_index(theme), i32::try_from(index).unwrap());
+        }
     }
 
     #[test]
@@ -4524,6 +4592,73 @@ mod tests {
             .expect("workspace file action")
             .invoke_accessible_default_action();
         assert!(requested.get());
+    }
+
+    #[test]
+    fn desktop_settings_groups_keep_the_previous_workspace_and_compact_selectors() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            workspace: "Workspace".into(),
+            settings: "Settings".into(),
+            general: "General".into(),
+            appearance: "Appearance".into(),
+            language: "Language".into(),
+            fallback_language: "Fallback language for missing translations".into(),
+            theme: "Interface theme".into(),
+            legal: "About and legal".into(),
+            license_text: "License".into(),
+            ..Default::default()
+        });
+        window.set_theme_labels(model([
+            "System".into(),
+            "Light".into(),
+            "Dark".into(),
+            "High contrast".into(),
+        ]));
+        window.set_language_labels(model(["System".into(), "English".into()]));
+        window.set_fallback_labels(model(["English".into()]));
+        window.set_tab_labels(model(["Fixture".into()]));
+        window.set_page(WINDOW_WORKSPACE);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+        let control = |label: &str| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap_or_else(|| panic!("missing {label}"))
+        };
+        let settings = control("Settings");
+        assert!(settings.absolute_position().x < 176.0);
+        assert!(settings.absolute_position().y > 640.0);
+        settings.invoke_accessible_default_action();
+        assert!(window.get_desktop_settings());
+        assert_eq!(window.get_settings_section(), 0);
+        control("Fallback language for missing translations");
+        control("Appearance").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 1);
+        control("Interface theme");
+        window.invoke_apply_theme(3);
+        assert_eq!(window.get_selected_theme(), 3);
+        control("About and legal").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 2);
+        control("License");
+        control("Workspace").invoke_accessible_default_action();
+        assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+        window.invoke_open_settings();
+        assert_eq!(window.get_settings_section(), 0);
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(320.0, 660.0));
+        assert!(!window.get_desktop_settings());
+        assert!(
+            control("Fallback language for missing translations")
+                .size()
+                .height
+                >= 48.0
+        );
+        control("Interface theme");
     }
 
     #[test]

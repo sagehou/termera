@@ -5,6 +5,8 @@
 settings-title = Ajustes
 language-label = Idioma
 language-system-default = Idioma del sistema
+language-fallback = Idioma alternativo si falta la traducción
+shell-theme-high-contrast = Alto contraste
 language-english = English
 language-simplified-chinese = 简体中文
 language-traditional-chinese = 繁體中文

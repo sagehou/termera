@@ -370,9 +370,27 @@ fn check_native_input() {
     // runners do not provide; what matters here is that the shortcut never
     // reaches the remote shell as input.
     assert_eq!(probe.get_selection_text(), "界 👩\u{200d}💻");
+    let selection = ElementHandle::find_by_accessible_label(&probe, "Select text")
+        .find(|element| element.accessible_checked() == Some(true))
+        .expect("select mode should remain active after copying");
+    keys(&[Key::Escape.into()]);
+    assert_ne!(selection.accessible_checked(), Some(true));
+    assert!(!probe.get_captured());
     click("Find in terminal");
     keys(&["界".into()]);
     keys(&[Key::Return.into()]);
+    // Find opened from the toolbar must not start sending keys to the shell.
+    keys(&[Key::Escape.into()]);
+    assert!(!probe.get_captured());
+    click("Capture input");
+    keys(&[Key::Control.into(), "f".into()]);
+    keys(&[shortcut.into(), Key::Shift.into(), "F".into()]);
+    assert!(!probe.get_captured());
+    keys(&["中文".into()]);
+    keys(&[Key::Return.into()]);
+    keys(&[Key::Escape.into()]);
+    assert!(probe.get_captured());
+    keys(&["x".into()]);
     assert_eq!(
         events
             .borrow()
@@ -387,6 +405,9 @@ fn check_native_input() {
             ("key", "interrupt".into()),
             ("paste", "測試\n中文".into()),
             ("find", "界".into()),
+            ("key", "ctrl-f".into()),
+            ("find", "中文".into()),
+            ("text", "x".into()),
         ],
     );
     probe.hide().unwrap();
@@ -483,6 +504,59 @@ mod tests {
     fn captured_input_search_and_clipboard() {
         i_slint_backend_testing::init_no_event_loop();
         check_native_input();
+    }
+
+    #[cfg(feature = "shell-tests")]
+    #[test]
+    fn pointer_release_stays_local_in_narrow_and_wide_panes() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::{PointerEventButton, WindowEvent};
+
+        i_slint_backend_testing::init_no_event_loop();
+        let probe = super::super::shell::TerminalInputProbe::new().unwrap();
+        probe.on_committed(|_| panic!("released input reached the shell"));
+        probe.show().unwrap();
+        let window = probe.window();
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        for width in [268, 760] {
+            window.set_size(slint::PhysicalSize::new(width, 120));
+            window.dispatch_event(WindowEvent::Resized {
+                size: slint::LogicalSize::new(width as f32, 120.0),
+            });
+            // The accessible action skips pointer focus transfer and would
+            // miss Release immediately re-capturing the shell.
+            let click = |label| {
+                let button = ElementHandle::find_by_accessible_label(&probe, label)
+                    .next()
+                    .unwrap();
+                let origin = button.absolute_position();
+                let size = button.size();
+                assert!(size.width >= 32.0 && size.height >= 32.0);
+                assert!(origin.x >= 0.0 && origin.x + size.width <= width as f32);
+                let position = slint::LogicalPosition::new(
+                    origin.x + size.width / 2.0,
+                    origin.y + size.height / 2.0,
+                );
+                window.dispatch_event(WindowEvent::PointerMoved { position });
+                window.dispatch_event(WindowEvent::PointerPressed {
+                    position,
+                    button: PointerEventButton::Left,
+                });
+                window.dispatch_event(WindowEvent::PointerReleased {
+                    position,
+                    button: PointerEventButton::Left,
+                });
+            };
+            click("Capture input");
+            assert!(probe.get_captured());
+            click("Release input");
+            assert!(!probe.get_captured());
+            window.dispatch_event(WindowEvent::KeyPressed { text: "x".into() });
+            window.dispatch_event(WindowEvent::KeyReleased { text: "x".into() });
+            click("Find in terminal");
+            assert!(!probe.get_captured());
+            click("Find in terminal");
+        }
     }
 
     #[cfg(feature = "shell-tests")]

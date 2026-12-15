@@ -5,6 +5,8 @@
 settings-title = 설정
 language-label = 언어
 language-system-default = 시스템 기본값
+language-fallback = 번역이 없는 경우 사용할 언어
+shell-theme-high-contrast = 고대비
 language-english = English
 language-simplified-chinese = 简体中文
 language-traditional-chinese = 繁體中文

@@ -4,6 +4,8 @@
 settings-title = 設定
 language-label = 介面語言
 language-system-default = 跟隨系統
+language-fallback = 缺少翻譯時使用的語言
+shell-theme-high-contrast = 高對比度
 language-english = English
 language-simplified-chinese = 简体中文
 

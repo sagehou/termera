@@ -108,10 +108,11 @@ def main():
     wait_marker("cancel-picker")
     wait_for("first system folder picker", picker_visible)
     cancel_picker()
-    wait_marker("select-picker")
-    wait_for("second system folder picker", picker_visible)
-    tap_button(("use this folder",))
-    tap_button(("allow",))
+    for marker in ("select-picker", "recover-picker"):
+        wait_marker(marker)
+        wait_for(f"system folder picker ({marker})", picker_visible)
+        tap_button(("use this folder",))
+        tap_button(("allow",))
     wait_marker("PASS")
     print("Android Files smoke passed")
 
