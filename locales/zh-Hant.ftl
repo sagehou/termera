@@ -387,3 +387,17 @@ web-vt = 互動終端機
 web-transcript = 文字記錄
 web-check = SHA-256 驗證失敗。
 web-refresh = 取消變更後，請重新整理再重試。
+
+web-dock-tools = 工作區工具
+web-dock-close = 關閉面板
+web-transfer-title = 傳輸
+web-transfer-empty = 沒有進行中或中斷的傳輸。
+web-download-handed-off = 下載已交由瀏覽器處理。
+web-settings-appearance = 外觀與語言
+web-settings-terminal = 終端機
+web-terminal-font = 終端機字型大小
+web-terminal-scrollback = 捲動歷程行數
+web-terminal-cursor-blink = 終端機游標閃爍
+web-terminal-reset = 恢復預設終端機設定
+web-settings-files-note = 每位操作員一次傳輸一個檔案，每個檔案最多 4 MiB。下載依瀏覽器設定處理。
+web-settings-session = 帳號與工作階段

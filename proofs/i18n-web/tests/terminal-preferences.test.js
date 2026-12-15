@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { defaultTerminalPreferences, readTerminalPreferences, storeTerminalPreferences } from '../src/terminal-preferences.ts';
+
+test('persists bounded, non-secret terminal settings', () => {
+  const values = new Map();
+  const storage = {getItem:key=>values.get(key), setItem:(key,value)=>values.set(key,value)};
+  assert.deepEqual(readTerminalPreferences(storage), defaultTerminalPreferences());
+  assert.deepEqual(storeTerminalPreferences(storage, {
+    fontSize:17, scrollback:750, cursorBlink:false, unexpectedToken:'never retained',
+  }), {fontSize:17, scrollback:750, cursorBlink:false});
+  assert.deepEqual(readTerminalPreferences(storage), {fontSize:17, scrollback:750, cursorBlink:false});
+  assert.equal([...values.values()][0].includes('unexpectedToken'),false);
+});
+
+test('corrupt or unreasonable settings and disabled storage fall back to defaults', () => {
+  const d = defaultTerminalPreferences();
+  for (const value of ['{','1','null','{"fontSize":200,"scrollback":1000000,"cursorBlink":"false"}']) {
+    assert.deepEqual(readTerminalPreferences({getItem:()=>value}),d);
+  }
+  assert.deepEqual(readTerminalPreferences({getItem:()=>{throw new Error('storage disabled')}}),d);
+});

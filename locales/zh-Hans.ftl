@@ -383,3 +383,17 @@ web-vt = 交互终端
 web-transcript = 文本记录
 web-check = SHA-256 校验失败。
 web-refresh = 取消更改后，请刷新确认结果再重试。
+
+web-dock-tools = 工作区工具
+web-dock-close = 关闭面板
+web-transfer-title = 传输
+web-transfer-empty = 没有进行中或中断的传输。
+web-download-handed-off = 下载已交由浏览器处理。
+web-settings-appearance = 外观与语言
+web-settings-terminal = 终端
+web-terminal-font = 终端字号
+web-terminal-scrollback = 回滚历史行数
+web-terminal-cursor-blink = 终端光标闪烁
+web-terminal-reset = 恢复默认终端设置
+web-settings-files-note = 每位操作员一次传输一个文件，每个文件最多 4 MiB。下载遵循浏览器设置。
+web-settings-session = 账号与会话

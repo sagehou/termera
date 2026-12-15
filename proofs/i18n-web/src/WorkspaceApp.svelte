@@ -6,6 +6,8 @@
   import { Viewport } from './vt';
   import { call, type Catalog, type Profile } from './workstation';
   import RemoteFiles from './RemoteFiles.svelte';
+  import { RemoteFileState } from './remote-file-state.svelte';
+  import { defaultTerminalPreferences, readTerminalPreferences, storeTerminalPreferences, type TerminalPreferences } from './terminal-preferences';
   import { catalogs, languages } from './catalog.generated.ts';
   import type { Language } from './catalog.generated.ts';
   import { resolveLanguage } from './matching';
@@ -24,7 +26,8 @@
   } from './workspace-client';
 
   type StreamStatus = 'connecting' | 'connected' | 'disconnected' | 'closed';
-  type View = 'files' | 'connections' | 'workspace' | 'activity' | 'settings';
+  type View = 'connections' | 'workspace' | 'activity' | 'settings';
+  type Dock = 'files' | 'transfers';
   type Theme = 'system' | 'light' | 'dark';
   type StatusTone = 'neutral' | 'error';
   type InputErrorKey =
@@ -118,7 +121,52 @@
   let service = $state<Catalog | null>(null);
   let production = $state(false);
   let fileProfile = $state('');
+  let dock: Dock | null = $state(null);
+  let fileStates = $state.raw<ReadonlyMap<string, RemoteFileState>>(new Map());
+  let terminalPreferences = $state(readTerminalPreferences());
   let selectedFileProfile = $derived(service?.profiles.find(p => p.id === fileProfile));
+  let selectedFileState = $derived(selectedFileProfile && fileStates.get(selectedFileProfile.id));
+  let transferStates = $derived(Array.from(fileStates, ([id, state]) => ({
+    state, profile: service?.profiles.find(p => p.id === id),
+  })).filter(row => row.profile && (row.state.pending?.action === 'upload' || row.state.pending?.action === 'download' ||
+    row.state.retry?.action === 'upload' || row.state.retry?.action === 'download')));
+
+  function clearFileStates(): void {
+    for (const state of fileStates.values()) state.dispose();
+    fileStates = new Map();
+  }
+
+  function ensureFileState(id: string): void {
+    if (!authToken || fileStates.has(id) || !service?.profiles.some(item => item.id === id)) return;
+    fileStates = new Map(fileStates).set(id, new RemoteFileState(authToken, id, clearWorkspace));
+  }
+
+  function selectFileProfile(id: string): void {
+    if (!service?.profiles.some(item => item.id === id)) return;
+    fileProfile = id;
+    if (dock === 'files') ensureFileState(id);
+  }
+
+  function openFiles(id?: string): void {
+    dock = 'files';
+    selectFileProfile(id ?? fileProfile);
+  }
+
+  function toggleDock(next: Dock): void {
+    if (dock === next) dock = null;
+    else if (next === 'files') openFiles();
+    else dock = next;
+  }
+
+  function updateTerminalPreferences(next: TerminalPreferences): void {
+    try {
+      terminalPreferences = storeTerminalPreferences(localStorage, next);
+      for (const item of terminals.values()) item.setPreferences(terminalPreferences);
+    } catch {
+      statusDescriptor = { tone: 'error', key: 'shell-theme-save-error' };
+    }
+  }
+
   let approved = $derived(service?.profiles.filter(p => !p.personal) ?? []);
   let editing = $state<string | null>(null);
   let source = $state('');
@@ -140,6 +188,7 @@
         const target = sessions.find(item => item.id === id);
         if (target && isSessionWritable(target)) streamControllers.get(id)?.resize(cols, rows);
       });
+      terminal.setPreferences(terminalPreferences);
       terminals.set(id, terminal);
     }
     return terminal;
@@ -176,9 +225,21 @@
       reconnectingSessions.delete(item.id);
       if (!ended.includes(item.connectionId)) ended.push(item.connectionId);
     }
+    if (service && (service.account !== catalog.account || service.instance !== catalog.instance)) {
+      clearFileStates();
+    } else {
+      const remaining = new Map(fileStates);
+      for (const [id, state] of fileStates) {
+        if (catalog.profiles.some(profile => profile.id === id)) continue;
+        state.dispose();
+        remaining.delete(id);
+      }
+      if (remaining.size !== fileStates.size) fileStates = remaining;
+    }
     service = catalog;
     if (catalog.role !== 'manage') editing = null;
     if (!catalog.profiles.some(p => p.id === fileProfile)) fileProfile = catalog.profiles[0]?.id ?? '';
+    if (dock === 'files') ensureFileState(fileProfile);
   }
 
   function edit(profile?: Profile) {
@@ -339,6 +400,7 @@
     if (id !== activeSessionId) resetTerminalTools();
     session.detached = false;
     activeSessionId = id;
+    selectFileProfile(session.connectionId);
     goTo('workspace');
 
     void tick().then(() => {
@@ -524,6 +586,7 @@
   }
 
   function shutdownAll(): void {
+    clearFileStates();
     for (const controller of inFlightRequests) {
       controller.abort();
     }
@@ -550,6 +613,7 @@
     source = '';
     ended = [];
     fileProfile = '';
+    dock = null;
     authToken = null;
     connections = [];
     sessions = [];
@@ -1182,7 +1246,7 @@
       </section>
     </main>
   {:else}
-    <div class="workbench" data-view={view}>
+    <div class="workbench" data-view={view} data-dock={view === 'settings' ? null : dock}>
       <aside class="rail">
         <div class="brand"><span class="brand-mark" aria-hidden="true">T</span><span class="rail-text">{msg('workspace-heading')}</span></div>
         <nav aria-label={msg('workspace-destinations')}>
@@ -1194,11 +1258,6 @@
               <span class="rail-text">{msg(destination.label)}</span>
             </button>
           {/each}
-          {#if service}
-            <button type="button" aria-current={view === 'files' ? 'page' : undefined} aria-label={msg('files-title')} onclick={() => goTo('files')}>
-              {@render icon('M3 5H10L12 8H21V19H3Z')}<span class="rail-text">{msg('files-title')}</span>
-            </button>
-          {/if}
         </nav>
       </aside>
 
@@ -1261,7 +1320,7 @@
                           if (confirm(msg('web-delete'))) void update('profiles', {action:'delete',id:profile.id});
                         }}>{msg('shell-delete-connection')}</button>
                       {/if}
-                      <button onclick={() => { fileProfile = profile.id; goTo('files'); }}>{msg('shell-open-files')}</button>
+                      <button onclick={() => openFiles(profile.id)}>{msg('shell-open-files')}</button>
                     {/if}
                     {#if openingConnectionId === connection.id}
                       <div class="record-actions">
@@ -1428,19 +1487,6 @@
               <button id="open-connection" type="button" class="primary" onclick={() => goTo('connections')}>{msg('shell-open-connection')}</button>
             </div>
           {/if}
-        {:else if view === 'files' && service && authToken}
-          <header class="page-bar"><h1 tabindex="-1" bind:this={mainHeadingEl}>{msg('files-title')}</h1>
-            <select aria-label={msg('files-remote-choose')} bind:value={fileProfile}>
-              {#each service.profiles as p}<option value={p.id}>{p.name}</option>{/each}
-            </select>
-          </header>
-          <div class="page-body">
-            {#if selectedFileProfile}
-              {#key fileProfile}<RemoteFiles token={authToken} profile={selectedFileProfile} {msg} onExpired={clearWorkspace}/>{/key}
-            {:else}
-              <p>{msg('connections-empty')}</p><button onclick={() => goTo('connections')}>{msg('shell-open-connection')}</button>
-            {/if}
-          </div>
         {:else if view === 'activity'}
           <header class="page-bar"><h1 tabindex="-1" bind:this={mainHeadingEl}>{msg('shell-activity')}</h1></header>
           <div class="page-body">
@@ -1485,6 +1531,7 @@
                 </label>
               {/each}
             {/if}
+            <h2>{msg('web-settings-appearance')}</h2>
             <div class="setting-row">
               {@render languagePicker('workspace-language')}
             </div>
@@ -1496,12 +1543,94 @@
                 <option value="dark">{msg('shell-theme-dark')}</option>
               </select>
             </div>
+            <h2>{msg('web-settings-terminal')}</h2>
+            <label class="setting-row">{msg('web-terminal-font')}
+              <select value={terminalPreferences.fontSize} onchange={event =>
+                updateTerminalPreferences({...terminalPreferences, fontSize:Number(event.currentTarget.value)})}>
+                {#each [11,12,13,14,15,16,17,18,19,20,21,22] as size}<option value={size}>{size} px</option>{/each}
+              </select>
+            </label>
+            <label class="setting-row">{msg('web-terminal-scrollback')}
+              <select value={terminalPreferences.scrollback} onchange={event =>
+                updateTerminalPreferences({...terminalPreferences, scrollback:Number(event.currentTarget.value)})}>
+                {#each [300,750,1500] as lines}<option value={lines}>{lines}</option>{/each}
+              </select>
+            </label>
+            <label class="setting-row">{msg('web-terminal-cursor-blink')}
+              <input type="checkbox" checked={terminalPreferences.cursorBlink} onchange={event =>
+                updateTerminalPreferences({...terminalPreferences, cursorBlink:event.currentTarget.checked})} />
+            </label>
+            <div class="setting-row">
+              <button type="button" onclick={() => updateTerminalPreferences(defaultTerminalPreferences())}>{msg('web-terminal-reset')}</button>
+            </div>
+            <h2>{msg('files-title')}</h2>
+            <p>{msg('web-settings-files-note')}</p>
+            <h2>{msg('web-settings-session')}</h2>
             <div class="setting-row">
               <button type="button" onclick={clearToken}>{msg('access-clear')}</button>
             </div>
           </div>
         {/if}
       </main>
+      {#if service && view !== 'settings'}
+        {#if dock}
+          <aside id="workspace-dock" class="right-dock" aria-label={msg(dock === 'files' ? 'files-title' : 'web-transfer-title')}>
+            <header class="dock-header">
+              <h2>{msg(dock === 'files' ? 'files-title' : 'web-transfer-title')}</h2>
+              <button type="button" class="icon-btn" aria-label={msg('web-dock-close')} onclick={() => { dock = null; }}>
+                {@render icon('M6 6L18 18M18 6L6 18')}
+              </button>
+            </header>
+            {#if dock === 'files'}
+              {#if selectedFileProfile && selectedFileState}
+                <div class="dock-body">
+                  <select aria-label={msg('files-remote-choose')} value={fileProfile} onchange={e => selectFileProfile(e.currentTarget.value)}>
+                    {#each service.profiles as p}<option value={p.id}>{p.name}</option>{/each}
+                  </select>
+                  {#key selectedFileState}<RemoteFiles files={selectedFileState} profile={selectedFileProfile} {msg}/>{/key}
+                </div>
+              {:else}
+                <p class="dock-body">{msg('connections-empty')}</p>
+              {/if}
+            {:else}
+              <div class="dock-body">
+                {#if transferStates.length}
+                  <ul class="record-list">
+                    {#each transferStates as {state,profile} (state.profileId)}
+                      {@const job = state.pending ?? state.retry}
+                      <li>
+                        <div class="record-name">
+                          <bdi>{profile?.name}</bdi>
+                          <code>{job?.path.join('/')}</code>
+                        </div>
+                        {#if state.pending}
+                          <progress aria-label={msg('web-transfer-title')}></progress>
+                          <button type="button" onclick={state.cancel}>{msg('files-cancel-copy')}</button>
+                        {:else}
+                          {#if state.notice}<p>{msg(state.notice)}</p>{/if}
+                          <button type="button" onclick={state.retryLast}>{msg('files-retry-copy')}</button>
+                        {/if}
+                      </li>
+                    {/each}
+                  </ul>
+                {:else}
+                  <p>{msg('web-transfer-empty')}</p>
+                {/if}
+              </div>
+            {/if}
+          </aside>
+        {/if}
+        <nav class="tool-dock" aria-label={msg('web-dock-tools')}>
+          <button type="button" class="icon-btn" aria-label={msg('files-title')} title={msg('files-title')}
+            aria-expanded={dock === 'files'} aria-controls={dock === 'files' ? 'workspace-dock' : undefined} onclick={() => toggleDock('files')}>
+            {@render icon('M3 5H10L12 8H21V19H3Z')}
+          </button>
+          <button type="button" class="icon-btn" aria-label={msg('web-transfer-title')} title={msg('web-transfer-title')}
+            aria-expanded={dock === 'transfers'} aria-controls={dock === 'transfers' ? 'workspace-dock' : undefined} onclick={() => toggleDock('transfers')}>
+            {@render icon('M5 8H19L15 4M19 8L15 12M19 16H5L9 12M5 16L9 20')}
+          </button>
+        </nav>
+      {/if}
     </div>
   {/if}
 
@@ -1538,7 +1667,7 @@
     --accent-muted: #d9eee8;
     --danger: #a31d16;
     --danger-muted: #f8e4e1;
-    --terminal: #080e13;
+    --terminal: #1d1e1c;
     --terminal-text: #e8eff4;
     font-family: system-ui, sans-serif;
     background: var(--canvas);
@@ -1546,18 +1675,19 @@
 
   :global(:root[data-termera-theme='dark']) {
     color-scheme: dark;
-    --canvas: #0c1219;
-    --rail: #101720;
-    --panel: #141d27;
-    --surface: #1c2935;
-    --hover: #243440;
-    --line: #293945;
-    --control-line: #718796;
-    --text: #e8eff4;
-    --subtle: #98aab8;
-    --accent: #70d7c0;
-    --accent-on: #081714;
-    --accent-muted: #173a36;
+    --canvas: #191917;
+    --rail: #222220;
+    --panel: #292925;
+    --surface: #302f2a;
+    --hover: #38362e;
+    --line: #42413a;
+    --control-line: #696659;
+    --text: #f0eee6;
+    --subtle: #b7b5a9;
+    --accent: #decba0;
+    --accent-on: #242018;
+    --accent-muted: #39372e;
+    --terminal: #1d1e1c;
     --danger: #ffaaa0;
     --danger-muted: #3b2325;
   }
@@ -1687,6 +1817,20 @@
   .brand { min-block-size: 2.625rem; justify-content: center; margin-block-end: .375rem; font-weight: 750; }
   .rail nav { display: flex; flex: 1; flex-direction: column; gap: .25rem; }
   .rail button[data-destination='settings'] { margin-block-start: auto; }
+  .workbench { --rail-width: 3.25rem; --tool-width: 2.625rem; border-radius: .875rem; gap: .375rem; padding: .25rem; }
+  .workbench:has(.tool-dock) { grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--tool-width); }
+  .workbench:has(.right-dock) { grid-template-columns: var(--rail-width) minmax(0, 1fr) minmax(15rem, 29vw) var(--tool-width); }
+  .rail, .content, .right-dock, .tool-dock { border: 1px solid var(--line); border-radius: .875rem; }
+  .right-dock { min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); }
+  .dock-header { display: flex; gap: .25rem; align-items: center; justify-content: space-between; padding: .25rem .5rem; border-block-end: 1px solid var(--line); }
+  .dock-body { padding: .5rem; overflow: auto; min-inline-size: 0; overflow-wrap: anywhere; }
+  .dock-body > select { margin-block-end: .5rem; max-inline-size: 100%; }
+  .tool-dock { min-block-size: 0; display: flex; align-items: center; flex-direction: column; gap: .25rem; padding-block: .375rem; background: var(--rail); }
+  .tool-dock button[aria-expanded='true'] { background: var(--accent-muted); color: var(--accent); }
+  @media (max-width: 42rem) {
+    .workbench:has(.right-dock) { grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--tool-width); }
+    .workbench:has(.right-dock) .content { display: none; }
+  }
   .rail button {
     display: flex;
     justify-content: center;
@@ -1702,7 +1846,7 @@
   .rail button[aria-current='page'] svg { color: var(--accent); }
   .rail-text { display: none; overflow-wrap: anywhere; }
   @media (min-width: 45rem) {
-    .workbench { grid-template-columns: 11rem minmax(0, 1fr); }
+    .workbench { --rail-width: 10rem; grid-template-columns: var(--rail-width) minmax(0, 1fr); }
     .rail { padding-inline: .5rem; }
     .brand, .rail button { justify-content: flex-start; padding-inline: .625rem; }
     .rail-text { display: inline; }

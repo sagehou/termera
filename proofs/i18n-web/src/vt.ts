@@ -2,13 +2,14 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
+import type { TerminalPreferences } from './terminal-preferences';
 
 // Keep the parser with the session. Moving its DOM node between views must
 // never re-parse history or send a terminal reply twice.
 export class Viewport {
   private readonly terminal = new Terminal({
     scrollback: 1500, fontSize: 14, cursorBlink: true, allowProposedApi: false,
-    theme: { background: '#080e13', foreground: '#dce8ee', cursor: '#70d7c0' },
+    theme: { background: '#1d1e1c', foreground: '#eeece3', cursor: '#decba0' },
     linkHandler: { activate() {} },
   });
   private readonly fit = new FitAddon();
@@ -28,6 +29,13 @@ export class Viewport {
 
   report() {
     if (this.container.isConnected) this.resize(this.terminal.cols, this.terminal.rows);
+  }
+  setPreferences(preferences: TerminalPreferences) {
+    this.terminal.options = preferences;
+    if (this.container.isConnected) {
+      const size = this.fit.proposeDimensions();
+      if (size) this.terminal.resize(Math.min(400, size.cols), Math.min(200, size.rows));
+    }
   }
   attach(node: HTMLElement) {
     node.append(this.container);

@@ -379,3 +379,17 @@ web-vt = 対話型端末
 web-transcript = テキスト履歴
 web-check = SHA-256 の検証に失敗しました。
 web-refresh = 変更をキャンセルしたら更新してから再試行してください。
+
+web-dock-tools = ワークスペースツール
+web-dock-close = パネルを閉じる
+web-transfer-title = 転送
+web-transfer-empty = 進行中または中断された転送はありません。
+web-download-handed-off = ダウンロードをブラウザーに引き渡しました。
+web-settings-appearance = 外観と言語
+web-settings-terminal = ターミナル
+web-terminal-font = ターミナルのフォントサイズ
+web-terminal-scrollback = スクロールバックの行数
+web-terminal-cursor-blink = カーソルを点滅する
+web-terminal-reset = ターミナルの設定をリセット
+web-settings-files-note = ファイル転送は利用者ごとに同時に 1 件で、上限は 1 ファイルあたり 4 MiB です。ダウンロードにはブラウザーの設定が適用されます。
+web-settings-session = アカウントとセッション

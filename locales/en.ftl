@@ -407,3 +407,17 @@ web-vt = Interactive terminal
 web-transcript = Text history
 web-check = SHA-256 verification failed.
 web-refresh = Refresh before retrying a cancelled change.
+
+web-dock-tools = Workspace tools
+web-dock-close = Close panel
+web-transfer-title = Transfers
+web-transfer-empty = No active or interrupted transfers.
+web-download-handed-off = The download was handed off to the browser.
+web-settings-appearance = Appearance and language
+web-settings-terminal = Terminal
+web-terminal-font = Terminal font size
+web-terminal-scrollback = Scrollback lines
+web-terminal-cursor-blink = Blink terminal cursor
+web-terminal-reset = Reset terminal settings
+web-settings-files-note = Files transfer one at a time per operator, up to 4 MiB per file. Downloads use your browser's settings.
+web-settings-session = Account and session

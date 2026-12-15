@@ -157,7 +157,7 @@ async function login(page) {
   await page.goto('/');
   await page.locator('#access-token').fill(owner);
   await button(page, 'Authenticate').click();
-  await expect(button(page, 'Open files')).toBeVisible();
+  await expect(button(page, 'Open files').first()).toBeVisible();
 }
 
 test('personal profiles inherit an approved owner destination and cannot change trust', async ({page,request}) => {
@@ -225,6 +225,76 @@ test('OpenSSH SFTP operations enforce owner, bounds, interruption and integrity'
   page.once('dialog',dialog=>dialog.accept());
   await button(page,'Delete').click();
   await expect(button(page,'Download')).toHaveCount(0);
+});
+
+test('a paused SFTP upload remains attached to A while using a second profile, then returns to its folder', async ({page, request}) => {
+  const profiles = await (await request.get('/api/v1/workstation', {headers:auth(owner)})).json();
+  const a = profiles.profiles.find(profile => profile.name === title);
+  const response = await request.post('/api/v1/profiles', {
+    headers:auth(owner), data:{action:'save', source:a.id, name:'Fixture B'},
+  });
+  expect(response.ok()).toBe(true);
+  const profileB = (await (await request.get('/api/v1/workstation', {headers:auth(owner)})).json())
+    .profiles.find(profile => profile.name === 'Fixture B');
+  const path = 'background-upload';
+  const name = 'pinned.bin';
+  const bytes = randomBytes(131073);
+  let bSession;
+  try {
+    await login(page);
+    // Open A's terminal first, and choose its file panel without leaving A.
+    await button(page, 'Open terminal · Fixture SSH').click();
+    await expect(page.locator('#terminal-input')).toBeEnabled({timeout:12_000});
+    await page.getByRole('navigation', {name:'Workspace tools'}).getByRole('button', {name:'Files',exact:true}).click();
+    const fileDock = page.getByRole('complementary', {name:'Files',exact:true});
+    await expect(fileDock.getByLabel('Choose a saved connection')).toHaveValue(a.id);
+    await expect(button(page,'New folder')).toBeEnabled();
+    page.once('dialog', dialog => dialog.accept(path));
+    await button(page,'New folder').click();
+    await button(page,path+'/').click();
+    await expect(fileDock).toContainText('~/'+path);
+    await writeFile(control('pause'),'');
+    try {
+      await fileDock.locator('input[type=file]').setInputFiles({name,mimeType:'application/octet-stream',buffer:bytes});
+      await expect.poll(()=>access(control('started')).then(()=>true,()=>false)).toBe(true);
+      // Use a second authorized terminal while the upload is blocked in OpenSSH.
+      await page.getByRole('navigation', {name:'Workspace navigation'}).getByRole('button',{name:'Connections',exact:true}).click();
+      await button(page,'Open terminal · Fixture B').click();
+      const bTab = page.getByRole('tab',{name:'Fixture B',exact:true});
+      await expect(bTab).toHaveAttribute('aria-selected','true');
+      bSession = (await bTab.getAttribute('id')).slice(4);
+      await page.getByRole('navigation',{name:'Workspace tools'}).getByRole('button',{name:'Transfers',exact:true}).click();
+      const queue = page.getByRole('complementary',{name:'Transfers',exact:true});
+      await expect(queue).toContainText(title);
+      await expect(queue).toContainText(path+'/'+name);
+      await expect(queue.getByRole('button',{name:'Stop transfer',exact:true})).toBeEnabled();
+      await unlink(control('pause'));
+      await expect.poll(async () => (await readFile(join(process.env.TERMERA_FIXTURE_ROOT,path,name)).catch(()=>Buffer.alloc(0))).equals(bytes)).toBe(true);
+      await page.getByRole('tab',{name:title,exact:true}).click();
+      await page.getByRole('navigation',{name:'Workspace tools'}).getByRole('button',{name:'Files',exact:true}).click();
+      await expect(fileDock).toContainText('~/'+path);
+      await expect(fileDock).toContainText(name);
+      const download = page.waitForEvent('download');
+      await fileDock.getByRole('button',{name:'Download',exact:true}).click();
+      expect((await readFile(await (await download).path())).equals(bytes)).toBe(true);
+      // Verify that Settings affects a real preference and survives reload without persisting credentials.
+      await button(page,'Settings').click();
+      await page.getByLabel('Terminal font size').selectOption('17');
+      await page.getByLabel('Scrollback lines').selectOption('750');
+      await page.reload();
+      await login(page);
+      await button(page,'Settings').click();
+      await expect(page.getByLabel('Terminal font size')).toHaveValue('17');
+      await expect(page.getByLabel('Scrollback lines')).toHaveValue('750');
+    } finally {
+      await unlink(control('pause')).catch(()=>{});
+      await unlink(control('started')).catch(()=>{});
+    }
+  } finally {
+    if (bSession) await request.delete('/api/v1/sessions/'+bSession,{headers:auth(owner)});
+    const deleted = await request.post('/api/v1/profiles',{headers:auth(owner),data:{action:'delete',id:profileB.id}});
+    expect(deleted.ok()).toBe(true);
+  }
 });
 
 test('expiry and tenant administrator revocation stop admission and active streams', async ({page,request}) => {
