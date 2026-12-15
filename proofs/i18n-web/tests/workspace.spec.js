@@ -337,6 +337,45 @@ test.describe('Termera Web workspace UI', () => {
 test.describe('Touch SSH workspace', () => {
   test.use({ locale: 'en-US', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
+  test('authenticated touch tools never take a second row or displace the active terminal', async ({ page }) => {
+    const profile = {id: CONN_ID, name: 'Phone SSH', host: 'example.invalid', port: 22, username: 'tester', personal: false};
+    await page.route('**/api/v1/auth', route => route.fulfill({status: 204, headers: {'x-termera-workstation': '1'}}));
+    await page.route('**/api/v1/workstation', route => route.fulfill({
+      json: {instance: 'fixture', account: 'tester', role: 'use', profiles: [profile], users: []},
+    }));
+    await page.route('**/api/v1/files/**', route => route.fulfill({json: []}));
+    await page.route('**/api/v1/connections', route => route.fulfill({
+      json: [{...profile, protocol: 'ssh', capabilities: ['terminal']}],
+    }));
+    await page.route('**/api/v1/sessions', route => route.request().method() === 'GET'
+      ? route.fulfill({json: []})
+      : route.fulfill({status: 201, json: {
+        id: SESSION_ID, connection_id: CONN_ID, capability: 'terminal', state: {name: 'active', error: null},
+      }}));
+    await page.routeWebSocket(`**/api/v1/sessions/${SESSION_ID}/stream`, ws => ws.send(binaryChunk(1, 'ready')));
+    await page.goto('/workspace.html');
+    await page.getByLabel('Access token').fill(VALID_TOKEN);
+    await page.getByRole('button', {name: 'Authenticate'}).tap();
+    await page.getByRole('button', {name: 'Open terminal · Phone SSH'}).tap();
+    const terminal = page.getByRole('region', {name: 'Terminal output for Phone SSH'});
+    await expect(page.locator('#terminal-input')).toBeEnabled();
+    for (const [width, height] of [[390, 844], [320, 300], [844, 390]]) {
+      await page.setViewportSize({width, height});
+      await expect(page.getByRole('navigation', {name: 'Workspace tools'})).toBeHidden();
+      await expect.poll(async () => (await terminal.boundingBox())?.height).toBeGreaterThan(height - 120);
+      for (const name of ['AI workspace', 'Files', 'Transfers']) {
+        await page.getByLabel('Session actions', {exact: true}).tap();
+        await page.getByRole('button', {name, exact: true}).tap();
+        const dock = page.getByRole('complementary', {name, exact: true});
+        await expect(dock).toBeVisible();
+        expect((await dock.boundingBox()).width).toBeGreaterThan(width - 24);
+        await expect(terminal).toBeHidden();
+        await dock.getByRole('button', {name: 'Close panel'}).tap();
+        await expect(terminal).toBeVisible();
+      }
+    }
+  });
+
   test('a connection opens a dedicated terminal without opening the keyboard', async ({ page }) => {
     const secondConnection = '00000000000000000000000000000002';
     const secondSession = '000000000000000000000000000000bb';

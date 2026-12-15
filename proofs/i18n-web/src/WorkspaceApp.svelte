@@ -1399,6 +1399,11 @@
                   </summary>
                   <div class="action-menu">
                     {#if production}
+                      <div class="mobile-tools">
+                        <button type="button" onclick={() => { closeTerminalActions(); toggleDock('ai'); }}>{msg('web-ai-title')}</button>
+                        <button type="button" onclick={() => { closeTerminalActions(); openFiles(session.connectionId); }}>{msg('files-title')}</button>
+                        <button type="button" onclick={() => { closeTerminalActions(); toggleDock('transfers'); }}>{msg('web-transfer-title')}</button>
+                      </div>
                       <button onclick={() => { history = !history; closeTerminalActions(); }}>{msg(history ? 'web-vt':'web-transcript')}</button>
                     {/if}
                     <button type="button" onclick={toggleFind}>{msg('shell-terminal-find')}</button>
@@ -1457,7 +1462,7 @@
                     oninput={() => clearSessionInputError(session.id)} />
                   <button type="submit" class="primary" disabled={!isSessionWritable(session)}>{msg('terminal-send')}</button>
                 </form>
-                <div class="terminal-status">
+                <div class="terminal-status" class:connected={isSessionWritable(session)}>
                   <span class="terminal-state"><bdi>{session.connectionName}</bdi> · {formatSessionState(session.state.name)}</span>
                   {#if canReconnect(session)}
                     <button type="button" onclick={() => reconnectSession(session.id)}>{msg('session-reconnect')}</button>
@@ -1943,7 +1948,7 @@
   .session-tabs bdi, .mobile-session bdi, .terminal-state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .session-tabs code { color: var(--subtle); font-size: .6875rem; }
   .bar-actions { display: flex; align-items: center; gap: .125rem; flex: none; }
-  .mobile-back, .mobile-session { display: none; }
+  .mobile-back, .mobile-session, .mobile-tools { display: none; }
   .terminal-actions { position: relative; }
   .terminal-actions summary { list-style: none; }
   .terminal-actions summary::-webkit-details-marker { display: none; }
@@ -2029,8 +2034,19 @@
     .workspace-footer a { display: inline-flex; align-items: center; min-block-size: 2.75rem; }
   }
   @media (max-width: 44.999rem) and (pointer: coarse), (max-height: 31rem) and (pointer: coarse) {
-    .workbench[data-view='workspace'] { grid-template-columns: minmax(0, 1fr); }
-    .workbench[data-view='workspace'] .rail, .session-tabs, .new-tab { display: none; }
+    /* Live workspaces include a tools rail even when the dock is closed.
+       Don't let that rail create an implicit second row on touch screens. */
+    .workbench[data-view='workspace'],
+    .workbench[data-view='workspace']:has(.right-dock:not([hidden])) {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+    }
+    .workbench[data-view='workspace']:has(.right-dock:not([hidden])) .content,
+    .workbench[data-view='workspace'] .tool-dock,
+    .workbench[data-view='workspace'] .rail, .session-tabs, .new-tab,
+    .terminal-status.connected { display: none; }
+    .mobile-tools { display: grid; border-block-end: 1px solid var(--line); }
+    .action-menu { max-block-size: calc(100dvh - 4rem); overflow: auto; border-radius: .75rem; }
     .mobile-back { display: inline-grid; }
     .mobile-session { display: block; flex: 1; min-inline-size: 0; }
     .mobile-session bdi { display: block; }
