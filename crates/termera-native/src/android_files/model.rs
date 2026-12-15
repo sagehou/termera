@@ -1,9 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::HashSet;
+
 use crate::domain::{Error, files::MAX_READ_BYTES};
 
 pub(super) const PAGE_ROWS: usize = 128;
 pub(super) const MAX_PREVIEW: usize = MAX_READ_BYTES as usize;
+
+/// A rejected replacement is not evidence that the existing tree is unusable.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum ReadScope {
+    Picker,
+    Current,
+}
+
+impl ReadScope {
+    pub(super) fn invalidates_tree(self, error: Error) -> bool {
+        self == Self::Current && error == Error::PermissionDenied
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Document {
@@ -19,6 +34,19 @@ pub(super) struct Page {
 }
 
 impl Page {
+    /// Never transfer a selection by row number or by display name after a refresh.
+    pub(super) fn refreshed_selection(&self, selected: &Document) -> Option<usize> {
+        // Folder::append discards duplicate IDs. Even a duplicate *before*
+        // the selected row could otherwise shift this index onto a different file.
+        let mut seen = HashSet::new();
+        if self.documents.iter().any(|doc| !seen.insert(&doc.id)) {
+            return None;
+        }
+        self.documents.iter().position(|document| {
+            document.id == selected.id && document.directory == selected.directory
+        })
+    }
+
     pub(super) fn decode(offset: i32, fields: &[String]) -> Result<Self, Error> {
         let (next, rows) = fields.split_first().ok_or(Error::Unavailable)?;
         let (rows, remainder) = rows.as_chunks::<4>();
@@ -106,6 +134,48 @@ mod tests {
         assert!(directory.directory && !file.directory);
         assert_eq!(directory.size, None);
         assert_eq!(file.size, Some(15));
+    }
+
+    #[test]
+    fn grant_loss_is_scoped_to_the_active_tree() {
+        assert!(ReadScope::Current.invalidates_tree(Error::PermissionDenied));
+        assert!(!ReadScope::Picker.invalidates_tree(Error::PermissionDenied));
+        for error in [Error::Cancelled, Error::NotFound, Error::DeadlineExceeded] {
+            assert!(!ReadScope::Current.invalidates_tree(error));
+        }
+    }
+
+    #[test]
+    fn refresh_restores_only_an_unambiguous_document_identity() {
+        let mut page = Page::decode(
+            0,
+            &response(&[
+                "-1",
+                "a",
+                "same",
+                "text/plain",
+                "1",
+                "b",
+                "same",
+                "text/plain",
+                "2",
+            ]),
+        )
+        .unwrap();
+        let selected = page.documents[0].clone();
+        page.documents.swap(0, 1);
+        page.documents[1].name = "renamed".to_owned();
+        assert_eq!(page.refreshed_selection(&selected), Some(1));
+        page.documents.insert(0, page.documents[0].clone());
+        assert_eq!(page.refreshed_selection(&selected), None);
+        page.documents.remove(0);
+        page.documents.push(selected.clone());
+        assert_eq!(page.refreshed_selection(&selected), None);
+        page.documents.pop();
+        page.documents[1].directory = true;
+        assert_eq!(page.refreshed_selection(&selected), None);
+        page.documents.pop();
+        assert_eq!(page.refreshed_selection(&selected), None);
     }
 
     #[test]
