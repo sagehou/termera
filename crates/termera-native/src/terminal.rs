@@ -373,6 +373,18 @@ fn check_native_input() {
     click("Find in terminal");
     keys(&["界".into()]);
     keys(&[Key::Return.into()]);
+    // Find opened from the toolbar must not start sending keys to the shell.
+    keys(&[Key::Escape.into()]);
+    assert!(!probe.get_captured());
+    click("Capture input");
+    keys(&[Key::Control.into(), "f".into()]);
+    keys(&[shortcut.into(), Key::Shift.into(), "F".into()]);
+    assert!(!probe.get_captured());
+    keys(&["中文".into()]);
+    keys(&[Key::Return.into()]);
+    keys(&[Key::Escape.into()]);
+    assert!(probe.get_captured());
+    keys(&["x".into()]);
     assert_eq!(
         events
             .borrow()
@@ -387,6 +399,9 @@ fn check_native_input() {
             ("key", "interrupt".into()),
             ("paste", "測試\n中文".into()),
             ("find", "界".into()),
+            ("key", "ctrl-f".into()),
+            ("find", "中文".into()),
+            ("text", "x".into()),
         ],
     );
     probe.hide().unwrap();

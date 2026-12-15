@@ -63,7 +63,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | WSL | planned | Windows only |
 | Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with live desktop sessions and deterministic smoke fixtures. [Native shell](NATIVE_SHELL.md). The session runtime verifies lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |
 | Broadcast input | in-progress | Visible terminal panes in an active tab can explicitly opt in. [Terminal runtime](TERMINAL.md) |
-| Search and selection | in-progress | The native pane copies selected viewport text and jumps to literal matches across retained output. P05 exercised literal search and selected-text formatting. [Terminal runtime](TERMINAL.md) |
+| Search and selection | in-progress | The native pane copies selected viewport text and jumps to literal matches across retained output. Desktop Ctrl+Shift+F searches locally during capture; Escape restores the prior input mode. P05 exercised literal search and selected-text formatting. [Terminal runtime](TERMINAL.md) |
 | Terminal hyperlinks | in-progress | The desktop pane previews OSC 8 HTTP and HTTPS destinations and opens them on request. [Terminal runtime](TERMINAL.md) |
 | Shell integration and smart completion | in-progress | OSC 7 metadata parsing and OSC 133 prompt navigation are implemented. P05 exercised the same OSC 7 and 133 metadata. Shell-specific adapters and completion follow. [Terminal runtime](TERMINAL.md) |
 | Session logging and recording | in-progress | Recording hooks expose scoped in-memory checkpoints and bounded output. P05 verifies in-memory replay and snapshots. Redaction and persistent storage follow. [Terminal runtime](TERMINAL.md) |
@@ -85,7 +85,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Dual-pane file manager | in-progress | The desktop shell browses a selected local root and one optional remote endpoint (SFTP, FTP/FTPS, WebDAV or S3). Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |
 | Transfer queue | in-progress | Desktop local copies and SFTP downloads can resume a retained partial in the current session. SFTP upload resume requires the server's `copy-data` extension. [File provider checks](FILES.md#resuming-an-interrupted-transfer) |
 | Batch operations | in-progress | Desktop Files supports per-pane multiselect, queued copy/upload/download of regular files, and confirmed deletion of files or empty folders. [Native file workspace](NATIVE_SHELL.md#files) |
-| Preview and editor | in-progress | Desktop and Android Files preview plain UTF-8 files up to 64 KiB. The desktop can publish draft copies at vacant names and save originals on supported local filesystems and SFTP servers. [Native file workspace](NATIVE_SHELL.md#files) |
+| Preview and editor | in-progress | Desktop, Android and [Docker Web SFTP](FILES.md#docker-web-sftp) preview plain UTF-8 files up to 64 KiB. Web preview is read-only. The desktop can publish draft copies at vacant names and save originals on supported local filesystems and SFTP servers. [Native file workspace](NATIVE_SHELL.md#files) |
 
 ## Remote desktop
 

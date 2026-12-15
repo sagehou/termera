@@ -238,4 +238,6 @@ Select an approved SSH profile. The server uses the same owner-scoped provider, 
 
 List reads at most 16 provider pages and displays UTF-8 entries. Use mkdir, rename with a destination array, remove or rmdir for individual changes. Upload includes a lowercase SHA-256 digest checked before create-only publication. Download returns x-content-sha256, checked in the browser before saving. Digests cover the browser-to-service payload. The deployment test also compares uploaded and downloaded bytes.
 
+**Preview** sends the read-only `preview` action for a regular file. The server checks the opened file's size against 64 KiB, checks for EOF after the expected bytes and returns the same digest header as Download. The browser verifies the bytes before showing strict UTF-8 as plain text. Tabs and line breaks are allowed, other control characters are rejected. Escape or **Close preview** dismisses the in-memory view. This does not save a local copy, render HTML or enable editing.
+
 One operation per owner and eight per service can run concurrently. Each has a 60-second budget. Transfers buffer up to 4 MiB per file. Stop cancels the request and signals its ticket. Retry restarts the transfer from zero. Refresh after uncertain publication and inspect the destination before retrying. Existing files are never silently replaced.

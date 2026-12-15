@@ -140,6 +140,7 @@ component TerminalPaneInputContent inherits VerticalLayout {
     in property <string> find-result;
     private property <bool> selecting;
     private property <bool> finding;
+    private property <bool> resume-after-find;
     private property <int> capture-focus-request: 0;
     private property <int> select-focus-request: 0;
     private property <int> find-focus-request: 0;
@@ -171,9 +172,26 @@ component TerminalPaneInputContent inherits VerticalLayout {
         if !root.can-capture {
             root.selecting = false;
             root.finding = false;
+            root.resume-after-find = false;
             root.selected-text = "";
             query.text = "";
         }
+    }
+
+    function open-find(resume: bool) {
+        root.selecting = false;
+        root.selected-text = "";
+        root.resume-after-find = resume;
+        root.finding = true;
+        query.focus();
+    }
+
+    function dismiss-find() {
+        root.finding = false;
+        root.resume-after-find = false;
+        query.text = "";
+        // Invalidate any pending result before focus moves to another control.
+        root.find("");
     }
 
     function touch-key(name: string) {
@@ -207,8 +225,7 @@ component TerminalPaneInputContent inherits VerticalLayout {
                 else {
                     root.selecting = false;
                     root.selected-text = "";
-                    if root.finding { root.find(""); }
-                    root.finding = false;
+                    if root.finding { root.dismiss-find(); }
                     source.focus();
                 }
             }
@@ -227,8 +244,7 @@ component TerminalPaneInputContent inherits VerticalLayout {
                 root.selecting = !root.selecting;
                 root.selected-text = root.selecting ? root.select-text() : "";
                 if root.selecting {
-                    if root.finding { root.find(""); }
-                    root.finding = false;
+                    if root.finding { root.dismiss-find(); }
                     selection.focus();
                 }
                 else { root.select-focus-request += 1; }
@@ -245,17 +261,20 @@ component TerminalPaneInputContent inherits VerticalLayout {
             selected: root.finding;
             enabled: root.enabled && root.can-capture;
             clicked => {
-                root.finding = !root.finding;
                 if root.finding {
-                    root.selecting = false;
-                    root.selected-text = "";
-                    query.focus();
-                }
-                else {
-                    root.find("");
+                    root.dismiss-find();
                     root.find-focus-request += 1;
-                }
+                } else { root.open-find(false); }
             }
+        }
+        if root.captured && !root.touch-layout: Text {
+            min-width: 0px;
+            overflow: elide;
+            visible: root.width > 520px;
+            text: "Ctrl+Shift+F";
+            color: Theme.subtle;
+            font-size: Theme.font-body-small;
+            vertical-alignment: center;
         }
     }
 
@@ -272,15 +291,49 @@ component TerminalPaneInputContent inherits VerticalLayout {
     query := LineEdit {
         visible: root.finding;
         enabled: root.enabled && root.finding && root.can-capture;
-        height: root.finding ? 28px : 0px;
+        height: root.finding ? Theme.pointer-target : 0px;
         min-width: 0px;
+        key-pressed(event) => {
+            if event.text == Key.Escape && !root.touch-layout && root.finding {
+                let resume = root.resume-after-find;
+                root.dismiss-find();
+                if resume { source.focus(); }
+                else { root.find-focus-request += 1; }
+                return accept;
+            }
+            return reject;
+        }
         placeholder-text: root.find-label;
         accessible-label: root.find-label;
         edited => { root.find(""); }
         accepted => { if !self.text.is-empty { root.find(self.text); } }
     }
 
-    if root.finding && !root.find-result.is-empty: Text { color: Theme.terminal-foreground; text: root.find-result; }
+    // Keep a stable viewport while asynchronous match results arrive. This
+    // status lives on the interface panel, not the dark terminal background.
+    if root.finding: HorizontalLayout {
+        height: Theme.status-height;
+        spacing: Theme.space-3;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.find-result;
+            accessible-label: root.find-result;
+            color: Theme.foreground;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.touch-layout: Text {
+            min-width: 0px;
+            overflow: elide;
+            visible: root.width >= 320px;
+            text: "Enter  ·  Esc";
+            color: Theme.subtle;
+            font-size: Theme.font-body-small;
+            vertical-alignment: center;
+        }
+    }
 
     if root.touch-layout && root.captured: HorizontalLayout {
         spacing: Theme.space-1;
@@ -400,6 +453,12 @@ component TerminalPaneInputContent inherits VerticalLayout {
             if event.modifiers.shift && (event.modifiers.control || event.modifiers.meta)
                 && (event.text == "p" || event.text == "P") {
                 root.commands-requested();
+                return accept;
+            }
+            if !root.touch-layout && !event.modifiers.alt && event.modifiers.shift
+                && (event.modifiers.control || event.modifiers.meta)
+                && (event.text == "f" || event.text == "F") {
+                root.open-find(true);
                 return accept;
             }
             if event.modifiers.shift && (event.text == Key.PageUp || event.text == Key.PageDown) {

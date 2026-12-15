@@ -222,9 +222,27 @@ test('OpenSSH SFTP operations enforce owner, bounds, interruption and integrity'
     if (upload) await expect(button(page,'Download')).toBeEnabled();
     else expect((await readFile(await (await download).path())).equals(buffer)).toBe(true);
   }
+  // Preview is a separate read with a smaller cap, including for direct API callers.
+  const preview = (token, name) => request.post('/api/v1/files/' + fixture + '/' + fixture, {
+    headers: auth(token), data: Buffer.from(JSON.stringify({action:'preview', path:['renamed',name]}) + '\n'),
+  });
+  expect((await preview(owner, 'data.bin')).status()).toBe(429);
   page.once('dialog',dialog=>dialog.accept());
   await button(page,'Delete').click();
   await expect(button(page,'Download')).toHaveCount(0);
+
+  const content = Buffer.alloc(65536, 'a');
+  content.write('配置\n<code>literal</code>');
+  await page.locator('input[type=file]').setInputFiles({name:'preview.txt', mimeType:'text/plain', buffer:content});
+  const view = button(page, 'Preview');
+  await expect(view).toBeEnabled();
+  for (const token of [other, coworker]) expect((await preview(token, 'preview.txt')).status()).toBe(404);
+  await view.click();
+  const shown = page.getByRole('region', {name:'File content'});
+  await expect(shown).toBeVisible();
+  expect(await shown.textContent()).toBe(content.toString());
+  await button(page, 'Close preview').click();
+  await expect(view).toBeFocused();
 });
 
 test('expiry and tenant administrator revocation stop admission and active streams', async ({page,request}) => {
