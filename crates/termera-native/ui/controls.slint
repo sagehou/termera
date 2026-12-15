@@ -22,6 +22,8 @@ export component AppIcon inherits Rectangle {
             root.name == "workspace" ? "M 4 4 H 20 V 20 H 4 Z M 11 4 V 20" :
             root.name == "files" ? "M 3 6 H 9 L 11 8 H 21 V 19 H 3 Z" :
             root.name == "activity" ? "M 3 12 H 7 L 9 6 L 13 18 L 16 12 H 21" :
+            root.name == "appearance" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 Z M 12 3 V 21 M 16 5 V 19" :
+            root.name == "about" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 Z M 12 7 V 9 M 12 11 V 17" :
             root.name == "settings" ? "M 4 6 H 20 M 4 12 H 20 M 4 18 H 20 M 8 3 V 9 M 16 9 V 15 M 10 15 V 21" :
             root.name == "commands" ? "M 7 4 L 4 7 L 7 10 M 17 14 L 20 17 L 17 20 M 14 4 H 20 V 10 M 10 20 H 4 V 14 M 9 15 L 15 9" :
             root.name == "terminal" ? "M 5 6 L 10 11 L 5 16 M 12 17 H 20" :
@@ -185,7 +187,7 @@ export component SettingComboRow inherits Rectangle {
     callback selected(int);
 
     vertical-stretch: 0;
-    min-height: root.compact ? 78px : 64px;
+    min-height: root.compact ? 112px : 64px;
 
     background: Theme.panel;
     border-color: Theme.line;
@@ -199,6 +201,7 @@ export component SettingComboRow inherits Rectangle {
             horizontal-stretch: 1;
             min-width: 0px;
             text: root.label;
+            accessible-role: none;
             color: Theme.foreground;
             font-size: Theme.font-body;
             vertical-alignment: center;
@@ -219,12 +222,14 @@ export component SettingComboRow inherits Rectangle {
         spacing: Theme.space-3;
         Text {
             text: root.label;
+            accessible-role: none;
             color: Theme.foreground;
             font-size: Theme.font-body;
             wrap: word-wrap;
         }
         ComboBox {
             width: 100%;
+            height: Theme.touch-height;
             accessible-label: root.label;
             model: root.model;
             current-index <=> root.current-index;

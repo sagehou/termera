@@ -4,6 +4,8 @@
 settings-title = 設定
 language-label = 表示言語
 language-system-default = システムに従う
+language-fallback = 翻訳がない場合に使用する言語
+shell-theme-high-contrast = ハイコントラスト
 language-english = English
 language-simplified-chinese = 简体中文
 

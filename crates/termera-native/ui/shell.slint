@@ -64,6 +64,7 @@ export struct ShellStrings {
     access-key: string,
     insecure-ftp: string,
     language: string,
+    fallback-language: string,
     legal: string,
     license-text: string,
     about-copyright: string,
@@ -200,6 +201,11 @@ export component ShellWindow inherits Window {
     in property <[PaneRow]> panes;
     in property <[ActivityRow]> sessions;
     in property <[string]> language-labels;
+    in property <[string]> fallback-labels;
+    in-out property <int> selected-fallback;
+    out property <bool> desktop-settings: root.page == 3 && !root.compact;
+    private property <int> return-page: 0;
+    out property <int> settings-section: 0;
     in property <[string]> command-labels;
     in property <[string]> group-labels;
     in-out property <int> selected-group: 0;
@@ -339,6 +345,14 @@ export component ShellWindow inherits Window {
     out property <bool> phone-workspace: root.touch-platform && root.compact && root.page == 1;
     private property <bool> filtering-connections: !root.connection-query.is-empty || root.connection-filter != 0 || !root.group-filter.is-empty;
     private property <bool> phone-actions-open: false;
+    private property <bool> phone-switching: false;
+    private property <string> phone-title: root.active-pane >= 0 && root.active-pane < root.pane-labels.length
+        ? root.pane-labels[root.active-pane]
+        : root.active-tab >= 0 && root.active-tab < root.tab-labels.length ? root.tab-labels[root.active-tab] : root.text.workspace;
+    // In compact mode the workspace supplies just the selected pane. A frame
+    // alone is not proof of a live session: retained output can be stale.
+    private property <string> phone-state: root.panes.length > 0 ? root.panes[0].state-label : root.text.inactive;
+    private property <bool> phone-live: root.panes.length > 0 && root.phone-state.is-empty && root.panes[0].terminal-frames.length > 0;
     private property <int> phone-menu-focus-revision: 0;
     in-out property <bool> creating;
     in-out property <bool> split-pending;
@@ -389,6 +403,7 @@ export component ShellWindow inherits Window {
     callback connection-opened(int);
     callback active-files-requested();
     callback language-selected(int);
+    callback fallback-selected(int);
     callback theme-selected(int);
     callback filter-commands(string);
     callback activate-command(int);
@@ -433,6 +448,9 @@ export component ShellWindow inherits Window {
 
     changed compact => { root.workspace-resized(); }
     changed phone-workspace => { root.phone-actions-open = false; }
+    changed tab-labels => {
+        if root.tab-labels.length == 0 { root.phone-actions-open = false; }
+    }
     changed creating => {
         root.name-checked = false;
         root.address-checked = false;
@@ -527,14 +545,23 @@ export component ShellWindow inherits Window {
         root.terminal-link = "";
     }
 
+    public function open-settings() {
+        if root.page != 3 {
+            root.return-page = root.page;
+            root.settings-section = 0;
+            root.legal-open = false;
+            root.page = 3;
+        }
+    }
+
     public function apply-theme(index: int) {
         root.selected-theme = index;
         Theme.preference = index;
         Palette.color-scheme = index == 1 ? ColorScheme.light :
-            index == 2 ? ColorScheme.dark : ColorScheme.unknown;
+            index >= 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
 
-    out property <length> sidebar-width: root.phone-workspace ? 0px : root.compact ? 52px : 176px;
+    out property <length> sidebar-width: root.phone-workspace ? 0px : root.compact ? 52px : root.desktop-settings ? 208px : 176px;
 
     public function copy-text(value: string) {
         clipboard-source.text = value;
@@ -662,6 +689,10 @@ export component ShellWindow inherits Window {
                 root.page = 0;
                 return accept;
             }
+            if !root.commands-open && root.desktop-settings && event.text == Key.Escape {
+                root.page = root.return-page;
+                return accept;
+            }
             if !root.commands-open && root.page == 4 && event.text == Key.Escape {
                 if root.files-preview-open {
                     if !root.files-preview-editing && (!root.files-busy || !root.files-preview-ready) {
@@ -701,23 +732,32 @@ export component ShellWindow inherits Window {
                 visible: !root.phone-workspace;
                 width: root.sidebar-width;
                 height: parent.height;
-                background: Theme.sidebar;
+                Rectangle {
+                    x: root.compact ? 0px : Theme.space-4;
+                    y: root.compact ? 0px : Theme.space-4;
+                    width: parent.width - self.x;
+                    height: parent.height - 2 * self.y;
+                    border-radius: root.compact ? 0px : Theme.panel-radius;
+                    border-color: Theme.line;
+                    border-width: 1px;
+                    background: Theme.sidebar;
+                }
 
                 VerticalLayout {
                     x: 0;
                     y: 0;
                     width: parent.width;
                     height: parent.height;
-                    padding-left: root.touch-platform && root.compact ? 2px : 8px;
+                    padding-left: !root.compact ? 16px : root.touch-platform ? 2px : 8px;
                     padding-right: root.touch-platform && root.compact ? 2px : 8px;
-                    padding-top: 8px;
-                    padding-bottom: 8px;
+                    padding-top: root.compact ? 8px : 16px;
+                    padding-bottom: root.compact ? 8px : 16px;
                     spacing: 3px;
 
                     HorizontalLayout {
-                        x: 0;
-                        width: parent.width;
                         height: 40px;
+                        padding-top: 7px;
+                        padding-bottom: 7px;
                         padding-left: root.compact ? 0 : 6px;
                         spacing: 10px;
                         alignment: root.compact ? center : start;
@@ -747,7 +787,40 @@ export component ShellWindow inherits Window {
                     }
 
                     Rectangle { height: 6px; }
-                    NavItem {
+                    if root.desktop-settings: NavItem {
+                        text: root.return-page == 1 ? root.text.workspace : root.return-page == 2 ? root.text.activity :
+                            root.return-page == 4 ? root.files-title : root.text.connections;
+                        icon: "back";
+                        enabled: !root.commands-open;
+                        clicked => { root.page = root.return-page; }
+                    }
+                    if root.desktop-settings: Rectangle {
+                        height: 2px;
+                        border-radius: 1px;
+                        background: Theme.line;
+                    }
+                    if root.desktop-settings: NavItem {
+                        text: root.text.general;
+                        icon: "settings";
+                        selected: root.settings-section == 0;
+                        enabled: !root.commands-open;
+                        clicked => { root.settings-section = 0; }
+                    }
+                    if root.desktop-settings: NavItem {
+                        text: root.text.appearance;
+                        icon: "appearance";
+                        selected: root.settings-section == 1;
+                        enabled: !root.commands-open;
+                        clicked => { root.settings-section = 1; }
+                    }
+                    if root.desktop-settings: NavItem {
+                        text: root.text.legal;
+                        icon: "about";
+                        selected: root.settings-section == 2;
+                        enabled: !root.commands-open;
+                        clicked => { root.settings-section = 2; }
+                    }
+                    if !root.desktop-settings: NavItem {
                         text: root.text.connections;
                         icon: "connections";
                         selected: root.page == 0;
@@ -760,7 +833,7 @@ export component ShellWindow inherits Window {
                             root.editing-id = -1;
                         }
                     }
-                    NavItem {
+                    if !root.desktop-settings: NavItem {
                         text: root.text.workspace;
                         icon: "workspace";
                         selected: root.page == 1;
@@ -768,7 +841,7 @@ export component ShellWindow inherits Window {
                         enabled: !root.commands-open;
                         clicked => { root.page = 1; }
                     }
-                    if root.files-supported: NavItem {
+                    if !root.desktop-settings && root.files-supported: NavItem {
                         text: root.files-title;
                         icon: "files";
                         selected: root.page == 4;
@@ -776,7 +849,7 @@ export component ShellWindow inherits Window {
                         enabled: !root.commands-open;
                         clicked => { root.page = 4; }
                     }
-                    NavItem {
+                    if !root.desktop-settings: NavItem {
                         text: root.text.activity;
                         icon: "activity";
                         selected: root.page == 2;
@@ -785,25 +858,19 @@ export component ShellWindow inherits Window {
                         clicked => { root.page = 2; }
                     }
                     Rectangle { vertical-stretch: 1; }
-                    Rectangle {
-                        height: 1px;
+                    if !root.desktop-settings: Rectangle {
+                        height: 2px;
+                        border-radius: 1px;
                         background: Theme.line;
                     }
-                    NavItem {
+                    if !root.desktop-settings: NavItem {
                         text: root.text.settings;
                         icon: "settings";
                         selected: root.page == 3;
                         compact: root.compact;
                         enabled: !root.commands-open;
-                        clicked => { root.page = 3; }
+                        clicked => { root.open-settings(); }
                     }
-                }
-
-                Rectangle {
-                    x: parent.width - 1px;
-                    width: 1px;
-                    height: parent.height;
-                    background: Theme.line;
                 }
             }
 
@@ -867,9 +934,11 @@ export component ShellWindow inherits Window {
                         }
                     }
                     Rectangle {
+                        x: Theme.space-4;
                         y: parent.height - 1px;
-                        width: parent.width;
+                        width: parent.width - 2 * self.x;
                         height: 1px;
+                        border-radius: 1px;
                         background: Theme.line;
                     }
                 }
@@ -1397,25 +1466,54 @@ export component ShellWindow inherits Window {
                                     enabled: !root.commands-open;
                                     clicked => { root.page = 0; }
                                 }
-                                if root.phone-workspace && root.tab-labels.length == 1: Text {
-                                    horizontal-stretch: 1;
-                                    min-width: 0px;
-                                    text: root.tab-labels[0];
-                                    color: Theme.foreground;
-                                    font-size: Theme.font-label;
-                                    font-weight: 650;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                if root.phone-workspace && root.tab-labels.length > 1: ComboBox {
-                                    horizontal-stretch: 1;
-                                    min-width: 0px;
-                                    height: Theme.touch-height;
-                                    accessible-label: root.text.workspace;
-                                    model: root.tab-labels;
-                                    current-index <=> root.active-tab;
+                                if root.phone-workspace: AppButton {
+                                    fill: true;
+                                    compact: true;
+                                    ghost: true;
                                     enabled: !root.commands-open;
-                                    selected => { root.tab-selected(self.current-index); }
+                                    accessible-name: root.text.workspace + ": " + root.phone-title;
+                                    accessible-description: root.phone-live ? root.text.active
+                                        : root.phone-state.is-empty ? root.text.inactive : root.phone-state;
+                                    clicked => {
+                                        root.phone-switching = true;
+                                        root.phone-actions-open = true;
+                                        root.phone-menu-focus-revision += 1;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        spacing: Theme.space-3;
+                                        Rectangle {
+                                            width: 6px;
+                                            height: 6px;
+                                            y: (parent.height - self.height) / 2;
+                                            border-radius: 3px;
+                                            background: root.phone-live ? Theme.accent
+                                                : root.panes.length > 0 && root.panes[0].retryable ? Theme.danger : Theme.faint;
+                                        }
+                                        Text {
+                                            min-width: 0px;
+                                            text: root.phone-title;
+                                            color: Theme.foreground;
+                                            font-size: Theme.font-body;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            wrap: no-wrap;
+                                        }
+                                        Rectangle {
+                                            width: 10px;
+                                            Path {
+                                                y: (parent.height - self.height) / 2;
+                                                width: 10px;
+                                                height: 6px;
+                                                viewbox-width: 10;
+                                                viewbox-height: 6;
+                                                stroke: Theme.subtle;
+                                                stroke-width: 1.4px;
+                                                commands: "M 1 1 L 5 5 L 9 1";
+                                            }
+                                        }
+                                    }
                                 }
                                 if !root.phone-workspace: ScrollView {
                                     horizontal-stretch: 1;
@@ -1505,8 +1603,16 @@ export component ShellWindow inherits Window {
                                 }
                                 Rectangle { width: root.compact ? 52px : 38px; }
                             }
+                            if root.phone-workspace: Rectangle {
+                                x: Theme.gap;
+                                y: parent.height - self.height;
+                                width: parent.width - Theme.gap * 2;
+                                height: 1px;
+                                border-radius: 0.5px;
+                                background: Theme.line;
+                            }
                         }
-                        if root.compact && root.pane-labels.length > 1: ComboBox {
+                        if root.compact && !root.phone-workspace && root.pane-labels.length > 1: ComboBox {
                             model: root.pane-labels;
                             current-index <=> root.active-pane;
                             selected => { root.pane-selected(root.pane-ids[self.current-index]); }
@@ -1811,7 +1917,7 @@ export component ShellWindow inherits Window {
                             }
                         }
                         }
-                        if root.tab-labels.length > 0: Rectangle {
+                        if !root.phone-workspace && root.tab-labels.length > 0: Rectangle {
                             height: Theme.status-height;
                             background: Theme.panel;
                             HorizontalLayout {
@@ -1939,76 +2045,72 @@ export component ShellWindow inherits Window {
                         }
                     }
 
-                    if root.page == 3: settings-scroll := ScrollView {
-                        vertical-stretch: 1;
-                        VerticalLayout {
-                            width: settings-scroll.visible-width;
-                            vertical-stretch: 0;
-                        alignment: start;
-                        spacing: Theme.space-6;
-                        Label {
-                            text: root.text.appearance;
-                            vertical-stretch: 0;
-                            color: Theme.faint;
-                            font-size: 11px;
-                            font-weight: 650;
-                        }
-                        SettingComboRow {
-                            label: root.text.theme;
-                            model: root.theme-labels;
-                            current-index <=> root.selected-theme;
-                            compact: root.compact;
-                            enabled: !root.busy && !root.commands-open;
-                            selected(index) => {
-                                root.apply-theme(index);
-                                root.theme-selected(index);
-                            }
-                        }
-                        Label {
-                            text: root.text.general;
-                            vertical-stretch: 0;
-                            color: Theme.faint;
-                            font-size: Theme.font-body-small;
-                            font-weight: 650;
-                        }
-                        SettingComboRow {
-                            label: root.text.language;
-                            model: root.language-labels;
-                            current-index <=> root.selected-language;
-                            compact: root.compact;
-                            enabled: !root.busy && !root.commands-open;
-                            selected(index) => { root.language-selected(index); }
-                        }
-                        Rectangle {
-                            width: 100%;
-                            vertical-stretch: 0;
-                            background: Theme.panel;
-                            border-color: Theme.line;
-                            border-width: 1px;
-                            border-radius: Theme.radius;
+                    if root.page == 3: Rectangle {
+                        background: Theme.panel;
+                        border-color: Theme.line;
+                        border-width: 1px;
+                        border-radius: Theme.panel-radius;
+                        settings-scroll := ScrollView {
+                            x: root.compact ? 8px : 20px;
+                            y: self.x;
+                            width: parent.width - 2 * self.x;
+                            height: parent.height - 2 * self.y;
                             VerticalLayout {
-                                padding: 18px;
-                                spacing: 12px;
+                                x: 0;
+                                width: min(settings-scroll.visible-width, 620px);
                                 vertical-stretch: 0;
                                 alignment: start;
-                                HorizontalLayout {
-                                    spacing: 12px;
-                                    Text {
-                                        horizontal-stretch: 1;
-                                        text: root.text.legal;
-                                        color: Theme.foreground;
-                                        vertical-alignment: center;
-                                        accessible-role: none;
-                                    }
-                                    AppButton {
-                                        text: root.text.legal;
-                                        ghost: true;
-                                        compact: root.compact;
-                                        enabled: !root.commands-open;
-                                        clicked => { root.legal-open = !root.legal-open; }
+                                spacing: Theme.space-5;
+                                if root.compact || root.settings-section == 0: Label {
+                                    text: root.text.general;
+                                    font-size: Theme.heading-size;
+                                    font-weight: 650;
+                                }
+                                if root.compact || root.settings-section == 0: SettingComboRow {
+                                    label: root.text.language;
+                                    model: root.language-labels;
+                                    current-index <=> root.selected-language;
+                                    compact: root.compact || settings-scroll.visible-width < 520px;
+                                    enabled: !root.busy && !root.commands-open;
+                                    selected(index) => { root.language-selected(index); }
+                                }
+                                if root.compact || root.settings-section == 0: SettingComboRow {
+                                    label: root.text.fallback-language;
+                                    model: root.fallback-labels;
+                                    current-index <=> root.selected-fallback;
+                                    compact: root.compact || settings-scroll.visible-width < 520px;
+                                    enabled: !root.busy && !root.commands-open;
+                                    selected(index) => { root.fallback-selected(index); }
+                                }
+                                if root.compact || root.settings-section == 1: Label {
+                                    text: root.text.appearance;
+                                    font-size: Theme.heading-size;
+                                    font-weight: 650;
+                                }
+                                if root.compact || root.settings-section == 1: SettingComboRow {
+                                    label: root.text.theme;
+                                    model: root.theme-labels;
+                                    current-index <=> root.selected-theme;
+                                    compact: root.compact || settings-scroll.visible-width < 520px;
+                                    enabled: !root.busy && !root.commands-open;
+                                    selected(index) => {
+                                        root.apply-theme(index);
+                                        root.theme-selected(index);
                                     }
                                 }
-                                if root.legal-open: VerticalLayout {
+                                if root.compact: AppButton {
+                                    text: root.text.legal;
+                                    ghost: true;
+                                    compact: true;
+                                    enabled: !root.commands-open;
+                                    clicked => { root.legal-open = !root.legal-open; }
+                                }
+                                if root.desktop-settings && root.settings-section == 2: Label {
+                                    text: root.text.legal;
+                                    font-size: Theme.heading-size;
+                                    font-weight: 650;
+                                }
+                                if root.compact ? root.legal-open : root.settings-section == 2: VerticalLayout {
                                     spacing: Theme.small-gap;
                                     Label { text: root.text.about-copyright; color: Theme.subtle; }
                                     Label { text: root.text.license-text; color: Theme.subtle; }
@@ -2016,15 +2118,13 @@ export component ShellWindow inherits Window {
                                     TextEdit {
                                         read-only: true;
                                         vertical-stretch: 0;
-                                        height: root.compact ? 180px : 240px;
+                                        height: root.compact ? 180px : max(240px, settings-scroll.height - 160px);
                                         accessible-label: root.text.license-text;
                                         text: root.license;
-                                        preferred-height: 240px;
                                     }
                                 }
                             }
                         }
-                    }
                     }
 
                     if root.page == 4 && root.files-supported: VerticalLayout {
@@ -2745,6 +2845,7 @@ export component ShellWindow inherits Window {
             enabled: !root.commands-open;
             clicked => {
                 if root.phone-workspace && root.tab-labels.length > 0 {
+                    root.phone-switching = false;
                     root.phone-actions-open = true;
                     root.phone-menu-focus-revision += 1;
                 } else {
@@ -2760,64 +2861,112 @@ export component ShellWindow inherits Window {
         }
 
         if root.phone-workspace && root.phone-actions-open: Rectangle {
-            x: parent.width - self.width - Theme.space-4;
-            y: Theme.touch-height;
-            width: min(248px, parent.width - 2 * Theme.space-4);
-            height: phone-menu.preferred-height;
+            x: root.phone-switching ? (parent.width - self.width) / 2 : parent.width - self.width - Theme.space-4;
+            y: Theme.touch-height + Theme.space-2;
+            width: min(root.phone-switching ? 360px : 248px, parent.width - 2 * Theme.space-4);
+            height: min(parent.height - self.y - Theme.space-4, 340px,
+                2 * Theme.space-2 + Theme.touch-height * (root.phone-switching
+                    ? root.tab-labels.length + (root.pane-labels.length > 1 ? 1 : 0)
+                    : (root.files-supported ? 5 : 4)));
             background: Theme.panel;
             border-width: 1px;
-            border-color: Theme.control-line;
-            border-radius: Theme.radius;
+            border-color: Theme.line;
+            border-radius: max(12px, Theme.radius);
             accessible-role: groupbox;
-            accessible-label: root.text.session-actions;
-            phone-menu := VerticalLayout {
+            accessible-label: root.phone-switching ? root.text.workspace : root.text.session-actions;
+
+            if root.phone-switching: VerticalLayout {
                 padding: Theme.space-2;
-                spacing: Theme.space-1;
-                AppButton {
-                    text: root.text.open-connection;
-                    icon: "plus";
-                    ghost: true;
-                    centered: false;
-                    fill: true;
-                    compact: true;
-                    focus-request: root.phone-menu-focus-revision;
-                    clicked => {
+                if root.pane-labels.length > 1: ComboBox {
+                    height: Theme.touch-height;
+                    accessible-label: root.text.workspace;
+                    model: root.pane-labels;
+                    current-index: root.active-pane;
+                    selected => {
                         root.close-phone-actions();
-                        root.new-tab-requested();
+                        root.pane-selected(root.pane-ids[self.current-index]);
                     }
                 }
-                if root.files-supported: AppButton {
-                    text: root.text.open-files;
-                    icon: "files";
-                    ghost: true;
-                    centered: false;
-                    fill: true;
-                    compact: true;
-                    clicked => {
-                        root.close-phone-actions();
-                        root.active-files-requested();
+                ListView {
+                    for title[index] in root.tab-labels: AppButton {
+                        height: Theme.touch-height;
+                        text: title;
+                        icon: index == root.active-tab ? "check" : "terminal";
+                        selected: index == root.active-tab;
+                        focus-request: root.phone-menu-focus-revision;
+                        focus-selected: index == 0;
+                        ghost: true;
+                        centered: false;
+                        compact: true;
+                        clicked => {
+                            root.close-phone-actions();
+                            root.tab-selected(index);
+                        }
                     }
                 }
-                AppButton {
-                    text: root.text.close-tab;
-                    icon: "close";
-                    ghost: true;
-                    centered: false;
-                    fill: true;
-                    compact: true;
-                    clicked => {
-                        root.close-phone-actions();
-                        root.close-tab();
+            }
+            if !root.phone-switching: actions := ScrollView {
+                x: Theme.space-2;
+                y: Theme.space-2;
+                width: parent.width - 2 * Theme.space-2;
+                height: parent.height - 2 * Theme.space-2;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                VerticalLayout {
+                    width: actions.visible-width;
+                    AppButton {
+                        text: root.text.open-connection;
+                        icon: "plus";
+                        ghost: true;
+                        centered: false;
+                        compact: true;
+                        focus-request: root.phone-menu-focus-revision;
+                        clicked => {
+                            root.close-phone-actions();
+                            root.new-tab-requested();
+                        }
                     }
-                }
-                AppButton {
-                    text: root.text.commands;
-                    icon: "commands";
-                    ghost: true;
-                    centered: false;
-                    fill: true;
-                    compact: true;
-                    clicked => { root.show-commands(); }
+                    if root.files-supported: AppButton {
+                        text: root.text.open-files;
+                        icon: "files";
+                        ghost: true;
+                        centered: false;
+                        compact: true;
+                        clicked => {
+                            root.close-phone-actions();
+                            root.active-files-requested();
+                        }
+                    }
+                    AppButton {
+                        text: root.text.commands;
+                        icon: "commands";
+                        ghost: true;
+                        centered: false;
+                        compact: true;
+                        clicked => { root.show-commands(); }
+                    }
+                    AppButton {
+                        text: root.text.settings;
+                        icon: "settings";
+                        ghost: true;
+                        centered: false;
+                        compact: true;
+                        clicked => {
+                            root.close-phone-actions();
+                            root.open-settings();
+                        }
+                    }
+                    AppButton {
+                        text: root.text.close-tab;
+                        icon: "close";
+                        danger: true;
+                        ghost: true;
+                        centered: false;
+                        compact: true;
+                        clicked => {
+                            root.close-phone-actions();
+                            root.close-tab();
+                        }
+                    }
                 }
             }
         }
