@@ -53,6 +53,10 @@ impl Lease {
         result
     }
 
+    pub(super) fn attached(&self) -> bool {
+        matches!(*self.state.borrow(), State::Attached)
+    }
+
     pub(super) fn attachable(&self) -> bool {
         matches!(*self.state.borrow(), State::Waiting(until) if Instant::now() < until)
     }

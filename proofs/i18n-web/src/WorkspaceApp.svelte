@@ -6,6 +6,7 @@
   import { Viewport } from './vt';
   import { call, type Catalog, type Profile } from './workstation';
   import RemoteFiles from './RemoteFiles.svelte';
+  import AssistantDock from './AssistantDock.svelte';
   import { RemoteFileState } from './remote-file-state.svelte';
   import { defaultTerminalPreferences, readTerminalPreferences, storeTerminalPreferences, type TerminalPreferences } from './terminal-preferences';
   import { catalogs, languages } from './catalog.generated.ts';
@@ -27,7 +28,7 @@
 
   type StreamStatus = 'connecting' | 'connected' | 'disconnected' | 'closed';
   type View = 'connections' | 'workspace' | 'activity' | 'settings';
-  type Dock = 'files' | 'transfers';
+  type Dock = 'files' | 'transfers' | 'ai';
   type Theme = 'system' | 'light' | 'dark';
   type StatusTone = 'neutral' | 'error';
   type InputErrorKey =
@@ -108,6 +109,7 @@
   let tokenInvalid = $state(false);
   let authToken: string | null = $state(null);
   let authBusy = $state(false);
+  let authGeneration = $state(0);
 
   let connections: ConnectionSummary[] = $state([]);
   let connectionsBusy = $state(false);
@@ -603,6 +605,7 @@
 
   function clearWorkspace(): void {
     shutdownAll();
+    authGeneration += 1;
     if (service) {
       try { sessionStorage.removeItem('termera.sessions.' + service.account); } catch { /* unavailable */ }
     }
@@ -1572,8 +1575,26 @@
           </div>
         {/if}
       </main>
+      {#if authToken && service}
+        {#key JSON.stringify([service.account, service.instance, authGeneration])}
+          <aside id="workspace-ai-dock" class="right-dock ai-dock" aria-label={msg('web-ai-title')} hidden={dock !== 'ai' || view === 'settings'}>
+            <header class="dock-header">
+              <h2>{msg('web-ai-title')}</h2>
+              <button type="button" class="icon-btn" aria-label={msg('web-dock-close')} onclick={() => { dock = null; }}>
+                {@render icon('M6 6L18 18M18 6L6 18')}
+              </button>
+            </header>
+            <AssistantDock token={authToken} account={service.account} instance={service.instance}
+              targets={sessions.filter(session => !session.ending && session.state.name === 'active' &&
+                service?.profiles.some(profile => profile.id === session.connectionId)).map(session => ({
+                  id: session.id, name: session.connectionName,
+                }))}
+              {activeSessionId} {msg} onExpired={clearWorkspace} />
+          </aside>
+        {/key}
+      {/if}
       {#if service && view !== 'settings'}
-        {#if dock}
+        {#if dock === 'files' || dock === 'transfers'}
           <aside id="workspace-dock" class="right-dock" aria-label={msg(dock === 'files' ? 'files-title' : 'web-transfer-title')}>
             <header class="dock-header">
               <h2>{msg(dock === 'files' ? 'files-title' : 'web-transfer-title')}</h2>
@@ -1621,6 +1642,10 @@
           </aside>
         {/if}
         <nav class="tool-dock" aria-label={msg('web-dock-tools')}>
+          <button type="button" class="icon-btn" aria-label={msg('web-ai-title')} title={msg('web-ai-title')}
+            aria-expanded={dock === 'ai'} aria-controls="workspace-ai-dock" onclick={() => toggleDock('ai')}>
+            {@render icon('M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z')}
+          </button>
           <button type="button" class="icon-btn" aria-label={msg('files-title')} title={msg('files-title')}
             aria-expanded={dock === 'files'} aria-controls={dock === 'files' ? 'workspace-dock' : undefined} onclick={() => toggleDock('files')}>
             {@render icon('M3 5H10L12 8H21V19H3Z')}
@@ -1819,17 +1844,19 @@
   .rail button[data-destination='settings'] { margin-block-start: auto; }
   .workbench { --rail-width: 3.25rem; --tool-width: 2.625rem; border-radius: .875rem; gap: .375rem; padding: .25rem; }
   .workbench:has(.tool-dock) { grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--tool-width); }
-  .workbench:has(.right-dock) { grid-template-columns: var(--rail-width) minmax(0, 1fr) minmax(15rem, 29vw) var(--tool-width); }
+  .workbench:has(.right-dock:not([hidden])) { grid-template-columns: var(--rail-width) minmax(0, 1fr) minmax(15rem, 29vw) var(--tool-width); }
   .rail, .content, .right-dock, .tool-dock { border: 1px solid var(--line); border-radius: .875rem; }
   .right-dock { min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); }
+  .right-dock[hidden] { display: none; }
+  .ai-dock > :global(section) { flex: 1; min-block-size: 0; }
   .dock-header { display: flex; gap: .25rem; align-items: center; justify-content: space-between; padding: .25rem .5rem; border-block-end: 1px solid var(--line); }
   .dock-body { padding: .5rem; overflow: auto; min-inline-size: 0; overflow-wrap: anywhere; }
   .dock-body > select { margin-block-end: .5rem; max-inline-size: 100%; }
   .tool-dock { min-block-size: 0; display: flex; align-items: center; flex-direction: column; gap: .25rem; padding-block: .375rem; background: var(--rail); }
   .tool-dock button[aria-expanded='true'] { background: var(--accent-muted); color: var(--accent); }
   @media (max-width: 42rem) {
-    .workbench:has(.right-dock) { grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--tool-width); }
-    .workbench:has(.right-dock) .content { display: none; }
+    .workbench:has(.right-dock:not([hidden])) { grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--tool-width); }
+    .workbench:has(.right-dock:not([hidden])) .content { display: none; }
   }
   .rail button {
     display: flex;

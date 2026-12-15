@@ -29,7 +29,7 @@ use termera_ai::{
         ToolDefinition, ToolExecutor, ToolPlan, ToolRegistry, valid_tool_name,
     },
 };
-use termera_core::domain::{CapabilityFuture, Error, Owner};
+use termera_core::domain::{CapabilityFuture, Error, Owner, SessionId};
 
 /// Most providers one owner may register.
 pub const MAX_PROVIDERS_PER_OWNER: usize = 8;
@@ -185,13 +185,30 @@ struct RunState {
     cancellation: Cancellation,
 }
 
+/// A terminal transport reconnect changes the state sequence. Old chats must
+/// not be silently attached to the replacement generation of that terminal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChatSession {
+    pub(crate) id: SessionId,
+    pub(crate) sequence: std::num::NonZeroU64,
+}
+
+struct StoredConversation {
+    session: Option<ChatSession>,
+    context: Conversation,
+}
+
 struct RunShared {
+    session: Option<ChatSession>,
+    conversation: ConversationId,
     state: Mutex<RunState>,
 }
 
 impl RunShared {
-    fn new() -> Self {
+    fn new(session: Option<ChatSession>, conversation: ConversationId) -> Self {
         Self {
+            session,
+            conversation,
             state: Mutex::new(RunState {
                 sequence: 0,
                 events: VecDeque::new(),
@@ -275,7 +292,7 @@ pub struct Assistant {
     audit: Arc<AuditLog>,
     approvals: Arc<Approvals>,
     providers: Mutex<BTreeMap<(Owner, String), ProviderEntry>>,
-    conversations: Arc<Mutex<BTreeMap<(Owner, ConversationId), Conversation>>>,
+    conversations: Arc<Mutex<BTreeMap<(Owner, ConversationId), StoredConversation>>>,
     active: Arc<Mutex<BTreeMap<(Owner, ConversationId), u64>>>,
     runs: Arc<Mutex<RunMap>>,
     pending: Arc<Mutex<PendingApprovals>>,
@@ -383,6 +400,58 @@ impl Assistant {
 
     /// Create an empty conversation for the owner.
     pub fn create_conversation(&self, owner: Owner) -> Result<ConversationId, Error> {
+        self.new_chat(owner, None)
+    }
+
+    #[cfg(any(feature = "web-service", feature = "web-proof"))]
+    pub(crate) fn open_chat(
+        &self,
+        owner: Owner,
+        session: ChatSession,
+    ) -> Result<(ConversationId, String), Error> {
+        let providers = lock(&self.providers);
+        let provider = providers
+            .get(&(owner, "default".to_owned()))
+            .ok_or(Error::Unsupported)?;
+        let id = self.new_chat(owner, Some(session))?;
+        Ok((id, provider.profile.model().to_owned()))
+    }
+
+    // Remove the bound context before cancelling. A finishing task only writes
+    // back if its slot still exists. Never reclaim the same owner's other chats.
+    #[cfg(any(feature = "web-service", feature = "web-proof"))]
+    pub(crate) fn close_chat(
+        &self,
+        owner: Owner,
+        session: SessionId,
+        chat: Option<ConversationId>,
+    ) -> Result<(), Error> {
+        let mut conversations = lock(&self.conversations);
+        let before = conversations.len();
+        conversations.retain(|(o, id), entry| {
+            !(*o == owner
+                && entry.session.is_some_and(|bound| bound.id == session)
+                && chat.is_none_or(|c| c == *id))
+        });
+        if chat.is_some() && before == conversations.len() {
+            return Err(Error::NotFound);
+        }
+        for ((o, _), run) in lock(&self.runs).iter() {
+            if *o == owner
+                && run.session.is_some_and(|bound| bound.id == session)
+                && chat.is_none_or(|c| c == run.conversation)
+            {
+                run.cancel();
+            }
+        }
+        Ok(())
+    }
+
+    fn new_chat(
+        &self,
+        owner: Owner,
+        session: Option<ChatSession>,
+    ) -> Result<ConversationId, Error> {
         let conversation = Conversation::new(owner);
         let id = conversation.id();
         let mut conversations = lock(&self.conversations);
@@ -393,7 +462,13 @@ impl Assistant {
         if count >= MAX_CONVERSATIONS_PER_OWNER {
             return Err(Error::ResourceExhausted);
         }
-        let _ = conversations.insert((owner, id), conversation);
+        let _ = conversations.insert(
+            (owner, id),
+            StoredConversation {
+                session,
+                context: conversation,
+            },
+        );
         drop(conversations);
         self.audit.record(
             owner,
@@ -408,7 +483,7 @@ impl Assistant {
     pub fn conversation(&self, owner: Owner, id: ConversationId) -> Result<Conversation, Error> {
         lock(&self.conversations)
             .get(&(owner, id))
-            .cloned()
+            .map(|entry| entry.context.clone())
             .ok_or(Error::NotFound)
     }
 
@@ -416,6 +491,7 @@ impl Assistant {
         lock(&self.conversations)
             .get_mut(&(owner, id))
             .ok_or(Error::NotFound)?
+            .context
             .set_system(text)
     }
 
@@ -429,6 +505,7 @@ impl Assistant {
         lock(&self.conversations)
             .get_mut(&(owner, id))
             .ok_or(Error::NotFound)?
+            .context
             .attach(item, policy)
             .map(|_| ())
     }
@@ -568,6 +645,18 @@ impl Assistant {
 
     /// Start one bounded agent run and return its identifier.
     pub fn start_run(&self, owner: Owner, request: RunRequest) -> Result<u64, Error> {
+        self.start_scoped_run(owner, request, None)
+    }
+
+    pub(crate) fn start_scoped_run(
+        &self,
+        owner: Owner,
+        request: RunRequest,
+        session: Option<ChatSession>,
+    ) -> Result<u64, Error> {
+        if session.is_some() && (request.provider != "default" || request.skill.is_some()) {
+            return Err(Error::InvalidInput);
+        }
         self.prune_runs(owner);
         let grants = lock(&self.grants)
             .get(&owner)
@@ -607,7 +696,13 @@ impl Assistant {
             .next_run
             .fetch_add(1, Ordering::AcqRel)
             .saturating_add(1);
-        let tool_registry = self.registry(owner);
+        // Bound chat is advice only. Do not inherit registered executors or
+        // consent from an unbound agent, even if an embedding adds them.
+        let tool_registry = if session.is_some() {
+            Arc::new(ToolRegistry::new())
+        } else {
+            self.registry(owner)
+        };
         let agent = Agent::new(
             owner,
             Provider::new(profile, credential, transport),
@@ -622,29 +717,26 @@ impl Assistant {
                 skill,
             },
         )?;
+        let shared = Arc::new(RunShared::new(session, request.conversation));
         let conversation = {
             let mut conversations = lock(&self.conversations);
             let conversation = conversations
                 .get_mut(&(owner, request.conversation))
+                .filter(|entry| entry.session == session)
                 .ok_or(Error::NotFound)?;
             let mut active = lock(&self.active);
             if active.contains_key(&(owner, request.conversation)) {
                 return Err(Error::Conflict);
             }
-            conversation.push_user(&request.text)?;
-            let conversation = conversation.clone();
-            let _ = active.insert((owner, request.conversation), run_id);
-            conversation
-        };
-        let shared = Arc::new(RunShared::new());
-        {
             let mut runs = lock(&self.runs);
             if runs.keys().filter(|(key, _)| *key == owner).count() >= MAX_RUNS_PER_OWNER {
-                let _ = lock(&self.active).remove(&(owner, request.conversation));
                 return Err(Error::ResourceExhausted);
             }
+            conversation.context.push_user(&request.text)?;
+            let _ = active.insert((owner, request.conversation), run_id);
             let _ = runs.insert((owner, run_id), shared.clone());
-        }
+            conversation.context.clone()
+        };
         self.audit.record(
             owner,
             AuditCategory::Provider,
@@ -680,7 +772,7 @@ impl Assistant {
             if let Ok(mut stored) = conversations.lock()
                 && let Some(slot) = stored.get_mut(&(owner, conversation_id))
             {
-                *slot = conversation;
+                slot.context = conversation;
             }
             if let Ok(mut active) = active.lock() {
                 active.remove(&(owner, conversation_id));
@@ -730,11 +822,38 @@ impl Assistant {
 
     /// Read the events of a run after a sequence number.
     pub fn events(&self, owner: Owner, run: u64, after: u64) -> Result<RunSnapshot, Error> {
-        self.prune_runs(owner);
+        self.scoped_events(owner, run, after, None)
+    }
+
+    fn scoped_run(
+        &self,
+        owner: Owner,
+        run: u64,
+        session: Option<ChatSession>,
+    ) -> Result<Arc<RunShared>, Error> {
         let shared = lock(&self.runs)
             .get(&(owner, run))
+            .filter(|entry| entry.session == session)
             .cloned()
             .ok_or(Error::NotFound)?;
+        // The bounded run cache can outlive a chat. Its events must not.
+        if session.is_some()
+            && !lock(&self.conversations).contains_key(&(owner, shared.conversation))
+        {
+            return Err(Error::NotFound);
+        }
+        Ok(shared)
+    }
+
+    pub(crate) fn scoped_events(
+        &self,
+        owner: Owner,
+        run: u64,
+        after: u64,
+        session: Option<ChatSession>,
+    ) -> Result<RunSnapshot, Error> {
+        self.prune_runs(owner);
+        let shared = self.scoped_run(owner, run, session)?;
         Ok(shared.snapshot(after))
     }
 
@@ -759,10 +878,16 @@ impl Assistant {
 
     /// Cancel one run and release any pending approval.
     pub fn cancel_run(&self, owner: Owner, run: u64) -> Result<(), Error> {
-        let shared = lock(&self.runs)
-            .get(&(owner, run))
-            .cloned()
-            .ok_or(Error::NotFound)?;
+        self.cancel_scoped_run(owner, run, None)
+    }
+
+    pub(crate) fn cancel_scoped_run(
+        &self,
+        owner: Owner,
+        run: u64,
+        session: Option<ChatSession>,
+    ) -> Result<(), Error> {
+        let shared = self.scoped_run(owner, run, session)?;
         shared.cancel();
         for plan in shared.plan_ids() {
             let _ = lock(&self.pending).remove(&(owner, plan));

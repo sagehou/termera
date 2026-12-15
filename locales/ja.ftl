@@ -7,6 +7,22 @@ language-system-default = システムに従う
 language-english = English
 language-simplified-chinese = 简体中文
 
+web-ai-title = AI ワークスペース
+web-ai-new = 新規チャット
+web-ai-close = チャットを閉じる
+web-ai-confirm = 履歴と下書きを破棄してチャットを閉じますか？
+web-ai-target = SSH セッションに紐付け
+web-ai-empty = 先に SSH 接続を開いてください。
+web-ai-unavailable = 紐付けた SSH セッションが無効です。再接続後に新規チャットを開いてください。
+web-ai-privacy = 入力した内容のみをモデルに送信します。端末の出力は読み取らず、コマンドも実行しません。
+web-ai-disabled = サーバーにモデルが設定されていません。
+web-ai-prompt = 機密情報を除いて質問を入力
+web-ai-failed = 応答が完了しませんでした。モデルの状態を確認してください。
+web-ai-waiting = 応答を待っています…
+web-ai-stopped = 応答を停止しました。
+web-ai-stop = 応答を停止
+web-ai-you = あなた
+
 connection-open = { $profile } に接続
 connection-count = { $number } 件の接続
 recent-activity = 最終アクティビティ { $date }

@@ -8,7 +8,7 @@ use termera_core::{
     },
 };
 
-use crate::assistant::{Assistant, RunRequest};
+use crate::assistant::{Assistant, ChatSession, RunRequest};
 
 pub const PATH_PREFIX: &str = "/api/v1";
 
@@ -195,6 +195,7 @@ pub struct NewAssistantSkill<'a> {
 pub struct Service<'a> {
     app: &'a Application,
     assistant: Option<&'a Assistant>,
+    binding: Option<ChatSession>,
 }
 
 impl<'a> Service<'a> {
@@ -202,6 +203,7 @@ impl<'a> Service<'a> {
         Self {
             app,
             assistant: None,
+            binding: None,
         }
     }
 
@@ -210,7 +212,14 @@ impl<'a> Service<'a> {
         Self {
             app,
             assistant: Some(assistant),
+            binding: None,
         }
+    }
+
+    #[cfg(any(feature = "web-service", feature = "web-proof"))]
+    pub(crate) const fn bound_to(mut self, session: ChatSession) -> Self {
+        self.binding = Some(session);
+        self
     }
 
     fn assistant(&self) -> Result<&'a Assistant, ErrorResponse> {
@@ -268,7 +277,7 @@ impl<'a> Service<'a> {
     ) -> Result<AssistantRun, ErrorResponse> {
         request.check()?;
         let conversation = parse_conversation(input.conversation)?;
-        let run = self.assistant()?.start_run(
+        let run = self.assistant()?.start_scoped_run(
             request.owner(),
             RunRequest {
                 conversation,
@@ -276,6 +285,7 @@ impl<'a> Service<'a> {
                 skill: input.skill.map(str::to_owned),
                 text: input.text.to_owned(),
             },
+            self.binding,
         )?;
         Ok(AssistantRun {
             run: run.to_string(),
@@ -291,7 +301,9 @@ impl<'a> Service<'a> {
         request.check()?;
         let run = parse_u64(run)?;
         let after = parse_u64(after)?;
-        let snapshot = self.assistant()?.events(request.owner(), run, after)?;
+        let snapshot =
+            self.assistant()?
+                .scoped_events(request.owner(), run, after, self.binding)?;
         let events = snapshot
             .events()
             .iter()
@@ -372,7 +384,7 @@ impl<'a> Service<'a> {
     ) -> Result<(), ErrorResponse> {
         request.check()?;
         self.assistant()?
-            .cancel_run(request.owner(), parse_u64(run)?)?;
+            .cancel_scoped_run(request.owner(), parse_u64(run)?, self.binding)?;
         Ok(())
     }
 
@@ -417,7 +429,7 @@ fn parse_u64(text: &str) -> Result<u64, ErrorResponse> {
     text.parse::<u64>().map_err(|_| Error::InvalidInput.into())
 }
 
-fn parse_conversation(text: &str) -> Result<ConversationId, ErrorResponse> {
+pub(crate) fn parse_conversation(text: &str) -> Result<ConversationId, ErrorResponse> {
     ConversationId::new(parse_u64(text)?).map_err(Into::into)
 }
 

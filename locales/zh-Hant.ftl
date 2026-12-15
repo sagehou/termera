@@ -7,6 +7,22 @@ language-system-default = 跟隨系統
 language-english = English
 language-simplified-chinese = 简体中文
 
+web-ai-title = AI 工作區
+web-ai-new = 新增對話
+web-ai-close = 關閉對話
+web-ai-confirm = 關閉對話並捨棄本次記錄和草稿？
+web-ai-target = 綁定 SSH 工作階段
+web-ai-empty = 請先建立 SSH 連線。
+web-ai-unavailable = 綁定的 SSH 工作階段已無法使用，請重新連線後新增對話。
+web-ai-privacy = 只向模型傳送你輸入的內容，不讀取終端輸出，也不執行指令。
+web-ai-disabled = 伺服器未設定 AI 模型。
+web-ai-prompt = 輸入問題，請移除機密資訊。
+web-ai-failed = 未收到完整回覆，請檢查模型服務後再傳送。
+web-ai-waiting = 等待回覆…
+web-ai-stopped = 已停止回覆。
+web-ai-stop = 停止回覆
+web-ai-you = 你
+
 connection-open = 連線至 { $profile }
 connection-count = { $number } 個連線
 recent-activity = 最近活動 { $date }

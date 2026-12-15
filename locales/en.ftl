@@ -8,6 +8,22 @@ language-system-default = System default
 language-english = English
 language-simplified-chinese = 简体中文
 
+web-ai-title = AI workspace
+web-ai-new = New chat
+web-ai-close = Close chat
+web-ai-confirm = Close this chat and discard its history and draft?
+web-ai-target = Bind to SSH session
+web-ai-empty = Connect to an SSH host first.
+web-ai-unavailable = This SSH session is no longer active. Start a new chat after reconnecting.
+web-ai-privacy = Only your messages go to the model. No terminal output is shared or commands executed.
+web-ai-disabled = No model configured on this server.
+web-ai-prompt = Ask a question. Omit secrets.
+web-ai-failed = No complete response. Check the model service before sending again.
+web-ai-waiting = Waiting for a reply…
+web-ai-stopped = Reply stopped.
+web-ai-stop = Stop reply
+web-ai-you = You
+
 # The profile name is user-provided. Preserve it as supplied in every language.
 connection-open = Connect to { $profile }
 connection-count =
