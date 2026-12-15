@@ -242,10 +242,9 @@ test('a paused SFTP upload remains attached to A while using a second profile, t
   let bSession;
   try {
     await login(page);
-    // Open A's terminal first, and choose its file panel without leaving A.
-    await button(page, 'Open terminal · Fixture SSH').click();
-    await expect(page.locator('#terminal-input')).toBeEnabled({timeout:12_000});
-    await page.getByRole('navigation', {name:'Workspace tools'}).getByRole('button', {name:'Files',exact:true}).click();
+    // Use A's contextual Files entry before starting another SSH terminal.
+    const aRow = page.locator('li').filter({has:button(page, 'Open terminal · Fixture SSH')});
+    await aRow.getByRole('button',{name:'Open files',exact:true}).click();
     const fileDock = page.getByRole('complementary', {name:'Files',exact:true});
     await expect(fileDock.getByLabel('Choose a saved connection')).toHaveValue(a.id);
     await expect(button(page,'New folder')).toBeEnabled();
@@ -270,8 +269,8 @@ test('a paused SFTP upload remains attached to A while using a second profile, t
       await expect(queue.getByRole('button',{name:'Stop transfer',exact:true})).toBeEnabled();
       await unlink(control('pause'));
       await expect.poll(async () => (await readFile(join(process.env.TERMERA_FIXTURE_ROOT,path,name)).catch(()=>Buffer.alloc(0))).equals(bytes)).toBe(true);
-      await page.getByRole('tab',{name:title,exact:true}).click();
       await page.getByRole('navigation',{name:'Workspace tools'}).getByRole('button',{name:'Files',exact:true}).click();
+      await fileDock.getByLabel('Choose a saved connection').selectOption(a.id);
       await expect(fileDock).toContainText('~/'+path);
       await expect(fileDock).toContainText(name);
       const download = page.waitForEvent('download');
