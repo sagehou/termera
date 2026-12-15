@@ -7,7 +7,7 @@
 # closes no open item in docs/evidence/p23/README.md. Run it from the Actions
 # tab ("Run workflow") or, once it is on the default branch, with:
 #
-#   gh workflow run test-build.yml --ref main
+#   gh workflow run test-build.yml --ref main -f scope=p24
 #
 # The packaging step is scripts/test-build/package.py; its tests run in
 # .github/workflows/ci.yml.
@@ -16,6 +16,12 @@ name: Test build
 
 on:
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Evaluation targets (compatibility adds Linux and macOS desktop)
+        type: choice
+        options: [p24, all]
+        default: p24
   pull_request:
     paths:
       - '.github/workflows/test-build.yml'
@@ -35,22 +41,38 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
+  targets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.targets.outputs.desktop }}
+      expected: ${{ steps.targets.outputs.expected }}
+    steps:
+      - id: targets
+        env:
+          SCOPE: ${{ inputs.scope || 'all' }}
+        run: |
+          case "$SCOPE" in
+            p24)
+              echo 'desktop=[{"platform":"windows-x64","runner":"windows-2025"}]' >> "$GITHUB_OUTPUT"
+              echo 'expected=android-arm64 web-container windows-x64' >> "$GITHUB_OUTPUT"
+              ;;
+            all)
+              echo 'desktop=[{"platform":"windows-x64","runner":"windows-2025"},{"platform":"linux-x64","runner":"ubuntu-24.04"},{"platform":"macos-x64","runner":"macos-15-intel"},{"platform":"macos-arm64","runner":"macos-15"}]' >> "$GITHUB_OUTPUT"
+              echo 'expected=android-arm64 linux-x64 macos-arm64 macos-x64 web-container windows-x64' >> "$GITHUB_OUTPUT"
+              ;;
+            *) exit 1 ;;
+          esac
+
   desktop:
     name: Desktop test build (${{ matrix.platform }})
+    needs: targets
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: linux-x64
-            runner: ubuntu-24.04
-          - platform: windows-x64
-            runner: windows-2025
-          - platform: macos-x64
-            runner: macos-15-intel
-          - platform: macos-arm64
-            runner: macos-15
+        include: ${{ fromJSON(needs.targets.outputs.desktop) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -274,7 +296,7 @@ jobs:
 
   summary:
     name: Verify and summarise the test build
-    needs: [desktop, android, web]
+    needs: [targets, desktop, android, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -285,6 +307,7 @@ jobs:
 
       - name: Re-verify every checksum and write the summary
         env:
+          EXPECTED: ${{ needs.targets.outputs.expected }}
           REPOSITORY: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -321,5 +344,11 @@ jobs:
           THIRD_PARTY_NOTICES.md.
           PROSE
           } >> "$GITHUB_STEP_SUMMARY"
-          test "$(find artifacts -name '*.sha256' | wc -l)" -eq 6
+          # Require exactly the named targets, with one checksum in each.
+          printf '%s\n' $EXPECTED | sed 's/^/test-build-/' | sort > expected-artifacts.txt
+          find artifacts -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort > actual-artifacts.txt
+          diff -u expected-artifacts.txt actual-artifacts.txt
+          while IFS= read -r target; do
+            test "$(find "artifacts/$target" -name '*.sha256' | wc -l)" -eq 1
+          done < expected-artifacts.txt
           test "$failed" -eq 0

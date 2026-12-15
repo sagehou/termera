@@ -78,8 +78,14 @@ files change, and it is **not** the release pipeline. It tags nothing, publishes
 nothing under a release, signs nothing and uploads nothing to a registry.
 
 ```sh
-gh workflow run test-build.yml --ref main
+gh workflow run test-build.yml --ref main -f scope=p24
+# Opt in to Linux and macOS evaluation builds as well:
+gh workflow run test-build.yml --ref main -f scope=all
 ```
+
+The default manual `p24` scope builds Windows x64, Android ARM64 and Docker Web
+from the same commit. `all` keeps the six-target matrix used for test-build PRs.
+Neither scope changes compatibility CI or replaces on-device acceptance.
 
 Each job builds one evaluation target from the checked-out commit and packages
 the output with [`scripts/test-build/package.py`](../scripts/test-build/package.py),
@@ -97,9 +103,8 @@ beside a `.sha256` file:
 
 Every archive carries `LICENSE`, `THIRD_PARTY_NOTICES.md` and a
 `TEST-BUILD-README.txt` that names the commit, the exact build command, the
-runtime requirements and the missing signature. A final job downloads all six
-archives, checks every `.sha256` file again and writes the digests into the run
-summary; each desktop job starts the built shell once with `--smoke` before
+runtime requirements and the missing signature. A final job checks that every expected target is present, verifies each
+`.sha256` file and writes the digests into the run summary; each desktop job starts the built shell once with `--smoke` before
 packaging.
 
 To download a build, open the run in the Actions tab, take the archives from its
