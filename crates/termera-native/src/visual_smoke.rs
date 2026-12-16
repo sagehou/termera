@@ -409,8 +409,9 @@ fn ssh(
     username: &str,
 ) -> Result<ConnectionProfile, Error> {
     let group = match id {
-        101..=103 => "Production",
+        101..=103 | 201..=202 => "Production",
         104 => "Data",
+        203 => "Staging",
         _ => "Build",
     };
     let organization =
@@ -517,6 +518,57 @@ fn send(state: &Gui, session: SessionId, text: &[u8]) -> Result<(), Error> {
         .send_input(shell.owner, session, text)
 }
 
+async fn connect_visual_host(
+    window: &ShellWindow,
+    state: &Gui,
+    profile: u128,
+    pin: &str,
+) -> Result<SessionId, Box<dyn StdError>> {
+    let id = ConnectionId::new(profile)?;
+    let index = state
+        .borrow()
+        .profiles
+        .iter()
+        .position(|item| item.profile.id() == id)
+        .ok_or("missing disposable SSH profile")? as i32;
+    super::start(window, state, id, Capability::Terminal);
+    for _ in 0..50 {
+        if !window.get_ssh_login_fingerprint().is_empty() || !window.get_ssh_login_open() {
+            break;
+        }
+        settle().await?;
+    }
+    if !window.get_ssh_login_open() || window.get_ssh_login_fingerprint().as_str() != pin {
+        return Err("disposable SSH host did not offer its expected pinned key".into());
+    }
+    super::connect_ssh(
+        window,
+        state,
+        index,
+        "fixture",
+        "disposable-fixture-password",
+        pin,
+    )?;
+    let session = state
+        .borrow()
+        .workspace
+        .tabs()
+        .last()
+        .ok_or("no SSH tab")?;
+    wait_for_terminal(state, session).await?;
+    Ok(session)
+}
+
+async fn wait_for_output(window: &ShellWindow, text: &str) -> Result<(), Box<dyn StdError>> {
+    for _ in 0..50 {
+        if assert_output(window, text).is_ok() {
+            break;
+        }
+        settle().await?;
+    }
+    assert_output(window, text)
+}
+
 // This path is opt-in, uses a fresh in-memory store and never targets a user
 // profile. The fixture publishes an ephemeral IPv4 loopback port and a pin
 // over a local pipe. A mismatch is fatal before the test login is submitted.
@@ -534,7 +586,7 @@ async fn capture_loopback(
     if !state.borrow().profiles.is_empty() || state.borrow().workspace.tabs().next().is_some() {
         return Err("expected a clean start without profiles or sessions".into());
     }
-    resize(window, state, 1400.0, 900.0);
+    resize(window, state, 1440.0, 900.0);
     for (language, name) in [(1, "en"), (2, "zh")] {
         save_language(window, state, language)
             .ok_or("cannot set the clean-start language")?
@@ -546,42 +598,31 @@ async fn capture_loopback(
         let shell = state.borrow();
         (shell.app.clone(), shell.owner)
     };
-    let profile = ssh(101, "SSH loopback", "127.0.0.1", address.port(), "fixture")?;
-    let id = profile.id();
-    app.save_connection(Shell::request(owner), profile).await?;
+    // All three entries target the disposable, pinned loopback endpoint.
+    // Use two distinct logged-in sessions and keep the third host saved only.
+    for (id, name) in [(201, "atlas-prod"), (202, "relay-sg"), (203, "atlas-staging")] {
+        let profile = ssh(id, name, "127.0.0.1", address.port(), "fixture")?;
+        app.save_connection(Shell::request(owner), profile).await?;
+    }
     let profiles = app.list_connections(Shell::request(owner)).await?;
     state.borrow_mut().profiles = profiles;
     state.borrow().render(window);
-    super::start(window, state, id, Capability::Terminal);
-    for _ in 0..50 {
-        if !window.get_ssh_login_fingerprint().is_empty() || !window.get_ssh_login_open() {
-            break;
-        }
-        settle().await?;
+    let first = connect_visual_host(window, state, 201, pin).await?;
+    let second = connect_visual_host(window, state, 203, pin).await?;
+    if first == second || state.borrow().workspace.tabs().count() != 2 {
+        return Err("expected two independent native SSH tabs".into());
     }
-    if !window.get_ssh_login_open() || window.get_ssh_login_fingerprint().as_str() != pin {
-        return Err("disposable SSH host did not offer its expected pinned key".into());
+    let marker = "atlas-prod / SSH session A";
+    let second_marker = "atlas-staging / SSH session B";
+    // Echo-only fixture strings, not commands.
+    send(state, second, second_marker.as_bytes())?;
+    wait_for_output(window, second_marker).await?;
+    window.invoke_tab_selected(0);
+    send(state, first, marker.as_bytes())?;
+    wait_for_output(window, marker).await?;
+    if assert_output(window, second_marker).is_ok() {
+        return Err("the active terminal unexpectedly shows output from the other SSH tab".into());
     }
-    super::connect_ssh(
-        window,
-        state,
-        0,
-        "fixture",
-        "disposable-fixture-password",
-        pin,
-    )?;
-    let session = state.borrow().workspace.tabs().next().ok_or("no SSH tab")?;
-    wait_for_terminal(state, session).await?;
-    // This is an echo fixture, not a remote command or a simulated shell.
-    let marker = format!("Termera SSH echo / {}", address.port());
-    send(state, session, marker.as_bytes())?;
-    for _ in 0..50 {
-        if assert_output(window, &marker).is_ok() {
-            break;
-        }
-        settle().await?;
-    }
-    assert_output(window, &marker)?;
     let root = tempfile::tempdir()?;
     std::fs::write(root.path().join("README.txt"), b"Disposable local file")?;
     std::fs::write(
@@ -611,7 +652,7 @@ async fn capture_loopback(
         if !window.get_desktop_tools() {
             return Err("right-side desktop tools unavailable".into());
         }
-        assert_output(window, &marker)?;
+        assert_output(window, marker)?;
         snapshot(window, output, &format!("02-ssh-{name}"), true)?;
         window.set_files_dock_open(true);
         state.borrow().render(window);

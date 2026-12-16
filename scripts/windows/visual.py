@@ -42,7 +42,7 @@ def capture(exe, server, views):
                         with path.open("rb") as image:
                             header = image.read(24)
                         if not header.startswith(b"\x89PNG\r\n\x1a\n") or (
-                            struct.unpack(">II", header[16:]) != (14 * percent, 9 * percent)
+                            struct.unpack(">II", header[16:]) != (1440 * percent // 100, 9 * percent)
                         ):
                             raise ValueError(f"Wrong frame size or invalid PNG: {path}")
         finally:
@@ -145,8 +145,8 @@ def main():
     (views / "manifest.txt").write_text(
         f"commit={sha}\nexe_sha256={exe_digest}\narchive_sha256={package.digest(archive)}\n"
         "Packaged EXE additionally opened and closed its visible Windows window with no test flag and a clean disk profile.\n"
-        "Windows x64; Slint winit software client area; 1400x900 logical at 100% and 150% app scale.\n"
-        "Clean in-memory profile, then pinned loopback SSH with a disposable echo server.\n"
+        "Windows x64; Slint winit software client area; 1440x900 logical at 100% and 150% app scale.\n"
+        "Clean in-memory profile, then two separate pinned loopback SSH tabs with a disposable echo server.\n"
         "Files use a temporary local directory. No external shell, remote transfer or physical DPI test.\n"
         f"Windows CJK font probe: {cjk_fonts}. Glyph completeness still needs screenshot review.\n",
         encoding="utf-8",
