@@ -371,6 +371,7 @@ export component ShellWindow inherits Window {
     title: "Termera";
     icon: @image-url("termera-icon.svg");
     in property <string> interface-font-family;
+    in property <string> terminal-font-family: "monospace";
     default-font-family: root.interface-font-family;
     preferred-width: 1120px;
     preferred-height: 740px;
@@ -2214,6 +2215,7 @@ export component ShellWindow inherits Window {
                                             x: view.inset / 2;
                                             y: view.inset / 2;
                                             desktop: root.desktop-tools;
+                                            terminal-font-family: root.terminal-font-family;
                                             width: max(view.visible-width - view.inset, terminal-frame.columns * 9px);
                                             height: max(view.visible-height - view.inset, terminal-frame.rows.length * 18px);
                                             frame: terminal-frame;

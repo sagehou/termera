@@ -1434,12 +1434,13 @@ fn save_language(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint:
     task.ok()
 }
 
-// Prefer the Windows CJK family for the UI when it is installed. The implicit
-// system fallback produced silent missing glyphs in the Windows visual capture.
+// English chrome still renders user-authored CJK host groups and AI replies.
+// The Windows software backend can silently omit these glyphs without an
+// explicit CJK-capable UI font. Keep the other locales' font choices intact.
 #[cfg(target_os = "windows")]
 fn windows_interface_font(language: &str) -> &'static str {
     static HAS_YAHEI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if language == "zh-Hans"
+    if matches!(language, "en" | "zh-Hans")
         && *HAS_YAHEI.get_or_init(|| {
             std::env::var_os("WINDIR").is_some_and(|directory| {
                 Path::new(&directory)
@@ -2481,6 +2482,14 @@ fn launch(
         .map(|entry| entry.profile)
         .collect();
     let window = ShellWindow::new()?;
+    // Slint software rendering may fall back to the proportional UI face for
+    // the generic monospace alias. Use the Windows face only when present.
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("WINDIR")
+        .is_some_and(|root| Path::new(&root).join("Fonts").join("consola.ttf").is_file())
+    {
+        window.set_terminal_font_family("Consolas".into());
+    }
     window.set_files_supported(cfg!(any(
         target_os = "android",
         target_os = "linux",

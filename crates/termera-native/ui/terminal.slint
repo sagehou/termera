@@ -61,6 +61,7 @@ export component TerminalViewport inherits Rectangle {
     in property <length> cell-width: 9px;
     in property <length> cell-height: 18px;
     in property <bool> desktop: false;
+    in property <string> terminal-font-family: "monospace";
     in property <length> glyph-size: 14px;
     clip: true;
     background: root.desktop ? Theme.workspace-terminal : Theme.terminal;
@@ -102,7 +103,8 @@ export component TerminalViewport inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 text: cell.content;
-                font-family: "monospace";
+                font-family: root.desktop && cell.columns == 1 ? root.terminal-font-family : "monospace";
+                horizontal-alignment: root.desktop && cell.columns == 1 ? center : left;
                 font-size: root.glyph-size;
                 font-weight: cell.bold ? 700 : 400;
                 vertical-alignment: center;

@@ -276,7 +276,7 @@ export component AiDock inherits Rectangle {
                     AppButton {
                         text: root.waiting ? root.labels.stop : root.labels.send;
                         enabled: root.closing < 0 && (root.waiting || (root.live && root.models.length > 0 && !root.draft.is-empty));
-                        primary: !root.waiting;
+                        primary: self.enabled && !root.waiting;
                         clicked => { if root.waiting { root.stop(); } else { root.send(); } }
                     }
                 }
