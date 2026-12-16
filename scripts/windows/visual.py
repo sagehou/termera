@@ -2,13 +2,18 @@
 
 """Capture Windows client-area frames and package the exact tested EXE."""
 
+import ctypes
 import os
 import re
 import struct
 import subprocess
 import sys
+import tempfile
+import time
+from ctypes import wintypes
 from dataclasses import replace
 from pathlib import Path
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "test-build"))
@@ -44,6 +49,74 @@ def capture(exe, server, views):
             fixture.terminate()
 
 
+def probe_packaged_startup(archive, exe_digest):
+    """Launch what users unzip, not a special screenshot or smoke entry point."""
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    window_callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = (window_callback, wintypes.LPARAM)
+    user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+    user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    user32.GetClientRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+    with tempfile.TemporaryDirectory(prefix="Termera Windows test ") as directory:
+        unpacked = Path(directory) / "Extracted package"
+        with ZipFile(archive) as candidate:
+            candidate.extractall(unpacked)
+        (packaged_exe,) = unpacked.glob("*/termera.exe")
+        if package.digest(packaged_exe) != exe_digest:
+            raise ValueError("The packaged EXE differs from the screenshot EXE")
+        profile = Path(directory) / "Clean profile"
+        env = dict(os.environ, TERMERA_DATA_DIR=str(profile))
+        for variable in ("SLINT_BACKEND", "SLINT_SCALE_FACTOR", "TERMERA_VISUAL_LOOPBACK", "TERMERA_SCREENSHOT_DIR"):
+            env.pop(variable, None)
+        log = Path(directory) / "desktop-startup.log"
+        with log.open("w+b") as output:
+            process = subprocess.Popen([packaged_exe], cwd=packaged_exe.parent, env=env,
+                                       stdout=output, stderr=subprocess.STDOUT)
+            try:
+                deadline = time.monotonic() + 30
+                windows = []
+
+                @window_callback
+                def inspect(hwnd, _):
+                    pid = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    if pid.value != process.pid or not user32.IsWindowVisible(hwnd):
+                        return True
+                    title = ctypes.create_unicode_buffer(256)
+                    user32.GetWindowTextW(hwnd, title, len(title))
+                    rect = wintypes.RECT()
+                    if title.value == "Termera" and user32.GetClientRect(hwnd, ctypes.byref(rect)):
+                        if rect.right > rect.left and rect.bottom > rect.top:
+                            windows.append(hwnd)
+                    return True
+
+                while time.monotonic() < deadline and process.poll() is None:
+                    windows.clear()
+                    if not user32.EnumWindows(inspect, 0):
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    if windows and (profile / "config.sqlite3").is_file():
+                        # WM_CLOSE must pass through the application's normal UI event loop.
+                        if not user32.PostMessageW(windows[0], 0x0010, 0, 0):
+                            raise ctypes.WinError(ctypes.get_last_error())
+                        if process.wait(timeout=10) == 0:
+                            return
+                        break
+                    time.sleep(0.1)
+                raise RuntimeError(f"Normal startup did not open and close a visible Termera window (exit {process.poll()})")
+            except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                output.seek(0)
+                print(output.read().decode("utf-8", errors="replace"), file=sys.stderr)
+                raise
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=10)
+
+
 def main():
     output = Path(os.environ["RUNNER_TEMP"])
     sha = os.environ["CANDIDATE_SHA"]
@@ -62,13 +135,16 @@ def main():
         output / "windows-package",
     )
     package.verify(archive, checksum)
+    exe_digest = package.digest(exe)
+    probe_packaged_startup(archive, exe_digest)
     fonts_dir = Path(os.environ["WINDIR"]) / "Fonts"
     cjk_fonts = ", ".join(
         name for name in ("msyh.ttc", "simsun.ttc", "simhei.ttf", "Deng.ttf")
         if (fonts_dir / name).is_file()
     ) or "none of the probed built-in Simplified Chinese fonts"
     (views / "manifest.txt").write_text(
-        f"commit={sha}\nexe_sha256={package.digest(exe)}\narchive_sha256={package.digest(archive)}\n"
+        f"commit={sha}\nexe_sha256={exe_digest}\narchive_sha256={package.digest(archive)}\n"
+        "Packaged EXE additionally opened and closed its visible Windows window with no test flag and a clean disk profile.\n"
         "Windows x64; Slint winit software client area; 1400x900 logical at 100% and 150% app scale.\n"
         "Clean in-memory profile, then pinned loopback SSH with a disposable echo server.\n"
         "Files use a temporary local directory. No external shell, remote transfer or physical DPI test.\n"
