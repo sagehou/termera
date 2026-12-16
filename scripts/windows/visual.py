@@ -62,11 +62,17 @@ def main():
         output / "windows-package",
     )
     package.verify(archive, checksum)
+    fonts_dir = Path(os.environ["WINDIR"]) / "Fonts"
+    cjk_fonts = ", ".join(
+        name for name in ("msyh.ttc", "simsun.ttc", "simhei.ttf", "Deng.ttf")
+        if (fonts_dir / name).is_file()
+    ) or "none of the probed built-in Simplified Chinese fonts"
     (views / "manifest.txt").write_text(
         f"commit={sha}\nexe_sha256={package.digest(exe)}\narchive_sha256={package.digest(archive)}\n"
         "Windows x64; Slint winit software client area; 1400x900 logical at 100% and 150% app scale.\n"
         "Clean in-memory profile, then pinned loopback SSH with a disposable echo server.\n"
-        "Files use a temporary local directory. No external shell, remote transfer or physical DPI test.\n",
+        "Files use a temporary local directory. No external shell, remote transfer or physical DPI test.\n"
+        f"Windows CJK font probe: {cjk_fonts}. Glyph completeness still needs screenshot review.\n",
         encoding="utf-8",
     )
 

@@ -4679,6 +4679,10 @@ mod tests {
         });
         window.set_files_local_mounted(true);
         window.set_files_mounted(true);
+        window.set_files_left_rows(model([FileRow {
+            name: "dock-fixture.txt".into(),
+            ..Default::default()
+        }]));
         window.set_tab_labels(model(["Production".into()]));
         window.set_active_tab(0);
         window.set_page(WINDOW_WORKSPACE);
@@ -4708,6 +4712,12 @@ mod tests {
             ElementHandle::find_by_accessible_label(&window, "Folder entries").count(),
             1
         );
+        let visible_file = ElementHandle::find_by_accessible_label(&window, "dock-fixture.txt")
+            .next()
+            .expect("visible mounted file in the desktop dock");
+        let position = visible_file.absolute_position();
+        assert!(position.x > 950. && position.y < 300.);
+        assert!(visible_file.size().height >= 12.);
         window.set_files_copying(true);
         click("Transfers");
         assert!(!window.get_files_dock_open() && window.get_transfer_dock_open());

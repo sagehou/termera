@@ -612,6 +612,19 @@ async fn capture_loopback(
         window.set_files_dock_open(true);
         state.borrow().render(window);
         settle().await?;
+        let file =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, "README.txt")
+                .next()
+                .ok_or("Files dock did not expose the mounted local file row")?;
+        let position = file.absolute_position();
+        let size = file.size();
+        if position.x < 900.0
+            || position.y < 40.0
+            || size.height < 12.0
+            || position.y + size.height >= 900.0
+        {
+            return Err("Files dock row is outside the usable desktop viewport".into());
+        }
         snapshot(window, output, &format!("03-ssh-local-files-{name}"), true)?;
         window.set_files_dock_open(false);
         window.set_transfer_dock_open(true);
