@@ -111,7 +111,7 @@ test('capture desktop and touch layouts from the rendered workbench', async ({ b
           await sample.setViewportSize({ width: narrow, height });
           await expect.poll(() => sample.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(narrow);
           const rail = sample.getByRole('navigation').locator('..');
-          await expect.poll(async () => Math.round((await rail.boundingBox()).width)).toBe(narrow < 720 ? 52 : 176);
+          await expect.poll(async () => Math.round((await rail.boundingBox()).width)).toBe(narrow < 720 ? 52 : 160);
         }
       }
     } finally {

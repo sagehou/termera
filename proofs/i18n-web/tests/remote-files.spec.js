@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import { createHash } from 'node:crypto';
+import { test, expect } from '@playwright/test';
+
+const profile = { id: '1'.padStart(32, '0'), name: 'Fixture SSH', host: 'example.invalid', username: 'tester', port: 22, personal: false };
+const button = (page, name) => page.getByRole('button', {name, exact: true});
+
+async function openFiles(page, size, respond) {
+  await page.route('**/api/v1/auth', route => route.fulfill({status: 204, headers: {'x-termera-workstation': '1'}}));
+  await page.route('**/api/v1/connections', route => route.fulfill({json: [{...profile, protocol: 'ssh', capabilities: ['terminal']}]}));
+  await page.route('**/api/v1/sessions', route => route.fulfill({json: []}));
+  await page.route('**/api/v1/workstation', route => route.fulfill({
+    json: {instance: 'fixture', account: 'owner', role: 'use', profiles: [profile], users: []},
+  }));
+  await page.route('**/api/v1/files/**', async route => {
+    const op = JSON.parse(route.request().postDataBuffer().toString('utf8'));
+    if (op.action === 'list') {
+      return route.fulfill({json: [
+        {name: '配置.txt', regular: true, directory: false, size},
+        {name: 'link', regular: false, directory: false, size: null},
+      ]});
+    }
+    expect(op).toEqual({action: 'preview', path: ['配置.txt']});
+    return respond(route);
+  });
+  await page.goto('/workspace.html');
+  await page.locator('#access-token').fill('1'.repeat(64));
+  await button(page, 'Authenticate').click();
+  await button(page, 'Open files').click();
+  await expect(button(page, 'Preview')).toHaveCount(1);
+}
+
+function payload(body) {
+  return {body, headers: {'x-content-sha256': createHash('sha256').update(body).digest('hex')}};
+}
+
+test('Web SFTP preview displays bounded text literally, then clears it and restores focus', async ({page}) => {
+  const prefix = '配置\t<em>visible markup</em>\r\n';
+  const text = prefix + 'a'.repeat(65536 - Buffer.byteLength(prefix));
+  await page.setViewportSize({width: 360, height: 640});
+  await openFiles(page, 65536, route => route.fulfill(payload(Buffer.from(text))));
+  const open = button(page, 'Preview');
+  await open.press('Enter');
+  const dock = page.getByRole('complementary', {name: 'Files', exact: true});
+  const content = dock.getByRole('region', {name: 'File content'});
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(content).toBeVisible();
+  expect(await content.textContent()).toBe(text);
+  await expect(content.locator('em')).toHaveCount(0);
+  expect(await content.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(open).toBeFocused();
+  await expect(content).toHaveCount(0);
+  await open.click();
+  await button(page, 'Close preview').click();
+  await expect(open).toBeFocused();
+});
+
+test('Web SFTP preview rejects invalid text, mismatched hashes and stale sizes', async ({page}) => {
+  const responses = [
+    payload(Buffer.from([0xc3, 0x28])),
+    payload(Buffer.from('abc\x00')),
+    {...payload(Buffer.from('expected')), body: 'altered'},
+    payload(Buffer.alloc(65537, 'a')),
+    payload(Buffer.alloc(0)),
+  ];
+  await openFiles(page, 1, route => route.fulfill(responses.shift()));
+  for (const message of [
+    'Use plain UTF-8 text.', 'Use plain UTF-8 text.',
+    'SHA-256 verification failed.', 'The text exceeds 64 KiB.',
+  ]) {
+    await button(page, 'Preview').click();
+    await expect(button(page, 'Preview')).toBeEnabled();
+    await expect(page.getByText(message, {exact: true})).toBeVisible();
+    await expect(page.getByRole('region', {name: 'File content'})).toHaveCount(0);
+  }
+  await button(page, 'Preview').click();
+  await expect(page.getByRole('region', {name: 'File content'})).toHaveText('');
+});
+
+test('Web SFTP avoids fetching oversized previews and leaves Download available', async ({page}) => {
+  await openFiles(page, 65537, () => { throw new Error('unexpected file request'); });
+  await button(page, 'Preview').click();
+  await expect(page.getByText('The text exceeds 64 KiB.')).toBeVisible();
+  await expect(button(page, 'Download')).toBeEnabled();
+});
+
+test('Web SFTP preview cancellation targets the active ticket and never opens stale content', async ({page}) => {
+  const {promise, resolve} = Promise.withResolvers();
+  await openFiles(page, 1, async route => {
+    resolve(route);
+  });
+  await page.route('**/api/v1/transfers/*', route => route.fulfill({status: 204}));
+  await button(page, 'Preview').click();
+  const read = await promise;
+  const ticket = read.request().url().split('/').at(-1);
+  const cancelled = page.waitForRequest('**/api/v1/transfers/' + ticket);
+  await button(page, 'Stop transfer').click();
+  expect((await cancelled).method()).toBe('DELETE');
+  await read.fulfill(payload(Buffer.from('x')));
+  await expect(button(page, 'Preview')).toBeEnabled();
+  await expect(page.getByText('Copy cancelled.')).toBeVisible();
+  await expect(page.getByRole('region', {name: 'File content'})).toHaveCount(0);
+});
+
+test('closing the nonmodal file dock drops an outstanding preview without reopening it', async ({page}) => {
+  const {promise, resolve} = Promise.withResolvers();
+  await openFiles(page, 1, route => { resolve(route); });
+  await page.route('**/api/v1/transfers/*', route => route.fulfill({status: 204}));
+  await button(page, 'Preview').click();
+  const read = await promise;
+  const ticket = read.request().url().split('/').at(-1);
+  const cancelled = page.waitForRequest('**/api/v1/transfers/' + ticket);
+  await button(page, 'Close panel').click();
+  expect((await cancelled).method()).toBe('DELETE');
+  await read.fulfill(payload(Buffer.from('x')));
+  await button(page, 'Open files').click();
+  await expect(button(page, 'Preview')).toBeEnabled();
+  await expect(page.getByRole('region', {name: 'File content'})).toHaveCount(0);
+});

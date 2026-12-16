@@ -60,9 +60,11 @@ export component TerminalViewport inherits Rectangle {
     in property <TerminalFrame> frame;
     in property <length> cell-width: 9px;
     in property <length> cell-height: 18px;
+    in property <bool> desktop: false;
+    in property <string> terminal-font-family: "monospace";
     in property <length> glyph-size: 14px;
     clip: true;
-    background: Theme.terminal;
+    background: root.desktop ? Theme.workspace-terminal : Theme.terminal;
 
     for picture in root.frame.below-background: PlacedImage {
         placement: picture;
@@ -101,7 +103,8 @@ export component TerminalViewport inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 text: cell.content;
-                font-family: "monospace";
+                font-family: root.desktop && cell.columns == 1 ? root.terminal-font-family : "monospace";
+                horizontal-alignment: root.desktop && cell.columns == 1 ? center : left;
                 font-size: root.glyph-size;
                 font-weight: cell.bold ? 700 : 400;
                 vertical-alignment: center;
@@ -121,13 +124,33 @@ export component TerminalViewport inherits Rectangle {
         y: (root.frame.cursor-row + 1) * root.cell-height - 2px;
         width: root.cell-width;
         height: 2px;
-        background: Theme.terminal-cursor;
+        background: root.desktop ? Theme.workspace-cursor : Theme.terminal-cursor;
+    }
+}
+
+component KeyHint inherits Rectangle {
+    in property <string> chord;
+    width: hint.preferred-width + 2 * Theme.space-3;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: Theme.status-height;
+        border-radius: Theme.small-radius;
+        background: Theme.surface;
+        hint := Text {
+            text: root.chord;
+            font-size: Theme.font-body-small;
+            color: Theme.subtle;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 
 component TerminalPaneInputContent inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <bool> can-capture: true;
+    in property <bool> unified-footer: false;
+    in property <string> session-label;
     in property <bool> compact: false;
     in property <bool> touch-layout: false;
     in property <string> more-keys-label;
@@ -138,8 +161,13 @@ component TerminalPaneInputContent inherits VerticalLayout {
     in property <string> select-label;
     in property <string> find-label;
     in property <string> find-result;
+    // A split can be narrow even when the entire window is wide.
+    private property <bool> icon-tools: root.unified-footer || root.touch-layout || root.width < 520px;
+    private property <bool> show-shortcuts: !root.touch-layout && (!root.unified-footer || root.captured) && root.width >= 720px
+        && root.enabled && root.can-capture;
     private property <bool> selecting;
     private property <bool> finding;
+    private property <bool> resume-after-find;
     private property <int> capture-focus-request: 0;
     private property <int> select-focus-request: 0;
     private property <int> find-focus-request: 0;
@@ -159,7 +187,7 @@ component TerminalPaneInputContent inherits VerticalLayout {
 
     spacing: 0px;
     accessible-role: groupbox;
-    accessible-description: root.input-label + " · Ctrl+Alt+Home";
+    accessible-description: root.input-label + " · " + root.release-label + " · Ctrl+Shift+Home";
     changed captured => {
         if !root.captured {
             root.more-keys = false;
@@ -171,9 +199,26 @@ component TerminalPaneInputContent inherits VerticalLayout {
         if !root.can-capture {
             root.selecting = false;
             root.finding = false;
+            root.resume-after-find = false;
             root.selected-text = "";
             query.text = "";
         }
+    }
+
+    function open-find(resume: bool) {
+        root.selecting = false;
+        root.selected-text = "";
+        root.resume-after-find = resume;
+        root.finding = true;
+        query.focus();
+    }
+
+    function dismiss-find() {
+        root.finding = false;
+        root.resume-after-find = false;
+        query.text = "";
+        // Invalidate any pending result before focus moves to another control.
+        root.find("");
     }
 
     function touch-key(name: string) {
@@ -189,16 +234,123 @@ component TerminalPaneInputContent inherits VerticalLayout {
         paste-input.text = "";
     }
 
+    // Keep the controls to a single row above the IME. More replaces
+    // the key bank rather than stacking another toolbar above the terminal.
     HorizontalLayout {
-        spacing: 4px;
-        alignment: start;
+        spacing: root.touch-layout ? Theme.space-1 : Theme.space-2;
+        padding-left: root.touch-layout ? 0px : Theme.space-2;
+        padding-right: root.touch-layout ? 0px : Theme.space-2;
+        if root.unified-footer: Rectangle {
+            width: 6px;
+            height: 6px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            background: Theme.session-live;
+        }
+        if root.unified-footer: Text {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            text: root.session-label;
+            color: Theme.subtle;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.touch-layout && root.captured: bank := Flickable {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            height: Theme.touch-height;
+            content-width: max(self.width, keys.preferred-width);
+            content-height: self.height;
+            interactive: self.content-width > self.width;
+            changed content-width => { self.content-x = 0px; }
+            keys := HorizontalLayout {
+                width: bank.content-width;
+                height: bank.height;
+                spacing: Theme.space-1;
+                if !root.more-keys: HorizontalLayout {
+                    spacing: Theme.space-1;
+                    for key in [{ label: "Esc", name: "escape" }, { label: "Tab", name: "tab" }]: AppButton {
+                        text: key.label;
+                        ghost: true;
+                        compact: true;
+                        take-focus: false;
+                        clicked => { root.touch-key(key.name); }
+                    }
+                    AppButton {
+                        text: "Ctrl";
+                        ghost: true;
+                        compact: true;
+                        selected: root.touch-modifier == 1;
+                        take-focus: false;
+                        clicked => { root.touch-modifier = root.touch-modifier == 1 ? 0 : 1; }
+                    }
+                    for key in [{ label: "↑", name: "up" }, { label: "↓", name: "down" }]: AppButton {
+                        text: key.label;
+                        ghost: true;
+                        compact: true;
+                        take-focus: false;
+                        clicked => { root.touch-key(key.name); }
+                    }
+                }
+                if root.more-keys: HorizontalLayout {
+                    spacing: Theme.space-1;
+                    AppButton {
+                        text: "Alt";
+                        ghost: true;
+                        compact: true;
+                        selected: root.touch-modifier == 2;
+                        take-focus: false;
+                        clicked => { root.touch-modifier = root.touch-modifier == 2 ? 0 : 2; }
+                    }
+                    AppButton {
+                        text: root.paste-label;
+                        ghost: true;
+                        compact: true;
+                        take-focus: false;
+                        clicked => { root.paste-clipboard(); }
+                    }
+                    for key in [
+                        { label: "←", name: "left" }, { label: "→", name: "right" },
+                        { label: "Home", name: "home" }, { label: "End", name: "end" },
+                        { label: "PgUp", name: "page-up" }, { label: "PgDn", name: "page-down" },
+                        { label: "F1", name: "f1" }, { label: "F2", name: "f2" },
+                        { label: "F3", name: "f3" }, { label: "F4", name: "f4" },
+                        { label: "F5", name: "f5" }, { label: "F6", name: "f6" },
+                        { label: "F7", name: "f7" }, { label: "F8", name: "f8" },
+                        { label: "F9", name: "f9" }, { label: "F10", name: "f10" },
+                        { label: "F11", name: "f11" }, { label: "F12", name: "f12" }
+                    ]: AppButton {
+                        text: key.label;
+                        ghost: true;
+                        compact: true;
+                        take-focus: false;
+                        clicked => { root.touch-key(key.name); }
+                    }
+                }
+            }
+        }
+        if root.touch-layout && root.captured: AppButton {
+            text: "";
+            icon: "more";
+            accessible-name: root.more-keys-label;
+            ghost: true;
+            compact: true;
+            selected: root.more-keys;
+            take-focus: false;
+            clicked => { root.more-keys = !root.more-keys; }
+        }
         capture := AppButton {
-            text: root.captured ? root.release-label : root.capture-label;
+            accessible-name: root.captured ? root.release-label : root.capture-label;
+            text: (root.touch-layout && root.captured) || root.width < 240px ? "" : self.accessible-name;
             focus-request: root.capture-focus-request;
-            icon: root.captured ? "" : "terminal";
-            // Entering capture is the primary action; leaving it is a release.
-            primary: !root.captured;
-            ghost: root.captured;
+            icon: root.touch-layout && root.captured ? "close" : "terminal";
+            // Read source.has-focus before moving focus. AppButton would
+            // otherwise focus itself first and turn Release back into Capture.
+            take-focus: false;
+            primary: !root.unified-footer && !root.captured && !root.selecting && !root.finding;
+            selected: root.captured;
+            ghost: !self.primary;
             dense: true;
             compact: root.compact;
             enabled: root.enabled && root.can-capture;
@@ -207,15 +359,28 @@ component TerminalPaneInputContent inherits VerticalLayout {
                 else {
                     root.selecting = false;
                     root.selected-text = "";
-                    if root.finding { root.find(""); }
-                    root.finding = false;
+                    if root.finding { root.dismiss-find(); }
                     source.focus();
                 }
             }
         }
-        select := AppButton {
-            text: root.touch-layout ? "" : root.select-label;
-            icon: root.touch-layout ? "copy" : "";
+        if root.show-shortcuts && !root.captured: Rectangle { width: Theme.space-3; }
+        if root.show-shortcuts && !root.captured: Text {
+            text: root.release-label;
+            color: Theme.subtle;
+            font-size: Theme.font-body-small;
+            vertical-alignment: center;
+            overflow: elide;
+            min-width: 0px;
+            horizontal-stretch: 0;
+        }
+        if root.show-shortcuts: KeyHint {
+            chord: "Ctrl+Shift+Home";
+        }
+        if !root.unified-footer && (!root.touch-layout || !root.captured): Rectangle { horizontal-stretch: 1; }
+        if !root.touch-layout || !root.captured: AppButton {
+            text: root.icon-tools ? "" : root.select-label;
+            icon: "copy";
             accessible-name: root.select-label;
             focus-request: root.select-focus-request;
             ghost: true;
@@ -227,16 +392,15 @@ component TerminalPaneInputContent inherits VerticalLayout {
                 root.selecting = !root.selecting;
                 root.selected-text = root.selecting ? root.select-text() : "";
                 if root.selecting {
-                    if root.finding { root.find(""); }
-                    root.finding = false;
+                    if root.finding { root.dismiss-find(); }
                     selection.focus();
                 }
                 else { root.select-focus-request += 1; }
             }
         }
-        find := AppButton {
-            text: root.touch-layout ? "" : root.find-label;
-            icon: root.touch-layout ? "search" : "";
+        if !root.touch-layout || !root.captured: AppButton {
+            text: root.icon-tools ? "" : root.find-label;
+            icon: "search";
             accessible-name: root.find-label;
             focus-request: root.find-focus-request;
             ghost: true;
@@ -245,17 +409,16 @@ component TerminalPaneInputContent inherits VerticalLayout {
             selected: root.finding;
             enabled: root.enabled && root.can-capture;
             clicked => {
-                root.finding = !root.finding;
                 if root.finding {
-                    root.selecting = false;
-                    root.selected-text = "";
-                    query.focus();
-                }
-                else {
-                    root.find("");
+                    root.dismiss-find();
                     root.find-focus-request += 1;
-                }
+                } else { root.open-find(false); }
             }
+        }
+        if root.show-shortcuts: KeyHint {
+            // Reserve the hint's space to keep both pointer targets steady.
+            visible: root.captured;
+            chord: "Ctrl+Shift+F";
         }
     }
 
@@ -265,6 +428,15 @@ component TerminalPaneInputContent inherits VerticalLayout {
         height: root.selecting ? 96px : 0px;
         min-width: 0px;
         read-only: true;
+        key-pressed(event) => {
+            if event.text == Key.Escape && !root.touch-layout && root.selecting {
+                root.selecting = false;
+                root.selected-text = "";
+                root.select-focus-request += 1;
+                return accept;
+            }
+            return reject;
+        }
         text: root.selected-text;
         accessible-label: root.select-label;
     }
@@ -272,93 +444,49 @@ component TerminalPaneInputContent inherits VerticalLayout {
     query := LineEdit {
         visible: root.finding;
         enabled: root.enabled && root.finding && root.can-capture;
-        height: root.finding ? 28px : 0px;
+        height: root.finding ? Theme.pointer-target : 0px;
         min-width: 0px;
+        key-pressed(event) => {
+            if event.text == Key.Escape && !root.touch-layout && root.finding {
+                let resume = root.resume-after-find;
+                root.dismiss-find();
+                if resume { source.focus(); }
+                else { root.find-focus-request += 1; }
+                return accept;
+            }
+            return reject;
+        }
         placeholder-text: root.find-label;
         accessible-label: root.find-label;
         edited => { root.find(""); }
         accepted => { if !self.text.is-empty { root.find(self.text); } }
     }
 
-    if root.finding && !root.find-result.is-empty: Text { color: Theme.terminal-foreground; text: root.find-result; }
-
-    if root.touch-layout && root.captured: HorizontalLayout {
-        spacing: Theme.space-1;
-        alignment: start;
-        for key in [{ label: "Esc", name: "escape" }, { label: "Tab", name: "tab" }]: AppButton {
-            text: key.label;
-            ghost: true;
-            compact: true;
-            take-focus: false;
-            clicked => { root.touch-key(key.name); }
+    // Keep a stable viewport while asynchronous match results arrive. This
+    // status lives on the interface panel, not the dark terminal background.
+    if root.finding: HorizontalLayout {
+        height: Theme.status-height;
+        padding-left: Theme.space-4;
+        padding-right: Theme.space-4;
+        spacing: Theme.space-3;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.find-result;
+            accessible-label: root.find-result;
+            color: Theme.foreground;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            overflow: elide;
         }
-        AppButton {
-            text: "Ctrl";
-            ghost: true;
-            compact: true;
-            selected: root.touch-modifier == 1;
-            take-focus: false;
-            clicked => { root.touch-modifier = root.touch-modifier == 1 ? 0 : 1; }
-        }
-        for key in [{ label: "↑", name: "up" }, { label: "↓", name: "down" }]: AppButton {
-            text: key.label;
-            ghost: true;
-            compact: true;
-            take-focus: false;
-            clicked => { root.touch-key(key.name); }
-        }
-        AppButton {
-            text: "";
-            icon: "more";
-            accessible-name: root.more-keys-label;
-            ghost: true;
-            compact: true;
-            selected: root.more-keys;
-            take-focus: false;
-            clicked => { root.more-keys = !root.more-keys; }
-        }
-    }
-
-    if root.touch-layout && root.captured && root.more-keys: ScrollView {
-        height: Theme.touch-height + 12px;
-        content-width: max(self.visible-width, extra-keys.preferred-width);
-        content-height: Theme.touch-height;
-        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
-        extra-keys := HorizontalLayout {
-            spacing: Theme.space-1;
-            alignment: start;
-            AppButton {
-                text: "Alt";
-                ghost: true;
-                compact: true;
-                selected: root.touch-modifier == 2;
-                take-focus: false;
-                clicked => { root.touch-modifier = root.touch-modifier == 2 ? 0 : 2; }
-            }
-            AppButton {
-                text: root.paste-label;
-                ghost: true;
-                compact: true;
-                take-focus: false;
-                clicked => { root.paste-clipboard(); }
-            }
-            for key in [
-                { label: "←", name: "left" }, { label: "→", name: "right" },
-                { label: "Home", name: "home" }, { label: "End", name: "end" },
-                { label: "PgUp", name: "page-up" }, { label: "PgDn", name: "page-down" },
-                { label: "F1", name: "f1" }, { label: "F2", name: "f2" },
-                { label: "F3", name: "f3" }, { label: "F4", name: "f4" },
-                { label: "F5", name: "f5" }, { label: "F6", name: "f6" },
-                { label: "F7", name: "f7" }, { label: "F8", name: "f8" },
-                { label: "F9", name: "f9" }, { label: "F10", name: "f10" },
-                { label: "F11", name: "f11" }, { label: "F12", name: "f12" }
-            ]: AppButton {
-                text: key.label;
-                ghost: true;
-                compact: true;
-                take-focus: false;
-                clicked => { root.touch-key(key.name); }
-            }
+        if !root.touch-layout: Text {
+            min-width: 0px;
+            overflow: elide;
+            visible: root.width >= 320px;
+            text: "Enter  ·  Esc";
+            color: Theme.subtle;
+            font-size: Theme.font-body-small;
+            vertical-alignment: center;
         }
     }
 
@@ -371,7 +499,8 @@ component TerminalPaneInputContent inherits VerticalLayout {
         }
         color: transparent;
         single-line: true;
-        height: root.captured ? 1px : 0px;
+        // Keep the PTY viewport steady when focus changes.
+        height: 1px;
         horizontal-stretch: 1;
         wrap: no-wrap;
 
@@ -400,6 +529,12 @@ component TerminalPaneInputContent inherits VerticalLayout {
             if event.modifiers.shift && (event.modifiers.control || event.modifiers.meta)
                 && (event.text == "p" || event.text == "P") {
                 root.commands-requested();
+                return accept;
+            }
+            if !root.touch-layout && !event.modifiers.alt && event.modifiers.shift
+                && (event.modifiers.control || event.modifiers.meta)
+                && (event.text == "f" || event.text == "F") {
+                root.open-find(true);
                 return accept;
             }
             if event.modifiers.shift && (event.text == Key.PageUp || event.text == Key.PageDown) {
@@ -466,6 +601,8 @@ component TerminalPaneInputContent inherits VerticalLayout {
 export component TerminalPaneInput inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> can-capture: true;
+    in property <bool> unified-footer: false;
+    in property <string> session-label;
     in property <bool> compact: false;
     in property <bool> touch-layout: false;
     in property <string> more-keys-label;
@@ -487,16 +624,25 @@ export component TerminalPaneInput inherits Rectangle {
     callback scroll-page(int, bool);
     callback commands-requested();
 
-    background: Theme.panel;
+    background: root.unified-footer ? Theme.workspace-status : Theme.panel;
+    if root.unified-footer: Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.line;
+    }
     min-height: content.min-height;
     preferred-height: content.preferred-height;
     horizontal-stretch: 1;
     vertical-stretch: 0;
     content := TerminalPaneInputContent {
+        // Width follows the pane, not the preferred size of its button labels.
+        x: 0;
         width: parent.width;
         height: parent.height;
         enabled: root.enabled;
         can-capture: root.can-capture;
+        unified-footer: root.unified-footer;
+        session-label: root.session-label;
         compact: root.compact;
         touch-layout: root.touch-layout;
         more-keys-label: root.more-keys-label;

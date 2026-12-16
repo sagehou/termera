@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Text-only desktop AI. The binding is UI identity, never provider context.
+//! Neither this adapter nor a reply has access to the terminal input channel.
+use std::{rc::Rc, sync::Arc, time::Duration};
+
+use super::{
+    AiLine, AiTab, Capability, ConnectionTarget, Error, Gui, Owner, SessionId, SessionState, Shell,
+    ShellWindow, WINDOW_WORKSPACE, model,
+};
+use slint::ComponentHandle;
+use termera_ai::{
+    CallScope, Cancellation, Conversation, ConversationId, MAX_MESSAGE_CHARS, Role, SecretText,
+    contains_secret,
+    provider::{ChatEvent, FinishReason, HttpTransport, Provider, ProviderKind, ProviderProfile},
+};
+
+const MAX_CHATS: usize = 12;
+const MAX_MODELS: usize = 16;
+
+fn profiles(endpoint: &str, names: &str) -> Vec<ProviderProfile> {
+    // Accept a numeric loopback origin only. No credentials, redirects or DNS.
+    let Some(authority) = endpoint
+        .strip_prefix("http://")
+        .and_then(|url| url.split('/').next())
+    else {
+        return vec![];
+    };
+    if !matches!(
+        authority
+            .split_once(':')
+            .map_or(authority, |(host, _)| host),
+        "127.0.0.1"
+    ) {
+        return vec![];
+    }
+    names
+        .split(',')
+        .take(MAX_MODELS)
+        .filter_map(|name| {
+            ProviderProfile::new(ProviderKind::OpenAiCompatible, endpoint, name.trim()).ok()
+        })
+        .collect()
+}
+
+struct Pending {
+    sequence: u64,
+    cancel: Cancellation,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+struct Chat {
+    session: SessionId,
+    label: String,
+    conversation: Conversation,
+    draft: String,
+    model: usize,
+    pending: Option<Pending>,
+    notice: Option<&'static str>,
+}
+
+impl Chat {
+    fn new(owner: Owner, session: SessionId, label: String) -> Self {
+        Self {
+            session,
+            label,
+            conversation: Conversation::new(owner),
+            draft: String::new(),
+            model: 0,
+            pending: None,
+            notice: None,
+        }
+    }
+
+    fn title(&self, fallback: &str) -> String {
+        self.conversation.messages().first().map_or_else(
+            || fallback.to_owned(),
+            |first| {
+                first
+                    .text()
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(18)
+                    .collect()
+            },
+        )
+    }
+
+    fn request(&self) -> Result<Conversation, &'static str> {
+        let body = self.draft.trim();
+        if contains_secret(body) {
+            return Err("native-ai-sensitive");
+        }
+        if body.chars().count() > MAX_MESSAGE_CHARS {
+            return Err("shell-resource-limit");
+        }
+        let mut copy = self.conversation.clone();
+        copy.push_user(body).map_err(|_| "shell-resource-limit")?;
+        Ok(copy)
+    }
+}
+
+pub(super) struct Workbench {
+    runtime: tokio::runtime::Handle,
+    profiles: Vec<ProviderProfile>,
+    chats: Vec<Chat>,
+    selected: usize,
+    serial: u64,
+}
+
+impl Workbench {
+    pub(super) fn new(runtime: tokio::runtime::Handle) -> Self {
+        let profiles = profiles(
+            &std::env::var("TERMERA_AI_ENDPOINT").unwrap_or_default(),
+            &std::env::var("TERMERA_AI_MODELS").unwrap_or_default(),
+        );
+        Self {
+            runtime,
+            profiles,
+            chats: Vec::new(),
+            selected: 0,
+            serial: 0,
+        }
+    }
+
+    fn insert(&mut self, chat: Chat) {
+        if self.chats.len() < MAX_CHATS {
+            self.selected = self.chats.len();
+            self.chats.push(chat);
+        }
+    }
+
+    fn finish(&mut self, id: ConversationId, serial: u64, result: Result<Conversation, Error>) {
+        let Some(chat) = self.chats.iter_mut().find(|chat| {
+            chat.conversation.id() == id
+                && chat
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.sequence == serial)
+        }) else {
+            return;
+        };
+        chat.pending = None;
+        match result {
+            Ok(conversation) => {
+                chat.conversation = conversation;
+                chat.draft.clear();
+                chat.notice = None;
+            }
+            Err(Error::ResourceExhausted) => chat.notice = Some("shell-resource-limit"),
+            Err(_) => chat.notice = Some("web-ai-failed"),
+        }
+    }
+}
+
+async fn answer(
+    mut conversation: Conversation,
+    profile: ProviderProfile,
+    scope: CallScope,
+) -> Result<Conversation, Error> {
+    // A public placeholder header for unauthenticated loopback servers only.
+    let provider = Provider::new(
+        profile,
+        SecretText::new("local")?,
+        Arc::new(HttpTransport::new()?),
+    );
+    let mut response = provider.open(&conversation, &[], &scope).await?;
+    let mut reply = String::new();
+    let mut complete = false;
+    let mut length = 0;
+    while let Some(event) = response.next(&scope).await? {
+        match event {
+            ChatEvent::Text(part) => {
+                length += part.chars().count();
+                if length > MAX_MESSAGE_CHARS {
+                    return Err(Error::ResourceExhausted);
+                }
+                reply.push_str(&part);
+            }
+            ChatEvent::Finish(FinishReason::Stop) => complete = true,
+            ChatEvent::Finish(_) | ChatEvent::ToolCall(_) => return Err(Error::Unsupported),
+            ChatEvent::Usage(_) => {}
+        }
+    }
+    scope.check()?;
+    if !complete || contains_secret(&reply) {
+        return Err(Error::Unavailable);
+    }
+    conversation.push_assistant(&reply, vec![])?;
+    Ok(conversation)
+}
+
+fn live(shell: &Shell, id: SessionId) -> bool {
+    shell.workspace.sessions().any(|(session, _)| {
+        session.id == id
+            && session.capability == Capability::Terminal
+            && shell.profiles.iter().any(|item| {
+                item.profile.id() == session.connection_id
+                    && matches!(item.profile.target(), ConnectionTarget::Ssh { .. })
+            })
+            && {
+                #[cfg(feature = "terminal")]
+                {
+                    shell
+                        .terminals
+                        .manager()
+                        .snapshot(shell.owner, id)
+                        .is_ok_and(|s| s.state == SessionState::Active)
+                }
+                #[cfg(not(feature = "terminal"))]
+                {
+                    session.state == SessionState::Active
+                }
+            }
+    })
+}
+
+fn active(shell: &Shell, window: &ShellWindow) -> Option<SessionId> {
+    if window.get_page() != WINDOW_WORKSPACE {
+        return None;
+    }
+    let id = shell.workspace.pane_layout(true).first()?.pane.session;
+    live(shell, id).then_some(id)
+}
+
+fn create(shell: &mut Shell, window: &ShellWindow) {
+    if let Some(session) = active(shell, window) {
+        #[cfg(feature = "terminal")]
+        let ordinal = shell.workspace.session_ordinal(session).unwrap_or(1);
+        #[cfg(not(feature = "terminal"))]
+        let ordinal = 1;
+        let label = format!("{} #{ordinal}", shell.session_name(session));
+        shell.ai.insert(Chat::new(shell.owner, session, label));
+    }
+}
+
+pub(super) fn render(window: &ShellWindow, shell: &Shell) {
+    if !window.get_ai_dock_open() {
+        return;
+    }
+    let ai = &shell.ai;
+    let selected = ai.chats.get(ai.selected);
+    let current = active(shell, window);
+    let fallback = shell.message("web-ai-new");
+    window.set_ai_tabs(model(ai.chats.iter().enumerate().map(|(idx, chat)| {
+        AiTab {
+            title: chat.title(&fallback).into(),
+            target: chat.label.as_str().into(),
+            index: idx as i32,
+        }
+    })));
+    window.set_ai_can_new(current.is_some() && ai.chats.len() < MAX_CHATS);
+    window.set_ai_models(model(ai.profiles.iter().map(|p| p.model().into())));
+    window.set_ai_active(selected.map_or(-1, |_| ai.selected as i32));
+    window.set_ai_model(selected.map_or(-1, |chat| chat.model as i32));
+    window.set_ai_target(selected.map_or("", |chat| chat.label.as_str()).into());
+    window.set_ai_waiting(selected.is_some_and(|chat| chat.pending.is_some()));
+    window.set_ai_draft(selected.map_or("", |chat| chat.draft.as_str()).into());
+    let messages = selected.map_or(&[][..], |chat| chat.conversation.messages());
+    window.set_ai_lines(model(messages.iter().map(|m| AiLine {
+        user: m.role() == Role::User,
+        body: m.text().into(),
+    })));
+    window.set_ai_reply(messages.last().map_or("", |m| m.text()).into());
+    let connected = selected.is_some_and(|chat| live(shell, chat.session));
+    window.set_ai_live(connected);
+    window.set_ai_mismatch(connected && selected.is_some_and(|chat| Some(chat.session) != current));
+    let status = match selected {
+        None => Some("web-ai-empty"),
+        Some(_) if !connected => Some("web-ai-unavailable"),
+        Some(_) if ai.profiles.is_empty() => Some("native-ai-configure"),
+        Some(chat) if chat.pending.is_some() => Some("web-ai-waiting"),
+        Some(chat) => chat.notice,
+    };
+    window.set_ai_notice(status.map_or_else(Default::default, |key| shell.message(key)));
+}
+
+fn send(window: &ShellWindow, state: &Gui) {
+    let mut shell = state.borrow_mut();
+    let owner = shell.owner;
+    let index = shell.ai.selected;
+    let Some(chat) = shell.ai.chats.get(index) else {
+        return;
+    };
+    if !window.get_ai_dock_open()
+        || !window.get_desktop_tools()
+        || !live(&shell, chat.session)
+        || chat.pending.is_some()
+        || chat.draft.trim().is_empty()
+    {
+        return;
+    }
+    let Some(profile) = shell.ai.profiles.get(chat.model).cloned() else {
+        return;
+    };
+    let conversation = match chat.request() {
+        Ok(turn) => turn,
+        Err(key) => {
+            shell.ai.chats[index].notice = Some(key);
+            render(window, &shell);
+            return;
+        }
+    };
+    let id = conversation.id();
+    let scope = CallScope::with_timeout(owner, Duration::from_secs(120));
+    shell.ai.serial += 1;
+    let serial = shell.ai.serial;
+    shell.ai.chats[index].pending = Some(Pending {
+        sequence: serial,
+        cancel: scope.cancellation().clone(),
+    });
+    render(window, &shell);
+    let task = shell.ai.runtime.spawn(answer(conversation, profile, scope));
+    let gui = Rc::downgrade(state);
+    let weak = window.as_weak();
+    if slint::spawn_local(async move {
+        let answer = task.await.unwrap_or(Err(Error::Internal));
+        if let (Some(state), Some(window)) = (gui.upgrade(), weak.upgrade()) {
+            let mut shell = state.borrow_mut();
+            shell.ai.finish(id, serial, answer);
+            render(&window, &shell);
+        }
+    })
+    .is_err()
+    {
+        shell.ai.finish(id, serial, Err(Error::Unavailable));
+        render(window, &shell);
+    }
+}
+
+pub(super) fn bind(window: &ShellWindow, state: &Gui) {
+    window.set_ai_supported(cfg!(feature = "terminal"));
+    macro_rules! action {
+        ($name:ident, |$w:ident,$s:ident $(,$arg:ident)*| $body:block) => {{
+            let weak = window.as_weak();
+            let gui = state.clone();
+            window.$name(move |$($arg),*| {
+                let Some($w) = weak.upgrade() else {return};
+                let mut guard = gui.borrow_mut();
+                let $s = &mut *guard;
+                $body
+                render(&$w, $s);
+            });
+        }};
+    }
+    action!(on_ai_toggle, |w, s| {
+        if !w.get_desktop_tools() || !w.get_ai_supported() {
+            return;
+        }
+        w.set_files_dock_open(false);
+        w.set_transfer_dock_open(false);
+        w.set_ai_dock_open(!w.get_ai_dock_open());
+        if w.get_ai_dock_open() {
+            w.set_captured_pane(-1);
+            if s.ai.chats.is_empty() {
+                create(s, &w);
+            }
+        }
+    });
+    action!(on_ai_new, |w, s| {
+        create(s, &w);
+    });
+    action!(on_ai_select, |w, s, index| {
+        if let Some((index, _)) =
+            s.ai.chats
+                .iter()
+                .enumerate()
+                .find(|(i, _)| *i as i32 == index)
+        {
+            s.ai.selected = index;
+        }
+    });
+    action!(on_ai_close, |w, s, index| {
+        let index = index as usize;
+        if index < s.ai.chats.len() {
+            s.ai.chats.remove(index);
+            if index <= s.ai.selected && (index < s.ai.selected || index == s.ai.chats.len()) {
+                s.ai.selected = s.ai.selected.saturating_sub(1);
+            }
+        }
+    });
+    action!(on_ai_choose, |w, s, index| {
+        if s.ai.profiles.get(index as usize).is_some()
+            && let Some(chat) = s.ai.chats.get_mut(s.ai.selected)
+            && chat.pending.is_none()
+        {
+            chat.model = index as usize;
+        }
+    });
+    action!(on_ai_jump, |w, s| {
+        if let Some(chat) = s.ai.chats.get(s.ai.selected)
+            && live(s, chat.session)
+            && s.workspace.reattach(chat.session).is_ok()
+        {
+            w.set_page(WINDOW_WORKSPACE);
+            s.render_workspace(&w);
+        }
+    });
+    action!(on_ai_stop, |w, s| {
+        if let Some(chat) = s.ai.chats.get_mut(s.ai.selected)
+            && chat.pending.take().is_some()
+        {
+            chat.notice = Some("web-ai-stopped");
+        }
+    });
+    let gui = state.clone();
+    let weak = window.as_weak();
+    window.on_ai_send(move || {
+        if let Some(w) = weak.upgrade() {
+            send(&w, &gui);
+        }
+    });
+    let gui = state.clone();
+    let weak = window.as_weak();
+    window.on_ai_edit(move |value| {
+        let Some(w) = weak.upgrade() else { return };
+        let mut shell = gui.borrow_mut();
+        let selected = shell.ai.selected;
+        if let Some(chat) = shell.ai.chats.get_mut(selected)
+            && chat.pending.is_none()
+        {
+            chat.draft = value.chars().take(MAX_MESSAGE_CHARS + 1).collect();
+            if w.get_ai_draft().as_str() != chat.draft {
+                w.set_ai_draft(chat.draft.as_str().into());
+            }
+            if chat.notice.take().is_some() {
+                render(&w, &shell);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{TenantId, UserId};
+
+    fn chat(instance: u128) -> Chat {
+        let owner = Owner {
+            tenant_id: TenantId::new(1).unwrap(),
+            user_id: UserId::new(1).unwrap(),
+        };
+        Chat::new(
+            owner,
+            SessionId::new(instance).unwrap(),
+            format!("same-host #{instance}"),
+        )
+    }
+
+    #[test]
+    fn provider_accepts_numeric_loopback_only() {
+        assert!(profiles("https://example.com/v1", "test").is_empty());
+        assert!(profiles("http://127.0.0.1.example.com/v1", "test").is_empty());
+        assert!(profiles("http://127.0.0.1:8080/v1?key=test", "test").is_empty());
+        assert_eq!(
+            profiles("http://127.0.0.1:8080/v1", "first, second").len(),
+            2
+        );
+    }
+
+    #[test]
+    fn reject_secrets_and_oversize_before_send() {
+        let mut a = chat(1);
+        a.draft = "Authorization: Bearer invalid-test-only".to_owned();
+        assert_eq!(a.request().unwrap_err(), "native-ai-sensitive");
+        a.draft = "x".repeat(MAX_MESSAGE_CHARS + 1);
+        assert_eq!(a.request().unwrap_err(), "shell-resource-limit");
+        assert!(a.conversation.messages().is_empty());
+    }
+
+    #[tokio::test]
+    async fn late_or_out_of_order_replies_never_follow_active_chat() {
+        let mut ai = Workbench::new(tokio::runtime::Handle::current());
+        let mut a = chat(1);
+        a.draft = "first question".into();
+        a.model = 1;
+        let mut complete = a.request().unwrap();
+        complete.push_assistant("answer for A", Vec::new()).unwrap();
+        let id = complete.id();
+        let cancelled = Cancellation::new();
+        a.pending = Some(Pending {
+            sequence: 2,
+            cancel: cancelled.clone(),
+        });
+        ai.insert(a);
+        let mut b = chat(2);
+        b.draft = "independent draft".into();
+        ai.insert(b);
+        assert_ne!(ai.chats[0].session, ai.chats[1].session);
+        ai.finish(id, 1, Ok(complete.clone()));
+        assert_eq!(ai.chats[0].draft, "first question");
+        assert!(!cancelled.is_cancelled());
+        ai.finish(id, 2, Ok(complete));
+        assert_eq!(ai.chats[0].conversation.messages().len(), 2);
+        assert!(ai.chats[0].draft.is_empty());
+        assert_eq!(ai.chats[0].model, 1);
+        assert_eq!(ai.selected, 1);
+        assert_eq!(ai.chats[1].model, 0);
+        assert_eq!(ai.chats[1].draft, "independent draft");
+        assert!(ai.chats[1].conversation.messages().is_empty());
+        assert!(cancelled.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn closing_chat_cancels_pending_and_drops_late_response() {
+        let mut ai = Workbench::new(tokio::runtime::Handle::current());
+        let mut a = chat(1);
+        let cancelled = Cancellation::new();
+        let id = a.conversation.id();
+        a.pending = Some(Pending {
+            sequence: 1,
+            cancel: cancelled.clone(),
+        });
+        ai.insert(a);
+        ai.chats.clear();
+        assert!(cancelled.is_cancelled());
+        ai.insert(chat(2));
+        ai.finish(id, 1, Err(Error::Unavailable));
+        assert!(ai.chats[0].notice.is_none());
+    }
+}

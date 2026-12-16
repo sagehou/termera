@@ -5,27 +5,28 @@ import { Palette } from "std-widgets.slint";
 // Interface tokens only. Terminal colours belong to the independent terminal
 // palette; changing the interface theme must not rewrite ANSI colours.
 export global Theme {
-    // 0 = system, 1 = light, 2 = dark. Kept as an int at the Slint boundary so
+    // 0 = system, 1 = light, 2 = dark, 3 = high contrast. Kept as an int at the Slint boundary so
     // Rust can map the persisted UiTheme without duplicating colour values.
     in-out property <int> preference: 0;
-    out property <bool> dark: preference == 2 || (preference == 0 && Palette.color-scheme == ColorScheme.dark);
+    out property <bool> high-contrast: preference == 3;
+    out property <bool> dark: high-contrast || preference == 2 || (preference == 0 && Palette.color-scheme == ColorScheme.dark);
 
-    out property <color> canvas: dark ? #0c1219 : #f4f6f8;
-    out property <color> sidebar: dark ? #101720 : #edf1f4;
-    out property <color> panel: dark ? #141d27 : #ffffff;
-    out property <color> panel-hover: dark ? #182430 : #e9eef2;
-    out property <color> surface: dark ? #1c2935 : #e8edf1;
-    out property <color> surface-hover: dark ? #243440 : #dce5ea;
-    out property <color> line: dark ? #293945 : #cbd5dc;
-    out property <color> control-line: dark ? #718796 : #677b88;
-    out property <color> line-active: dark ? #496576 : #8aa1ad;
-    out property <color> foreground: dark ? #e8eff4 : #17232b;
-    out property <color> subtle: dark ? #98aab8 : #4f626f;
-    out property <color> faint: dark ? #8da0ae : #526573;
-    out property <color> accent: dark ? #70d7c0 : #086f5e;
-    out property <color> accent-pressed: dark ? #91e4d2 : #066b5b;
-    out property <color> accent-muted: dark ? #173a36 : #d9eee8;
-    out property <color> accent-foreground: dark ? #081714 : #ffffff;
+    out property <color> canvas: high-contrast ? #000000 : dark ? #191917 : #efefed;
+    out property <color> sidebar: high-contrast ? #000000 : dark ? #252522 : #fafaf9;
+    out property <color> panel: high-contrast ? #000000 : dark ? #222220 : #fafaf9;
+    out property <color> panel-hover: high-contrast ? #252525 : dark ? #2c2c28 : #f3f4f3;
+    out property <color> surface: high-contrast ? #161616 : dark ? #292925 : #e9ebeb;
+    out property <color> surface-hover: high-contrast ? #303030 : dark ? #393933 : #e0e3e6;
+    out property <color> line: high-contrast ? #bcbcbc : dark ? #3b3a34 : #d9dcdf;
+    out property <color> control-line: high-contrast ? #ffffff : dark ? #848274 : #717982;
+    out property <color> line-active: high-contrast ? #ffe367 : dark ? #a39778 : #45618a;
+    out property <color> foreground: high-contrast ? #ffffff : dark ? #f0eee6 : #20252b;
+    out property <color> subtle: high-contrast ? #ffffff : dark ? #b7b5a9 : #565e69;
+    out property <color> faint: high-contrast ? #e0e0e0 : dark ? #aaa798 : #58626d;
+    out property <color> accent: high-contrast ? #ffe367 : dark ? #decba0 : #2d4670;
+    out property <color> accent-pressed: high-contrast ? #ffffab : dark ? #f2dfb3 : #22395f;
+    out property <color> accent-muted: high-contrast ? #393300 : dark ? #39372e : #e7edf6;
+    out property <color> accent-foreground: high-contrast ? #000000 : dark ? #242218 : #ffffff;
     out property <color> danger: dark ? #ffaaa0 : #b42318;
     out property <color> danger-muted: dark ? #3b2325 : #f8e4e1;
     out property <color> info: dark ? #8dbdf2 : #246a9f;
@@ -39,6 +40,12 @@ export global Theme {
     out property <color> terminal: #080e13;
     out property <color> terminal-foreground: #e8eff4;
     out property <color> terminal-cursor: #70d7c0;
+    // Desktop workbench defaults. Explicit cell/ANSI colours still come from the PTY.
+    out property <color> workspace-terminal: high-contrast ? #000000 : #1d1e1c;
+    out property <color> workspace-cursor: high-contrast ? #ffff00 : #decba0;
+    out property <color> workspace-tabs: dark && !high-contrast ? #272723 : panel;
+    out property <color> workspace-status: dark && !high-contrast ? #22231f : panel;
+    out property <color> session-live: high-contrast ? accent : dark ? #a6b892 : #406731;
 
     out property <length> space-1: 2px;
     out property <length> space-2: 4px;
@@ -65,6 +72,7 @@ export global Theme {
     out property <length> icon-small: 14px;
     out property <length> icon-medium: 16px;
     out property <length> icon-large: 20px;
-    out property <length> radius: 6px;
-    out property <length> small-radius: 4px;
+    out property <length> panel-radius: 15px;
+    out property <length> radius: 10px;
+    out property <length> small-radius: 8px;
 }

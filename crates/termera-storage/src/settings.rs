@@ -9,8 +9,18 @@ use crate::{SqliteStore, database::database_error};
 impl SqliteStore {
     /// Read the stored appearance and keybinding document, or safe defaults.
     pub async fn settings(&self, request: RequestContext<'_>) -> Result<SettingsDocument, Error> {
-        self.read(request, |db, owner| {
-            stored_settings(db, owner).map(|settings| settings.unwrap_or_default())
+        self.settings_or(request, SettingsDocument::default()).await
+    }
+
+    /// Read the owner’s document. A client-specific default applies only when no
+    /// document exists; it does not perform a write or change a saved theme.
+    pub async fn settings_or(
+        &self,
+        request: RequestContext<'_>,
+        default: SettingsDocument,
+    ) -> Result<SettingsDocument, Error> {
+        self.read(request, move |db, owner| {
+            stored_settings(db, owner).map(|settings| settings.unwrap_or(default))
         })
         .await
     }

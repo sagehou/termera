@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Hosted visual acceptance using the real native shell.
-//! The fixture uses an in-memory database, a deterministic terminal transport
-//! and never opens a network connection.
+//! The default fixture uses a deterministic transport with no network.
+//! The opt-in loopback pass uses an ephemeral, pinned SSH echo server.
+//! Neither pass reads the user's database.
 
 use std::{
     cell::RefCell,
@@ -92,12 +93,39 @@ fn snapshot(
     if pixels.width() == 0 || pixels.height() == 0 {
         return Err(format!("{name}: empty native framebuffer").into());
     }
-    if require_terminal {
-        let terminal_pixels = pixels
+    if cfg!(target_os = "windows") && name.starts_with("01-clean-") {
+        let dark = pixels
             .as_slice()
             .iter()
-            .filter(|pixel| [pixel.r, pixel.g, pixel.b] == [8, 14, 19])
+            .filter(|p| p.r.max(p.g).max(p.b) < 80)
             .count();
+        if dark < pixels.as_slice().len() / 2 {
+            return Err(format!("{name}: expected a dark Windows first launch").into());
+        }
+    }
+    if require_terminal {
+        let width = pixels.width() as usize;
+        let height = pixels.height() as usize;
+        let desktop = window.get_desktop_tools();
+        let rgb = if desktop { [29, 30, 28] } else { [8, 14, 19] };
+        let terminal_pixels = if desktop {
+            // Sample the center of the active terminal, not an adjacent panel
+            // that happens to share the workspace theme's graphite palette.
+            pixels
+                .as_slice()
+                .chunks_exact(width)
+                .skip(height * 35 / 100)
+                .take(height * 25 / 100)
+                .flat_map(|row| &row[width * 37 / 100..width * 51 / 100])
+                .filter(|pixel| [pixel.r, pixel.g, pixel.b] == rgb)
+                .count()
+        } else {
+            pixels
+                .as_slice()
+                .iter()
+                .filter(|pixel| [pixel.r, pixel.g, pixel.b] == rgb)
+                .count()
+        };
         if terminal_pixels < 200 {
             return Err(format!("{name}: terminal surface did not reach the framebuffer").into());
         }
@@ -124,6 +152,9 @@ async fn capture(
     state: &Gui,
     output: &Path,
 ) -> Result<(), Box<dyn StdError>> {
+    if let Some(fixture) = std::env::var_os("TERMERA_VISUAL_LOOPBACK") {
+        return capture_loopback(window, state, output, &fixture.to_string_lossy()).await;
+    }
     save_language(window, state, 1)
         .ok_or("unable to select English for visual acceptance")?
         .await;
@@ -397,6 +428,8 @@ fn ssh(
     let group = match id {
         101..=103 => "Production",
         104 => "Data",
+        201..=202 => "生产",
+        203 => "预发",
         _ => "Build",
     };
     let organization =
@@ -501,4 +534,274 @@ fn send(state: &Gui, session: SessionId, text: &[u8]) -> Result<(), Error> {
         .terminals
         .manager()
         .send_input(shell.owner, session, text)
+}
+
+async fn connect_visual_host(
+    window: &ShellWindow,
+    state: &Gui,
+    profile: u128,
+    pin: &str,
+) -> Result<SessionId, Box<dyn StdError>> {
+    let id = ConnectionId::new(profile)?;
+    let index = state
+        .borrow()
+        .profiles
+        .iter()
+        .position(|item| item.profile.id() == id)
+        .ok_or("missing disposable SSH profile")? as i32;
+    super::start(window, state, id, Capability::Terminal);
+    for _ in 0..50 {
+        if !window.get_ssh_login_fingerprint().is_empty() || !window.get_ssh_login_open() {
+            break;
+        }
+        settle().await?;
+    }
+    if !window.get_ssh_login_open() || window.get_ssh_login_fingerprint().as_str() != pin {
+        return Err("disposable SSH host did not offer its expected pinned key".into());
+    }
+    super::connect_ssh(
+        window,
+        state,
+        index,
+        "fixture",
+        "disposable-fixture-password",
+        pin,
+    )?;
+    let session = state.borrow().workspace.tabs().last().ok_or("no SSH tab")?;
+    wait_for_terminal(state, session).await?;
+    Ok(session)
+}
+
+async fn wait_for_output(window: &ShellWindow, text: &str) -> Result<(), Box<dyn StdError>> {
+    for _ in 0..50 {
+        if assert_output(window, text).is_ok() {
+            break;
+        }
+        settle().await?;
+    }
+    assert_output(window, text)
+}
+
+async fn wait_for_ai_reply(window: &ShellWindow, token: &str) -> Result<(), Box<dyn StdError>> {
+    for _ in 0..80 {
+        if !window.get_ai_waiting() && window.get_ai_reply().contains(token) {
+            return Ok(());
+        }
+        settle().await?;
+    }
+    Err(format!("the native AI dock did not return {token}").into())
+}
+
+fn verify_workspace_host(window: &ShellWindow, expected: &str) -> Result<(), Box<dyn StdError>> {
+    if !window
+        .get_connections()
+        .iter()
+        .any(|row| row.source_index == window.get_workspace_host_source() && row.title == expected)
+    {
+        return Err(
+            format!("host highlight did not follow the focused SSH tab: {expected}").into(),
+        );
+    }
+    Ok(())
+}
+
+async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>> {
+    window.invoke_ai_toggle();
+    if window.get_ai_tabs().row_count() != 1 || !window.get_ai_target().contains("atlas-prod") {
+        return Err("first native AI chat was not bound to the production SSH tab".into());
+    }
+    let first = window.get_ai_active();
+    window.invoke_ai_edit("请核对生产连接状态 VERIFY-CHAT-A".into());
+    window.invoke_ai_send();
+    wait_for_ai_reply(window, "CHAT-A-ONLY").await?;
+    window.invoke_ai_edit("先保留这条草稿".into());
+    window.invoke_tab_selected(1);
+    verify_workspace_host(window, "atlas-staging")?;
+    if !window.get_ai_target().contains("atlas-prod") {
+        return Err("switching the terminal silently rebound the existing AI chat".into());
+    }
+    window.invoke_ai_new();
+    if window.get_ai_tabs().row_count() != 2 || !window.get_ai_target().contains("atlas-staging") {
+        return Err("second native AI chat was not bound to the staging SSH tab".into());
+    }
+    if window.get_ai_reply().contains("CHAT-A-ONLY") || !window.get_ai_draft().is_empty() {
+        return Err("the second native AI chat inherited the first chat's state".into());
+    }
+    window.invoke_ai_edit("请核对预发连接状态 VERIFY-CHAT-B".into());
+    window.invoke_ai_send();
+    wait_for_ai_reply(window, "CHAT-B-ONLY").await?;
+    window.invoke_tab_selected(0);
+    verify_workspace_host(window, "atlas-prod")?;
+    if !window.get_ai_target().contains("atlas-staging") {
+        return Err("the second chat did not retain its original SSH binding".into());
+    }
+    window.invoke_ai_select(first);
+    if !window.get_ai_target().contains("atlas-prod")
+        || window.get_ai_draft() != "先保留这条草稿"
+        || !window.get_ai_reply().contains("CHAT-A-ONLY")
+        || window.get_ai_reply().contains("CHAT-B-ONLY")
+    {
+        return Err("returning to the first AI chat lost its target, draft, or reply".into());
+    }
+    window.invoke_ai_edit("".into());
+    window.invoke_ai_toggle();
+    Ok(())
+}
+
+// This path is opt-in, uses a fresh in-memory store and never targets a user
+// profile. The fixture publishes an ephemeral IPv4 loopback port and a pin
+// over a local pipe. A mismatch is fatal before the test login is submitted.
+async fn capture_loopback(
+    window: &ShellWindow,
+    state: &Gui,
+    output: &Path,
+    fixture: &str,
+) -> Result<(), Box<dyn StdError>> {
+    let (address, pin) = fixture.split_once(' ').ok_or("missing SSH fixture pin")?;
+    let address: std::net::SocketAddrV4 = address.parse()?;
+    if *address.ip() != std::net::Ipv4Addr::LOCALHOST || address.port() == 0 {
+        return Err("visual SSH fixture must be on 127.0.0.1".into());
+    }
+    if !state.borrow().profiles.is_empty() || state.borrow().workspace.tabs().next().is_some() {
+        return Err("expected a clean start without profiles or sessions".into());
+    }
+    resize(window, state, 1440.0, 900.0);
+    for (language, name) in [(1, "en"), (2, "zh")] {
+        save_language(window, state, language)
+            .ok_or("cannot set the clean-start language")?
+            .await;
+        settle().await?;
+        snapshot(window, output, &format!("01-clean-{name}"), false)?;
+    }
+    let (app, owner) = {
+        let shell = state.borrow();
+        (shell.app.clone(), shell.owner)
+    };
+    // All three entries target the disposable, pinned loopback endpoint.
+    // Use two distinct logged-in sessions and keep the third host saved only.
+    for (id, name) in [
+        (201, "atlas-prod"),
+        (202, "relay-sg"),
+        (203, "atlas-staging"),
+    ] {
+        let profile = ssh(id, name, "127.0.0.1", address.port(), "fixture")?;
+        app.save_connection(Shell::request(owner), profile).await?;
+    }
+    let profiles = app.list_connections(Shell::request(owner)).await?;
+    state.borrow_mut().profiles = profiles;
+    state.borrow().render(window);
+    let first = connect_visual_host(window, state, 201, pin).await?;
+    let second = connect_visual_host(window, state, 203, pin).await?;
+    if first == second || state.borrow().workspace.tabs().count() != 2 {
+        return Err("expected two independent native SSH tabs".into());
+    }
+    let marker = "atlas-prod / SSH session A";
+    let second_marker = "atlas-staging / SSH session B";
+    // Echo-only fixture strings, not commands.
+    send(state, second, second_marker.as_bytes())?;
+    wait_for_output(window, second_marker).await?;
+    window.invoke_tab_selected(0);
+    send(state, first, marker.as_bytes())?;
+    wait_for_output(window, marker).await?;
+    if assert_output(window, second_marker).is_ok() {
+        return Err("the active terminal unexpectedly shows output from the other SSH tab".into());
+    }
+    verify_visual_ai(window).await?;
+    let root = tempfile::tempdir()?;
+    std::fs::write(root.path().join("README.txt"), b"Disposable local file")?;
+    std::fs::write(
+        root.path().join("测试文件.txt"),
+        b"Disposable local CJK filename",
+    )?;
+    super::files_view::mount(window, state, root.path().to_path_buf());
+    for _ in 0..50 {
+        if !window.get_files_busy() {
+            break;
+        }
+        settle().await?;
+    }
+    if !window
+        .get_files_left_rows()
+        .iter()
+        .any(|row| row.name == "README.txt")
+    {
+        return Err("temporary local file not visible in Files".into());
+    }
+    for (index, name) in [(2, "zh"), (1, "en")] {
+        window.set_page(1);
+        save_language(window, state, index)
+            .ok_or("cannot set the workspace language")?
+            .await;
+        settle().await?;
+        if !window.get_desktop_tools() {
+            return Err("right-side desktop tools unavailable".into());
+        }
+        assert_output(window, marker)?;
+        snapshot(window, output, &format!("02-ssh-{name}"), true)?;
+        window.invoke_ai_toggle();
+        settle().await?;
+        assert_output(window, marker)?;
+        if window.get_ai_tabs().row_count() != 2 || !window.get_ai_reply().contains("CHAT-A-ONLY") {
+            return Err("reopening the AI dock lost the connected conversation".into());
+        }
+        let ai_dock = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_text().ai_title.as_str(),
+        )
+        .find(|element| {
+            let position = element.absolute_position();
+            let size = element.size();
+            position.x >= 980.0
+                && (40.0..=140.0).contains(&position.y)
+                && (320.0..=390.0).contains(&size.width)
+                && size.height >= 650.0
+                && position.x + size.width <= 1405.0
+        });
+        if ai_dock.is_none() {
+            return Err(
+                "the AI workbench is not visibly docked beside the desktop terminal".into(),
+            );
+        }
+        snapshot(window, output, &format!("06-ssh-ai-workbench-{name}"), true)?;
+        window.invoke_ai_toggle();
+        window.set_files_dock_open(true);
+        state.borrow().render(window);
+        settle().await?;
+        let file =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, "README.txt")
+                .next()
+                .ok_or("Files dock did not expose the mounted local file row")?;
+        let position = file.absolute_position();
+        let size = file.size();
+        if position.x < 900.0
+            || position.y < 40.0
+            || position.y >= 450.0
+            || size.height < 12.0
+            || position.y + size.height >= 900.0
+        {
+            return Err("Files dock row is outside the usable desktop viewport".into());
+        }
+        if name == "zh"
+            && i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+                window,
+                "测试文件.txt",
+            )
+            .next()
+            .is_none()
+        {
+            return Err("Files dock did not expose the CJK fixture filename".into());
+        }
+        snapshot(window, output, &format!("03-ssh-local-files-{name}"), true)?;
+        window.set_files_dock_open(false);
+        window.set_transfer_dock_open(true);
+        state.borrow().render(window);
+        settle().await?;
+        snapshot(window, output, &format!("04-ssh-transfers-{name}"), true)?;
+        window.set_transfer_dock_open(false);
+        window.set_page(3);
+        state.borrow().render(window);
+        settle().await?;
+        snapshot(window, output, &format!("05-settings-{name}"), false)?;
+    }
+    Ok(())
 }

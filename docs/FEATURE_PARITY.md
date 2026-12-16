@@ -9,15 +9,15 @@ Stages describe separate evidence. **Architecture** defines a contract. **Core**
 | Workflow | Shared implementation | Windows x64 | Docker Web | Android ARM64 |
 |---|---|---|---|---|
 | Profiles, trust and secrets | Core storage, vault and OS Provider | Integration for profile CRUD, SSH and Files trust, no complete credential editor | Integration for token login, tenant grants and CRUD using approved accounts | UI shell, secure remote login pending |
-| SSH, jump and tunnels | Provider with authentication, strict trust and forwarding | Integration for direct SSH, no forwarding UI | Integration for provisioned password SSH only | UI preview |
-| VT, panes and recovery | Core session runtime and Ghostty adapter | Integration for live panes, selection, search and Activity reattach | Integration for browser VT, PTY resize, live session discovery and reattach | Compact shell UI, no live VT acceptance |
+| SSH, jump and tunnels | Provider with authentication, strict trust and forwarding | Integration for direct SSH, no forwarding UI | Integration for provisioned password SSH only | UI preview; verified-loopback password transport is not wired into the APK |
+| VT, panes and recovery | Core session runtime and Ghostty adapter | Integration for live panes, selection, search and Activity reattach | Integration for browser VT, PTY resize, live session discovery and reattach | [Compact shell UI](NATIVE_SHELL.md#components), single header and key row with fixture frames; no live VT acceptance |
 | Local PTY and WSL | Provider with platform PTY selection | Integration for PowerShell and CMD, WSL deferred | — | — |
 | Local files | Provider and transfer queue | Integration for rooted desktop operations | — | Integration for picker, listing and read-only preview |
-| Remote files | Providers per table below | Integration for SFTP, single-file SCP, read-only FTP/FTPS, WebDAV and S3 with provider limits | [SFTP integration](FILES.md#docker-web-sftp) up to 4 MiB | — |
+| Remote files | Providers per table below | Integration for SFTP, single-file SCP, read-only FTP/FTPS, WebDAV and S3 with provider limits | [SFTP integration](FILES.md#docker-web-sftp) up to 4 MiB; bounded UTF-8 preview | — |
 | Database workbench | Core schema, grid, transactions and Providers | — | — | — |
 | Docker, Podman and Kubernetes | Providers, bounded logs, exec and plans | — | — | — |
 | Monitoring and diagnostics | Linux monitor and firewall Providers, scoped diagnostics | No Windows monitor or tools view | — | — |
-| AI, Skills and MCP | Core, Providers and assistant API | — | Routes only, no chat or approval UI | — |
+| AI, Skills and MCP | Core, Providers and assistant API | [Desktop chat dock](NATIVE_SHELL.md#desktop-ai-chat) for SSH-bound typed messages to a local OpenAI-compatible endpoint. No commands, tools or terminal attachments. | SSH-bound text conversations tested with a scripted model; no deployed model registry, real tools or approval UI | — |
 | RDP and VNC | Providers and optional frame adapter | Missing complete pane and trust workflow | — | — |
 | Sync, archives, themes and keybindings | Core and sync Providers | No complete configuration UI | — | — |
 | Locale and legal | Core catalogs | Integration for shell settings and license | Integration for locale and license footer | Shell UI, device checks pending |

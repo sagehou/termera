@@ -21,7 +21,12 @@ export component AppIcon inherits Rectangle {
         commands: root.name == "connections" ? "M 4 4 H 20 V 10 H 4 Z M 4 14 H 20 V 20 H 4 Z M 7 7 H 8 M 7 17 H 8 M 12 7 H 17 M 12 17 H 17" :
             root.name == "workspace" ? "M 4 4 H 20 V 20 H 4 Z M 11 4 V 20" :
             root.name == "files" ? "M 3 6 H 9 L 11 8 H 21 V 19 H 3 Z" :
+            root.name == "transfer" ? "M 3 8 H 20 L 15 3 M 21 16 H 4 L 9 21" :
+            root.name == "spark" ? "M 12 2 Q 12 12 2 12 Q 12 12 12 22 Q 12 12 22 12 Q 12 12 12 2 Z" :
+            root.name == "expand" ? "M 4 10 V 4 H 10 M 14 4 H 20 V 10 M 20 14 V 20 H 14 M 10 20 H 4 V 14" :
             root.name == "activity" ? "M 3 12 H 7 L 9 6 L 13 18 L 16 12 H 21" :
+            root.name == "appearance" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 Z M 12 3 V 21 M 16 5 V 19" :
+            root.name == "about" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 Z M 12 7 V 9 M 12 11 V 17" :
             root.name == "settings" ? "M 4 6 H 20 M 4 12 H 20 M 4 18 H 20 M 8 3 V 9 M 16 9 V 15 M 10 15 V 21" :
             root.name == "commands" ? "M 7 4 L 4 7 L 7 10 M 17 14 L 20 17 L 17 20 M 14 4 H 20 V 10 M 10 20 H 4 V 14 M 9 15 L 15 9" :
             root.name == "terminal" ? "M 5 6 L 10 11 L 5 16 M 12 17 H 20" :
@@ -50,6 +55,8 @@ export component AppButton inherits Rectangle {
     in property <string> text;
     in property <string> icon: "";
     in property <bool> primary: false;
+    in property <bool> session-tab: false;
+    in property <bool> session-live: false;
     in property <bool> selected: false;
     in property <bool> ghost: false;
     in property <bool> danger: false;
@@ -61,6 +68,8 @@ export component AppButton inherits Rectangle {
     in property <bool> take-focus: true;
     in property <int> focus-request: 0;
     in property <bool> focus-selected: true;
+    in property <length> label-size: Theme.font-body;
+    in property <int> label-weight: root.primary || root.selected ? 650 : 500;
     in property <string> accessible-name: root.text;
     out property <bool> has-focus <=> scope.has-focus;
     callback clicked();
@@ -99,8 +108,8 @@ export component AppButton inherits Rectangle {
         width: parent.width;
         height: min(parent.height, root.compact ? Theme.touch-height : root.dense ? Theme.dense-control-height : Theme.control-height);
         y: (parent.height - self.height) / 2;
-        border-radius: Theme.small-radius;
-        border-width: root.ghost && !root.selected ? 0px : 1px;
+        border-radius: root.session-tab ? 6px : Theme.small-radius;
+        border-width: (root.session-tab && !Theme.high-contrast) || (root.ghost && !root.selected) ? 0px : 1px;
         border-color: !root.enabled ? Theme.line :
             (root.primary || root.selected) ? Theme.accent :
             root.danger ? Theme.danger : Theme.control-line;
@@ -134,6 +143,15 @@ export component AppButton inherits Rectangle {
         spacing: root.text.is-empty ? 0px : 6px;
         alignment: root.centered ? center : start;
 
+        if root.session-tab: Rectangle {
+            width: 6px;
+            height: 6px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            background: root.session-live ? Theme.session-live : transparent;
+            border-width: root.session-live ? 0px : 1px;
+            border-color: Theme.faint;
+        }
         if !root.icon.is-empty: Rectangle {
             width: Theme.icon-small;
             AppIcon {
@@ -149,9 +167,10 @@ export component AppButton inherits Rectangle {
             text: root.text;
             color: root.primary ? Theme.accent-foreground :
                 root.danger ? Theme.danger :
-                (root.selected || scope.has-focus) ? Theme.accent : Theme.foreground;
-            font-size: 12px;
-            font-weight: root.primary || root.selected ? 650 : 500;
+                (root.selected || scope.has-focus) ? Theme.accent :
+                root.session-tab ? Theme.subtle : Theme.foreground;
+            font-size: root.label-size;
+            font-weight: root.session-tab ? 400 : root.label-weight;
             vertical-alignment: center;
             wrap: no-wrap;
             overflow: elide;
@@ -185,7 +204,7 @@ export component SettingComboRow inherits Rectangle {
     callback selected(int);
 
     vertical-stretch: 0;
-    min-height: root.compact ? 78px : 64px;
+    min-height: root.compact ? 112px : 64px;
 
     background: Theme.panel;
     border-color: Theme.line;
@@ -199,6 +218,7 @@ export component SettingComboRow inherits Rectangle {
             horizontal-stretch: 1;
             min-width: 0px;
             text: root.label;
+            accessible-role: none;
             color: Theme.foreground;
             font-size: Theme.font-body;
             vertical-alignment: center;
@@ -219,12 +239,14 @@ export component SettingComboRow inherits Rectangle {
         spacing: Theme.space-3;
         Text {
             text: root.label;
+            accessible-role: none;
             color: Theme.foreground;
             font-size: Theme.font-body;
             wrap: word-wrap;
         }
         ComboBox {
             width: 100%;
+            height: Theme.touch-height;
             accessible-label: root.label;
             model: root.model;
             current-index <=> root.current-index;

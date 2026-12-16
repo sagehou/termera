@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ask, available, bindTarget, closeChat, openChat } from '../src/assistant-client.ts';
+
+const a = {id:'server-001', name:'production'};
+const b = {id:'server-002', name:'production'};
+const pinned = bindTarget('user','server-',a);
+const root = 'sessions/server-001/assistant/';
+
+test('binding does not follow tab focus, profile name, login or process restart', () => {
+  assert.equal(available(pinned,'user','server-',[b,a]), true);
+  assert.equal(available(pinned,'user','server-',[b]), false);
+  assert.equal(available(pinned,'other','server-',[a]), false);
+  assert.equal(available(pinned,'user','new-',[a]), false);
+  assert.throws(() => bindTarget('user','new-',a));
+  assert.throws(() => bindTarget('user','server-',{id:'server-../sessions',name:'test'}));
+  assert.throws(() => { pinned.id = b.id; });
+});
+
+test('only explicit text reaches a bound run, final answer replaces partial deltas', async () => {
+  const sent = [];
+  const queue = [
+    {id:'12',model:'model'},
+    {run:'21'},
+    {events:[{kind:'text',text:'part'}],next:'4'},
+    {events:[{kind:'completed',text:'partial'}],finished:true,next:'5'},
+    {},
+  ];
+  const request = async (path,signal,body,method) => {
+    assert.equal(signal.aborted,false);
+    sent.push([path,body,method]);
+    return Response.json(queue.shift());
+  };
+  const signal = new AbortController().signal;
+  const info = await openChat(request,pinned,signal);
+  assert.deepEqual(info,{id:'12',model:'model'});
+  const updates = [];
+  assert.equal(await ask(request,pinned,info.id,'explicit\nonly',signal,v=>updates.push(v)), '');
+  assert.deepEqual(updates,['part','partial']);
+  await closeChat(request,pinned,info.id);
+  assert.deepEqual(sent,[
+    [root + 'conversations',{},undefined],
+    [root + 'runs',{conversation:'12',text:'explicit\nonly'},undefined],
+    [root + 'runs/21?after=0',undefined,undefined],
+    [root + 'runs/21?after=4',undefined,undefined],
+    [root + 'conversations/12',undefined,'DELETE'],
+  ]);
+});
+
+test('stop during submission still cancels the accepted run; no replay or terminal side effects', async () => {
+  const controller = new AbortController();
+  const calls = [];
+  const request = async (path,signal) => {
+    calls.push(path);
+    controller.abort();
+    assert.equal(signal.aborted,false);
+    return Response.json({run:'31'});
+  };
+  await assert.rejects(ask(request,pinned,'7','question',controller.signal,assert.fail),{name:'AbortError'});
+  assert.deepEqual(calls,[root+'runs',root+'runs/31/cancel']);
+});
+
+test('untrusted approval events, malformed IDs and oversized input fail closed', async () => {
+  const calls = [];
+  const request = async path => {
+    calls.push(path);
+    return Response.json(path.endsWith('/runs') ? {run:'22'} : {events:[{kind:'approval',plan:{id:'1'}}]});
+  };
+  const signal = new AbortController().signal;
+  await assert.rejects(ask(request,pinned,'1','x'.repeat(8193),signal,assert.fail));
+  await assert.rejects(ask(request,pinned,'../','test',signal,assert.fail));
+  await assert.rejects(ask(request,pinned,'1','question',signal,assert.fail));
+  assert.deepEqual(calls,[root+'runs',root+'runs/22?after=0',root+'runs/22/cancel']);
+});

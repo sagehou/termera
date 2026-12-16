@@ -91,7 +91,14 @@ use tokio_util::sync::CancellationToken;
 #[path = "visual_smoke.rs"]
 mod visual_smoke;
 
+#[cfg(not(target_os = "android"))]
+#[path = "ai_dock.rs"]
+mod ai_dock;
+
 slint::include_modules!();
+#[cfg(all(test, feature = "shell-tests", not(target_os = "android")))]
+#[path = "phone_tests.rs"]
+mod phone_tests;
 
 /// Android has no PTY or SSH adapter in this shell yet, so it advertises no
 /// terminal capability instead of opening a preview session that cannot reach
@@ -191,6 +198,8 @@ struct Shell {
     profiles: Vec<AvailableConnection>,
     recent: Vec<ConnectionId>,
     workspace: Workspace,
+    #[cfg(not(target_os = "android"))]
+    ai: ai_dock::Workbench,
     split: Option<SplitDirection>,
     confirmation: Option<SessionId>,
     commands: Vec<Command>,
@@ -301,11 +310,33 @@ impl Shell {
 
     fn render(&self, window: &ShellWindow) {
         let message = |key| self.message(key);
+        #[cfg(target_os = "windows")]
+        window.set_interface_font_family(windows_interface_font(self.text.language()).into());
+        window.set_ai_labels(AiStrings {
+            title: message("native-ai-title"),
+            new_chat: message("web-ai-new"),
+            close_chat: message("web-ai-close"),
+            confirm: message("web-ai-confirm"),
+            cancel: message("shell-cancel"),
+            close: message("native-ai-hide"),
+            jump: message("native-ai-jump"),
+            user: message("web-ai-you"),
+            history: message("native-ai-history"),
+            privacy: message("web-ai-privacy"),
+            prompt: message("web-ai-prompt"),
+            send: message("terminal-send"),
+            stop: message("web-ai-stop"),
+            model: message("native-ai-model"),
+        });
         window.set_text(ShellStrings {
             commands: message("shell-commands"),
             search_commands: message("shell-search-commands"),
             no_commands: message("shell-no-commands"),
             connections: message("shell-connections"),
+            hosts: message("shell-hosts"),
+            find_hosts: message("shell-find-hosts"),
+            operations_workspace: message("shell-operations-workspace"),
+            local_workspace: message("shell-local-workspace"),
             workspace: message("shell-workspace"),
             activity: message("shell-activity"),
             settings: message("settings-title"),
@@ -344,6 +375,9 @@ impl Shell {
             clear_connection_filters: message("workspace-clear-search"),
             back_to_connections: message("workspace-back-connections"),
             session_actions: message("workspace-session-actions"),
+            transfer_title: message("web-transfer-title"),
+            transfer_empty: message("web-transfer-empty"),
+            ai_title: message("native-ai-title"),
             no_panes: message("shell-no-panes"),
             no_activity: message("shell-no-activity"),
             create_connection: message("shell-create-connection"),
@@ -373,6 +407,7 @@ impl Shell {
             access_key: message("shell-access-key"),
             insecure_ftp: message("shell-insecure-ftp"),
             language: message("language-label"),
+            fallback_language: message("language-fallback"),
             legal: message("shell-legal"),
             license_text: message("shell-license-text"),
             about_copyright: message("shell-copyright"),
@@ -415,6 +450,8 @@ impl Shell {
                     .map_or(0, |index| index + 1)
             }
         };
+        window.set_fallback_labels(model(choices[1..].iter().cloned()));
+        window.set_selected_fallback(fallback_index(&self.text));
         window.set_language_labels(model(choices));
         window.set_selected_language(language_index);
         let mut group_labels = vec![message("shell-all-groups")];
@@ -431,6 +468,7 @@ impl Shell {
             message("shell-theme-system"),
             message("shell-theme-light"),
             message("shell-theme-dark"),
+            message("shell-theme-high-contrast"),
         ]));
         // Only shells this host can actually start are offered; the label
         // order is the same order `shell_choice` reads back.
@@ -588,12 +626,30 @@ impl Shell {
     }
 
     fn render_workspace(&self, window: &ShellWindow) {
+        #[cfg(not(target_os = "android"))]
+        ai_dock::render(window, self);
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        if window.get_page() != WINDOW_FILES && window.get_files_dock_open() {
+        if window.get_desktop_tools()
+            && (window.get_files_dock_open() || window.get_transfer_dock_open())
+        {
             files_view::render(window, self);
         }
         window
             .set_connections(self.connection_model(window, window.get_connection_query().as_str()));
+        window.set_tab_info(model(self.workspace.tabs().map(|id| {
+            let session = self.workspace.session(id);
+            let state = session.map_or(SessionState::Closed, |session| self.session_state(session));
+            SessionTabInfo {
+                suffix: self
+                    .workspace
+                    .session_ordinal(id)
+                    .map_or_else(SharedString::default, |ordinal| {
+                        format!(" #{ordinal}").into()
+                    }),
+                live: state == SessionState::Active,
+                state_label: self.session_state_label(state),
+            }
+        })));
         window.set_tab_labels(model(self.workspace.tabs().map(|id| self.session_name(id))));
         window.set_active_tab(self.workspace.selected_tab().map_or(-1, |tab| tab as i32));
         let panes = self.workspace.pane_layout(false);
@@ -603,18 +659,19 @@ impl Shell {
                 .map(|item| self.session_name(item.pane.session)),
         ));
         window.set_pane_ids(model(panes.iter().map(|item| item.pane.id as i32)));
-        window.set_active_pane(
-            panes
-                .iter()
-                .position(|item| item.active)
-                .map_or(-1, |index| index as i32),
-        );
-        window.set_active_pane_id(
-            panes
-                .iter()
-                .find(|item| item.active)
-                .map_or(-1, |item| item.pane.id as i32),
-        );
+        let active = panes.iter().position(|item| item.active);
+        window.set_active_pane(active.map_or(-1, |index| index as i32));
+        window.set_active_pane_id(active.map_or(-1, |index| panes[index].pane.id as i32));
+        // A filtered library row may have a different index than its source profile.
+        // Keep the editor's selection independent of the focused workspace pane.
+        let active_profile = active
+            .and_then(|index| self.workspace.session(panes[index].pane.session))
+            .and_then(|session| {
+                self.profiles
+                    .iter()
+                    .position(|item| item.profile.id() == session.connection_id)
+            });
+        window.set_workspace_host_source(active_profile.map_or(-1, |index| index as i32));
         let visible_panes = self.workspace.pane_layout(window.get_compact());
         #[cfg(feature = "terminal")]
         window.set_terminal_pane_count(
@@ -1377,33 +1434,60 @@ fn save_language(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint:
     task.ok()
 }
 
+// English chrome still renders user-authored CJK host groups and AI replies.
+// The Windows software backend can silently omit these glyphs without an
+// explicit CJK-capable UI font. Keep the other locales' font choices intact.
+#[cfg(target_os = "windows")]
+fn windows_interface_font(language: &str) -> &'static str {
+    static HAS_YAHEI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if matches!(language, "en" | "zh-Hans")
+        && *HAS_YAHEI.get_or_init(|| {
+            std::env::var_os("WINDIR").is_some_and(|directory| {
+                Path::new(&directory)
+                    .join("Fonts")
+                    .join("msyh.ttc")
+                    .is_file()
+            })
+        })
+    {
+        "Microsoft YaHei"
+    } else {
+        ""
+    }
+}
+
 fn theme_index(theme: UiTheme) -> i32 {
     match theme {
         UiTheme::System => 0,
         UiTheme::Light => 1,
-        UiTheme::Dark | UiTheme::HighContrast => 2,
+        UiTheme::Dark => 2,
+        UiTheme::HighContrast => 3,
     }
+}
+
+fn native_settings_default(windows: bool) -> Result<SettingsDocument, Error> {
+    let defaults = SettingsDocument::default();
+    if !windows {
+        return Ok(defaults);
+    }
+    let appearance = AppearanceSettings::new(
+        UiTheme::Dark,
+        defaults.appearance().terminal_theme().clone(),
+        defaults.appearance().background().clone(),
+    )?;
+    SettingsDocument::new(
+        appearance,
+        defaults.keybindings().clone(),
+        defaults.locale_fallback().to_owned(),
+    )
 }
 
 fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::JoinHandle<()>> {
     if window.get_busy() {
         return None;
     }
-    let theme = match index {
-        0 => UiTheme::System,
-        1 => UiTheme::Light,
-        2 => UiTheme::Dark,
-        _ => return None,
-    };
-    let (store, owner, settings, previous) = {
-        let state = state.borrow();
-        (
-            state.store.clone(),
-            state.owner,
-            state.settings.clone(),
-            theme_index(state.settings.appearance().theme()),
-        )
-    };
+    let theme = *UiTheme::ALL.get(usize::try_from(index).ok()?)?;
+    let settings = state.borrow().settings.clone();
     let appearance = AppearanceSettings::new(
         theme,
         settings.appearance().terminal_theme().clone(),
@@ -1416,7 +1500,43 @@ fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::Jo
         settings.locale_fallback().to_owned(),
     )
     .ok()?;
+    save_preferences(window, state, updated, "shell-theme-save-error")
+}
 
+fn fallback_index(text: &Translations) -> i32 {
+    supported_languages()
+        .position(|tag| tag == text.fallback_language())
+        .and_then(|index| i32::try_from(index).ok())
+        .unwrap_or_default()
+}
+
+fn save_fallback(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::JoinHandle<()>> {
+    if window.get_busy() {
+        return None;
+    }
+    let tag = supported_languages().nth(usize::try_from(index).ok()?)?;
+    let settings = state.borrow().settings.clone();
+    let updated = SettingsDocument::new(
+        settings.appearance().clone(),
+        settings.keybindings().clone(),
+        tag.to_owned(),
+    )
+    .ok()?;
+    save_preferences(window, state, updated, "locale-save-error")
+}
+
+// Both editors replace the same owner-scoped document. Disable both until the
+// transaction completes, then render the committed values (including rollback).
+fn save_preferences(
+    window: &ShellWindow,
+    state: &Gui,
+    updated: SettingsDocument,
+    error_key: &'static str,
+) -> Option<slint::JoinHandle<()>> {
+    let (store, owner) = {
+        let state = state.borrow();
+        (state.store.clone(), state.owner)
+    };
     window.set_busy(true);
     let weak = window.as_weak();
     let gui = state.clone();
@@ -1426,18 +1546,21 @@ fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::Jo
         window.set_busy(false);
         let mut state = gui.borrow_mut();
         if result.is_ok() {
+            state.text.set_fallback(Some(updated.locale_fallback()));
             state.settings = updated;
             window.set_status(SharedString::default());
         } else {
-            window.invoke_apply_theme(previous);
-            window.set_status(state.message("shell-theme-save-error"));
+            window.set_status(state.message(error_key));
         }
+        window.invoke_apply_theme(theme_index(state.settings.appearance().theme()));
+        state.render(&window);
     });
     if task.is_err() {
         window.set_busy(false);
-        window.invoke_apply_theme(previous);
         let state = state.borrow();
-        window.set_status(state.message("shell-theme-save-error"));
+        window.invoke_apply_theme(theme_index(state.settings.appearance().theme()));
+        state.render(window);
+        window.set_status(state.message(error_key));
     }
     task.ok()
 }
@@ -1782,6 +1905,8 @@ fn bind(window: &ShellWindow, state: &Gui) {
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     files_view::bind(window, state);
+    #[cfg(not(target_os = "android"))]
+    ai_dock::bind(window, state);
     #[cfg(target_os = "android")]
     android_files::bind(window, state);
 
@@ -2052,54 +2177,57 @@ fn bind(window: &ShellWindow, state: &Gui) {
         window.set_page(0);
     });
     bind!(on_active_files_requested, |window, state| {
+        window.set_ai_dock_open(false);
+        if window.get_desktop_tools() {
+            window.set_transfer_dock_open(false);
+            if window.get_files_dock_open() {
+                window.set_files_dock_open(false);
+                return;
+            }
+            window.set_files_dock_open(true);
+        }
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
+            // A mounted peer, pending login, edit or transfer belongs to its original
+            // endpoint. Switching the selected terminal must not silently retarget it.
             let connection = state.borrow().active_connection();
-            let remote = connection.and_then(|id| {
-                state
-                    .borrow()
-                    .profiles
-                    .iter()
-                    .find(|item| item.profile.id() == id)
-                    .map(|item| {
-                        matches!(
+            if window.get_page() == WINDOW_WORKSPACE
+                && window.get_files_remote_peer().is_empty()
+                && !window.get_files_busy()
+                && !window.get_files_remote_open()
+                && !window.get_files_edit_root()
+                && !window.get_files_preview_open()
+                && window.get_files_entry_action() == 0
+                && let Some(id) = connection
+                && state.borrow().profiles.iter().any(|item| {
+                    item.profile.id() == id
+                        && matches!(
                             item.profile.target(),
                             ConnectionTarget::Ssh { .. }
                                 | ConnectionTarget::Ftp { .. }
                                 | ConnectionTarget::WebDav { .. }
                                 | ConnectionTarget::S3 { .. }
                         )
-                    })
-            });
-            if remote == Some(true)
-                && let Some(id) = connection
+                })
             {
-                if window.get_files_dock_open() {
-                    window.set_files_dock_open(false);
-                    return;
-                }
-                if !window.get_files_mounted() || window.get_files_remote_profile().is_empty() {
-                    files_view::select_remote(&window, state, id);
-                    return;
-                }
-                window.set_files_dock_open(true);
+                files_view::select_remote(&window, state, id);
+                return;
+            }
+            if window.get_desktop_tools() {
+                files_view::render(&window, &state.borrow());
                 return;
             }
         }
         window.set_page(WINDOW_FILES);
-    });
-    bind!(on_files_dock_toggle, |window, state| {
-        window.set_files_dock_open(!window.get_files_dock_open());
-        if window.get_files_dock_open() {
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-            state.borrow().render_workspace(&window);
-        }
     });
     bind!(on_files_dock_open_full, |window, _state| {
         window.set_page(WINDOW_FILES);
     });
     bind!(on_language_selected, |window, state, index| {
         let _ = save_language(&window, state, index);
+    });
+    bind!(on_fallback_selected, |window, state, index| {
+        let _ = save_fallback(&window, state, index);
     });
     bind!(on_theme_selected, |window, state, index| {
         let _ = save_theme(&window, state, index);
@@ -2115,6 +2243,12 @@ fn bind(window: &ShellWindow, state: &Gui) {
             .nth(usize_index(index));
         window.invoke_close_commands();
         match selected {
+            Some(Command::Page(3)) => window.invoke_open_settings(),
+            Some(Command::Page(WINDOW_FILES)) if window.get_desktop_tools() => {
+                if !window.get_files_dock_open() {
+                    window.invoke_open_files_tool();
+                }
+            }
             Some(Command::Page(page)) => window.set_page(page),
             Some(Command::Open(id, capability)) => start(&window, state, id, capability),
             Some(Command::Session(id)) => with_action(&window, state, |shell| {
@@ -2300,13 +2434,15 @@ fn launch(
         tenant_id: TenantId::new(1)?,
         user_id: UserId::new(1)?,
     };
+    let use_fixture = mode == RunMode::Smoke
+        || (mode == RunMode::Visual && std::env::var_os("TERMERA_VISUAL_LOOPBACK").is_none());
     // Saved host keys and credentials are the same owner-scoped services the
     // Files workspace already uses, so a terminal never bypasses trust checks.
     #[cfg(all(
         feature = "terminal",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))]
-    let (terminals, sessions) = if mode == RunMode::Normal {
+    let (terminals, sessions) = if !use_fixture {
         // A real shell: the owner's saved host keys and OS credential vault.
         let connector = Arc::new(TerminalConnector::default());
         Terminals::new(runtime.handle().clone(), connector)?
@@ -2328,9 +2464,16 @@ fn launch(
     });
     let app = Application::new(store.clone(), sessions);
     let initial = runtime.block_on(app.locale_preference(Shell::request(owner)))?;
-    let initial_settings = runtime.block_on(store.settings(Shell::request(owner)))?;
+    let initial_settings = runtime.block_on(store.settings_or(
+        Shell::request(owner),
+        native_settings_default(cfg!(target_os = "windows"))?,
+    ))?;
     let environment = languages();
-    let mut text = Translations::new(&initial, environment.iter().map(String::as_str))?;
+    let mut text = Translations::new_with_fallback(
+        &initial,
+        environment.iter().map(String::as_str),
+        Some(initial_settings.locale_fallback()),
+    )?;
     text.set_pseudo(std::env::var_os("TERMERA_PSEUDO_LOCALE").is_some());
     let profiles = runtime.block_on(app.list_connections(Shell::request(owner)))?;
     let recent = runtime
@@ -2339,6 +2482,14 @@ fn launch(
         .map(|entry| entry.profile)
         .collect();
     let window = ShellWindow::new()?;
+    // Slint software rendering may fall back to the proportional UI face for
+    // the generic monospace alias. Use the Windows face only when present.
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("WINDIR")
+        .is_some_and(|root| Path::new(&root).join("Fonts").join("consola.ttf").is_file())
+    {
+        window.set_terminal_font_family("Consolas".into());
+    }
     window.set_files_supported(cfg!(any(
         target_os = "android",
         target_os = "linux",
@@ -2361,6 +2512,8 @@ fn launch(
         preference: initial,
         preferred_languages: Box::new(languages),
         workspace: Workspace::new(owner),
+        #[cfg(not(target_os = "android"))]
+        ai: ai_dock::Workbench::new(runtime.handle().clone()),
         split: None,
         confirmation: None,
         commands: Vec::new(),
@@ -2381,7 +2534,7 @@ fn launch(
         ))]
         zmodem: None,
     };
-    if mode != RunMode::Normal {
+    if use_fixture {
         let session = runtime.block_on(async {
             let id = ConnectionId::new(1)?;
             let profile = ConnectionProfile::new(
@@ -2478,6 +2631,14 @@ pub fn run_desktop(smoke: bool) -> Result<(), Box<dyn StdError>> {
     not(target_os = "android")
 ))]
 pub fn run_visual_smoke() -> Result<(), Box<dyn StdError>> {
+    if std::env::var_os("TERMERA_VISUAL_LOOPBACK").is_some() {
+        // Use the actual winit backend, not the deterministic testing backend.
+        return launch(
+            Path::new(":memory:"),
+            crate::preferred_languages,
+            RunMode::Visual,
+        );
+    }
     let backend = i_slint_backend_testing::TestingBackend::new(
         i_slint_backend_testing::TestingBackendOptions {
             threading: true,
@@ -2627,6 +2788,31 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
     let stored = store.settings(Shell::request(owner)).await?;
     assert_eq!(stored.appearance().theme(), UiTheme::Light);
     assert_eq!(stored.appearance().terminal_theme(), &terminal_theme);
+    let previous_fallback = fallback_index(&state.borrow().text);
+    let chinese = supported_languages()
+        .position(|tag| tag == "zh-Hans")
+        .unwrap();
+    save_fallback(window, state, i32::try_from(chinese)?)
+        .ok_or("unable to change fallback")?
+        .await;
+    assert_eq!(state.borrow().text.fallback_language(), "zh-Hans");
+    assert_eq!(state.borrow().settings.appearance(), stored.appearance());
+    assert_eq!(
+        app.locale_preference(Shell::request(owner)).await?.tag(),
+        None
+    );
+    window.invoke_apply_theme(3);
+    save_theme(window, state, 3)
+        .ok_or("unable to select high contrast")?
+        .await;
+    let committed = store.settings(Shell::request(owner)).await?;
+    assert_eq!(committed.appearance().theme(), UiTheme::HighContrast);
+    assert_eq!(committed.appearance().terminal_theme(), &terminal_theme);
+    assert_eq!(committed.locale_fallback(), "zh-Hans");
+    assert_eq!(committed.keybindings(), stored.keybindings());
+    save_fallback(window, state, previous_fallback)
+        .ok_or("unable to restore fallback")?
+        .await;
     window.invoke_apply_theme(0);
     save_theme(window, state, 0)
         .ok_or("unable to restore the system interface theme")?
@@ -3508,10 +3694,8 @@ mod tests {
         window
             .window()
             .set_size(slint::LogicalSize::new(1120.0, 740.0));
-        ElementHandle::find_by_accessible_label(&window, "Files")
-            .next()
-            .expect("files navigation button")
-            .invoke_accessible_default_action();
+        // The expanded Files page remains available for dual-pane transfers.
+        window.set_page(WINDOW_FILES);
         assert_eq!(window.get_page(), WINDOW_FILES);
         assert_eq!(
             ElementHandle::find_by_accessible_label(&window, "Folder entries").count(),
@@ -4446,13 +4630,160 @@ mod tests {
     }
 
     #[test]
+    fn fresh_windows_uses_graphite_without_changing_terminal_or_other_defaults() {
+        let system = SettingsDocument::default();
+        let windows = native_settings_default(true).unwrap();
+        assert_eq!(windows.appearance().theme(), UiTheme::Dark);
+        assert_eq!(
+            windows.appearance().terminal_theme(),
+            system.appearance().terminal_theme()
+        );
+        assert_eq!(
+            windows.appearance().background(),
+            system.appearance().background()
+        );
+        assert_eq!(windows.keybindings(), system.keybindings());
+        assert_eq!(windows.locale_fallback(), system.locale_fallback());
+        assert_eq!(native_settings_default(false).unwrap(), system);
+    }
+
+    #[test]
     fn native_theme_choices_preserve_the_system_light_dark_contract() {
         assert_eq!(theme_index(UiTheme::System), 0);
         assert_eq!(theme_index(UiTheme::Light), 1);
         assert_eq!(theme_index(UiTheme::Dark), 2);
-        // The existing persisted high-contrast value remains valid. The native
-        // editor currently presents it as dark until its dedicated UI lands.
-        assert_eq!(theme_index(UiTheme::HighContrast), 2);
+        assert_eq!(theme_index(UiTheme::HighContrast), 3);
+        for (index, theme) in UiTheme::ALL.into_iter().enumerate() {
+            assert_eq!(theme_index(theme), i32::try_from(index).unwrap());
+        }
+    }
+
+    #[test]
+    fn desktop_masthead_keeps_grouped_hosts_and_settings_in_the_left_panel() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            hosts: "Hosts".into(),
+            find_hosts: "Find hosts".into(),
+            settings: "Settings".into(),
+            workspace: "Workspace".into(),
+            ..Default::default()
+        });
+        window.set_connections(model([ConnectionRow {
+            title: "Grouped SSH profile".into(),
+            endpoint: "server.example".into(),
+            group: "Production".into(),
+            protocol: "SSH".into(),
+            terminal: true,
+            ..Default::default()
+        }]));
+        window.set_tab_labels(model(["Production".into(), "Staging".into()]));
+        window.set_active_tab(0);
+        window.set_page(WINDOW_WORKSPACE);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1440.0, 900.0));
+        assert_eq!(window.get_sidebar_width(), 218.);
+        let hosts = ElementHandle::find_by_accessible_label(&window, "Hosts")
+            .next()
+            .expect("desktop hosts heading");
+        let title_position = hosts.absolute_position();
+        assert!(title_position.x < 50. && (48.0..95.0).contains(&title_position.y));
+        let row = ElementHandle::find_by_accessible_label(
+            &window,
+            "Grouped SSH profile · server.example",
+        )
+        .next()
+        .expect("grouped host in the desktop sidebar");
+        assert_eq!(row.size().height, 79.);
+        let position = row.absolute_position();
+        assert!(position.x >= 16. && position.x + row.size().width <= 227.);
+        assert!((120.0..210.0).contains(&position.y));
+        let search = ElementHandle::find_by_accessible_label(&window, "Find hosts")
+            .next()
+            .expect("desktop host search");
+        search.set_accessible_value("server");
+        assert_eq!(window.get_connection_query(), "server");
+        assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+        let settings = ElementHandle::find_by_accessible_label(&window, "Settings")
+            .filter(|item| item.accessible_enabled() == Some(true))
+            .collect::<Vec<_>>();
+        assert_eq!(settings.len(), 1);
+        let footer = settings[0].absolute_position();
+        assert!(footer.x < 50. && footer.y > 790.);
+        settings[0].invoke_accessible_default_action();
+        assert!(window.get_desktop_settings());
+    }
+
+    #[test]
+    fn desktop_hosts_offer_one_create_action_and_reset_stale_drafts() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            create_connection: "Create connection".into(),
+            local_shell: "Local shell".into(),
+            search_connections: "Find saved hosts".into(),
+            ..Default::default()
+        });
+        window.set_shell_labels(model(["PowerShell".into()]));
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+
+        let create = ElementHandle::find_by_accessible_label(&window, "Create connection")
+            .filter(|item| item.accessible_enabled() == Some(true))
+            .collect::<Vec<_>>();
+        assert_eq!(create.len(), 1);
+        window.set_address_input("old.example".into());
+        window.set_form_protocol(4);
+        create[0].invoke_accessible_default_action();
+        assert!(window.get_creating());
+        assert_eq!(window.get_form_protocol(), 0);
+        assert_eq!(window.get_address_input(), "");
+
+        window.set_creating(false);
+        ElementHandle::find_by_accessible_label(&window, "Local shell")
+            .next()
+            .expect("local profile action")
+            .invoke_accessible_default_action();
+        assert!(window.get_creating());
+        assert_eq!(window.get_form_protocol(), 4);
+    }
+
+    #[test]
+    fn workspace_host_highlight_follows_the_pane_without_changing_the_filtered_editor() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_connections(model([ConnectionRow {
+            source_index: 7,
+            title: "Filtered SSH".into(),
+            endpoint: "server.example".into(),
+            protocol: "SSH".into(),
+            terminal: true,
+            ..Default::default()
+        }]));
+        window.set_tab_labels(model(["Production".into(), "Staging".into()]));
+        window.set_page(WINDOW_WORKSPACE);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1440.0, 900.0));
+        let checked = || {
+            ElementHandle::find_by_accessible_label(&window, "Filtered SSH · server.example")
+                .next()
+                .expect("filtered host")
+                .accessible_checked()
+        };
+        window.set_workspace_host_source(2);
+        assert_eq!(checked(), Some(false));
+        window.set_workspace_host_source(7);
+        assert_eq!(checked(), Some(true));
+        window.set_workspace_host_source(-1);
+        assert_eq!(checked(), Some(false));
+        window.set_page(0);
+        assert_eq!(checked(), Some(true));
     }
 
     #[test]
@@ -4502,9 +4833,161 @@ mod tests {
     }
 
     #[test]
+    fn desktop_tools_preserve_the_workspace_and_share_real_transfer_actions() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
+        window.set_files_title("Files".into());
+        window.set_text(ShellStrings {
+            open_files: "Open files".into(),
+            transfer_title: "Transfers".into(),
+            files_open_full: "Expand files".into(),
+            ..Default::default()
+        });
+        window.set_file_strings(FileStrings {
+            entries: "Folder entries".into(),
+            cancel: "Cancel copy".into(),
+            ..Default::default()
+        });
+        window.set_files_local_mounted(true);
+        window.set_files_mounted(true);
+        window.set_files_left_rows(model([FileRow {
+            name: "dock-fixture.txt".into(),
+            ..Default::default()
+        }]));
+        window.set_tab_labels(model(["Production".into()]));
+        window.set_active_tab(0);
+        window.set_page(WINDOW_WORKSPACE);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1440.0, 900.0));
+        let weak = window.as_weak();
+        window.on_active_files_requested(move || {
+            let window = weak.unwrap();
+            window.set_files_dock_open(!window.get_files_dock_open());
+        });
+        let cancelled = Rc::new(std::cell::Cell::new(false));
+        let flag = cancelled.clone();
+        window.on_files_cancel(move || flag.set(true));
+        let click = |name: &str| {
+            ElementHandle::find_by_accessible_label(&window, name)
+                .next()
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .invoke_accessible_default_action();
+        };
+        click("Open files");
+        assert!(window.get_desktop_tools());
+        assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+        assert_eq!(window.get_tool_width(), 356.);
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "Folder entries").count(),
+            1
+        );
+        let visible_file = ElementHandle::find_by_accessible_label(&window, "dock-fixture.txt")
+            .next()
+            .expect("visible mounted file in the desktop dock");
+        let position = visible_file.absolute_position();
+        let size = visible_file.size();
+        assert!(
+            position.x > 950. && position.y < 450. && position.y + size.height < 900.,
+            "file row outside the dock viewport: {position:?} {size:?}",
+        );
+        assert!(size.height >= 12.);
+        let selected = Rc::new(std::cell::Cell::new(None));
+        let selected_by_pointer = selected.clone();
+        window.on_files_select(move |side, row| selected_by_pointer.set(Some((side, row))));
+        visible_file.mock_single_click(slint::platform::PointerEventButton::Left);
+        assert_eq!(selected.get(), Some((0, 0)));
+        window.set_files_copying(true);
+        click("Transfers");
+        assert!(!window.get_files_dock_open() && window.get_transfer_dock_open());
+        assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+        assert!(!cancelled.get());
+        click("Cancel copy");
+        assert!(cancelled.get());
+        click("Open files");
+        assert!(!window.get_transfer_dock_open() && window.get_files_dock_open());
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(999.0, 740.0));
+        assert!(!window.get_desktop_tools());
+        assert_eq!(window.get_tool_width(), 0.);
+        assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+    }
+
+    #[test]
+    fn desktop_tabs_distinguish_instances_and_keep_input_on_one_row() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            new_tab: "New session".into(),
+            capture_terminal: "Capture input".into(),
+            terminal_select: "Select text".into(),
+            terminal_find: "Find text".into(),
+            ..Default::default()
+        });
+        window.set_tab_labels(model(["atlas-prod".into(), "atlas-prod".into()]));
+        window.set_tab_info(model([" #1", " #2"].map(|suffix| SessionTabInfo {
+            suffix: suffix.into(),
+            live: true,
+            state_label: "Active".into(),
+        })));
+        window.set_active_tab(0);
+        window.set_pane_labels(model(["atlas-prod".into()]));
+        window.set_pane_ids(model([1]));
+        window.set_active_pane(0);
+        window.set_active_pane_id(1);
+        window.set_panes(model([PaneRow {
+            title: "atlas-prod".into(),
+            id: 1,
+            active: true,
+            width_ratio: 1.,
+            height_ratio: 1.,
+            terminal_frames: model([TerminalFrame::default()]),
+            ..Default::default()
+        }]));
+        window.set_page(WINDOW_WORKSPACE);
+        window.set_files_dock_open(true);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1440., 900.));
+        let button = |name: &str| {
+            ElementHandle::find_by_accessible_label(&window, name)
+                .next()
+                .unwrap_or_else(|| panic!("missing {name}"))
+        };
+        let first = button("atlas-prod #1");
+        let second = button("atlas-prod #2");
+        assert!(first.absolute_position().x < second.absolute_position().x);
+        let gap = button("New session").absolute_position().x
+            - second.absolute_position().x
+            - second.size().width;
+        assert!(
+            (0.0..=12.0).contains(&gap),
+            "New tab too far from the sessions: {gap}"
+        );
+        let capture = button("Capture input").absolute_position();
+        assert!(
+            capture.y > 845.0,
+            "Unexpected stacked desktop toolbar: {capture:?}"
+        );
+        for name in ["Select text", "Find text"] {
+            assert_eq!(button(name).absolute_position().y, capture.y);
+        }
+        let switched = Rc::new(std::cell::Cell::new(None));
+        let target = switched.clone();
+        window.on_tab_selected(move |tab| target.set(Some(tab)));
+        second.mock_single_click(PointerEventButton::Left);
+        assert_eq!(switched.get(), Some(1));
+    }
+
+    #[test]
     fn workspace_file_action_targets_the_active_connection() {
         i_slint_backend_testing::init_no_event_loop();
         let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
         window.set_text(ShellStrings {
             open_files: "Open files".into(),
             ..Default::default()
@@ -4524,6 +5007,73 @@ mod tests {
             .expect("workspace file action")
             .invoke_accessible_default_action();
         assert!(requested.get());
+    }
+
+    #[test]
+    fn desktop_settings_groups_keep_the_previous_workspace_and_compact_selectors() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            workspace: "Workspace".into(),
+            settings: "Settings".into(),
+            general: "General".into(),
+            appearance: "Appearance".into(),
+            language: "Language".into(),
+            fallback_language: "Fallback language for missing translations".into(),
+            theme: "Interface theme".into(),
+            legal: "About and legal".into(),
+            license_text: "License".into(),
+            ..Default::default()
+        });
+        window.set_theme_labels(model([
+            "System".into(),
+            "Light".into(),
+            "Dark".into(),
+            "High contrast".into(),
+        ]));
+        window.set_language_labels(model(["System".into(), "English".into()]));
+        window.set_fallback_labels(model(["English".into()]));
+        window.set_tab_labels(model(["Fixture".into()]));
+        window.set_page(WINDOW_WORKSPACE);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+        let control = |label: &str| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap_or_else(|| panic!("missing {label}"))
+        };
+        let settings = control("Settings");
+        assert!(settings.absolute_position().x < 176.0);
+        assert!(settings.absolute_position().y > 640.0);
+        settings.invoke_accessible_default_action();
+        assert!(window.get_desktop_settings());
+        assert_eq!(window.get_settings_section(), 0);
+        control("Fallback language for missing translations");
+        control("Appearance").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 1);
+        control("Interface theme");
+        window.invoke_apply_theme(3);
+        assert_eq!(window.get_selected_theme(), 3);
+        control("About and legal").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 2);
+        control("License");
+        control("Workspace").invoke_accessible_default_action();
+        assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+        window.invoke_open_settings();
+        assert_eq!(window.get_settings_section(), 0);
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(320.0, 660.0));
+        assert!(!window.get_desktop_settings());
+        assert!(
+            control("Fallback language for missing translations")
+                .size()
+                .height
+                >= 48.0
+        );
+        control("Interface theme");
     }
 
     #[test]

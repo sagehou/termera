@@ -2321,22 +2321,22 @@ export component FileWorkspace inherits Rectangle {
             if root.compact && root.left-mounted && !root.single-pane: HorizontalLayout {
                 spacing: Theme.small-gap;
 
-                Button {
+                AppButton {
                     horizontal-stretch: 1;
                     min-width: 0px;
                     text: root.file-strings.left-pane;
-                    primary: root.active-side == 0;
+                    selected: root.active-side == 0;
                     min-height: Theme.touch-height;
                     enabled: root.interactive;
                     accessible-description: root.left-path;
                     clicked => { root.switch-side(0); }
                 }
 
-                Button {
+                AppButton {
                     horizontal-stretch: 1;
                     min-width: 0px;
                     text: root.file-strings.right-pane;
-                    primary: root.active-side == 1;
+                    selected: root.active-side == 1;
                     min-height: Theme.touch-height;
                     enabled: root.interactive;
                     accessible-description: root.right-path;

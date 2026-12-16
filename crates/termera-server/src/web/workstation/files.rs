@@ -232,10 +232,16 @@ async fn execute(
                 .await?;
             return Ok(Json(json!({"digest":hash})).into_response());
         }
-        "download" => {
+        "download" | "preview" => {
             let mut file = files.open_read(request, &target).await?;
             let size = file.size().ok_or(Error::Unsupported)?;
-            if size > LIMIT as u64 {
+            let preview = op.action == "preview";
+            let cap = if preview {
+                MAX_READ_BYTES as usize
+            } else {
+                LIMIT
+            };
+            if size > cap as u64 {
                 return Err(Error::ResourceExhausted);
             }
             let mut bytes = Vec::with_capacity(size as usize);
@@ -247,6 +253,15 @@ async fn execute(
                     return Err(Error::SourceChanged);
                 }
                 bytes.extend(part);
+            }
+            // A growing file is not a complete preview, even at the exact cap.
+            if preview
+                && !file
+                    .read_range(request, size, NonZeroU32::MIN)
+                    .await?
+                    .is_empty()
+            {
+                return Err(Error::SourceChanged);
             }
             return Ok(([("x-content-sha256", digest(&bytes))], bytes).into_response());
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod chat;
 #[cfg(any(feature = "web-proof", test))]
 pub mod fixture;
 mod lease;
@@ -332,6 +333,7 @@ impl Web {
                 _ = web.stop.cancelled() => lease.close(),
                 _ = lease.expire() => {},
             }
+            let _ = web.assistant.close_chat(owner, id, None);
             let outcome = web
                 .sessions
                 .close(owner, id)
@@ -724,6 +726,7 @@ fn router(web: Arc<Web>, bundle: PathBuf) -> Router {
         .route("/sessions", get(attachable_sessions).post(open_session))
         .route("/sessions/{id}", delete(close_session))
         .route("/sessions/{id}/stream", get(upgrade))
+        .merge(chat::routes())
         .route("/assistant/conversations", post(assistant_conversation))
         .route(
             "/assistant/runs",

@@ -19,7 +19,7 @@ use super::{
     FileRow, FileSelectionAction, FileStrings, FilesPreviewStrings, Gui, Shell, ShellWindow,
     model as rows,
 };
-use model::{Document, Page, PreviewError, preview_text};
+use model::{Document, Page, PreviewError, ReadScope, preview_text};
 use platform::Platform;
 
 const MAX_DISPLAYED_DOCUMENTS: usize = 4096;
@@ -176,6 +176,11 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
                 directory: document.directory,
             }
         })));
+    } else {
+        window.set_files_left_rows(Default::default());
+        window.set_files_left_path(Default::default());
+        window.set_files_left_more(false);
+        window.set_files_left_up(false);
     }
     browser.render_selection(window);
 }
@@ -183,6 +188,7 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
 fn run<T, Work>(
     window: &ShellWindow,
     gui: &Gui,
+    scope: ReadScope,
     operation: impl FnOnce(Arc<Platform>) -> Work,
     done: impl FnOnce(&ShellWindow, &mut Browser, T) + 'static,
 ) where
@@ -213,7 +219,14 @@ fn run<T, Work>(
         match result {
             Ok(result) => done(&window, browser, result),
             Err(Error::Cancelled) => {}
-            Err(error) => browser.notice = Some(error_message(error)),
+            Err(error) => {
+                if scope.invalidates_tree(error) {
+                    browser.folder = None;
+                    browser.selected = None;
+                    close_preview(&window);
+                }
+                browser.notice = Some(error_message(error));
+            }
         }
         render(&window, &shell);
         #[cfg(feature = "android-files-smoke")]
@@ -238,9 +251,15 @@ fn error_message(error: Error) -> &'static str {
     }
 }
 
-fn apply_page(browser: &mut Browser, location: Location, page: Page, append: bool) {
-    if !append {
-        browser.selected = None;
+fn apply_page(browser: &mut Browser, location: Location, page: Page, action: Browse) {
+    if !matches!(action, Browse::More(_)) {
+        browser.selected = match action {
+            Browse::Refresh => browser
+                .selected
+                .and_then(|index| browser.document(index))
+                .and_then(|document| page.refreshed_selection(document)),
+            _ => None,
+        };
         browser.folder = Some(Folder {
             location,
             documents: Vec::new(),
@@ -267,6 +286,7 @@ fn pick(window: &ShellWindow, gui: &Gui) {
     run(
         window,
         gui,
+        ReadScope::Picker,
         move |platform| async move {
             let tree = platform.pick(initial).await?;
             let page = platform.page(tree.clone(), None, 0).await?;
@@ -278,23 +298,34 @@ fn pick(window: &ShellWindow, gui: &Gui) {
                 page,
             ))
         },
-        |_, browser, (location, page)| apply_page(browser, location, page, false),
+        |_, browser, (location, page)| apply_page(browser, location, page, Browse::Navigate),
     );
 }
 
 #[cfg(feature = "android-files-smoke")]
 pub(super) use smoke::start as start_smoke;
 
-fn browse(window: &ShellWindow, gui: &Gui, location: Location, offset: i32) {
+enum Browse {
+    Navigate,
+    Refresh,
+    More(i32),
+}
+
+fn browse(window: &ShellWindow, gui: &Gui, location: Location, action: Browse) {
+    let offset = match action {
+        Browse::More(offset) => offset,
+        _ => 0,
+    };
     run(
         window,
         gui,
+        ReadScope::Current,
         |platform| async move {
             let parent = location.trail.last().map(|document| document.id.clone());
             let page = platform.page(location.tree.clone(), parent, offset).await?;
             Ok((location, page))
         },
-        move |_, browser, (location, page)| apply_page(browser, location, page, offset != 0),
+        move |_, browser, (location, page)| apply_page(browser, location, page, action),
     );
 }
 
@@ -313,6 +344,7 @@ fn preview(window: &ShellWindow, gui: &Gui) {
     run(
         window,
         gui,
+        ReadScope::Current,
         |platform| async move {
             let bytes = platform.preview(tree, document.id).await?;
             Ok((document.name, preview_text(bytes)))
@@ -391,7 +423,7 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
             location.trail.push(document.clone());
             location
         };
-        browse(&window, state, location, 0);
+        browse(&window, state, location, Browse::Navigate);
     });
     bind!(on_files_up, |window, state, side| {
         if side != 0 {
@@ -406,7 +438,7 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
         if let Some(mut location) = location
             && location.trail.pop().is_some()
         {
-            browse(&window, state, location, 0);
+            browse(&window, state, location, Browse::Navigate);
         }
     });
     bind!(on_files_refresh, |window, state, side| {
@@ -420,7 +452,7 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
             .as_ref()
             .map(|folder| folder.location.clone());
         if let Some(location) = location {
-            browse(&window, state, location, 0);
+            browse(&window, state, location, Browse::Refresh);
         }
     });
     bind!(on_files_more, |window, state, side| {
@@ -434,7 +466,7 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
             .as_ref()
             .and_then(|folder| Some((folder.location.clone(), folder.next?)));
         if let Some((location, offset)) = next {
-            browse(&window, state, location, offset);
+            browse(&window, state, location, Browse::More(offset));
         }
     });
     bind!(on_files_preview_request, |window, state, side| {
@@ -443,9 +475,13 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
         }
     });
     bind!(on_files_preview_close, |window, _state| {
-        window.set_files_preview_open(false);
-        window.set_files_preview_ready(false);
-        window.set_files_preview_content(Default::default());
-        window.set_files_preview_title(Default::default());
+        close_preview(&window);
     });
+}
+
+fn close_preview(window: &ShellWindow) {
+    window.set_files_preview_open(false);
+    window.set_files_preview_ready(false);
+    window.set_files_preview_content(Default::default());
+    window.set_files_preview_title(Default::default());
 }

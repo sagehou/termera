@@ -95,6 +95,12 @@ A run starts with a registered provider and an installed Skill, appends the user
 
 The Web service reads `TERMERA_AI_PROVIDER` (`openai` or `anthropic`), `TERMERA_AI_ENDPOINT`, `TERMERA_AI_MODEL` and `TERMERA_AI_CREDENTIAL_FILE` at startup and registers the provider for every authenticated principal. The credential never comes from a browser request. When the variables are absent, the assistant is text-only until the embedding registers a provider, executor or MCP client.
 
+### Web SSH chat
+
+The right-side AI workspace creates separate, temporary chats. Pick a live SSH session explicitly. The default selection follows the active terminal only when starting a new chat. Existing chats keep their own draft and history. Matching host names or connection profiles never retarget a chat. The browser does not persist chats, read terminal output, send input, render provider HTML or replay a failed turn. Only submit text appropriate for the configured provider. A stopped run may already have reached that provider.
+
+Under `/api/v1/sessions/{instance-prefixed-id}/assistant`, all requests require the usual bearer authentication. POST `/conversations` returns the conversation ID and configured model name, or `unsupported` without a default provider. POST `/runs` accepts only `conversation` and `text`. GET `/runs/{run}?after={cursor}` and POST `/runs/{run}/cancel` use the existing run contract. These routes require the same owner, attached terminal lease and active session state sequence; the unbound routes cannot operate on a bound run. A fresh tool registry is empty even if other agents have executors. DELETE `/conversations/{id}` closes the chat and cancels its runs. Closing the SSH lease also reclaims its chats. The same per-owner run budget and 10-minute cache apply; a closed conversation's cached events are no longer accessible.
+
 ## Agent loop
 
 `Agent::run` requires a `Conversation` and a `CallScope` for the same owner, a `Provider`, registered tools, an `ApprovalPolicy`, a `ScopeGrant`, `Approvals`, an `AuditLog`, limits and an optional Skill. A run streams one model turn, appends the assistant message, dispatches each tool call, appends bounded untrusted tool results, and repeats until the model answers or a budget is exhausted. Limits default to 8 model turns and 16 tool calls, with at most 4 calls per turn and 16,384 characters per tool result; the maxima are 32/128/16. Cancellation and the deadline abort the run; an exhausted budget returns `resource_exhausted` and records `agent.budget`.

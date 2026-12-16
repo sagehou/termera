@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { ComboBox, ScrollView, TextEdit } from "std-widgets.slint";
+import { AppButton, AppIcon } from "controls.slint";
+import { Theme } from "tokens.slint";
+
+export struct AiTab { index: int, title: string, target: string }
+export struct AiLine { user: bool, body: string }
+export struct AiStrings {
+    title: string, new-chat: string, close-chat: string, confirm: string,
+    cancel: string, close: string, jump: string, user: string, history: string,
+    privacy: string, prompt: string, send: string, stop: string, model: string,
+}
+
+component Rule inherits Rectangle {
+    background: Theme.line;
+    height: 1px;
+    border-radius: 0.5px;
+}
+
+component Tab inherits Rectangle {
+    in property <AiTab> entry;
+    in property <bool> selected;
+    in property <string> close-label;
+    callback choose();
+    callback close();
+    min-width: 0px;
+    horizontal-stretch: 1;
+    height: 38px;
+    background: root.selected ? Theme.accent-muted : hover.has-hover ? Theme.panel-hover : Theme.panel;
+    border-radius: Theme.small-radius;
+    border-width: 1px;
+    border-color: focus.has-focus ? Theme.accent : root.selected ? Theme.line-active : Theme.line;
+    accessible-role: button;
+    accessible-label: root.entry.title + " · " + root.entry.target;
+    accessible-action-default => { root.choose(); }
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    HorizontalLayout {
+        padding-left: 7px;
+        spacing: 2px;
+        VerticalLayout {
+            padding-top: 4px;
+            padding-bottom: 4px;
+            horizontal-stretch: 1;
+            Text {
+                min-width: 0px;
+                text: root.entry.title;
+                font-size: Theme.font-body-small;
+                font-weight: 600;
+                color: root.selected ? Theme.accent : Theme.foreground;
+                overflow: elide;
+            }
+            Text {
+                min-width: 0px;
+                text: root.entry.target;
+                font-size: Theme.font-caption;
+                color: Theme.subtle;
+                overflow: elide;
+            }
+        }
+        AppButton {
+            icon: "close";
+            ghost: true;
+            accessible-name: root.close-label + " · " + root.entry.title;
+            clicked => { root.close(); }
+        }
+    }
+    focus := FocusScope {
+        width: parent.width - 32px;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                root.choose();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    hover := TouchArea {
+        width: parent.width - 32px;
+        mouse-cursor: pointer;
+        clicked => { focus.focus(); root.choose(); }
+    }
+}
+
+export component AiDock inherits Rectangle {
+    in property <AiStrings> labels;
+    in property <[AiTab]> tabs;
+    in property <[AiLine]> lines;
+    in property <[string]> models;
+    in property <int> active;
+    in property <int> model-index;
+    in property <bool> waiting;
+    in property <bool> can-new;
+    in property <bool> live;
+    in property <bool> mismatch;
+    in property <string> target;
+    in property <string> notice;
+    in-out property <string> draft;
+    private property <bool> history: false;
+    private property <int> closing: -1;
+    private property <int> start-index: max(0, root.active - 1);
+    callback toggle();
+    callback create();
+    callback select(int);
+    callback close(int);
+    callback choose(int);
+    callback jump();
+    callback send();
+    callback stop();
+    callback edit(string);
+    background: Theme.sidebar;
+    border-color: Theme.line;
+    border-width: 1px;
+    border-radius: Theme.panel-radius;
+    vertical-stretch: 1;
+    horizontal-stretch: 0;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: root.labels.title;
+
+    VerticalLayout {
+        padding: 1px;
+        HorizontalLayout {
+            height: 43px;
+            padding-left: 11px;
+            padding-right: 6px;
+            spacing: Theme.space-2;
+            Rectangle {
+                width: 16px;
+                AppIcon { height: 16px; y: (parent.height - self.height)/2; name: "spark"; icon-color: Theme.accent; }
+            }
+            Text { text: root.labels.title; font-size: 14px; font-weight: 650; color: Theme.foreground; min-width: 0px; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+            AppButton {
+                text: root.labels.history;
+                ghost: true;
+                icon: "refresh";
+                selected: root.history;
+                enabled: root.tabs.length > 0 && root.closing < 0;
+                clicked => { root.history = !root.history; }
+            }
+            AppButton {
+                accessible-name: root.labels.new-chat;
+                icon: "plus";
+                ghost: true;
+                enabled: root.can-new && root.closing < 0;
+                clicked => { root.history = false; root.create(); }
+            }
+            AppButton { accessible-name: root.labels.close; icon: "close"; ghost: true; clicked => { root.toggle(); } }
+        }
+        Rule {}
+        if root.history: ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+                alignment: start;
+                for chat in root.tabs: Tab {
+                    entry: chat;
+                    close-label: root.labels.close-chat;
+                    selected: chat.index == root.active;
+                    choose => { root.history = false; root.select(chat.index); }
+                    close => { root.history = false; root.closing = chat.index; }
+                }
+            }
+        }
+        if !root.history: VerticalLayout {
+            vertical-stretch: 1;
+            if root.tabs.length > 0: HorizontalLayout {
+                padding: 6px;
+                height: 50px;
+                spacing: 5px;
+                for chat in root.tabs: Tab {
+                    visible: chat.index >= root.start-index && chat.index <= root.start-index + 1;
+                    entry: chat;
+                    selected: chat.index == root.active;
+                    close-label: root.labels.close-chat;
+                    choose => { root.select(chat.index); }
+                    close => { root.closing = chat.index; }
+                }
+            }
+            if root.closing >= 0: VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+                Text { text: root.labels.confirm; color: Theme.foreground; wrap: word-wrap; font-size: Theme.font-body; }
+                HorizontalLayout {
+                    alignment: end;
+                    AppButton { text: root.labels.cancel; ghost: true; clicked => { root.closing = -1; } }
+                    AppButton { text: root.labels.close-chat; danger: true; clicked => { root.close(root.closing); root.closing = -1; } }
+                }
+            }
+            if root.active >= 0: HorizontalLayout {
+                height: 45px;
+                padding: 6px;
+                spacing: 5px;
+                if root.models.length > 0: ComboBox {
+                    width: (parent.width - 18px)*0.45;
+                    accessible-label: root.labels.model;
+                    model: root.models;
+                    current-index: root.model-index;
+                    enabled: !root.waiting;
+                    selected(_) => { root.choose(self.current-index); }
+                }
+                AppButton {
+                    text: root.target;
+                    accessible-name: root.labels.jump + " · " + root.target;
+                    icon: "terminal";
+                    min-width: 0px;
+                    fill: true;
+                    selected: true;
+                    enabled: root.live;
+                    clicked => { root.jump(); }
+                }
+            }
+            if root.mismatch: AppButton {
+                text: root.labels.jump;
+                ghost: true;
+                clicked => { root.jump(); }
+            }
+            Rule {}
+            transcript := ScrollView {
+                vertical-stretch: 1;
+                min-height: 0px;
+                VerticalLayout {
+                    padding: 12px;
+                    alignment: start;
+                    spacing: 13px;
+                    for line in root.lines: VerticalLayout {
+                        spacing: 5px;
+                        Text { text: line.user ? root.labels.user : "Termera AI"; font-weight: 600; font-size: Theme.font-body-small; color: Theme.subtle; }
+                        Rectangle {
+                            background: line.user ? Theme.accent-muted : transparent;
+                            border-color: line.user ? Theme.line : transparent;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+                            VerticalLayout {
+                                padding: line.user ? 10px : 1px;
+                                Text {
+                                    text: line.body;
+                                    min-width: 0px;
+                                    wrap: word-wrap;
+                                    font-size: Theme.font-body;
+                                    color: Theme.foreground;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !root.notice.is-empty: VerticalLayout {
+                padding: 10px;
+                Text {
+                    text: root.notice;
+                    min-width: 0px;
+                    font-size: Theme.font-body;
+                    color: Theme.subtle;
+                    wrap: word-wrap;
+                }
+            }
+            Rule {}
+            VerticalLayout {
+                padding: 10px;
+                spacing: 6px;
+                TextEdit {
+                    height: 66px;
+                    min-width: 0px;
+                    placeholder-text: root.labels.prompt;
+                    accessible-label: root.labels.prompt;
+                    text <=> root.draft;
+                    enabled: root.active >= 0 && !root.waiting;
+                    edited(value) => { root.edit(value); }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { min-width: 0px; horizontal-stretch: 1; text: root.labels.privacy; font-size: 10px; wrap: word-wrap; color: Theme.subtle; vertical-alignment: center; }
+                    AppButton {
+                        text: root.waiting ? root.labels.stop : root.labels.send;
+                        enabled: root.closing < 0 && (root.waiting || (root.live && root.models.length > 0 && !root.draft.is-empty));
+                        primary: self.enabled && !root.waiting;
+                        clicked => { if root.waiting { root.stop(); } else { root.send(); } }
+                    }
+                }
+            }
+        }
+    }
+}
