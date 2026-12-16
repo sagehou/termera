@@ -584,6 +584,10 @@ async fn capture_loopback(
     assert_output(window, &marker)?;
     let root = tempfile::tempdir()?;
     std::fs::write(root.path().join("README.txt"), b"Disposable local file")?;
+    std::fs::write(
+        root.path().join("测试文件.txt"),
+        b"Disposable local CJK filename",
+    )?;
     super::files_view::mount(window, state, root.path().to_path_buf());
     for _ in 0..50 {
         if !window.get_files_busy() {
@@ -625,6 +629,16 @@ async fn capture_loopback(
             || position.y + size.height >= 900.0
         {
             return Err("Files dock row is outside the usable desktop viewport".into());
+        }
+        if name == "zh"
+            && i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+                window,
+                "测试文件.txt",
+            )
+            .next()
+            .is_none()
+        {
+            return Err("Files dock did not expose the CJK fixture filename".into());
         }
         snapshot(window, output, &format!("03-ssh-local-files-{name}"), true)?;
         window.set_files_dock_open(false);

@@ -304,6 +304,8 @@ impl Shell {
 
     fn render(&self, window: &ShellWindow) {
         let message = |key| self.message(key);
+        #[cfg(target_os = "windows")]
+        window.set_interface_font_family(windows_interface_font(self.text.language()).into());
         window.set_text(ShellStrings {
             commands: message("shell-commands"),
             search_commands: message("shell-search-commands"),
@@ -1387,6 +1389,27 @@ fn save_language(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint:
         window.set_status(state.message("locale-save-error"));
     }
     task.ok()
+}
+
+// Prefer the Windows CJK family for the UI when it is installed. The implicit
+// system fallback produced silent missing glyphs in the Windows visual capture.
+#[cfg(target_os = "windows")]
+fn windows_interface_font(language: &str) -> &'static str {
+    static HAS_YAHEI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if language == "zh-Hans"
+        && *HAS_YAHEI.get_or_init(|| {
+            std::env::var_os("WINDIR").is_some_and(|directory| {
+                Path::new(&directory)
+                    .join("Fonts")
+                    .join("msyh.ttc")
+                    .is_file()
+            })
+        })
+    {
+        "Microsoft YaHei"
+    } else {
+        ""
+    }
 }
 
 fn theme_index(theme: UiTheme) -> i32 {

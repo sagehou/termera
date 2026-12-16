@@ -271,6 +271,8 @@ component ConnectionField inherits VerticalLayout {
 export component ShellWindow inherits Window {
     title: "Termera";
     icon: @image-url("termera-icon.svg");
+    in property <string> interface-font-family;
+    default-font-family: root.interface-font-family;
     preferred-width: 1120px;
     preferred-height: 740px;
     min-width: 320px;
