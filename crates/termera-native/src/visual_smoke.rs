@@ -592,6 +592,19 @@ async fn wait_for_ai_reply(window: &ShellWindow, token: &str) -> Result<(), Box<
     Err(format!("the native AI dock did not return {token}").into())
 }
 
+fn verify_workspace_host(window: &ShellWindow, expected: &str) -> Result<(), Box<dyn StdError>> {
+    if !window
+        .get_connections()
+        .iter()
+        .any(|row| row.source_index == window.get_workspace_host_source() && row.title == expected)
+    {
+        return Err(
+            format!("host highlight did not follow the focused SSH tab: {expected}").into(),
+        );
+    }
+    Ok(())
+}
+
 async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>> {
     window.invoke_ai_toggle();
     if window.get_ai_tabs().row_count() != 1 || !window.get_ai_target().contains("atlas-prod") {
@@ -603,6 +616,7 @@ async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>>
     wait_for_ai_reply(window, "CHAT-A-ONLY").await?;
     window.invoke_ai_edit("先保留这条草稿".into());
     window.invoke_tab_selected(1);
+    verify_workspace_host(window, "atlas-staging")?;
     if !window.get_ai_target().contains("atlas-prod") {
         return Err("switching the terminal silently rebound the existing AI chat".into());
     }
@@ -617,6 +631,7 @@ async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>>
     window.invoke_ai_send();
     wait_for_ai_reply(window, "CHAT-B-ONLY").await?;
     window.invoke_tab_selected(0);
+    verify_workspace_host(window, "atlas-prod")?;
     if !window.get_ai_target().contains("atlas-staging") {
         return Err("the second chat did not retain its original SSH binding".into());
     }

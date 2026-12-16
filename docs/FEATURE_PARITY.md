@@ -17,7 +17,7 @@ Stages describe separate evidence. **Architecture** defines a contract. **Core**
 | Database workbench | Core schema, grid, transactions and Providers | — | — | — |
 | Docker, Podman and Kubernetes | Providers, bounded logs, exec and plans | — | — | — |
 | Monitoring and diagnostics | Linux monitor and firewall Providers, scoped diagnostics | No Windows monitor or tools view | — | — |
-| AI, Skills and MCP | Core, Providers and assistant API | — | SSH-bound text conversations tested with a scripted model; no deployed model registry, real tools or approval UI | — |
+| AI, Skills and MCP | Core, Providers and assistant API | [Desktop chat dock](NATIVE_SHELL.md#desktop-ai-chat) for SSH-bound typed messages to a local OpenAI-compatible endpoint. No commands, tools or terminal attachments. | SSH-bound text conversations tested with a scripted model; no deployed model registry, real tools or approval UI | — |
 | RDP and VNC | Providers and optional frame adapter | Missing complete pane and trust workflow | — | — |
 | Sync, archives, themes and keybindings | Core and sync Providers | No complete configuration UI | — | — |
 | Locale and legal | Core catalogs | Integration for shell settings and license | Integration for locale and license footer | Shell UI, device checks pending |

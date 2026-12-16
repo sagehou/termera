@@ -659,18 +659,19 @@ impl Shell {
                 .map(|item| self.session_name(item.pane.session)),
         ));
         window.set_pane_ids(model(panes.iter().map(|item| item.pane.id as i32)));
-        window.set_active_pane(
-            panes
-                .iter()
-                .position(|item| item.active)
-                .map_or(-1, |index| index as i32),
-        );
-        window.set_active_pane_id(
-            panes
-                .iter()
-                .find(|item| item.active)
-                .map_or(-1, |item| item.pane.id as i32),
-        );
+        let active = panes.iter().position(|item| item.active);
+        window.set_active_pane(active.map_or(-1, |index| index as i32));
+        window.set_active_pane_id(active.map_or(-1, |index| panes[index].pane.id as i32));
+        // A filtered library row may have a different index than its source profile.
+        // Keep the editor's selection independent of the focused workspace pane.
+        let active_profile = active
+            .and_then(|index| self.workspace.session(panes[index].pane.session))
+            .and_then(|session| {
+                self.profiles
+                    .iter()
+                    .position(|item| item.profile.id() == session.connection_id)
+            });
+        window.set_workspace_host_source(active_profile.map_or(-1, |index| index as i32));
         let visible_panes = self.workspace.pane_layout(window.get_compact());
         #[cfg(feature = "terminal")]
         window.set_terminal_pane_count(
@@ -4690,6 +4691,12 @@ mod tests {
         let position = row.absolute_position();
         assert!(position.x >= 16. && position.x + row.size().width <= 227.);
         assert!((120.0..210.0).contains(&position.y));
+        let search = ElementHandle::find_by_accessible_label(&window, "Find hosts")
+            .next()
+            .expect("desktop host search");
+        search.set_accessible_value("server");
+        assert_eq!(window.get_connection_query(), "server");
+        assert_eq!(window.get_page(), WINDOW_WORKSPACE);
         let settings = ElementHandle::find_by_accessible_label(&window, "Settings")
             .filter(|item| item.accessible_enabled() == Some(true))
             .collect::<Vec<_>>();
@@ -4734,6 +4741,40 @@ mod tests {
             .invoke_accessible_default_action();
         assert!(window.get_creating());
         assert_eq!(window.get_form_protocol(), 4);
+    }
+
+    #[test]
+    fn workspace_host_highlight_follows_the_pane_without_changing_the_filtered_editor() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_connections(model([ConnectionRow {
+            source_index: 7,
+            title: "Filtered SSH".into(),
+            endpoint: "server.example".into(),
+            protocol: "SSH".into(),
+            terminal: true,
+            ..Default::default()
+        }]));
+        window.set_tab_labels(model(["Production".into(), "Staging".into()]));
+        window.set_page(WINDOW_WORKSPACE);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1440.0, 900.0));
+        let checked = || {
+            ElementHandle::find_by_accessible_label(&window, "Filtered SSH · server.example")
+                .next()
+                .expect("filtered host")
+                .accessible_checked()
+        };
+        window.set_workspace_host_source(2);
+        assert_eq!(checked(), Some(false));
+        window.set_workspace_host_source(7);
+        assert_eq!(checked(), Some(true));
+        window.set_workspace_host_source(-1);
+        assert_eq!(checked(), Some(false));
+        window.set_page(0);
+        assert_eq!(checked(), Some(true));
     }
 
     #[test]
@@ -4864,6 +4905,73 @@ mod tests {
         assert!(!window.get_desktop_tools());
         assert_eq!(window.get_tool_width(), 0.);
         assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+    }
+
+    #[test]
+    fn desktop_tabs_distinguish_instances_and_keep_input_on_one_row() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            new_tab: "New session".into(),
+            capture_terminal: "Capture input".into(),
+            terminal_select: "Select text".into(),
+            terminal_find: "Find text".into(),
+            ..Default::default()
+        });
+        window.set_tab_labels(model(["atlas-prod".into(), "atlas-prod".into()]));
+        window.set_tab_info(model([" #1", " #2"].map(|suffix| SessionTabInfo {
+            suffix: suffix.into(),
+            live: true,
+            state_label: "Active".into(),
+        })));
+        window.set_active_tab(0);
+        window.set_pane_labels(model(["atlas-prod".into()]));
+        window.set_pane_ids(model([1]));
+        window.set_active_pane(0);
+        window.set_active_pane_id(1);
+        window.set_panes(model([PaneRow {
+            title: "atlas-prod".into(),
+            id: 1,
+            active: true,
+            width_ratio: 1.,
+            height_ratio: 1.,
+            terminal_frames: model([TerminalFrame::default()]),
+            ..Default::default()
+        }]));
+        window.set_page(WINDOW_WORKSPACE);
+        window.set_files_dock_open(true);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1440., 900.));
+        let button = |name: &str| {
+            ElementHandle::find_by_accessible_label(&window, name)
+                .next()
+                .unwrap_or_else(|| panic!("missing {name}"))
+        };
+        let first = button("atlas-prod #1");
+        let second = button("atlas-prod #2");
+        assert!(first.absolute_position().x < second.absolute_position().x);
+        let gap = button("New session").absolute_position().x
+            - second.absolute_position().x
+            - second.size().width;
+        assert!(
+            (0.0..=12.0).contains(&gap),
+            "New tab too far from the sessions: {gap}"
+        );
+        let capture = button("Capture input").absolute_position();
+        assert!(
+            capture.y > 845.0,
+            "Unexpected stacked desktop toolbar: {capture:?}"
+        );
+        for name in ["Select text", "Find text"] {
+            assert_eq!(button(name).absolute_position().y, capture.y);
+        }
+        let switched = Rc::new(std::cell::Cell::new(None));
+        let target = switched.clone();
+        window.on_tab_selected(move |tab| target.set(Some(tab)));
+        second.mock_single_click(PointerEventButton::Left);
+        assert_eq!(switched.get(), Some(1));
     }
 
     #[test]

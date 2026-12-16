@@ -240,7 +240,16 @@ component HostSearch inherits Rectangle {
         color: Theme.foreground;
         font-size: Theme.font-body; vertical-alignment: center;
         single-line: true;
+        accessible-role: text-input;
         accessible-label: root.label;
+        accessible-value: root.query;
+        accessible-enabled: root.enabled;
+        accessible-action-set-value(value) => {
+            if root.enabled {
+                root.query = value;
+                root.edited(value);
+            }
+        }
         edited => { root.edited(self.text); }
     }
 }
@@ -260,6 +269,8 @@ component HostEntry inherits Rectangle {
     accessible-role: button;
     accessible-label: root.host.title + " · " + root.host.endpoint;
     accessible-description: root.host.protocol + " · " + root.state;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.inspect(); } }
     if root.begins-group: HorizontalLayout {
@@ -495,6 +506,7 @@ export component ShellWindow inherits Window {
     in-out property <string> terminal-search-result;
     in-out property <int> page: 0;
     in-out property <int> selected-connection: 0;
+    in property <int> workspace-host-source: -1;
     in-out property <string> connection-query;
     in-out property <int> connection-filter: 0;
     in-out property <string> group-filter;
@@ -785,7 +797,7 @@ export component ShellWindow inherits Window {
     private property <length> frame-inset: root.desktop-tools ? 8px : 0px;
     private property <int> host-search-revision: 0;
     private property <bool> host-shortcut: root.browse-hosts && !root.first-launch && !root.commands-open
-        && !root.connection-menu-open && !root.busy && root.captured-pane < 0 && root.page <= 1;
+        && !root.connection-menu-open && !root.ssh-login-open && !root.busy && root.captured-pane < 0 && root.page <= 1;
     out property <length> sidebar-width: root.phone-workspace ? 0px : root.compact ? 52px : root.desktop-settings ? 208px : root.desktop-tools ? (root.width > 1100px ? 218px : 175px) : root.width >= 1000px ? 216px : 176px;
     private property <bool> host-sidebar: !root.compact && !root.touch-platform && !root.desktop-settings;
     private property <bool> browse-hosts: root.host-sidebar && !root.creating && !root.split-pending;
@@ -1110,7 +1122,7 @@ export component ShellWindow inherits Window {
                             host: row;
                             enabled: root.browse-hosts && !root.commands-open && !root.busy;
                             state: row.active ? root.text.active : root.text.inactive;
-                            selected: index == root.host-index;
+                            selected: root.page == 1 ? row.source-index == root.workspace-host-source : index == root.host-index;
                             begins-group: !row.group.is-empty && (index == 0 || row.group != root.connections[index - 1].group);
                             inspect => {
                                 root.selected-connection = index;

@@ -936,11 +936,41 @@ fn navigate(window: &ShellWindow, gui: &Gui, side: usize, path: FilePath) {
 
 fn show_files_surface(window: &ShellWindow) {
     if window.get_desktop_tools() {
+        window.set_ai_dock_open(false);
         window.set_transfer_dock_open(false);
         window.set_files_dock_open(true);
     } else {
         window.set_page(WINDOW_FILES);
     }
+}
+
+#[cfg(all(test, feature = "shell-tests", not(target_os = "android")))]
+#[test]
+fn profile_files_and_transfers_share_one_dock_without_resetting_ai() {
+    i_slint_backend_testing::init_no_event_loop();
+    let window = ShellWindow::new().unwrap();
+    window.set_page(super::WINDOW_WORKSPACE);
+    window.show().unwrap();
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1440.0, 900.0));
+    window.set_ai_draft("pending".into());
+    window.set_ai_target("ssh-a".into());
+    window.set_ai_dock_open(true);
+
+    show_files_surface(&window);
+    assert!(window.get_files_dock_open());
+    assert!(!window.get_ai_dock_open());
+    assert!(!window.get_transfer_dock_open());
+    window.invoke_toggle_transfer_dock();
+    assert!(window.get_transfer_dock_open());
+    assert!(!window.get_files_dock_open());
+    show_files_surface(&window);
+    assert!(window.get_files_dock_open());
+    assert!(!window.get_transfer_dock_open());
+    assert_eq!(window.get_page(), super::WINDOW_WORKSPACE);
+    assert_eq!(window.get_ai_draft(), "pending");
+    assert_eq!(window.get_ai_target(), "ssh-a");
 }
 
 pub(super) fn select_remote(window: &ShellWindow, gui: &Gui, id: ConnectionId) {
