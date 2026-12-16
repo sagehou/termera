@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Hosted visual acceptance using the real native shell.
-//! The fixture uses an in-memory database, a deterministic terminal transport
-//! and never opens a network connection.
+//! The default fixture uses a deterministic transport with no network.
+//! The opt-in loopback pass uses an ephemeral, pinned SSH echo server.
+//! Neither pass reads the user's database.
 
 use std::{
     cell::RefCell,
@@ -92,6 +93,16 @@ fn snapshot(
     if pixels.width() == 0 || pixels.height() == 0 {
         return Err(format!("{name}: empty native framebuffer").into());
     }
+    if cfg!(target_os = "windows") && name.starts_with("01-clean-") {
+        let dark = pixels
+            .as_slice()
+            .iter()
+            .filter(|p| p.r.max(p.g).max(p.b) < 80)
+            .count();
+        if dark < pixels.as_slice().len() / 2 {
+            return Err(format!("{name}: expected a dark Windows first launch").into());
+        }
+    }
     if require_terminal {
         let terminal_pixels = pixels
             .as_slice()
@@ -124,6 +135,9 @@ async fn capture(
     state: &Gui,
     output: &Path,
 ) -> Result<(), Box<dyn StdError>> {
+    if let Some(fixture) = std::env::var_os("TERMERA_VISUAL_LOOPBACK") {
+        return capture_loopback(window, state, output, &fixture.to_string_lossy()).await;
+    }
     save_language(window, state, 1)
         .ok_or("unable to select English for visual acceptance")?
         .await;
@@ -501,4 +515,114 @@ fn send(state: &Gui, session: SessionId, text: &[u8]) -> Result<(), Error> {
         .terminals
         .manager()
         .send_input(shell.owner, session, text)
+}
+
+// This path is opt-in, uses a fresh in-memory store and never targets a user
+// profile. The fixture publishes an ephemeral IPv4 loopback port and a pin
+// over a local pipe. A mismatch is fatal before the test login is submitted.
+async fn capture_loopback(
+    window: &ShellWindow,
+    state: &Gui,
+    output: &Path,
+    fixture: &str,
+) -> Result<(), Box<dyn StdError>> {
+    let (address, pin) = fixture.split_once(' ').ok_or("missing SSH fixture pin")?;
+    let address: std::net::SocketAddrV4 = address.parse()?;
+    if *address.ip() != std::net::Ipv4Addr::LOCALHOST || address.port() == 0 {
+        return Err("visual SSH fixture must be on 127.0.0.1".into());
+    }
+    if !state.borrow().profiles.is_empty() || state.borrow().workspace.tabs().next().is_some() {
+        return Err("expected a clean start without profiles or sessions".into());
+    }
+    resize(window, state, 1400.0, 900.0);
+    for (language, name) in [(1, "en"), (2, "zh")] {
+        save_language(window, state, language)
+            .ok_or("cannot set the clean-start language")?
+            .await;
+        settle().await?;
+        snapshot(window, output, &format!("01-clean-{name}"), false)?;
+    }
+    let (app, owner) = {
+        let shell = state.borrow();
+        (shell.app.clone(), shell.owner)
+    };
+    let profile = ssh(101, "SSH loopback", "127.0.0.1", address.port(), "fixture")?;
+    let id = profile.id();
+    app.save_connection(Shell::request(owner), profile).await?;
+    let profiles = app.list_connections(Shell::request(owner)).await?;
+    state.borrow_mut().profiles = profiles;
+    state.borrow().render(window);
+    super::start(window, state, id, Capability::Terminal);
+    for _ in 0..50 {
+        if !window.get_ssh_login_fingerprint().is_empty() || !window.get_ssh_login_open() {
+            break;
+        }
+        settle().await?;
+    }
+    if !window.get_ssh_login_open() || window.get_ssh_login_fingerprint().as_str() != pin {
+        return Err("disposable SSH host did not offer its expected pinned key".into());
+    }
+    super::connect_ssh(
+        window,
+        state,
+        0,
+        "fixture",
+        "disposable-fixture-password",
+        pin,
+    )?;
+    let session = state.borrow().workspace.tabs().next().ok_or("no SSH tab")?;
+    wait_for_terminal(state, session).await?;
+    // This is an echo fixture, not a remote command or a simulated shell.
+    let marker = format!("Termera SSH echo / {}", address.port());
+    send(state, session, marker.as_bytes())?;
+    for _ in 0..50 {
+        if assert_output(window, &marker).is_ok() {
+            break;
+        }
+        settle().await?;
+    }
+    assert_output(window, &marker)?;
+    let root = tempfile::tempdir()?;
+    std::fs::write(root.path().join("README.txt"), b"Disposable local file")?;
+    super::files_view::mount(window, state, root.path().to_path_buf());
+    for _ in 0..50 {
+        if !window.get_files_busy() {
+            break;
+        }
+        settle().await?;
+    }
+    if !window
+        .get_files_left_rows()
+        .iter()
+        .any(|row| row.name == "README.txt")
+    {
+        return Err("temporary local file not visible in Files".into());
+    }
+    for (index, name) in [(2, "zh"), (1, "en")] {
+        window.set_page(1);
+        save_language(window, state, index)
+            .ok_or("cannot set the workspace language")?
+            .await;
+        settle().await?;
+        if !window.get_desktop_tools() {
+            return Err("right-side desktop tools unavailable".into());
+        }
+        assert_output(window, &marker)?;
+        snapshot(window, output, &format!("02-ssh-{name}"), true)?;
+        window.set_files_dock_open(true);
+        state.borrow().render(window);
+        settle().await?;
+        snapshot(window, output, &format!("03-ssh-local-files-{name}"), true)?;
+        window.set_files_dock_open(false);
+        window.set_transfer_dock_open(true);
+        state.borrow().render(window);
+        settle().await?;
+        snapshot(window, output, &format!("04-ssh-transfers-{name}"), true)?;
+        window.set_transfer_dock_open(false);
+        window.set_page(3);
+        state.borrow().render(window);
+        settle().await?;
+        snapshot(window, output, &format!("05-settings-{name}"), false)?;
+    }
+    Ok(())
 }

@@ -86,6 +86,35 @@ async fn settings_round_trip_and_follow_the_archive() {
 }
 
 #[tokio::test]
+async fn client_defaults_do_not_replace_an_explicit_theme_or_write_a_document() {
+    let store = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    let graphite = settings(UiTheme::Dark, "en");
+    assert_eq!(
+        store
+            .settings_or(request(), graphite.clone())
+            .await
+            .unwrap(),
+        graphite
+    );
+    assert_eq!(
+        store.settings(request()).await.unwrap(),
+        SettingsDocument::default()
+    );
+
+    for theme in [UiTheme::System, UiTheme::Light, UiTheme::HighContrast] {
+        let saved = settings(theme, "de");
+        store.save_settings(request(), &saved).await.unwrap();
+        assert_eq!(
+            store
+                .settings_or(request(), graphite.clone())
+                .await
+                .unwrap(),
+            saved
+        );
+    }
+}
+
+#[tokio::test]
 async fn three_way_merge_combines_independent_changes() {
     let base = SqliteStore::open(":memory:", Handle::current()).unwrap();
     let local = SqliteStore::open(":memory:", Handle::current()).unwrap();

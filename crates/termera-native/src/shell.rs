@@ -347,6 +347,9 @@ impl Shell {
             clear_connection_filters: message("workspace-clear-search"),
             back_to_connections: message("workspace-back-connections"),
             session_actions: message("workspace-session-actions"),
+            transfer_title: message("web-transfer-title"),
+            transfer_empty: message("web-transfer-empty"),
+            ai_title: message("web-ai-title"),
             no_panes: message("shell-no-panes"),
             no_activity: message("shell-no-activity"),
             create_connection: message("shell-create-connection"),
@@ -596,7 +599,9 @@ impl Shell {
 
     fn render_workspace(&self, window: &ShellWindow) {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        if window.get_page() != WINDOW_FILES && window.get_files_dock_open() {
+        if window.get_desktop_tools()
+            && (window.get_files_dock_open() || window.get_transfer_dock_open())
+        {
             files_view::render(window, self);
         }
         window
@@ -1393,6 +1398,23 @@ fn theme_index(theme: UiTheme) -> i32 {
     }
 }
 
+fn native_settings_default(windows: bool) -> Result<SettingsDocument, Error> {
+    let defaults = SettingsDocument::default();
+    if !windows {
+        return Ok(defaults);
+    }
+    let appearance = AppearanceSettings::new(
+        UiTheme::Dark,
+        defaults.appearance().terminal_theme().clone(),
+        defaults.appearance().background().clone(),
+    )?;
+    SettingsDocument::new(
+        appearance,
+        defaults.keybindings().clone(),
+        defaults.locale_fallback().to_owned(),
+    )
+}
+
 fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::JoinHandle<()>> {
     if window.get_busy() {
         return None;
@@ -2086,48 +2108,47 @@ fn bind(window: &ShellWindow, state: &Gui) {
         window.set_page(0);
     });
     bind!(on_active_files_requested, |window, state| {
+        if window.get_desktop_tools() {
+            window.set_transfer_dock_open(false);
+            if window.get_files_dock_open() {
+                window.set_files_dock_open(false);
+                return;
+            }
+            window.set_files_dock_open(true);
+        }
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
+            // A mounted peer, pending login, edit or transfer belongs to its original
+            // endpoint. Switching the selected terminal must not silently retarget it.
             let connection = state.borrow().active_connection();
-            let remote = connection.and_then(|id| {
-                state
-                    .borrow()
-                    .profiles
-                    .iter()
-                    .find(|item| item.profile.id() == id)
-                    .map(|item| {
-                        matches!(
+            if window.get_page() == WINDOW_WORKSPACE
+                && window.get_files_remote_peer().is_empty()
+                && !window.get_files_busy()
+                && !window.get_files_remote_open()
+                && !window.get_files_edit_root()
+                && !window.get_files_preview_open()
+                && window.get_files_entry_action() == 0
+                && let Some(id) = connection
+                && state.borrow().profiles.iter().any(|item| {
+                    item.profile.id() == id
+                        && matches!(
                             item.profile.target(),
                             ConnectionTarget::Ssh { .. }
                                 | ConnectionTarget::Ftp { .. }
                                 | ConnectionTarget::WebDav { .. }
                                 | ConnectionTarget::S3 { .. }
                         )
-                    })
-            });
-            if remote == Some(true)
-                && let Some(id) = connection
+                })
             {
-                if window.get_files_dock_open() {
-                    window.set_files_dock_open(false);
-                    return;
-                }
-                if !window.get_files_mounted() || window.get_files_remote_profile().is_empty() {
-                    files_view::select_remote(&window, state, id);
-                    return;
-                }
-                window.set_files_dock_open(true);
+                files_view::select_remote(&window, state, id);
+                return;
+            }
+            if window.get_desktop_tools() {
+                files_view::render(&window, &state.borrow());
                 return;
             }
         }
         window.set_page(WINDOW_FILES);
-    });
-    bind!(on_files_dock_toggle, |window, state| {
-        window.set_files_dock_open(!window.get_files_dock_open());
-        if window.get_files_dock_open() {
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-            state.borrow().render_workspace(&window);
-        }
     });
     bind!(on_files_dock_open_full, |window, _state| {
         window.set_page(WINDOW_FILES);
@@ -2153,6 +2174,11 @@ fn bind(window: &ShellWindow, state: &Gui) {
         window.invoke_close_commands();
         match selected {
             Some(Command::Page(3)) => window.invoke_open_settings(),
+            Some(Command::Page(WINDOW_FILES)) if window.get_desktop_tools() => {
+                if !window.get_files_dock_open() {
+                    window.invoke_open_files_tool();
+                }
+            }
             Some(Command::Page(page)) => window.set_page(page),
             Some(Command::Open(id, capability)) => start(&window, state, id, capability),
             Some(Command::Session(id)) => with_action(&window, state, |shell| {
@@ -2338,13 +2364,15 @@ fn launch(
         tenant_id: TenantId::new(1)?,
         user_id: UserId::new(1)?,
     };
+    let use_fixture = mode == RunMode::Smoke
+        || (mode == RunMode::Visual && std::env::var_os("TERMERA_VISUAL_LOOPBACK").is_none());
     // Saved host keys and credentials are the same owner-scoped services the
     // Files workspace already uses, so a terminal never bypasses trust checks.
     #[cfg(all(
         feature = "terminal",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))]
-    let (terminals, sessions) = if mode == RunMode::Normal {
+    let (terminals, sessions) = if !use_fixture {
         // A real shell: the owner's saved host keys and OS credential vault.
         let connector = Arc::new(TerminalConnector::default());
         Terminals::new(runtime.handle().clone(), connector)?
@@ -2366,7 +2394,10 @@ fn launch(
     });
     let app = Application::new(store.clone(), sessions);
     let initial = runtime.block_on(app.locale_preference(Shell::request(owner)))?;
-    let initial_settings = runtime.block_on(store.settings(Shell::request(owner)))?;
+    let initial_settings = runtime.block_on(store.settings_or(
+        Shell::request(owner),
+        native_settings_default(cfg!(target_os = "windows"))?,
+    ))?;
     let environment = languages();
     let mut text = Translations::new_with_fallback(
         &initial,
@@ -2423,7 +2454,7 @@ fn launch(
         ))]
         zmodem: None,
     };
-    if mode != RunMode::Normal {
+    if use_fixture {
         let session = runtime.block_on(async {
             let id = ConnectionId::new(1)?;
             let profile = ConnectionProfile::new(
@@ -2520,6 +2551,14 @@ pub fn run_desktop(smoke: bool) -> Result<(), Box<dyn StdError>> {
     not(target_os = "android")
 ))]
 pub fn run_visual_smoke() -> Result<(), Box<dyn StdError>> {
+    if std::env::var_os("TERMERA_VISUAL_LOOPBACK").is_some() {
+        // Use the actual winit backend, not the deterministic testing backend.
+        return launch(
+            Path::new(":memory:"),
+            crate::preferred_languages,
+            RunMode::Visual,
+        );
+    }
     let backend = i_slint_backend_testing::TestingBackend::new(
         i_slint_backend_testing::TestingBackendOptions {
             threading: true,
@@ -3575,10 +3614,8 @@ mod tests {
         window
             .window()
             .set_size(slint::LogicalSize::new(1120.0, 740.0));
-        ElementHandle::find_by_accessible_label(&window, "Files")
-            .next()
-            .expect("files navigation button")
-            .invoke_accessible_default_action();
+        // The expanded Files page remains available for dual-pane transfers.
+        window.set_page(WINDOW_FILES);
         assert_eq!(window.get_page(), WINDOW_FILES);
         assert_eq!(
             ElementHandle::find_by_accessible_label(&window, "Folder entries").count(),
@@ -4513,6 +4550,24 @@ mod tests {
     }
 
     #[test]
+    fn fresh_windows_uses_graphite_without_changing_terminal_or_other_defaults() {
+        let system = SettingsDocument::default();
+        let windows = native_settings_default(true).unwrap();
+        assert_eq!(windows.appearance().theme(), UiTheme::Dark);
+        assert_eq!(
+            windows.appearance().terminal_theme(),
+            system.appearance().terminal_theme()
+        );
+        assert_eq!(
+            windows.appearance().background(),
+            system.appearance().background()
+        );
+        assert_eq!(windows.keybindings(), system.keybindings());
+        assert_eq!(windows.locale_fallback(), system.locale_fallback());
+        assert_eq!(native_settings_default(false).unwrap(), system);
+    }
+
+    #[test]
     fn native_theme_choices_preserve_the_system_light_dark_contract() {
         assert_eq!(theme_index(UiTheme::System), 0);
         assert_eq!(theme_index(UiTheme::Light), 1);
@@ -4521,6 +4576,42 @@ mod tests {
         for (index, theme) in UiTheme::ALL.into_iter().enumerate() {
             assert_eq!(theme_index(theme), i32::try_from(index).unwrap());
         }
+    }
+
+    #[test]
+    fn desktop_hosts_offer_one_create_action_and_reset_stale_drafts() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            create_connection: "Create connection".into(),
+            local_shell: "Local shell".into(),
+            search_connections: "Find saved hosts".into(),
+            ..Default::default()
+        });
+        window.set_shell_labels(model(["PowerShell".into()]));
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1120.0, 740.0));
+
+        let create = ElementHandle::find_by_accessible_label(&window, "Create connection")
+            .filter(|item| item.accessible_enabled() == Some(true))
+            .collect::<Vec<_>>();
+        assert_eq!(create.len(), 1);
+        window.set_address_input("old.example".into());
+        window.set_form_protocol(4);
+        create[0].invoke_accessible_default_action();
+        assert!(window.get_creating());
+        assert_eq!(window.get_form_protocol(), 0);
+        assert_eq!(window.get_address_input(), "");
+
+        window.set_creating(false);
+        ElementHandle::find_by_accessible_label(&window, "Local shell")
+            .next()
+            .expect("local profile action")
+            .invoke_accessible_default_action();
+        assert!(window.get_creating());
+        assert_eq!(window.get_form_protocol(), 4);
     }
 
     #[test]
@@ -4570,9 +4661,75 @@ mod tests {
     }
 
     #[test]
+    fn desktop_tools_preserve_the_workspace_and_share_real_transfer_actions() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
+        window.set_files_title("Files".into());
+        window.set_text(ShellStrings {
+            open_files: "Open files".into(),
+            transfer_title: "Transfers".into(),
+            files_open_full: "Expand files".into(),
+            ..Default::default()
+        });
+        window.set_file_strings(FileStrings {
+            entries: "Folder entries".into(),
+            cancel: "Cancel copy".into(),
+            ..Default::default()
+        });
+        window.set_files_local_mounted(true);
+        window.set_files_mounted(true);
+        window.set_tab_labels(model(["Production".into()]));
+        window.set_active_tab(0);
+        window.set_page(WINDOW_WORKSPACE);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1440.0, 900.0));
+        let weak = window.as_weak();
+        window.on_active_files_requested(move || {
+            let window = weak.unwrap();
+            window.set_files_dock_open(!window.get_files_dock_open());
+        });
+        let cancelled = Rc::new(std::cell::Cell::new(false));
+        let flag = cancelled.clone();
+        window.on_files_cancel(move || flag.set(true));
+        let click = |name: &str| {
+            ElementHandle::find_by_accessible_label(&window, name)
+                .next()
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .invoke_accessible_default_action();
+        };
+        click("Open files");
+        assert!(window.get_desktop_tools());
+        assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+        assert_eq!(window.get_tool_width(), 356.);
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "Folder entries").count(),
+            1
+        );
+        window.set_files_copying(true);
+        click("Transfers");
+        assert!(!window.get_files_dock_open() && window.get_transfer_dock_open());
+        assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+        assert!(!cancelled.get());
+        click("Cancel copy");
+        assert!(cancelled.get());
+        click("Open files");
+        assert!(!window.get_transfer_dock_open() && window.get_files_dock_open());
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(999.0, 740.0));
+        assert!(!window.get_desktop_tools());
+        assert_eq!(window.get_tool_width(), 0.);
+        assert_eq!(window.get_page(), WINDOW_WORKSPACE);
+    }
+
+    #[test]
     fn workspace_file_action_targets_the_active_connection() {
         i_slint_backend_testing::init_no_event_loop();
         let window = ShellWindow::new().unwrap();
+        window.set_files_supported(true);
         window.set_text(ShellStrings {
             open_files: "Open files".into(),
             ..Default::default()

@@ -1,0 +1,55 @@
+name: Windows visual candidate
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-visual.yml'
+      - 'scripts/windows/**'
+      - 'crates/termera-native/**'
+      - 'crates/termera-test-fixtures/examples/web-ssh-fixture.rs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-visual-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Build the Windows x64 candidate and disposable SSH server
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          export GHOSTTY_VT_DIR="$RUNNER_TEMP/termera-ghostty"
+          python3 proofs/ghostty-vt/install-pinned.py "$GHOSTTY_VT_DIR"
+          cargo build --release --locked -p termera-native --features terminal,shell-tests
+          cp "$GHOSTTY_VT_DIR/bin/ghostty-vt.dll" target/release/
+          cp "$GHOSTTY_VT_DIR/LICENSE" target/release/GHOSTTY-LICENSE
+          cargo build --release --locked -p termera-test-fixtures --example web-ssh-fixture
+      - name: Capture fresh start and connected SSH at 100% and 150%, then package the same executable
+        timeout-minutes: 5
+        run: python scripts/windows/visual.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-native-views-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/windows-views
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64-visual-candidate-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/windows-package
+          if-no-files-found: error
+          retention-days: 7

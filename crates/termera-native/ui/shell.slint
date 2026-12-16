@@ -2,7 +2,7 @@
 
 import { Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "tokens.slint";
-import { AppButton, ConnectionCard, EmptyState, NavItem, SettingComboRow } from "controls.slint";
+import { AppButton, AppIcon, ConnectionCard, EmptyState, NavItem, SettingComboRow } from "controls.slint";
 import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
 
 export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
@@ -35,6 +35,9 @@ export struct ShellStrings {
     clear-connection-filters: string,
     back-to-connections: string,
     session-actions: string,
+    transfer-title: string,
+    transfer-empty: string,
+    ai-title: string,
     no-panes: string,
     no-activity: string,
     create-connection: string,
@@ -165,6 +168,86 @@ export struct ActivityRow {
     status: string,
 }
 
+// A list delegate is supplied only the filtered row. The controller still
+// receives its source-index, never its position in the view.
+component HostEntry inherits Rectangle {
+    in property <ConnectionRow> host;
+    in property <bool> selected;
+    in property <bool> begins-group;
+    in property <bool> enabled;
+    in property <string> state;
+    callback inspect();
+    callback open();
+    callback menu();
+    height: root.begins-group ? 68px : 44px;
+    accessible-role: button;
+    accessible-label: root.host.title + " · " + root.host.endpoint;
+    accessible-description: root.host.protocol + " · " + root.state;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.inspect(); } }
+    if root.begins-group: Text {
+        x: 6px; width: parent.width - 12px; height: 24px;
+        text: root.host.group;
+        font-size: Theme.font-body-small; font-weight: 600;
+        color: Theme.subtle; vertical-alignment: center; overflow: elide;
+    }
+    Rectangle {
+        y: root.begins-group ? 24px : 0px;
+        height: 44px; width: parent.width;
+        border-radius: Theme.small-radius;
+        background: root.selected ? Theme.accent-muted : hit.has-hover ? Theme.surface : transparent;
+        border-width: keys.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+        keys := FocusScope {
+            enabled: root.enabled;
+            key-pressed(event) => {
+                if event.text == Key.Return { root.open(); return accept; }
+                if event.text == " " { root.inspect(); return accept; }
+                if event.modifiers.shift && event.text == Key.F10 { root.menu(); return accept; }
+                return reject;
+            }
+        }
+        HorizontalLayout {
+            padding-left: 6px; padding-right: 7px; spacing: 7px;
+            AppIcon {
+                width: Theme.icon-small; height: Theme.icon-small;
+                y: (parent.height - self.height) / 2;
+                name: root.host.favorite ? "star-filled" : root.host.protocol == "LOCAL" ? "terminal" :
+                    root.host.terminal ? "connections" : root.host.desktop ? "desktop" : "files";
+                icon-color: root.selected || root.host.favorite ? Theme.accent : Theme.foreground;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 1px;
+                Text {
+                    text: root.host.title; font-weight: 600;
+                    font-size: Theme.font-body; overflow: elide;
+                    color: root.selected ? Theme.accent : Theme.foreground;
+                }
+                Text {
+                    text: root.host.protocol == "SSH" && root.host.account != "—" && !root.host.account.is-empty
+                        ? root.host.account + "@" + root.host.endpoint : root.host.endpoint;
+                    font-size: Theme.font-caption; color: Theme.subtle; overflow: elide;
+                }
+            }
+            if root.host.active: Rectangle {
+                width: 6px; height: 6px; border-radius: 3px; y: (parent.height - self.height) / 2;
+                background: Theme.accent;
+            }
+        }
+        hit := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { keys.focus(); root.inspect(); }
+            double-clicked => { root.open(); }
+            pointer-event(event) => {
+                if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
+                    keys.focus(); root.menu();
+                }
+            }
+        }
+    }
+}
+
 component Label inherits Text {
     color: Theme.foreground;
     wrap: word-wrap;
@@ -187,6 +270,7 @@ component ConnectionField inherits VerticalLayout {
 
 export component ShellWindow inherits Window {
     title: "Termera";
+    icon: @image-url("termera-icon.svg");
     preferred-width: 1120px;
     preferred-height: 740px;
     min-width: 320px;
@@ -340,6 +424,25 @@ export component ShellWindow inherits Window {
     in-out property <bool> editing;
     in-out property <int> editing-id: -1;
     in-out property <bool> files-dock-open: false;
+    in-out property <bool> transfer-dock-open: false;
+    out property <bool> desktop-tools: root.width >= 1000px && !root.touch-platform
+        && (root.page == 1 || (root.page == 0 && !root.creating && !root.split-pending));
+    private property <bool> dock-open: root.desktop-tools && (root.files-dock-open || root.transfer-dock-open);
+    private property <bool> files-surface: root.page == 4 || (root.desktop-tools && root.files-dock-open);
+    private property <bool> narrow-files: root.compact || root.desktop-tools;
+    private property <length> preferred-dock-width: 356px;
+    out property <length> tool-width: root.dock-open
+        ? clamp(root.preferred-dock-width, 332px, max(332px, root.width - root.sidebar-width - 460px))
+        : 0px;
+    public function toggle-transfer-dock() {
+        root.files-dock-open = false;
+        root.transfer-dock-open = !root.transfer-dock-open;
+    }
+    public function open-files-tool() {
+        root.transfer-dock-open = false;
+        root.active-files-requested();
+    }
+
     in-out property <bool> busy;
     out property <bool> compact: self.width < 720px || (root.touch-platform && self.height < 480px);
     out property <bool> phone-workspace: root.touch-platform && root.compact && root.page == 1;
@@ -392,7 +495,6 @@ export component ShellWindow inherits Window {
     callback connection-filter-selected(int);
     callback group-filter-selected(string);
     callback new-tab-requested();
-    callback files-dock-toggle();
     callback files-dock-open-full();
     callback ssh-login-connect(int, string, string, string);
     callback ssh-login-cancel();
@@ -469,7 +571,7 @@ export component ShellWindow inherits Window {
         root.terminal-link-revision += 1;
         root.terminal-link = "";
         root.workspace-resized();
-        if root.page == 4 && !root.commands-open {
+        if root.files-surface && !root.commands-open {
             if root.files-preview-open {
                 root.files-preview-focus += 1;
             } else if root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open {
@@ -478,17 +580,17 @@ export component ShellWindow inherits Window {
         }
     }
     changed files-mounted => {
-        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+        if root.files-surface && root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
             root.files-focus-request += 1;
         }
     }
     changed files-local-mounted => {
-        if root.page == 4 && root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+        if root.files-surface && root.files-mounted && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
             root.files-focus-request += 1;
         }
     }
     changed files-edit-root => {
-        if root.page == 4 && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+        if root.files-surface && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -497,7 +599,7 @@ export component ShellWindow inherits Window {
         }
     }
     changed files-remote-open => {
-        if root.page == 4 && !root.files-remote-open && !root.files-edit-root && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+        if root.files-surface && !root.files-remote-open && !root.files-edit-root && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -506,7 +608,7 @@ export component ShellWindow inherits Window {
         }
     }
     changed files-remote-peer => {
-        if root.page == 4 && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
+        if root.files-surface && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.files-preview-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -515,7 +617,7 @@ export component ShellWindow inherits Window {
         }
     }
     changed files-entry-action => {
-        if root.page == 4 && !root.files-entry-open && !root.files-edit-root && !root.files-remote-open && !root.files-preview-open && !root.commands-open {
+        if root.files-surface && !root.files-entry-open && !root.files-edit-root && !root.files-remote-open && !root.files-preview-open && !root.commands-open {
             if root.files-mounted {
                 root.files-focus-request += 1;
             } else {
@@ -526,14 +628,14 @@ export component ShellWindow inherits Window {
     changed files-preview-open => {
         if !root.files-preview-open {
             root.files-preview-original-content = "";
-            if root.page == 4 && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.commands-open {
+            if root.files-surface && !root.files-edit-root && !root.files-remote-open && !root.files-entry-open && !root.commands-open {
                 if root.files-mounted {
                     root.files-focus-request += 1;
                 } else {
                     root.files-unmounted-focus += 1;
                 }
             }
-        } else if root.page == 4 && !root.commands-open {
+        } else if root.files-surface && !root.commands-open {
             root.files-preview-focus += 1;
         }
     }
@@ -561,7 +663,34 @@ export component ShellWindow inherits Window {
             index >= 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
 
-    out property <length> sidebar-width: root.phone-workspace ? 0px : root.compact ? 52px : root.desktop-settings ? 208px : 176px;
+    out property <length> sidebar-width: root.phone-workspace ? 0px : root.compact ? 52px : root.desktop-settings ? 208px : root.width >= 1000px ? 216px : 176px;
+    private property <bool> host-sidebar: !root.compact && !root.touch-platform && !root.desktop-settings;
+    private property <bool> browse-hosts: root.host-sidebar && !root.creating && !root.split-pending;
+    private property <bool> first-launch: root.connections.length == 0 && !root.filtering-connections;
+    private property <int> host-index: min(max(0, root.selected-connection), max(0, root.connections.length - 1));
+
+    function new-profile(protocol: int) {
+        root.page = 0;
+        root.editing = false;
+        root.editing-id = -1;
+        root.name-input = "";
+        root.address-input = "";
+        root.group-input = "";
+        root.tags-input = "";
+        root.name-checked = false;
+        root.form-shell = 0;
+        root.select-form-protocol(protocol);
+        root.creating = true;
+    }
+
+    function clear-host-filters() {
+        root.connection-query = "";
+        root.connection-filter = 0;
+        root.selected-group = 0;
+        root.group-filter = "";
+        root.selected-connection = 0;
+        root.filter-connections("");
+    }
 
     public function copy-text(value: string) {
         clipboard-source.text = value;
@@ -693,7 +822,13 @@ export component ShellWindow inherits Window {
                 root.page = root.return-page;
                 return accept;
             }
-            if !root.commands-open && root.page == 4 && event.text == Key.Escape {
+            if !root.commands-open && root.desktop-tools && root.dock-open && root.captured-pane < 0 && event.text == Key.Escape
+                && (root.transfer-dock-open || (!root.files-preview-open && !root.files-entry-open && !root.files-edit-root && !root.files-remote-open && !root.files-remote-connecting)) {
+                root.files-dock-open = false;
+                root.transfer-dock-open = false;
+                return accept;
+            }
+            if !root.commands-open && root.files-surface && root.captured-pane < 0 && event.text == Key.Escape {
                 if root.files-preview-open {
                     if !root.files-preview-editing && (!root.files-busy || !root.files-preview-ready) {
                         root.files-preview-close();
@@ -755,38 +890,105 @@ export component ShellWindow inherits Window {
                     spacing: 3px;
 
                     HorizontalLayout {
-                        height: 40px;
-                        padding-top: 7px;
-                        padding-bottom: 7px;
-                        padding-left: root.compact ? 0 : 6px;
-                        spacing: 10px;
+                        height: 34px; padding-left: root.compact ? 0px : 6px;
+                        spacing: 7px;
                         alignment: root.compact ? center : start;
-                        Rectangle {
-                            width: 26px;
-                            height: 26px;
-                            border-radius: 7px;
-                            background: Theme.accent;
-                            Text {
-                                text: "T";
-                                color: Theme.accent-foreground;
-                                font-size: 15px;
-                                font-weight: 800;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                        Path {
+                            width: 18px; height: 18px; y: 8px;
+                            viewbox-width: 24; viewbox-height: 24;
+                            commands: "M3 17 9 5h4l-6 12zm10 0 5-12h3l-5 12z";
+                            stroke: Theme.accent; stroke-width: 1.6px;
+                        }
+                        if !root.compact: Text {
+                            text: "Termera";
+                            color: Theme.foreground; font-size: 14px; font-weight: 650;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if root.host-sidebar: HorizontalLayout {
+                        height: Theme.pointer-target;
+                        AppButton {
+                            text: root.text.connections; centered: false; fill: true;
+                            ghost: true;
+                            enabled: !root.commands-open && !root.busy && !root.split-pending;
+                            clicked => {
+                                root.page = 0;
+                                root.creating = false;
+                                root.editing = false;
+                                root.editing-id = -1;
                             }
                         }
-                        if !root.compact: VerticalLayout {
-                            alignment: center;
-                            Text {
-                                text: "Termera";
-                                color: Theme.foreground;
-                                font-size: 16px;
-                                font-weight: 750;
+                        if root.browse-hosts && !(root.first-launch && root.page == 0): AppButton {
+                            icon: "plus"; ghost: true;
+                            accessible-name: root.text.create-connection;
+                            enabled: !root.busy && !root.commands-open;
+                            clicked => { root.new-profile(0); }
+                        }
+                    }
+                    if root.host-sidebar: LineEdit {
+                        min-width: 0px; height: 32px;
+                        text <=> root.connection-query;
+                        enabled: !root.commands-open && !root.creating && !root.first-launch;
+                        placeholder-text: root.text.search-connections;
+                        accessible-label: root.text.search-connections;
+                        edited(value) => {
+                            root.selected-connection = 0;
+                            root.filter-connections(value);
+                        }
+                    }
+                    if root.host-sidebar && !root.first-launch && root.page == 0 && root.browse-hosts: HorizontalLayout {
+                        height: 30px; spacing: 4px;
+                        ComboBox {
+                            min-width: 0px; horizontal-stretch: 1;
+                            model: [root.text.all-connections, "SSH", "FTP", "WebDAV", "S3", root.text.recent-connections];
+                            accessible-label: root.text.protocol;
+                            current-index <=> root.connection-filter;
+                            selected => {
+                                root.selected-connection = 0;
+                                root.connection-filter-selected(self.current-index);
+                            }
+                        }
+                        if root.group-labels.length > 1: ComboBox {
+                            min-width: 0px; horizontal-stretch: 1;
+                            model: root.group-labels;
+                            accessible-label: root.text.group;
+                            current-index <=> root.selected-group;
+                            selected => {
+                                root.group-filter = root.selected-group == 0 ? "" : root.group-labels[root.selected-group];
+                                root.group-filter-selected(root.group-filter);
                             }
                         }
                     }
-
-                    Rectangle { height: 6px; }
+                    if root.host-sidebar && root.connections.length == 0 && root.filtering-connections && root.page != 0: AppButton {
+                        text: root.text.clear-connection-filters;
+                        ghost: true; enabled: !root.commands-open;
+                        clicked => { root.clear-host-filters(); }
+                    }
+                    if root.host-sidebar: ListView {
+                        vertical-stretch: 1; min-height: 0px;
+                        for row[index] in root.connections: HostEntry {
+                            host: row;
+                            enabled: root.browse-hosts && !root.commands-open && !root.busy;
+                            state: row.active ? root.text.active : root.text.inactive;
+                            selected: index == root.host-index;
+                            begins-group: !row.group.is-empty && (index == 0 || row.group != root.connections[index - 1].group);
+                            inspect => {
+                                root.selected-connection = index;
+                                root.page = 0;
+                            }
+                            open => {
+                                root.selected-connection = index;
+                                if row.terminal { root.connection-requested(row.source-index, 0); }
+                                else if row.files { root.connection-requested(row.source-index, 1); }
+                                else if row.desktop { root.connection-requested(row.source-index, 2); }
+                            }
+                            menu => {
+                                root.page = 0;
+                                root.selected-connection = index;
+                                root.open-connection-menu(row.source-index, row.title, row.favorite, row.terminal, row.files, row.desktop);
+                            }
+                        }
+                    }
                     if root.desktop-settings: NavItem {
                         text: root.return-page == 1 ? root.text.workspace : root.return-page == 2 ? root.text.activity :
                             root.return-page == 4 ? root.files-title : root.text.connections;
@@ -820,7 +1022,7 @@ export component ShellWindow inherits Window {
                         enabled: !root.commands-open;
                         clicked => { root.settings-section = 2; }
                     }
-                    if !root.desktop-settings: NavItem {
+                    if !root.desktop-settings && !root.host-sidebar: NavItem {
                         text: root.text.connections;
                         icon: "connections";
                         selected: root.page == 0;
@@ -841,7 +1043,7 @@ export component ShellWindow inherits Window {
                         enabled: !root.commands-open;
                         clicked => { root.page = 1; }
                     }
-                    if !root.desktop-settings && root.files-supported: NavItem {
+                    if !root.desktop-settings && root.files-supported && (!root.host-sidebar || root.width < 1000px): NavItem {
                         text: root.files-title;
                         icon: "files";
                         selected: root.page == 4;
@@ -857,7 +1059,7 @@ export component ShellWindow inherits Window {
                         enabled: !root.commands-open;
                         clicked => { root.page = 2; }
                     }
-                    Rectangle { vertical-stretch: 1; }
+                    if !root.host-sidebar: Rectangle { vertical-stretch: 1; }
                     if !root.desktop-settings: Rectangle {
                         height: 2px;
                         border-radius: 1px;
@@ -898,7 +1100,7 @@ export component ShellWindow inherits Window {
                             horizontal-stretch: 1;
                             min-width: 0px;
                             text: root.page == 0 && root.creating ? (root.editing ? root.text.edit-connection : root.text.create-connection) :
-                                root.page == 0 ? root.text.connections :
+                                root.page == 0 ? (root.host-sidebar ? root.text.workspace : root.text.connections) :
                                 root.page == 1 ? root.text.workspace :
                                 root.page == 2 ? root.text.activity :
                                 root.page == 3 ? root.text.settings : root.files-title;
@@ -909,28 +1111,14 @@ export component ShellWindow inherits Window {
                             overflow: elide;
                             wrap: no-wrap;
                         }
-                        if root.page == 0 && !root.creating && !root.split-pending: AppButton {
+                        if !root.host-sidebar && root.page == 0 && !root.creating && !root.split-pending && !root.first-launch: AppButton {
                             text: root.compact ? "" : root.text.create-connection;
                             accessible-name: root.text.create-connection;
                             icon: "plus";
                             primary: true;
                             compact: root.compact;
                             enabled: !root.busy && !root.commands-open;
-                            clicked => {
-                                root.editing = false;
-                                root.editing-id = -1;
-                                root.name-input = "";
-                                root.address-input = "";
-                                root.port-input = "";
-                                root.username-input = "";
-                                root.region-input = "";
-                                root.bucket-input = "";
-                                root.prefix-input = "";
-                                root.group-input = "";
-                                root.tags-input = "";
-                                root.form-shell = 0;
-                                root.creating = true;
-                            }
+                            clicked => { root.new-profile(0); }
                         }
                     }
                     Rectangle {
@@ -950,7 +1138,8 @@ export component ShellWindow inherits Window {
                         y: 0;
                         width: parent.width;
                         height: parent.height;
-                        padding: root.page == 1 ? 0px : (root.compact ? 8px : Theme.page-gap);
+                        padding: root.page == 1 ? (root.desktop-tools ? Theme.space-4 : 0px) : (root.compact ? 8px : Theme.page-gap);
+                        spacing: root.desktop-tools ? Theme.space-4 : 0px;
 
                     if root.page == 0: HorizontalLayout {
                         spacing: 18px;
@@ -993,7 +1182,132 @@ export component ShellWindow inherits Window {
                             }
                         }
 
-                        if !root.split-pending && !root.creating && root.connections.length == 0: EmptyState {
+                        if root.browse-hosts: Rectangle {
+                            width: 100%; height: 100%;
+                            background: Theme.dark ? Theme.terminal : Theme.panel;
+                            border-color: Theme.line;
+                            border-radius: Theme.panel-radius;
+                            border-width: 1px;
+                            clip: true;
+                            if root.connections.length == 0: VerticalLayout {
+                                x: (parent.width - self.width) / 2;
+                                width: min(360px, parent.width - 32px);
+                                height: parent.height;
+                                alignment: center; spacing: 14px;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    AppIcon {
+                                        name: root.filtering-connections ? "search" : "terminal";
+                                        width: 38px; height: 38px; icon-color: Theme.accent;
+                                    }
+                                }
+                                Text {
+                                    text: root.filtering-connections ? root.text.no-matching-connections : root.text.no-connections;
+                                    color: Theme.foreground;
+                                    font-size: Theme.heading-size; font-weight: 600;
+                                    horizontal-alignment: center; wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    alignment: center; spacing: 10px;
+                                    AppButton {
+                                        text: root.filtering-connections ? root.text.clear-connection-filters : root.text.create-connection;
+                                        icon: root.filtering-connections ? "close" : "plus";
+                                        primary: true;
+                                        enabled: !root.busy && !root.commands-open;
+                                        clicked => {
+                                            if root.filtering-connections { root.clear-host-filters(); }
+                                            else { root.new-profile(0); }
+                                        }
+                                    }
+                                    if root.first-launch && root.shell-labels.length > 0: AppButton {
+                                        icon: "terminal";
+                                        text: root.text.local-shell;
+                                        enabled: !root.busy && !root.commands-open;
+                                        clicked => { root.new-profile(4); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    AppButton {
+                                        text: root.text.search-commands;
+                                        icon: "commands"; ghost: true;
+                                        enabled: !root.commands-open;
+                                        clicked => { root.show-commands(); }
+                                    }
+                                }
+                            }
+                            if root.connections.length > 0: details := Rectangle {
+                                private property <ConnectionRow> target: root.connections[root.host-index];
+                                x: (parent.width - self.width) / 2;
+                                width: min(460px, parent.width - 24px);
+                                height: parent.height;
+                                VerticalLayout {
+                                    alignment: center; spacing: Theme.gap;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text {
+                                            text: details.target.protocol;
+                                            color: Theme.accent; font-size: Theme.font-body;
+                                            font-weight: 600; vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: details.target.active ? root.text.active : root.text.inactive;
+                                            color: Theme.subtle; font-size: Theme.font-body-small;
+                                            vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                        }
+                                        AppButton {
+                                            ghost: true; icon: details.target.favorite ? "star-filled" : "star";
+                                            accessible-name: details.target.favorite ? root.text.unfavorite : root.text.favorite;
+                                            enabled: !root.commands-open && !root.busy;
+                                            clicked => { root.favorite-requested(details.target.source-index, !details.target.favorite); }
+                                        }
+                                        AppButton {
+                                            icon: "more"; ghost: true;
+                                            accessible-name: details.target.title;
+                                            enabled: !root.commands-open && !root.busy;
+                                            clicked => {
+                                                root.open-connection-menu(details.target.source-index, details.target.title, details.target.favorite, details.target.terminal, details.target.files, details.target.desktop);
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: details.target.title;
+                                        font-size: 22px; font-weight: 650;
+                                        color: Theme.foreground; overflow: elide;
+                                    }
+                                    Text {
+                                        text: details.target.account == "—" || details.target.account.is-empty ? details.target.endpoint :
+                                            details.target.account + "  ·  " + details.target.endpoint;
+                                        color: Theme.subtle; font-size: Theme.font-label; overflow: elide;
+                                    }
+                                    if !details.target.tags.is-empty: Text {
+                                        text: details.target.tags;
+                                        font-size: Theme.font-body-small;
+                                        color: Theme.faint; overflow: elide;
+                                    }
+                                    Rectangle { height: 1px; background: Theme.line; border-radius: 1px; }
+                                    HorizontalLayout {
+                                        alignment: start; spacing: 8px;
+                                        if details.target.terminal: AppButton {
+                                            text: root.text.open-terminal; icon: "terminal"; primary: true;
+                                            enabled: !root.commands-open && !root.busy;
+                                            clicked => { root.connection-requested(details.target.source-index, 0); }
+                                        }
+                                        if details.target.files: AppButton {
+                                            text: root.text.open-files; icon: "files"; primary: !details.target.terminal;
+                                            enabled: !root.commands-open && !root.busy;
+                                            clicked => { root.connection-requested(details.target.source-index, 1); }
+                                        }
+                                        if details.target.desktop: AppButton {
+                                            text: root.text.open-desktop; icon: "desktop"; primary: !details.target.terminal && !details.target.files;
+                                            enabled: !root.commands-open && !root.busy;
+                                            clicked => { root.connection-requested(details.target.source-index, 2); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !root.host-sidebar && !root.split-pending && !root.creating && root.connections.length == 0: EmptyState {
                             width: 100%;
                             height: 100%;
                             message: root.filtering-connections ? root.text.no-matching-connections : root.text.no-connections;
@@ -1001,22 +1315,12 @@ export component ShellWindow inherits Window {
                             icon: "connections";
                             compact: root.compact;
                             action => {
-                                if !root.filtering-connections {
-                                    root.editing = false;
-                                    root.editing-id = -1;
-                                    root.creating = true;
-                                } else {
-                                    root.connection-query = "";
-                                    root.connection-filter = 0;
-                                    root.group-filter = "";
-                                    root.connection-filter-selected(0);
-                                    root.group-filter-selected("");
-                                    root.filter-connections("");
-                                }
+                                if !root.filtering-connections { root.new-profile(0); }
+                                else { root.clear-host-filters(); }
                             }
                         }
 
-                        if !root.split-pending && !root.creating && root.connections.length > 0: VerticalLayout {
+                        if !root.host-sidebar && !root.split-pending && !root.creating && root.connections.length > 0: VerticalLayout {
                             horizontal-stretch: 1;
                             min-width: 0px;
                             spacing: 0px;
@@ -1544,10 +1848,10 @@ export component ShellWindow inherits Window {
                                 }
                                 if !root.phone-workspace: Rectangle { width: 1px; background: Theme.line; }
                                 if !root.phone-workspace: ScrollView {
-                                    width: root.compact ? 144px : 156px;
+                                    width: root.compact ? 144px : root.desktop-tools ? 140px : 156px;
                                     HorizontalLayout {
                                         spacing: 3px;
-                                        AppButton {
+                                        if !root.desktop-tools: AppButton {
                                             text: "";
                                             accessible-name: root.text.open-files;
                                             icon: "files";
@@ -1628,9 +1932,9 @@ export component ShellWindow inherits Window {
                                 width: max(1px, item.width-ratio * parent.width - 1px);
                                 height: max(1px, item.height-ratio * parent.height - 1px);
                                 background: Theme.terminal;
-                                border-color: item.active ? Theme.accent : Theme.line;
+                                border-color: item.active && root.panes.length > 1 ? Theme.accent : Theme.line;
                                 border-width: 1px;
-                                border-radius: 0px;
+                                border-radius: root.desktop-tools ? Theme.small-radius : 0px;
                                 clip: true;
                                 VerticalLayout {
                                     padding: 0px;
@@ -1805,114 +2109,6 @@ export component ShellWindow inherits Window {
                                             root.terminal-focus(item.id, active);
                                         }
                                     }
-                                }
-                            }
-                        }
-                        if root.files-dock-open && root.files-mounted && !root.compact: Rectangle {
-                            width: 340px;
-                            vertical-stretch: 1;
-                            background: Theme.panel;
-                            border-color: Theme.line;
-                            border-width: 1px;
-                            clip: true;
-                            VerticalLayout {
-                                spacing: 0px;
-                                Rectangle {
-                                    height: Theme.pointer-target;
-                                    background: Theme.panel;
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 4px;
-                                        spacing: 4px;
-                                        Text {
-                                            horizontal-stretch: 1;
-                                            min-width: 0px;
-                                            text: root.files-remote-peer.is-empty ? root.files-title : root.files-remote-peer;
-                                            color: Theme.foreground;
-                                            font-size: Theme.font-body-small;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                            wrap: no-wrap;
-                                        }
-                                        AppButton {
-                                            text: "";
-                                            accessible-name: root.text.files-open-full;
-                                            icon: "files";
-                                            ghost: true;
-                                            dense: true;
-                                            compact: root.compact;
-                                            enabled: !root.commands-open;
-                                            clicked => { root.files-dock-open-full(); }
-                                        }
-                                        AppButton {
-                                            text: "";
-                                            accessible-name: root.text.close-pane;
-                                            icon: "close";
-                                            ghost: true;
-                                            dense: true;
-                                            compact: root.compact;
-                                            enabled: !root.commands-open;
-                                            clicked => { root.files-dock-toggle(); }
-                                        }
-                                    }
-                                }
-                                FileWorkspace {
-                                    vertical-stretch: 1;
-                                    file-strings: root.file-strings;
-                                    entry-strings: root.files-entry-text;
-                                    preview-strings: root.files-preview-strings;
-                                    selection-strings: root.files-selection-text;
-                                    remote-strings: root.files-remote-text;
-                                    compact: false;
-                                    single-pane: true;
-                                    single-side: 1;
-                                    docked: true;
-                                    active-side: 1;
-                                    left-mounted: root.files-local-mounted;
-                                    remote-connected: root.files-has-remote;
-                                    left-rows: root.files-left-rows;
-                                    right-rows: root.files-right-rows;
-                                    left-path: root.files-left-path;
-                                    right-path: root.files-right-path;
-                                    left-has-more: root.files-left-more;
-                                    right-has-more: root.files-right-more;
-                                    left-can-up: root.files-left-up;
-                                    right-can-up: root.files-right-up;
-                                    left-can-rename: root.files-left-can-rename;
-                                    right-can-rename: root.files-right-can-rename;
-                                    left-can-preview: root.files-left-can-preview;
-                                    right-can-preview: root.files-right-can-preview;
-                                    left-selected: root.files-left-selected;
-                                    right-selected: root.files-right-selected;
-                                    left-selection: root.files-left-selection;
-                                    right-selection: root.files-right-selection;
-                                    left-selection-count: root.files-left-selection-count;
-                                    right-selection-count: root.files-right-selection-count;
-                                    left-selection-label: root.files-left-selection-label;
-                                    right-selection-label: root.files-right-selection-label;
-                                    left-copy-available: root.files-left-copy-available;
-                                    right-copy-available: root.files-right-copy-available;
-                                    busy: root.files-busy;
-                                    interactive: !root.commands-open;
-                                    copying: root.files-copying;
-                                    cancel-requested: root.files-cancel-requested;
-                                    copy-progress: root.files-copying ? root.files-copy-label : "";
-                                    copy-ratio: root.files-copying ? root.files-progress : -1.0;
-                                    queue-label: root.files-queue-label;
-                                    clear-queue-label: root.files-clear-queue-label;
-                                    focus-request: root.files-focus-request;
-                                    select-row(side, row) => { root.files-select(side, row); }
-                                    change-selection(side, row, action) => { root.files-change-selection(side, row, action); }
-                                    navigate(side, row) => { root.files-navigate(side, row); }
-                                    go-up(side) => { root.files-up(side); }
-                                    refresh(side) => { root.files-refresh(side); }
-                                    load-more(side) => { root.files-more(side); }
-                                    copy-to-other(side) => { root.files-copy(side); }
-                                    entry-request(side, action) => { root.files-entry-request(side, action); }
-                                    preview-request(side) => { root.files-preview-request(side); }
-                                    cancel-copy => { root.files-cancel(); }
-                                    clear-queue => { root.files-clear-queue(); }
                                 }
                             }
                         }
@@ -2127,11 +2323,154 @@ export component ShellWindow inherits Window {
                         }
                     }
 
-                    if root.page == 4 && root.files-supported: VerticalLayout {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        spacing: Theme.small-gap;
-                        if !root.compact: HorizontalLayout {
+                    if root.desktop-tools && root.dock-open: Rectangle {
+                        width: 5px;
+                        Rectangle {
+                            width: 3px;
+                            height: 40px;
+                            x: 1px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 1.5px;
+                            background: drag.has-hover || drag.pressed ? Theme.accent : Theme.line;
+                        }
+                        drag := TouchArea {
+                            x: -3px;
+                            width: 11px;
+                            mouse-cursor: col-resize;
+                            private property <length> origin;
+                            private property <length> initial-width;
+                            pointer-event(event) => {
+                                if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                                    self.origin = self.absolute-position.x + self.mouse-x;
+                                    self.initial-width = root.tool-width;
+                                }
+                            }
+                            moved => {
+                                if self.pressed {
+                                    root.preferred-dock-width = clamp(self.initial-width + self.origin - self.absolute-position.x - self.mouse-x,
+                                        332px, max(332px, root.width - root.sidebar-width - 460px));
+                                }
+                            }
+                        }
+                    }
+                    if root.files-surface || (root.desktop-tools && root.transfer-dock-open): Rectangle {
+                        horizontal-stretch: root.desktop-tools ? 0 : 1;
+                        min-width: root.tool-width;
+                        preferred-width: root.tool-width;
+                        max-width: root.desktop-tools ? root.tool-width : root.width;
+                        vertical-stretch: 1;
+                        background: root.desktop-tools ? Theme.panel : transparent;
+                        border-color: Theme.line;
+                        border-width: root.desktop-tools ? 1px : 0px;
+                        border-radius: root.desktop-tools ? Theme.panel-radius : 0px;
+                        clip: true;
+                        VerticalLayout {
+                            padding: root.desktop-tools ? Theme.space-4 : 0px;
+                            spacing: Theme.small-gap;
+                            if root.desktop-tools: HorizontalLayout {
+                                height: Theme.pointer-target;
+                                spacing: Theme.space-2;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: root.transfer-dock-open ? root.text.transfer-title : root.files-title;
+                                    color: Theme.foreground;
+                                    font-size: Theme.font-label;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                if root.files-dock-open: AppButton {
+                                    icon: "expand";
+                                    accessible-name: root.text.files-open-full;
+                                    ghost: true;
+                                    enabled: !root.commands-open;
+                                    clicked => { root.files-dock-open-full(); }
+                                }
+                                AppButton {
+                                    icon: "close";
+                                    accessible-name: root.text.close-pane;
+                                    ghost: true;
+                                    enabled: !root.commands-open;
+                                    clicked => {
+                                        root.files-dock-open = false;
+                                        root.transfer-dock-open = false;
+                                    }
+                                }
+                            }
+                            if root.desktop-tools: Rectangle {
+                                height: 1px;
+                                border-radius: 0.5px;
+                                background: Theme.line;
+                            }
+                            if !root.files-surface: VerticalLayout {
+                                alignment: start;
+                                spacing: Theme.space-4;
+                                padding: Theme.space-3;
+                                if root.files-copying: Text {
+                                    text: root.files-copy-label;
+                                    color: Theme.foreground;
+                                    font-size: Theme.font-body;
+                                    wrap: word-wrap;
+                                }
+                                if root.files-copying && root.files-progress >= 0: Rectangle {
+                                    height: 5px;
+                                    border-radius: 2.5px;
+                                    background: Theme.surface;
+                                    Rectangle {
+                                        width: parent.width * clamp(root.files-progress, 0, 1);
+                                        border-radius: 2.5px;
+                                        background: Theme.accent;
+                                    }
+                                }
+                                if root.files-copying: AppButton {
+                                    text: root.file-strings.cancel;
+                                    enabled: !root.files-cancel-requested && !root.commands-open;
+                                    clicked => { root.files-cancel(); }
+                                }
+                                if !root.files-queue-label.is-empty: HorizontalLayout {
+                                    Text {
+                                        text: root.files-queue-label;
+                                        color: Theme.subtle;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        min-width: 0px;
+                                        horizontal-stretch: 1;
+                                    }
+                                    AppButton {
+                                        text: root.files-clear-queue-label;
+                                        enabled: !root.commands-open;
+                                        clicked => { root.files-clear-queue(); }
+                                    }
+                                }
+                                if root.files-notice-has-actions || root.files-notice-error: Text {
+                                    text: root.files-notice;
+                                    color: root.files-notice-error ? Theme.danger : Theme.subtle;
+                                    wrap: word-wrap;
+                                }
+                                if root.files-retry-available: AppButton {
+                                    text: root.files-retry-label;
+                                    primary: true;
+                                    enabled: root.files-notice-interactive;
+                                    clicked => { root.trigger-files-retry(); }
+                                }
+                                if root.files-discard-partial-available: AppButton {
+                                    text: root.files-discard-partial-label;
+                                    enabled: root.files-notice-interactive;
+                                    clicked => { root.trigger-files-discard-partial(); }
+                                }
+                                if !root.files-copying && root.files-queue-label.is-empty && !root.files-notice-has-actions && !root.files-notice-error: Text {
+                                    text: root.text.transfer-empty;
+                                    color: Theme.subtle;
+                                    wrap: word-wrap;
+                                    font-size: Theme.font-body;
+                                }
+                            }
+                            if root.files-surface && root.files-supported: VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                spacing: Theme.small-gap;
+                        if !root.narrow-files: HorizontalLayout {
                             alignment: space-between;
                             spacing: Theme.small-gap;
                             if root.files-has-remote: Rectangle {
@@ -2164,7 +2503,10 @@ export component ShellWindow inherits Window {
                                 text: root.files-remote-text.choose;
                                 min-height: 36px;
                                 enabled: !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
-                                clicked => { root.page = 0; }
+                                clicked => {
+                                            root.files-dock-open = false;
+                                            root.page = 0;
+                                        }
                             }
                             if root.files-has-remote: Button {
                                 text: root.files-remote-text.disconnect;
@@ -2173,7 +2515,7 @@ export component ShellWindow inherits Window {
                                 clicked => { root.files-remote-disconnect(); }
                             }
                         }
-                        if root.compact: VerticalLayout {
+                        if root.narrow-files: VerticalLayout {
                             spacing: Theme.small-gap;
                             HorizontalLayout {
                                 alignment: space-between;
@@ -2203,7 +2545,10 @@ export component ShellWindow inherits Window {
                                         text: root.files-remote-text.choose;
                                         min-height: Theme.touch-height;
                                         enabled: !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
-                                        clicked => { root.page = 0; }
+                                        clicked => {
+                                            root.files-dock-open = false;
+                                            root.page = 0;
+                                        }
                                     }
                                     if root.files-has-remote: Button {
                                         text: root.files-remote-text.disconnect;
@@ -2271,7 +2616,7 @@ export component ShellWindow inherits Window {
 
                                             Button {
                                                 text: root.text.cancel;
-                                                min-height: root.compact ? Theme.touch-height : 36px;
+                                                min-height: root.narrow-files ? Theme.touch-height : 36px;
                                                 enabled: !root.files-busy && !root.commands-open;
                                                 clicked => { root.files-edit-root = false; }
                                             }
@@ -2279,7 +2624,7 @@ export component ShellWindow inherits Window {
                                             Button {
                                                 text: root.files-open-folder;
                                                 primary: true;
-                                                min-height: root.compact ? Theme.touch-height : 36px;
+                                                min-height: root.narrow-files ? Theme.touch-height : 36px;
                                                 enabled: !root.files-root-input.is-empty && !root.files-busy && !root.commands-open;
                                                 clicked => { root.files-mount(root.files-root-input); }
                                             }
@@ -2295,7 +2640,7 @@ export component ShellWindow inherits Window {
                             profile: root.files-remote-profile;
                             cancel-label: root.text.cancel;
                             connecting: root.files-remote-connecting;
-                            compact: root.compact;
+                            compact: root.narrow-files;
                             interactive: !root.commands-open && (!root.files-busy || root.files-remote-connecting);
                             clear-revision: root.files-remote-clear-revision;
                             username <=> root.files-remote-user;
@@ -2316,7 +2661,7 @@ export component ShellWindow inherits Window {
                             cancel-label: root.text.cancel;
                             working-label: root.file-strings.working;
                             busy: root.files-busy;
-                            compact: root.compact;
+                            compact: root.narrow-files;
                             interactive: !root.commands-open;
                             name <=> root.files-entry-name;
                             confirm(value) => {
@@ -2337,7 +2682,7 @@ export component ShellWindow inherits Window {
                                 padding: Theme.small-gap;
                                 spacing: Theme.small-gap;
 
-                                if !root.compact: HorizontalLayout {
+                                if !root.narrow-files: HorizontalLayout {
                                     spacing: Theme.small-gap;
 
                                     if !root.files-notice.is-empty: Label {
@@ -2376,13 +2721,13 @@ export component ShellWindow inherits Window {
                                     }
                                 }
 
-                                if root.compact && !root.files-notice.is-empty: Label {
+                                if root.narrow-files && !root.files-notice.is-empty: Label {
                                     min-width: 0px;
                                     text: root.files-notice;
                                     color: root.files-notice-error ? Theme.danger : Theme.foreground;
                                 }
 
-                                if root.compact && root.files-notice-has-actions: HorizontalLayout {
+                                if root.narrow-files && root.files-notice-has-actions: HorizontalLayout {
                                     spacing: Theme.small-gap;
 
                                     if root.files-retry-available: Button {
@@ -2433,7 +2778,7 @@ export component ShellWindow inherits Window {
                                     Button {
                                         text: root.files-open-folder;
                                         primary: true;
-                                        min-height: root.compact ? Theme.touch-height : 36px;
+                                        min-height: root.narrow-files ? Theme.touch-height : 36px;
                                         enabled: !root.files-busy && !root.commands-open;
                                         init => {
                                             if root.files-unmounted-focus > 0 && !root.commands-open {
@@ -2450,18 +2795,18 @@ export component ShellWindow inherits Window {
                                 }
                             }
                         }
-                        if root.files-mounted || root.files-preview-open: Rectangle {
+                        if (root.files-mounted || root.files-preview-open) && !(root.desktop-tools && (root.files-remote-open || root.files-edit-root || root.files-entry-open)): Rectangle {
                             vertical-stretch: 1;
                             horizontal-stretch: 1;
                             min-width: 0px;
-                            min-height: root.files-preview-open ? 180px : 240px;
+                            min-height: root.desktop-tools ? 0px : root.files-preview-open ? 180px : 240px;
 
                             if root.files-mounted: FileWorkspace {
                                 width: parent.width;
                                 height: parent.height;
                                 visible: !root.files-preview-open;
                                 active-side <=> root.files-active-side;
-                                compact: root.compact;
+                                compact: root.narrow-files;
                                 single-pane: root.files-system-picker;
                                 read-only: root.files-system-picker;
                                 left-can-modify: root.files-left-can-modify;
@@ -2528,7 +2873,7 @@ export component ShellWindow inherits Window {
                                 can-save-original: root.files-preview-can-save-original;
                                 busy: root.files-busy;
                                 copying: root.files-copying;
-                                compact: root.compact;
+                                compact: root.narrow-files;
                                 interactive: !root.commands-open && !root.files-remote-open && !root.files-edit-root && !root.files-entry-open;
                                 focus-revision: root.files-preview-focus;
                                 original-content <=> root.files-preview-original-content;
@@ -2538,6 +2883,42 @@ export component ShellWindow inherits Window {
                                 save-copy(name, content) => { root.files-preview-save(name, content); }
                                 save-original(content) => { root.files-preview-save-original(content); }
                                 close-preview => { root.files-preview-close(); }
+                            }
+                        }
+                            }
+                        }
+                    }
+                    if root.desktop-tools: Rectangle {
+                        width: 38px;
+                        border-radius: Theme.radius;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        background: Theme.panel;
+                        VerticalLayout {
+                            padding: 3px;
+                            spacing: Theme.space-2;
+                            alignment: start;
+                            AppButton {
+                                icon: "spark";
+                                accessible-name: root.text.ai-title + " · " + root.text.connection-menu-unavailable;
+                                enabled: false;
+                                ghost: true;
+                            }
+                            AppButton {
+                                icon: "files";
+                                accessible-name: root.page == 0 ? root.files-title : root.text.open-files;
+                                enabled: !root.busy && !root.commands-open && root.files-supported;
+                                ghost: true;
+                                selected: root.files-dock-open;
+                                clicked => { root.open-files-tool(); }
+                            }
+                            AppButton {
+                                icon: "transfer";
+                                accessible-name: root.text.transfer-title;
+                                enabled: !root.commands-open && root.files-supported;
+                                ghost: true;
+                                selected: root.transfer-dock-open;
+                                clicked => { root.toggle-transfer-dock(); }
                             }
                         }
                     }
@@ -2832,8 +3213,10 @@ export component ShellWindow inherits Window {
         }
 
         commands-button := AppButton {
-            x: parent.width - (root.compact ? 52px : 38px);
-            y: root.compact ? 0px : (root.page == 1 && root.tab-labels.length > 0 ? 1px : 6px);
+            x: parent.width - (root.compact ? 52px : 38px)
+                - (root.desktop-tools && root.page == 1 && root.tab-labels.length > 0
+                    ? 54px + (root.dock-open ? root.tool-width + 21px : 0px) : 0px);
+            y: root.compact ? 0px : (root.page == 1 && root.tab-labels.length > 0 ? (root.desktop-tools ? Theme.space-4 : 1px) : 6px);
             width: root.compact ? 48px : 32px;
             height: root.compact ? Theme.touch-height : Theme.pointer-target;
             text: "";

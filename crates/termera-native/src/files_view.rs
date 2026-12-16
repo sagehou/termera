@@ -934,11 +934,20 @@ fn navigate(window: &ShellWindow, gui: &Gui, side: usize, path: FilePath) {
     );
 }
 
+fn show_files_surface(window: &ShellWindow) {
+    if window.get_desktop_tools() {
+        window.set_transfer_dock_open(false);
+        window.set_files_dock_open(true);
+    } else {
+        window.set_page(WINDOW_FILES);
+    }
+}
+
 pub(super) fn select_remote(window: &ShellWindow, gui: &Gui, id: ConnectionId) {
     let mut shell = gui.borrow_mut();
     if shell.files.preview.is_some() {
         drop(shell);
-        window.set_page(WINDOW_FILES);
+        show_files_surface(window);
         return;
     }
     if shell.files.busy {
@@ -966,7 +975,7 @@ pub(super) fn select_remote(window: &ShellWindow, gui: &Gui, id: ConnectionId) {
     shell.files.notice = None;
     window.set_files_edit_root(false);
     window.set_status(SharedString::default());
-    window.set_page(WINDOW_FILES);
+    show_files_surface(window);
     render(window, &shell);
 }
 
