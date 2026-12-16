@@ -620,6 +620,7 @@ async fn capture_loopback(
         let size = file.size();
         if position.x < 900.0
             || position.y < 40.0
+            || position.y >= 450.0
             || size.height < 12.0
             || position.y + size.height >= 900.0
         {

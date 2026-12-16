@@ -4716,8 +4716,17 @@ mod tests {
             .next()
             .expect("visible mounted file in the desktop dock");
         let position = visible_file.absolute_position();
-        assert!(position.x > 950. && position.y < 300.);
-        assert!(visible_file.size().height >= 12.);
+        let size = visible_file.size();
+        assert!(
+            position.x > 950. && position.y < 450. && position.y + size.height < 900.,
+            "file row outside the dock viewport: {position:?} {size:?}",
+        );
+        assert!(size.height >= 12.);
+        let selected = Rc::new(std::cell::Cell::new(None));
+        let selected_by_pointer = selected.clone();
+        window.on_files_select(move |side, row| selected_by_pointer.set(Some((side, row))));
+        visible_file.mock_single_click(slint::platform::PointerEventButton::Left);
+        assert_eq!(selected.get(), Some((0, 0)));
         window.set_files_copying(true);
         click("Transfers");
         assert!(!window.get_files_dock_open() && window.get_transfer_dock_open());
