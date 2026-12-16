@@ -91,6 +91,10 @@ use tokio_util::sync::CancellationToken;
 #[path = "visual_smoke.rs"]
 mod visual_smoke;
 
+#[cfg(not(target_os = "android"))]
+#[path = "ai_dock.rs"]
+mod ai_dock;
+
 slint::include_modules!();
 #[cfg(all(test, feature = "shell-tests", not(target_os = "android")))]
 #[path = "phone_tests.rs"]
@@ -194,6 +198,8 @@ struct Shell {
     profiles: Vec<AvailableConnection>,
     recent: Vec<ConnectionId>,
     workspace: Workspace,
+    #[cfg(not(target_os = "android"))]
+    ai: ai_dock::Workbench,
     split: Option<SplitDirection>,
     confirmation: Option<SessionId>,
     commands: Vec<Command>,
@@ -306,11 +312,31 @@ impl Shell {
         let message = |key| self.message(key);
         #[cfg(target_os = "windows")]
         window.set_interface_font_family(windows_interface_font(self.text.language()).into());
+        window.set_ai_labels(AiStrings {
+            title: message("native-ai-title"),
+            new_chat: message("web-ai-new"),
+            close_chat: message("web-ai-close"),
+            confirm: message("web-ai-confirm"),
+            cancel: message("shell-cancel"),
+            close: message("native-ai-hide"),
+            jump: message("native-ai-jump"),
+            user: message("web-ai-you"),
+            history: message("native-ai-history"),
+            privacy: message("web-ai-privacy"),
+            prompt: message("web-ai-prompt"),
+            send: message("terminal-send"),
+            stop: message("web-ai-stop"),
+            model: message("native-ai-model"),
+        });
         window.set_text(ShellStrings {
             commands: message("shell-commands"),
             search_commands: message("shell-search-commands"),
             no_commands: message("shell-no-commands"),
             connections: message("shell-connections"),
+            hosts: message("shell-hosts"),
+            find_hosts: message("shell-find-hosts"),
+            operations_workspace: message("shell-operations-workspace"),
+            local_workspace: message("shell-local-workspace"),
             workspace: message("shell-workspace"),
             activity: message("shell-activity"),
             settings: message("settings-title"),
@@ -351,7 +377,7 @@ impl Shell {
             session_actions: message("workspace-session-actions"),
             transfer_title: message("web-transfer-title"),
             transfer_empty: message("web-transfer-empty"),
-            ai_title: message("web-ai-title"),
+            ai_title: message("native-ai-title"),
             no_panes: message("shell-no-panes"),
             no_activity: message("shell-no-activity"),
             create_connection: message("shell-create-connection"),
@@ -600,6 +626,8 @@ impl Shell {
     }
 
     fn render_workspace(&self, window: &ShellWindow) {
+        #[cfg(not(target_os = "android"))]
+        ai_dock::render(window, self);
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         if window.get_desktop_tools()
             && (window.get_files_dock_open() || window.get_transfer_dock_open())
@@ -608,6 +636,20 @@ impl Shell {
         }
         window
             .set_connections(self.connection_model(window, window.get_connection_query().as_str()));
+        window.set_tab_info(model(self.workspace.tabs().map(|id| {
+            let session = self.workspace.session(id);
+            let state = session.map_or(SessionState::Closed, |session| self.session_state(session));
+            SessionTabInfo {
+                suffix: self
+                    .workspace
+                    .session_ordinal(id)
+                    .map_or_else(SharedString::default, |ordinal| {
+                        format!(" #{ordinal}").into()
+                    }),
+                live: state == SessionState::Active,
+                state_label: self.session_state_label(state),
+            }
+        })));
         window.set_tab_labels(model(self.workspace.tabs().map(|id| self.session_name(id))));
         window.set_active_tab(self.workspace.selected_tab().map_or(-1, |tab| tab as i32));
         let panes = self.workspace.pane_layout(false);
@@ -1861,6 +1903,8 @@ fn bind(window: &ShellWindow, state: &Gui) {
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     files_view::bind(window, state);
+    #[cfg(not(target_os = "android"))]
+    ai_dock::bind(window, state);
     #[cfg(target_os = "android")]
     android_files::bind(window, state);
 
@@ -2131,6 +2175,7 @@ fn bind(window: &ShellWindow, state: &Gui) {
         window.set_page(0);
     });
     bind!(on_active_files_requested, |window, state| {
+        window.set_ai_dock_open(false);
         if window.get_desktop_tools() {
             window.set_transfer_dock_open(false);
             if window.get_files_dock_open() {
@@ -2457,6 +2502,8 @@ fn launch(
         preference: initial,
         preferred_languages: Box::new(languages),
         workspace: Workspace::new(owner),
+        #[cfg(not(target_os = "android"))]
+        ai: ai_dock::Workbench::new(runtime.handle().clone()),
         split: None,
         confirmation: None,
         commands: Vec::new(),
@@ -4599,6 +4646,58 @@ mod tests {
         for (index, theme) in UiTheme::ALL.into_iter().enumerate() {
             assert_eq!(theme_index(theme), i32::try_from(index).unwrap());
         }
+    }
+
+    #[test]
+    fn desktop_masthead_keeps_grouped_hosts_and_settings_in_the_left_panel() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = ShellWindow::new().unwrap();
+        window.set_text(ShellStrings {
+            hosts: "Hosts".into(),
+            find_hosts: "Find hosts".into(),
+            settings: "Settings".into(),
+            workspace: "Workspace".into(),
+            ..Default::default()
+        });
+        window.set_connections(model([ConnectionRow {
+            title: "Grouped SSH profile".into(),
+            endpoint: "server.example".into(),
+            group: "Production".into(),
+            protocol: "SSH".into(),
+            terminal: true,
+            ..Default::default()
+        }]));
+        window.set_tab_labels(model(["Production".into(), "Staging".into()]));
+        window.set_active_tab(0);
+        window.set_page(WINDOW_WORKSPACE);
+        window.show().unwrap();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1440.0, 900.0));
+        assert_eq!(window.get_sidebar_width(), 218.);
+        let hosts = ElementHandle::find_by_accessible_label(&window, "Hosts")
+            .next()
+            .expect("desktop hosts heading");
+        let title_position = hosts.absolute_position();
+        assert!(title_position.x < 50. && (48.0..95.0).contains(&title_position.y));
+        let row = ElementHandle::find_by_accessible_label(
+            &window,
+            "Grouped SSH profile · server.example",
+        )
+        .next()
+        .expect("grouped host in the desktop sidebar");
+        assert_eq!(row.size().height, 79.);
+        let position = row.absolute_position();
+        assert!(position.x >= 16. && position.x + row.size().width <= 227.);
+        assert!((120.0..210.0).contains(&position.y));
+        let settings = ElementHandle::find_by_accessible_label(&window, "Settings")
+            .filter(|item| item.accessible_enabled() == Some(true))
+            .collect::<Vec<_>>();
+        assert_eq!(settings.len(), 1);
+        let footer = settings[0].absolute_position();
+        assert!(footer.x < 50. && footer.y > 790.);
+        settings[0].invoke_accessible_default_action();
+        assert!(window.get_desktop_settings());
     }
 
     #[test]

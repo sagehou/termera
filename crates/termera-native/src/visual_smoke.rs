@@ -104,11 +104,28 @@ fn snapshot(
         }
     }
     if require_terminal {
-        let terminal_pixels = pixels
-            .as_slice()
-            .iter()
-            .filter(|pixel| [pixel.r, pixel.g, pixel.b] == [8, 14, 19])
-            .count();
+        let width = pixels.width() as usize;
+        let height = pixels.height() as usize;
+        let desktop = window.get_desktop_tools();
+        let rgb = if desktop { [29, 30, 28] } else { [8, 14, 19] };
+        let terminal_pixels = if desktop {
+            // Sample the center of the active terminal, not an adjacent panel
+            // that happens to share the workspace theme's graphite palette.
+            pixels
+                .as_slice()
+                .chunks_exact(width)
+                .skip(height * 35 / 100)
+                .take(height * 25 / 100)
+                .flat_map(|row| &row[width * 37 / 100..width * 51 / 100])
+                .filter(|pixel| [pixel.r, pixel.g, pixel.b] == rgb)
+                .count()
+        } else {
+            pixels
+                .as_slice()
+                .iter()
+                .filter(|pixel| [pixel.r, pixel.g, pixel.b] == rgb)
+                .count()
+        };
         if terminal_pixels < 200 {
             return Err(format!("{name}: terminal surface did not reach the framebuffer").into());
         }
@@ -409,9 +426,10 @@ fn ssh(
     username: &str,
 ) -> Result<ConnectionProfile, Error> {
     let group = match id {
-        101..=103 | 201..=202 => "Production",
+        101..=103 => "Production",
         104 => "Data",
-        203 => "Staging",
+        201..=202 => "生产",
+        203 => "预发",
         _ => "Build",
     };
     let organization =
@@ -549,12 +567,7 @@ async fn connect_visual_host(
         "disposable-fixture-password",
         pin,
     )?;
-    let session = state
-        .borrow()
-        .workspace
-        .tabs()
-        .last()
-        .ok_or("no SSH tab")?;
+    let session = state.borrow().workspace.tabs().last().ok_or("no SSH tab")?;
     wait_for_terminal(state, session).await?;
     Ok(session)
 }
@@ -567,6 +580,57 @@ async fn wait_for_output(window: &ShellWindow, text: &str) -> Result<(), Box<dyn
         settle().await?;
     }
     assert_output(window, text)
+}
+
+async fn wait_for_ai_reply(window: &ShellWindow, token: &str) -> Result<(), Box<dyn StdError>> {
+    for _ in 0..80 {
+        if !window.get_ai_waiting() && window.get_ai_reply().contains(token) {
+            return Ok(());
+        }
+        settle().await?;
+    }
+    Err(format!("the native AI dock did not return {token}").into())
+}
+
+async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>> {
+    window.invoke_ai_toggle();
+    if window.get_ai_tabs().row_count() != 1 || !window.get_ai_target().contains("atlas-prod") {
+        return Err("first native AI chat was not bound to the production SSH tab".into());
+    }
+    let first = window.get_ai_active();
+    window.invoke_ai_edit("请核对生产连接状态 VERIFY-CHAT-A".into());
+    window.invoke_ai_send();
+    wait_for_ai_reply(window, "CHAT-A-ONLY").await?;
+    window.invoke_ai_edit("先保留这条草稿".into());
+    window.invoke_tab_selected(1);
+    if !window.get_ai_target().contains("atlas-prod") {
+        return Err("switching the terminal silently rebound the existing AI chat".into());
+    }
+    window.invoke_ai_new();
+    if window.get_ai_tabs().row_count() != 2 || !window.get_ai_target().contains("atlas-staging") {
+        return Err("second native AI chat was not bound to the staging SSH tab".into());
+    }
+    if window.get_ai_reply().contains("CHAT-A-ONLY") || !window.get_ai_draft().is_empty() {
+        return Err("the second native AI chat inherited the first chat's state".into());
+    }
+    window.invoke_ai_edit("请核对预发连接状态 VERIFY-CHAT-B".into());
+    window.invoke_ai_send();
+    wait_for_ai_reply(window, "CHAT-B-ONLY").await?;
+    window.invoke_tab_selected(0);
+    if !window.get_ai_target().contains("atlas-staging") {
+        return Err("the second chat did not retain its original SSH binding".into());
+    }
+    window.invoke_ai_select(first);
+    if !window.get_ai_target().contains("atlas-prod")
+        || window.get_ai_draft() != "先保留这条草稿"
+        || !window.get_ai_reply().contains("CHAT-A-ONLY")
+        || window.get_ai_reply().contains("CHAT-B-ONLY")
+    {
+        return Err("returning to the first AI chat lost its target, draft, or reply".into());
+    }
+    window.invoke_ai_edit("".into());
+    window.invoke_ai_toggle();
+    Ok(())
 }
 
 // This path is opt-in, uses a fresh in-memory store and never targets a user
@@ -600,7 +664,11 @@ async fn capture_loopback(
     };
     // All three entries target the disposable, pinned loopback endpoint.
     // Use two distinct logged-in sessions and keep the third host saved only.
-    for (id, name) in [(201, "atlas-prod"), (202, "relay-sg"), (203, "atlas-staging")] {
+    for (id, name) in [
+        (201, "atlas-prod"),
+        (202, "relay-sg"),
+        (203, "atlas-staging"),
+    ] {
         let profile = ssh(id, name, "127.0.0.1", address.port(), "fixture")?;
         app.save_connection(Shell::request(owner), profile).await?;
     }
@@ -623,6 +691,7 @@ async fn capture_loopback(
     if assert_output(window, second_marker).is_ok() {
         return Err("the active terminal unexpectedly shows output from the other SSH tab".into());
     }
+    verify_visual_ai(window).await?;
     let root = tempfile::tempdir()?;
     std::fs::write(root.path().join("README.txt"), b"Disposable local file")?;
     std::fs::write(
@@ -654,6 +723,32 @@ async fn capture_loopback(
         }
         assert_output(window, marker)?;
         snapshot(window, output, &format!("02-ssh-{name}"), true)?;
+        window.invoke_ai_toggle();
+        settle().await?;
+        assert_output(window, marker)?;
+        if window.get_ai_tabs().row_count() != 2 || !window.get_ai_reply().contains("CHAT-A-ONLY") {
+            return Err("reopening the AI dock lost the connected conversation".into());
+        }
+        let ai_dock = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_text().ai_title.as_str(),
+        )
+        .find(|element| {
+            let position = element.absolute_position();
+            let size = element.size();
+            position.x >= 980.0
+                && (40.0..=140.0).contains(&position.y)
+                && (320.0..=390.0).contains(&size.width)
+                && size.height >= 650.0
+                && position.x + size.width <= 1405.0
+        });
+        if ai_dock.is_none() {
+            return Err(
+                "the AI workbench is not visibly docked beside the desktop terminal".into(),
+            );
+        }
+        snapshot(window, output, &format!("06-ssh-ai-workbench-{name}"), true)?;
+        window.invoke_ai_toggle();
         window.set_files_dock_open(true);
         state.borrow().render(window);
         settle().await?;

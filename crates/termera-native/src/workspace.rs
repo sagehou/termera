@@ -142,6 +142,7 @@ struct Tab {
 pub struct Workspace {
     owner: Owner,
     sessions: BTreeMap<SessionId, Session>,
+    ordinals: BTreeMap<SessionId, u32>,
     tabs: Vec<Tab>,
     selected: Option<usize>,
     last_pane: u32,
@@ -152,6 +153,7 @@ impl Workspace {
         Self {
             owner,
             sessions: BTreeMap::new(),
+            ordinals: BTreeMap::new(),
             tabs: Vec::new(),
             selected: None,
             last_pane: 0,
@@ -175,6 +177,17 @@ impl Workspace {
                 .sum();
             (session, views)
         })
+    }
+
+    /// A presentation label local to one connection, never a routing key.
+    /// Kept across detach and reattach; ending a sibling never renumbers it.
+    pub fn session_ordinal(&self, id: SessionId) -> Option<u32> {
+        self.ordinals.get(&id).copied()
+    }
+
+    #[cfg(feature = "shell")]
+    pub(super) fn session(&self, id: SessionId) -> Option<&Session> {
+        self.sessions.get(&id)
     }
 
     pub fn select_tab(&mut self, index: usize) -> Result<(), Error> {
@@ -211,7 +224,16 @@ impl Workspace {
         if self.sessions.len() >= MAX_SESSIONS {
             return Err(Error::ResourceExhausted);
         }
+        let ordinal = (1..=MAX_SESSIONS as u32)
+            .find(|candidate| {
+                !self.sessions.values().any(|other| {
+                    other.connection_id == session.connection_id
+                        && self.ordinals.get(&other.id) == Some(candidate)
+                })
+            })
+            .ok_or(Error::ResourceExhausted)?;
         self.attach(session.id, split)?;
+        self.ordinals.insert(session.id, ordinal);
         self.sessions.insert(session.id, session);
         Ok(())
     }
@@ -356,6 +378,7 @@ impl Workspace {
 
     pub fn end_session(&mut self, session: SessionId) -> Result<(), Error> {
         self.sessions.remove(&session).ok_or(Error::NotFound)?;
+        self.ordinals.remove(&session);
         let previous = self.selected.unwrap_or(0);
         let mut adjacent = 0;
         let mut remaining = Vec::new();
@@ -403,6 +426,28 @@ mod tests {
             capability: Capability::Terminal,
             state: SessionState::Active,
         }
+    }
+
+    #[test]
+    fn ordinals_distinguish_same_host_and_do_not_shift_on_close() {
+        let first = session(1);
+        let second = Session {
+            connection_id: first.connection_id,
+            ..session(2)
+        };
+        let other = session(3);
+        let mut workspace = Workspace::new(first.owner);
+        workspace.open_session(first, None).unwrap();
+        workspace.close_tab().unwrap();
+        workspace.open_session(second, None).unwrap();
+        workspace.open_session(other, None).unwrap();
+        workspace.reattach(first.id).unwrap();
+        assert_eq!(workspace.session_ordinal(first.id), Some(1));
+        assert_eq!(workspace.session_ordinal(second.id), Some(2));
+        assert_eq!(workspace.session_ordinal(other.id), Some(1));
+        workspace.end_session(first.id).unwrap();
+        assert_eq!(workspace.session_ordinal(first.id), None);
+        assert_eq!(workspace.session_ordinal(second.id), Some(2));
     }
 
     #[test]

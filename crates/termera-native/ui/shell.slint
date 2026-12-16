@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+import { AiDock, AiTab, AiLine, AiStrings } from "ai-dock.slint";
+export { AiTab, AiLine, AiStrings } from "ai-dock.slint";
 import { Theme } from "tokens.slint";
 import { AppButton, AppIcon, ConnectionCard, EmptyState, NavItem, SettingComboRow } from "controls.slint";
 import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
@@ -16,6 +18,10 @@ export struct ShellStrings {
     search-commands: string,
     no-commands: string,
     connections: string,
+    hosts: string,
+    find-hosts: string,
+    operations-workspace: string,
+    local-workspace: string,
     workspace: string,
     activity: string,
     settings: string,
@@ -148,6 +154,12 @@ export struct ConnectionRow {
     desktop: bool,
 }
 
+export struct SessionTabInfo {
+    suffix: string,
+    live: bool,
+    state-label: string,
+}
+
 export struct PaneRow {
     id: int,
     title: string,
@@ -168,6 +180,71 @@ export struct ActivityRow {
     status: string,
 }
 
+component WorkbenchBrand inherits HorizontalLayout {
+    in property <bool> compact;
+    height: 34px;
+    padding-left: root.compact ? 0px : 6px;
+    spacing: 6px;
+    alignment: root.compact ? center : start;
+    Path {
+        width: 20px; height: 20px; y: 7px;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: "M3 17 9 5h4l-6 12zm10 0 5-12h3l-5 12z";
+        stroke: Theme.accent; stroke-width: 1.6px;
+    }
+    if !root.compact: Text {
+        text: "Termera";
+        color: Theme.foreground; font-size: 14px; font-weight: 650;
+        vertical-alignment: center;
+    }
+}
+
+component HostSearch inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled;
+    in property <int> focus-request;
+    in property <bool> shortcut;
+    in-out property <string> query;
+    callback edited(string);
+    height: 34px;
+    min-width: 0px;
+    border-radius: Theme.small-radius;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.dark && !Theme.high-contrast ? #46453d : Theme.line;
+    background: Theme.dark && !Theme.high-contrast ? #22221e : Theme.panel;
+    changed focus-request => { if root.enabled { input.focus(); input.select-all(); } }
+    AppIcon {
+        x: 9px; y: 10px; width: 14px; height: 14px;
+        name: "search"; icon-color: Theme.subtle;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: text;
+        clicked => { input.focus(); }
+    }
+    if root.query.is-empty && !input.has-focus: Text {
+        x: 29px; width: parent.width - (root.shortcut ? 84px : 36px);
+        text: root.label; color: Theme.subtle; overflow: elide;
+        font-size: Theme.font-body; vertical-alignment: center;
+        accessible-role: none;
+    }
+    if root.shortcut && root.query.is-empty && !input.has-focus: Text {
+        x: parent.width - 51px; width: 42px;
+        text: "Ctrl K"; color: Theme.subtle;
+        font-size: Theme.font-caption; vertical-alignment: center; horizontal-alignment: right;
+    }
+    input := TextInput {
+        x: 29px; width: parent.width - self.x - 8px;
+        enabled: root.enabled;
+        text <=> root.query;
+        color: Theme.foreground;
+        font-size: Theme.font-body; vertical-alignment: center;
+        single-line: true;
+        accessible-label: root.label;
+        edited => { root.edited(self.text); }
+    }
+}
+
 // A list delegate is supplied only the filtered row. The controller still
 // receives its source-index, never its position in the view.
 component HostEntry inherits Rectangle {
@@ -179,23 +256,34 @@ component HostEntry inherits Rectangle {
     callback inspect();
     callback open();
     callback menu();
-    height: root.begins-group ? 68px : 44px;
+    height: root.begins-group ? 79px : 49px;
     accessible-role: button;
     accessible-label: root.host.title + " · " + root.host.endpoint;
     accessible-description: root.host.protocol + " · " + root.state;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.inspect(); } }
-    if root.begins-group: Text {
-        x: 6px; width: parent.width - 12px; height: 24px;
-        text: root.host.group;
-        font-size: Theme.font-body-small; font-weight: 600;
-        color: Theme.subtle; vertical-alignment: center; overflow: elide;
+    if root.begins-group: HorizontalLayout {
+        y: 8px; height: 22px;
+        padding-left: 9px; padding-right: 6px; spacing: 7px;
+        Path {
+            width: 10px; height: 6px; y: 8px;
+            viewbox-width: 10; viewbox-height: 6;
+            stroke: Theme.subtle; stroke-width: 1px;
+            commands: "M 1 1 L 5 5 L 9 1";
+        }
+        Text {
+            text: root.host.group;
+            horizontal-stretch: 1; min-width: 0px;
+            font-size: Theme.font-body-small; font-weight: 600;
+            color: Theme.subtle; vertical-alignment: center; overflow: elide;
+        }
     }
     Rectangle {
-        y: root.begins-group ? 24px : 0px;
-        height: 44px; width: parent.width;
+        y: root.begins-group ? 30px : 0px;
+        height: 49px; width: parent.width;
         border-radius: Theme.small-radius;
-        background: root.selected ? Theme.accent-muted : hit.has-hover ? Theme.surface : transparent;
+        background: root.selected ? (Theme.dark && !Theme.high-contrast ? #37362f : Theme.accent-muted)
+            : hit.has-hover ? Theme.surface : transparent;
         border-width: keys.has-focus ? 2px : 0px;
         border-color: Theme.accent;
         keys := FocusScope {
@@ -208,16 +296,16 @@ component HostEntry inherits Rectangle {
             }
         }
         HorizontalLayout {
-            padding-left: 6px; padding-right: 7px; spacing: 7px;
+            padding-left: 6px; padding-right: 8px; spacing: 8px;
             AppIcon {
-                width: Theme.icon-small; height: Theme.icon-small;
+                width: Theme.icon-medium; height: Theme.icon-medium;
                 y: (parent.height - self.height) / 2;
                 name: root.host.favorite ? "star-filled" : root.host.protocol == "LOCAL" ? "terminal" :
                     root.host.terminal ? "connections" : root.host.desktop ? "desktop" : "files";
                 icon-color: root.selected || root.host.favorite ? Theme.accent : Theme.foreground;
             }
             VerticalLayout {
-                horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 1px;
+                horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 3px;
                 Text {
                     text: root.host.title; font-weight: 600;
                     font-size: Theme.font-body; overflow: elide;
@@ -231,7 +319,7 @@ component HostEntry inherits Rectangle {
             }
             if root.host.active: Rectangle {
                 width: 6px; height: 6px; border-radius: 3px; y: (parent.height - self.height) / 2;
-                background: Theme.accent;
+                background: Theme.high-contrast ? Theme.accent : Theme.dark ? #a6b892 : #476b3f;
             }
         }
         hit := TouchArea {
@@ -282,6 +370,9 @@ export component ShellWindow inherits Window {
     in property <ShellStrings> text;
     in property <[ConnectionRow]> connections;
     in property <[string]> tab-labels;
+    in property <[SessionTabInfo]> tab-info;
+    private property <bool> unified-terminal-footer: root.desktop-tools && root.panes.length == 1
+        && root.panes[0].terminal-frames.length > 0 && root.panes[0].state-label.is-empty;
     in property <[string]> pane-labels;
     in property <[int]> pane-ids;
     in property <[PaneRow]> panes;
@@ -425,11 +516,36 @@ export component ShellWindow inherits Window {
     in-out property <bool> connection-menu-desktop;
     in-out property <bool> editing;
     in-out property <int> editing-id: -1;
+    in-out property <bool> ai-dock-open: false;
+    in-out property <bool> ai-supported;
+    in property <AiStrings> ai-labels;
+    in-out property <[AiTab]> ai-tabs;
+    in property <[AiLine]> ai-lines;
+    in property <[string]> ai-models;
+    in-out property <string> ai-draft;
+    in-out property <string> ai-reply;
+    in-out property <string> ai-target;
+    in-out property <bool> ai-waiting;
+    in-out property <int> ai-active: -1;
+    in property <int> ai-model;
+    in property <string> ai-notice;
+    in property <bool> ai-live;
+    in property <bool> ai-mismatch;
+    in property <bool> ai-can-new;
+    callback ai-toggle();
+    callback ai-new();
+    callback ai-select(int);
+    callback ai-close(int);
+    callback ai-choose(int);
+    callback ai-stop();
+    callback ai-send();
+    callback ai-edit(string);
+    callback ai-jump();
     in-out property <bool> files-dock-open: false;
     in-out property <bool> transfer-dock-open: false;
     out property <bool> desktop-tools: root.width >= 1000px && !root.touch-platform
         && (root.page == 1 || (root.page == 0 && !root.creating && !root.split-pending));
-    private property <bool> dock-open: root.desktop-tools && (root.files-dock-open || root.transfer-dock-open);
+    private property <bool> dock-open: root.desktop-tools && (root.ai-dock-open || root.files-dock-open || root.transfer-dock-open);
     private property <bool> files-surface: root.page == 4 || (root.desktop-tools && root.files-dock-open);
     private property <bool> narrow-files: root.compact || root.desktop-tools;
     private property <length> preferred-dock-width: 356px;
@@ -437,6 +553,7 @@ export component ShellWindow inherits Window {
         ? clamp(root.preferred-dock-width, 332px, max(332px, root.width - root.sidebar-width - 460px))
         : 0px;
     public function toggle-transfer-dock() {
+        root.ai-dock-open = false;
         root.files-dock-open = false;
         root.transfer-dock-open = !root.transfer-dock-open;
     }
@@ -665,7 +782,11 @@ export component ShellWindow inherits Window {
             index >= 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
 
-    out property <length> sidebar-width: root.phone-workspace ? 0px : root.compact ? 52px : root.desktop-settings ? 208px : root.width >= 1000px ? 216px : 176px;
+    private property <length> frame-inset: root.desktop-tools ? 8px : 0px;
+    private property <int> host-search-revision: 0;
+    private property <bool> host-shortcut: root.browse-hosts && !root.first-launch && !root.commands-open
+        && !root.connection-menu-open && !root.busy && root.captured-pane < 0 && root.page <= 1;
+    out property <length> sidebar-width: root.phone-workspace ? 0px : root.compact ? 52px : root.desktop-settings ? 208px : root.desktop-tools ? (root.width > 1100px ? 218px : 175px) : root.width >= 1000px ? 216px : 176px;
     private property <bool> host-sidebar: !root.compact && !root.touch-platform && !root.desktop-settings;
     private property <bool> browse-hosts: root.host-sidebar && !root.creating && !root.split-pending;
     private property <bool> first-launch: root.connections.length == 0 && !root.filtering-connections;
@@ -791,6 +912,11 @@ export component ShellWindow inherits Window {
 
     keyboard := FocusScope {
         key-pressed(event) => {
+            if root.host-shortcut && event.modifiers.control && !event.modifiers.shift && !event.modifiers.alt
+                && (event.text == "k" || event.text == "K") {
+                root.host-search-revision += 1;
+                return accept;
+            }
             if event.modifiers.shift && (event.modifiers.control || event.modifiers.meta)
                 && (event.text == "p" || event.text == "P") {
                 root.show-commands();
@@ -825,7 +951,8 @@ export component ShellWindow inherits Window {
                 return accept;
             }
             if !root.commands-open && root.desktop-tools && root.dock-open && root.captured-pane < 0 && event.text == Key.Escape
-                && (root.transfer-dock-open || (!root.files-preview-open && !root.files-entry-open && !root.files-edit-root && !root.files-remote-open && !root.files-remote-connecting)) {
+                && (root.ai-dock-open || root.transfer-dock-open || (!root.files-preview-open && !root.files-entry-open && !root.files-edit-root && !root.files-remote-open && !root.files-remote-connecting)) {
+                root.ai-dock-open = false;
                 root.files-dock-open = false;
                 root.transfer-dock-open = false;
                 return accept;
@@ -862,7 +989,31 @@ export component ShellWindow inherits Window {
             return reject;
         }
 
+        // The shared brand sits above all three desktop panels, not inside the host list.
+        // Native window chrome and compact / touch navigation stay platform-controlled.
+        if root.desktop-tools: Rectangle {
+            x: root.frame-inset; y: root.frame-inset;
+            width: parent.width - self.x * 2;
+            height: parent.height - self.y * 2;
+            background: Theme.dark && !Theme.high-contrast ? #20201e : Theme.panel;
+            border-width: 1px; border-color: Theme.line; border-radius: 19px;
+            HorizontalLayout {
+                height: 34px; x: 8px; y: 4px; spacing: 11px;
+                width: parent.width - self.x - 46px;
+                alignment: start;
+                WorkbenchBrand {}
+                Text {
+                    text: "/  " + root.text.operations-workspace;
+                    font-size: Theme.font-body-small; color: Theme.subtle;
+                    vertical-alignment: center;
+                }
+            }
+        }
         shell-body := Rectangle {
+            x: root.frame-inset;
+            y: root.desktop-tools ? root.frame-inset + 34px : 0px;
+            width: parent.width - 2 * self.x;
+            height: parent.height - self.y - root.frame-inset;
             sidebar := Rectangle {
                 x: 0;
                 y: 0;
@@ -891,26 +1042,12 @@ export component ShellWindow inherits Window {
                     padding-bottom: root.compact ? 8px : 16px;
                     spacing: 3px;
 
-                    HorizontalLayout {
-                        height: 34px; padding-left: root.compact ? 0px : 6px;
-                        spacing: 7px;
-                        alignment: root.compact ? center : start;
-                        Path {
-                            width: 18px; height: 18px; y: 8px;
-                            viewbox-width: 24; viewbox-height: 24;
-                            commands: "M3 17 9 5h4l-6 12zm10 0 5-12h3l-5 12z";
-                            stroke: Theme.accent; stroke-width: 1.6px;
-                        }
-                        if !root.compact: Text {
-                            text: "Termera";
-                            color: Theme.foreground; font-size: 14px; font-weight: 650;
-                            vertical-alignment: center;
-                        }
-                    }
+                    if !root.desktop-tools: WorkbenchBrand { compact: root.compact; }
                     if root.host-sidebar: HorizontalLayout {
                         height: Theme.pointer-target;
                         AppButton {
-                            text: root.text.connections; centered: false; fill: true;
+                            text: root.text.hosts; centered: false; fill: true;
+                            label-size: 14px; label-weight: 650;
                             ghost: true;
                             enabled: !root.commands-open && !root.busy && !root.split-pending;
                             clicked => {
@@ -927,12 +1064,12 @@ export component ShellWindow inherits Window {
                             clicked => { root.new-profile(0); }
                         }
                     }
-                    if root.host-sidebar: LineEdit {
-                        min-width: 0px; height: 32px;
-                        text <=> root.connection-query;
+                    if root.host-sidebar: HostSearch {
+                        query <=> root.connection-query;
                         enabled: !root.commands-open && !root.creating && !root.first-launch;
-                        placeholder-text: root.text.search-connections;
-                        accessible-label: root.text.search-connections;
+                        label: root.text.find-hosts;
+                        shortcut: root.host-shortcut;
+                        focus-request: root.host-search-revision;
                         edited(value) => {
                             root.selected-connection = 0;
                             root.filter-connections(value);
@@ -966,6 +1103,7 @@ export component ShellWindow inherits Window {
                         ghost: true; enabled: !root.commands-open;
                         clicked => { root.clear-host-filters(); }
                     }
+                    if root.host-sidebar: Rectangle { height: 8px; }
                     if root.host-sidebar: ListView {
                         vertical-stretch: 1; min-height: 0px;
                         for row[index] in root.connections: HostEntry {
@@ -1037,7 +1175,25 @@ export component ShellWindow inherits Window {
                             root.editing-id = -1;
                         }
                     }
-                    if !root.desktop-settings: NavItem {
+                    if root.desktop-tools: Rectangle {
+                        height: 1px; border-radius: 0.5px; background: Theme.line;
+                    }
+                    if root.desktop-tools: HorizontalLayout {
+                        height: Theme.pointer-target;
+                        AppButton {
+                            text: root.text.local-workspace; accessible-name: root.text.workspace;
+                            label-size: Theme.font-caption;
+                            centered: false; fill: true; ghost: true;
+                            enabled: !root.commands-open;
+                            clicked => { root.page = 1; }
+                        }
+                        AppButton {
+                            icon: "activity"; accessible-name: root.text.activity;
+                            ghost: true; enabled: !root.commands-open;
+                            clicked => { root.page = 2; }
+                        }
+                    }
+                    if !root.desktop-tools && !root.desktop-settings: NavItem {
                         text: root.text.workspace;
                         icon: "workspace";
                         selected: root.page == 1;
@@ -1053,7 +1209,7 @@ export component ShellWindow inherits Window {
                         enabled: !root.commands-open;
                         clicked => { root.page = 4; }
                     }
-                    if !root.desktop-settings: NavItem {
+                    if !root.desktop-tools && !root.desktop-settings: NavItem {
                         text: root.text.activity;
                         icon: "activity";
                         selected: root.page == 2;
@@ -1062,7 +1218,7 @@ export component ShellWindow inherits Window {
                         clicked => { root.page = 2; }
                     }
                     if !root.host-sidebar: Rectangle { vertical-stretch: 1; }
-                    if !root.desktop-settings: Rectangle {
+                    if !root.desktop-tools && !root.desktop-settings: Rectangle {
                         height: 2px;
                         border-radius: 1px;
                         background: Theme.line;
@@ -1085,8 +1241,8 @@ export component ShellWindow inherits Window {
                 height: parent.height;
 
                 Rectangle {
-                    visible: root.page != 1 || root.tab-labels.length == 0;
-                    height: root.page == 1 && root.tab-labels.length > 0 ? 0px : (root.compact ? Theme.touch-height : Theme.header-height);
+                    visible: !root.desktop-tools && (root.page != 1 || root.tab-labels.length == 0);
+                    height: self.visible ? (root.compact ? Theme.touch-height : Theme.header-height) : 0px;
                     background: Theme.canvas;
                     HorizontalLayout {
                         x: 0;
@@ -1140,7 +1296,7 @@ export component ShellWindow inherits Window {
                         y: 0;
                         width: parent.width;
                         height: parent.height;
-                        padding: root.page == 1 ? (root.desktop-tools ? Theme.space-4 : 0px) : (root.compact ? 8px : Theme.page-gap);
+                        padding: root.desktop-tools ? Theme.space-4 : root.page == 1 ? 0px : root.compact ? 8px : Theme.page-gap;
                         spacing: root.desktop-tools ? Theme.space-4 : 0px;
 
                     if root.page == 0: HorizontalLayout {
@@ -1745,7 +1901,16 @@ export component ShellWindow inherits Window {
                         }
                     }
 
-                    if root.page == 1: VerticalLayout {
+                    if root.page == 1: Rectangle {
+                        horizontal-stretch: 1;
+                        property <bool> framed: root.desktop-tools && root.tab-labels.length > 0;
+                        background: self.framed ? Theme.workspace-terminal : transparent;
+                        border-radius: self.framed ? Theme.panel-radius : 0px;
+                        border-color: Theme.line;
+                        border-width: self.framed ? 1px : 0px;
+                        clip: self.framed;
+                        VerticalLayout {
+                        padding: parent.border-width;
                         spacing: 0px;
                         if root.tab-labels.length == 0: EmptyState {
                             width: 100%;
@@ -1757,11 +1922,13 @@ export component ShellWindow inherits Window {
                             action => { root.page = 0; }
                         }
                         if root.tab-labels.length > 0: Rectangle {
-                            height: root.compact ? Theme.touch-height : Theme.tab-height;
-                            background: Theme.panel;
+                            height: root.desktop-tools ? 39px : root.compact ? Theme.touch-height : Theme.tab-height;
+                            background: root.desktop-tools ? Theme.workspace-tabs : Theme.panel;
                             HorizontalLayout {
-                                padding-left: 2px;
-                                padding-right: 2px;
+                                padding-left: root.desktop-tools ? 6px : 2px;
+                                padding-right: root.desktop-tools ? 6px : 2px;
+                                padding-top: root.desktop-tools ? 3px : 0px;
+                                padding-bottom: root.desktop-tools ? 4px : 0px;
                                 spacing: 3px;
                                 if root.phone-workspace: AppButton {
                                     text: "";
@@ -1824,12 +1991,18 @@ export component ShellWindow inherits Window {
                                 if !root.phone-workspace: ScrollView {
                                     horizontal-stretch: 1;
                                     min-width: 0px;
-                                    HorizontalLayout {
+                                    max-width: root.desktop-tools ? max(1px, tabs.preferred-width) : root.width;
+                                    tabs := HorizontalLayout {
                                         spacing: 3px;
                                         alignment: start;
                                         for title[index] in root.tab-labels: AppButton {
-                                            text: title;
-                                            icon: "terminal";
+                                            property <bool> has-info: index < root.tab-info.length;
+                                            text: root.desktop-tools && self.has-info ? title + root.tab-info[index].suffix : title;
+                                            accessible-description: self.has-info ? root.tab-info[index].state-label : "";
+                                            session-tab: root.desktop-tools;
+                                            session-live: self.has-info && root.tab-info[index].live;
+                                            ghost: root.desktop-tools;
+                                            icon: root.desktop-tools ? "" : "terminal";
                                             selected: index == root.active-tab;
                                             compact: root.compact;
                                             max-width: 200px;
@@ -1848,7 +2021,8 @@ export component ShellWindow inherits Window {
                                     enabled: !root.busy && !root.commands-open;
                                     clicked => { root.new-tab-requested(); }
                                 }
-                                if !root.phone-workspace: Rectangle { width: 1px; background: Theme.line; }
+                                if root.desktop-tools: Rectangle { horizontal-stretch: 1; }
+                                if !root.phone-workspace && !root.desktop-tools: Rectangle { width: 1px; background: Theme.line; }
                                 if !root.phone-workspace: ScrollView {
                                     width: root.compact ? 144px : root.desktop-tools ? 140px : 156px;
                                     HorizontalLayout {
@@ -1907,12 +2081,12 @@ export component ShellWindow inherits Window {
                                         }
                                     }
                                 }
-                                Rectangle { width: root.compact ? 52px : 38px; }
+                                if !root.desktop-tools: Rectangle { width: root.compact ? 52px : 38px; }
                             }
-                            if root.phone-workspace: Rectangle {
-                                x: Theme.gap;
+                            if root.phone-workspace || root.desktop-tools: Rectangle {
+                                x: root.desktop-tools ? 0px : Theme.gap;
                                 y: parent.height - self.height;
-                                width: parent.width - Theme.gap * 2;
+                                width: parent.width - 2 * self.x;
                                 height: 1px;
                                 border-radius: 0.5px;
                                 background: Theme.line;
@@ -1933,10 +2107,10 @@ export component ShellWindow inherits Window {
                                 y: item.y-ratio * parent.height;
                                 width: max(1px, item.width-ratio * parent.width - 1px);
                                 height: max(1px, item.height-ratio * parent.height - 1px);
-                                background: Theme.terminal;
+                                background: root.desktop-tools ? Theme.workspace-terminal : Theme.terminal;
                                 border-color: item.active && root.panes.length > 1 ? Theme.accent : Theme.line;
-                                border-width: 1px;
-                                border-radius: root.desktop-tools ? Theme.small-radius : 0px;
+                                border-width: root.desktop-tools && root.panes.length == 1 ? 0px : 1px;
+                                border-radius: root.desktop-tools && root.panes.length > 1 ? Theme.small-radius : 0px;
                                 clip: true;
                                 VerticalLayout {
                                     padding: 0px;
@@ -2014,7 +2188,7 @@ export component ShellWindow inherits Window {
                                         // The viewport is inset from the pane so
                                         // glyphs never touch the frame; the grid
                                         // subtracts the same inset.
-                                        property <length> inset: 12px;
+                                        property <length> inset: root.desktop-tools && self.width >= 480px ? 32px : 12px;
                                         property <int> fit-columns: min(400, max(1, floor((self.visible-width - self.inset) / 9px)));
                                         property <int> fit-rows: min(200, max(1, floor((self.visible-height - self.inset) / 18px)));
                                         changed fit-columns => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
@@ -2022,13 +2196,14 @@ export component ShellWindow inherits Window {
                                         // The scroll content equals the grid plus the
                                         // inset, so a short line does not leave the
                                         // viewport narrower than the pane.
-                                        content-width: max(self.visible-width, terminal-frame.columns * 9px + 12px);
-                                        content-height: max(self.visible-height, terminal-frame.rows.length * 18px + 12px);
+                                        content-width: max(self.visible-width, terminal-frame.columns * 9px + self.inset);
+                                        content-height: max(self.visible-height, terminal-frame.rows.length * 18px + self.inset);
                                         TerminalViewport {
-                                            x: 6px;
-                                            y: 6px;
-                                            width: max(view.visible-width - 12px, terminal-frame.columns * 9px);
-                                            height: max(view.visible-height - 12px, terminal-frame.rows.length * 18px);
+                                            x: view.inset / 2;
+                                            y: view.inset / 2;
+                                            desktop: root.desktop-tools;
+                                            width: max(view.visible-width - view.inset, terminal-frame.columns * 9px);
+                                            height: max(view.visible-height - view.inset, terminal-frame.rows.length * 18px);
                                             frame: terminal-frame;
                                             TouchArea {
                                                 width: parent.width;
@@ -2077,6 +2252,8 @@ export component ShellWindow inherits Window {
                                         }
                                     }
                                     if item.terminal-frames.length > 0: TerminalPaneInput {
+                                        unified-footer: root.unified-terminal-footer;
+                                        session-label: item.title;
                                         enabled: !root.commands-open;
                                         can-capture: item.active && item.state-label.is-empty;
                                         compact: root.compact;
@@ -2115,7 +2292,7 @@ export component ShellWindow inherits Window {
                             }
                         }
                         }
-                        if !root.phone-workspace && root.tab-labels.length > 0: Rectangle {
+                        if !root.phone-workspace && root.tab-labels.length > 0 && !root.unified-terminal-footer: Rectangle {
                             height: Theme.status-height;
                             background: Theme.panel;
                             HorizontalLayout {
@@ -2132,7 +2309,8 @@ export component ShellWindow inherits Window {
                                     overflow: elide;
                                 }
                                 Text {
-                                    text: root.text.active;
+                                    text: root.active-pane >= 0 && root.active-pane < root.panes.length && !root.panes[root.active-pane].state-label.is-empty
+                                        ? root.panes[root.active-pane].state-label : root.text.active;
                                     color: Theme.accent;
                                     font-size: 10px;
                                     vertical-alignment: center;
@@ -2147,6 +2325,7 @@ export component ShellWindow inherits Window {
                         }
                     }
 
+                    }
                     if root.page == 2: VerticalLayout {
                         spacing: 12px;
                         if root.sessions.length == 0: EmptyState {
@@ -2354,6 +2533,31 @@ export component ShellWindow inherits Window {
                                 }
                             }
                         }
+                    }
+                    if root.desktop-tools && root.ai-dock-open: AiDock {
+                        width: root.tool-width;
+                        labels: root.ai-labels;
+                        tabs: root.ai-tabs;
+                        lines: root.ai-lines;
+                        target: root.ai-target;
+                        active: root.ai-active;
+                        models: root.ai-models;
+                        model-index: root.ai-model;
+                        waiting: root.ai-waiting;
+                        live: root.ai-live;
+                        mismatch: root.ai-mismatch;
+                        can-new: root.ai-can-new;
+                        draft <=> root.ai-draft;
+                        notice: root.ai-notice;
+                        toggle => { root.ai-toggle(); }
+                        create => { root.ai-new(); }
+                        select(index) => { root.ai-select(index); }
+                        close(index) => { root.ai-close(index); }
+                        choose(index) => { root.ai-choose(index); }
+                        edit(value) => { root.ai-edit(value); }
+                        send => { root.ai-send(); }
+                        stop => { root.ai-stop(); }
+                        jump => { root.ai-jump(); }
                     }
                     if root.files-surface || (root.desktop-tools && root.transfer-dock-open): Rectangle {
                         horizontal-stretch: root.desktop-tools ? 0 : 1;
@@ -2907,8 +3111,10 @@ export component ShellWindow inherits Window {
                             alignment: start;
                             AppButton {
                                 icon: "spark";
-                                accessible-name: root.text.ai-title + " · " + root.text.connection-menu-unavailable;
-                                enabled: false;
+                                accessible-name: root.ai-supported ? root.text.ai-title : root.text.ai-title + " · " + root.text.connection-menu-unavailable;
+                                enabled: root.ai-supported && !root.commands-open && !root.busy;
+                                selected: root.ai-dock-open;
+                                clicked => { root.ai-toggle(); }
                                 ghost: true;
                             }
                             AppButton {
@@ -3220,10 +3426,9 @@ export component ShellWindow inherits Window {
         }
 
         commands-button := AppButton {
-            x: parent.width - (root.compact ? 52px : 38px)
-                - (root.desktop-tools && root.page == 1 && root.tab-labels.length > 0
-                    ? 54px + (root.dock-open ? root.tool-width + 21px : 0px) : 0px);
-            y: root.compact ? 0px : (root.page == 1 && root.tab-labels.length > 0 ? (root.desktop-tools ? Theme.space-4 : 1px) : 6px);
+            x: parent.width - (root.compact ? 52px : root.desktop-tools ? 48px : 38px);
+            y: root.compact ? 0px : root.desktop-tools ? root.frame-inset + 5px :
+                (root.page == 1 && root.tab-labels.length > 0 ? 1px : 6px);
             width: root.compact ? 48px : 32px;
             height: root.compact ? Theme.touch-height : Theme.pointer-target;
             text: "";

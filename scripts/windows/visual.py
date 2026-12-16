@@ -3,15 +3,18 @@
 """Capture Windows client-area frames and package the exact tested EXE."""
 
 import ctypes
+import json
 import os
 import re
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from ctypes import wintypes
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -20,10 +23,69 @@ sys.path.insert(0, str(ROOT / "scripts" / "test-build"))
 import package
 
 RELEASE = ROOT / "target" / "release"
-VIEWS = ("01-clean", "02-ssh", "03-ssh-local-files", "04-ssh-transfers", "05-settings")
+VIEWS = ("01-clean", "02-ssh", "03-ssh-local-files", "04-ssh-transfers", "05-settings",
+         "06-ssh-ai-workbench")
+
+
+class VisualAiHandler(BaseHTTPRequestHandler):
+    def log_message(self, _format, *_args):
+        # The fixture does not log prompts or generated text.
+        pass
+
+    def do_POST(self):
+        if self.path != "/v1/chat/completions":
+            self.send_error(404)
+            return
+        try:
+            self.connection.settimeout(5)
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 32768:
+                raise ValueError("invalid length")
+            body = json.loads(self.rfile.read(length))
+            messages = body["messages"]
+            if not isinstance(messages, list) or body["model"] != "fixture-local" or body.get("tools"):
+                raise ValueError("unexpected model request")
+            prompt = next(
+                message["content"] for message in reversed(messages)
+                if message["role"] == "user"
+            )
+            if not isinstance(prompt, str):
+                raise ValueError("expected a text-only prompt")
+            matches = [
+                (token, reply) for token, reply in (
+                    ("VERIFY-CHAT-A", "这是独立的生产会话。当前只收到你输入的问题，未读取终端输出。 CHAT-A-ONLY"),
+                    ("VERIFY-CHAT-B", "预发会话是独立连接。 CHAT-B-ONLY"),
+                ) if token in prompt
+            ]
+            if len(matches) != 1:
+                raise ValueError("expected one fixture prompt")
+            _, reply = matches[0]
+        except (KeyError, StopIteration, TypeError, ValueError, OSError):
+            self.send_error(400, "Invalid visual fixture payload")
+            return
+        frame = json.dumps({"choices": [
+            {"delta": {"content": reply}, "finish_reason": "stop", "index": 0}
+        ]}, ensure_ascii=False)
+        data = f"data: {frame}\n\ndata: [DONE]\n\n".encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
 
 def capture(exe, server, views):
+    with ThreadingHTTPServer(("127.0.0.1", 0), VisualAiHandler) as ai:
+        thread = threading.Thread(target=ai.serve_forever, daemon=True)
+        thread.start()
+        try:
+            capture_ssh_and_ai(exe, server, views, ai.server_port)
+        finally:
+            ai.shutdown()
+            thread.join(timeout=5)
+
+
+def capture_ssh_and_ai(exe, server, views, ai_port):
     with subprocess.Popen([server], stdout=subprocess.PIPE, text=True) as fixture:
         try:
             endpoint = fixture.stdout.readline().strip()
@@ -34,7 +96,9 @@ def capture(exe, server, views):
                 folder.mkdir(parents=True)
                 env = dict(os.environ, SLINT_BACKEND="winit-software",
                            SLINT_SCALE_FACTOR=str(percent / 100),
-                           TERMERA_VISUAL_LOOPBACK=endpoint, TERMERA_SCREENSHOT_DIR=str(folder))
+                           TERMERA_VISUAL_LOOPBACK=endpoint, TERMERA_SCREENSHOT_DIR=str(folder),
+                           TERMERA_AI_ENDPOINT=f"http://127.0.0.1:{ai_port}/v1",
+                           TERMERA_AI_MODELS="fixture-local")
                 subprocess.run([exe, "--visual-smoke"], env=env, timeout=90, check=True)
                 for view in VIEWS:
                     for lang in ("zh", "en"):
@@ -70,7 +134,8 @@ def probe_packaged_startup(archive, exe_digest):
             raise ValueError("The packaged EXE differs from the screenshot EXE")
         profile = Path(directory) / "Clean profile"
         env = dict(os.environ, TERMERA_DATA_DIR=str(profile))
-        for variable in ("SLINT_BACKEND", "SLINT_SCALE_FACTOR", "TERMERA_VISUAL_LOOPBACK", "TERMERA_SCREENSHOT_DIR"):
+        for variable in ("SLINT_BACKEND", "SLINT_SCALE_FACTOR", "TERMERA_VISUAL_LOOPBACK",
+                         "TERMERA_SCREENSHOT_DIR", "TERMERA_AI_ENDPOINT", "TERMERA_AI_MODELS"):
             env.pop(variable, None)
         log = Path(directory) / "desktop-startup.log"
         with log.open("w+b") as output:
@@ -147,6 +212,7 @@ def main():
         "Packaged EXE additionally opened and closed its visible Windows window with no test flag and a clean disk profile.\n"
         "Windows x64; Slint winit software client area; 1440x900 logical at 100% and 150% app scale.\n"
         "Clean in-memory profile, then two separate pinned loopback SSH tabs with a disposable echo server.\n"
+        "The native AI dock used a disposable loopback text-only SSE model with two distinct chats.\n"
         "Files use a temporary local directory. No external shell, remote transfer or physical DPI test.\n"
         f"Windows CJK font probe: {cjk_fonts}. Glyph completeness still needs screenshot review.\n",
         encoding="utf-8",

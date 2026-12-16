@@ -60,9 +60,10 @@ export component TerminalViewport inherits Rectangle {
     in property <TerminalFrame> frame;
     in property <length> cell-width: 9px;
     in property <length> cell-height: 18px;
+    in property <bool> desktop: false;
     in property <length> glyph-size: 14px;
     clip: true;
-    background: Theme.terminal;
+    background: root.desktop ? Theme.workspace-terminal : Theme.terminal;
 
     for picture in root.frame.below-background: PlacedImage {
         placement: picture;
@@ -121,7 +122,7 @@ export component TerminalViewport inherits Rectangle {
         y: (root.frame.cursor-row + 1) * root.cell-height - 2px;
         width: root.cell-width;
         height: 2px;
-        background: Theme.terminal-cursor;
+        background: root.desktop ? Theme.workspace-cursor : Theme.terminal-cursor;
     }
 }
 
@@ -146,6 +147,8 @@ component KeyHint inherits Rectangle {
 component TerminalPaneInputContent inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <bool> can-capture: true;
+    in property <bool> unified-footer: false;
+    in property <string> session-label;
     in property <bool> compact: false;
     in property <bool> touch-layout: false;
     in property <string> more-keys-label;
@@ -157,8 +160,8 @@ component TerminalPaneInputContent inherits VerticalLayout {
     in property <string> find-label;
     in property <string> find-result;
     // A split can be narrow even when the entire window is wide.
-    private property <bool> icon-tools: root.touch-layout || root.width < 520px;
-    private property <bool> show-shortcuts: !root.touch-layout && root.width >= 720px
+    private property <bool> icon-tools: root.unified-footer || root.touch-layout || root.width < 520px;
+    private property <bool> show-shortcuts: !root.touch-layout && (!root.unified-footer || root.captured) && root.width >= 720px
         && root.enabled && root.can-capture;
     private property <bool> selecting;
     private property <bool> finding;
@@ -235,6 +238,22 @@ component TerminalPaneInputContent inherits VerticalLayout {
         spacing: root.touch-layout ? Theme.space-1 : Theme.space-2;
         padding-left: root.touch-layout ? 0px : Theme.space-2;
         padding-right: root.touch-layout ? 0px : Theme.space-2;
+        if root.unified-footer: Rectangle {
+            width: 6px;
+            height: 6px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            background: Theme.session-live;
+        }
+        if root.unified-footer: Text {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            text: root.session-label;
+            color: Theme.subtle;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+            overflow: elide;
+        }
         if root.touch-layout && root.captured: bank := Flickable {
             horizontal-stretch: 1;
             min-width: 0px;
@@ -327,7 +346,7 @@ component TerminalPaneInputContent inherits VerticalLayout {
             // Read source.has-focus before moving focus. AppButton would
             // otherwise focus itself first and turn Release back into Capture.
             take-focus: false;
-            primary: !root.captured && !root.selecting && !root.finding;
+            primary: !root.unified-footer && !root.captured && !root.selecting && !root.finding;
             selected: root.captured;
             ghost: !self.primary;
             dense: true;
@@ -356,7 +375,7 @@ component TerminalPaneInputContent inherits VerticalLayout {
         if root.show-shortcuts: KeyHint {
             chord: "Ctrl+Shift+Home";
         }
-        if !root.touch-layout || !root.captured: Rectangle { horizontal-stretch: 1; }
+        if !root.unified-footer && (!root.touch-layout || !root.captured): Rectangle { horizontal-stretch: 1; }
         if !root.touch-layout || !root.captured: AppButton {
             text: root.icon-tools ? "" : root.select-label;
             icon: "copy";
@@ -580,6 +599,8 @@ component TerminalPaneInputContent inherits VerticalLayout {
 export component TerminalPaneInput inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> can-capture: true;
+    in property <bool> unified-footer: false;
+    in property <string> session-label;
     in property <bool> compact: false;
     in property <bool> touch-layout: false;
     in property <string> more-keys-label;
@@ -601,7 +622,11 @@ export component TerminalPaneInput inherits Rectangle {
     callback scroll-page(int, bool);
     callback commands-requested();
 
-    background: Theme.panel;
+    background: root.unified-footer ? Theme.workspace-status : Theme.panel;
+    if root.unified-footer: Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
     min-height: content.min-height;
     preferred-height: content.preferred-height;
     horizontal-stretch: 1;
@@ -613,6 +638,8 @@ export component TerminalPaneInput inherits Rectangle {
         height: parent.height;
         enabled: root.enabled;
         can-capture: root.can-capture;
+        unified-footer: root.unified-footer;
+        session-label: root.session-label;
         compact: root.compact;
         touch-layout: root.touch-layout;
         more-keys-label: root.more-keys-label;

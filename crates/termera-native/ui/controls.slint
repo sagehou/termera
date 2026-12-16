@@ -55,6 +55,8 @@ export component AppButton inherits Rectangle {
     in property <string> text;
     in property <string> icon: "";
     in property <bool> primary: false;
+    in property <bool> session-tab: false;
+    in property <bool> session-live: false;
     in property <bool> selected: false;
     in property <bool> ghost: false;
     in property <bool> danger: false;
@@ -66,6 +68,8 @@ export component AppButton inherits Rectangle {
     in property <bool> take-focus: true;
     in property <int> focus-request: 0;
     in property <bool> focus-selected: true;
+    in property <length> label-size: Theme.font-body;
+    in property <int> label-weight: root.primary || root.selected ? 650 : 500;
     in property <string> accessible-name: root.text;
     out property <bool> has-focus <=> scope.has-focus;
     callback clicked();
@@ -104,8 +108,8 @@ export component AppButton inherits Rectangle {
         width: parent.width;
         height: min(parent.height, root.compact ? Theme.touch-height : root.dense ? Theme.dense-control-height : Theme.control-height);
         y: (parent.height - self.height) / 2;
-        border-radius: Theme.small-radius;
-        border-width: root.ghost && !root.selected ? 0px : 1px;
+        border-radius: root.session-tab ? 6px : Theme.small-radius;
+        border-width: (root.session-tab && !Theme.high-contrast) || (root.ghost && !root.selected) ? 0px : 1px;
         border-color: !root.enabled ? Theme.line :
             (root.primary || root.selected) ? Theme.accent :
             root.danger ? Theme.danger : Theme.control-line;
@@ -139,6 +143,15 @@ export component AppButton inherits Rectangle {
         spacing: root.text.is-empty ? 0px : 6px;
         alignment: root.centered ? center : start;
 
+        if root.session-tab: Rectangle {
+            width: 6px;
+            height: 6px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            background: root.session-live ? Theme.session-live : transparent;
+            border-width: root.session-live ? 0px : 1px;
+            border-color: Theme.faint;
+        }
         if !root.icon.is-empty: Rectangle {
             width: Theme.icon-small;
             AppIcon {
@@ -154,9 +167,10 @@ export component AppButton inherits Rectangle {
             text: root.text;
             color: root.primary ? Theme.accent-foreground :
                 root.danger ? Theme.danger :
-                (root.selected || scope.has-focus) ? Theme.accent : Theme.foreground;
-            font-size: 12px;
-            font-weight: root.primary || root.selected ? 650 : 500;
+                (root.selected || scope.has-focus) ? Theme.accent :
+                root.session-tab ? Theme.subtle : Theme.foreground;
+            font-size: root.label-size;
+            font-weight: root.session-tab ? 400 : root.label-weight;
             vertical-alignment: center;
             wrap: no-wrap;
             overflow: elide;

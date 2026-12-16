@@ -40,6 +40,12 @@ export global Theme {
     out property <color> terminal: #080e13;
     out property <color> terminal-foreground: #e8eff4;
     out property <color> terminal-cursor: #70d7c0;
+    // Desktop workbench defaults. Explicit cell/ANSI colours still come from the PTY.
+    out property <color> workspace-terminal: high-contrast ? #000000 : #1d1e1c;
+    out property <color> workspace-cursor: high-contrast ? #ffff00 : #decba0;
+    out property <color> workspace-tabs: dark && !high-contrast ? #272723 : panel;
+    out property <color> workspace-status: dark && !high-contrast ? #22231f : panel;
+    out property <color> session-live: high-contrast ? accent : dark ? #a6b892 : #406731;
 
     out property <length> space-1: 2px;
     out property <length> space-2: 4px;

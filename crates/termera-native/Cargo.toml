@@ -14,7 +14,7 @@ path = "src/main.rs"
 required-features = ["shell"]
 
 [features]
-shell = ["dep:getrandom", "dep:jni", "dep:slint", "dep:slint-build", "dep:termera-files", "dep:termera-i18n", "dep:termera-protocols", "dep:termera-security", "dep:termera-settings", "dep:termera-storage", "dep:tokio", "dep:tokio-util"]
+shell = ["dep:termera-ai", "dep:getrandom", "dep:jni", "dep:slint", "dep:slint-build", "dep:termera-files", "dep:termera-i18n", "dep:termera-protocols", "dep:termera-security", "dep:termera-settings", "dep:termera-storage", "dep:tokio", "dep:tokio-util"]
 shell-tests = ["shell", "dep:i-slint-backend-testing", "dep:i-slint-core", "dep:png", "dep:tempfile"]
 android-files-smoke = ["shell"]
 remote-desktop = ["shell", "dep:termera-remote"]
@@ -37,6 +37,7 @@ url = { version = "2.5.9", optional = true }
 [target.'cfg(not(target_os = "android"))'.dependencies]
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"], optional = true }
 sys-locale = "0.3.2"
+termera-ai = { path = "../termera-ai", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # ConPTY is the only supported Windows pseudo-console API; older consoles fall
