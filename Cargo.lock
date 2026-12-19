@@ -7382,6 +7382,7 @@ dependencies = [
  "termera-core",
  "termera-files",
  "termera-i18n",
+ "termera-ops",
  "termera-protocols",
  "termera-remote",
  "termera-security",
@@ -7399,6 +7400,7 @@ name = "termera-ops"
 version = "0.1.0"
 dependencies = [
  "termera-domain",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

@@ -54,6 +54,12 @@ export struct ShellStrings {
     clear-connection-filters: string,
     back-to-connections: string,
     session-actions: string,
+    monitor-start: string,
+    monitor-stop: string,
+    monitor-memory: string,
+    monitor-network: string,
+    monitor-denied: string,
+    monitor-unavailable: string,
     transfer-title: string,
     transfer-empty: string,
     ai-title: string,
@@ -382,7 +388,65 @@ component ConnectionField inherits VerticalLayout {
     }
 }
 
+component HistoryPlot inherits Rectangle {
+    in property <[float]> trace;
+    in property <string> label;
+    in property <string> value;
+    in property <color> tint;
+    accessible-role: groupbox;
+    accessible-label: root.label + " · " + root.value;
+    height: 124px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.label;
+                color: Theme.foreground;
+                font-weight: 600;
+                font-size: Theme.font-body;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+            Text {
+                text: root.value;
+                color: root.tint;
+                font-size: Theme.font-body;
+                font-weight: 600;
+            }
+        }
+        Rectangle {
+            background: Theme.surface;
+            vertical-stretch: 1;
+            clip: true;
+            for sample[index] in root.trace: Rectangle {
+                x: (60 - root.trace.length + index) * parent.width / 60;
+                width: max(1px, parent.width / 60 - 1px);
+                height: sample < 0 ? 0px : max(1px, sample * parent.height);
+                y: parent.height - self.height;
+                background: root.tint;
+            }
+        }
+    }
+}
+
 export component ShellWindow inherits Window {
+    in property <bool> monitor-supported;
+    in-out property <bool> monitor-open;
+    in-out property <int> monitor-error;
+    in-out property <string> cpu-value;
+    in-out property <string> memory-value;
+    in property <string> network-value;
+    in property <[float]> cpu-trace;
+    in property <[float]> memory-trace;
+    in property <[float]> network-trace;
+    callback monitor-change(bool);
     title: "Termera";
     icon: @image-url("termera-icon.svg");
     in property <string> interface-font-family;
@@ -751,6 +815,7 @@ export component ShellWindow inherits Window {
         }
     }
     changed page => {
+        if root.page != 2 && root.monitor-open { root.monitor-change(false); }
         root.trust-expanded = false;
         root.review-index = -1;
         root.phone-actions-open = false;
@@ -2464,9 +2529,51 @@ export component ShellWindow inherits Window {
                     }
                     if root.page == 2: VerticalLayout {
                         spacing: 12px;
-                        if root.sessions.length == 0: EmptyState {
+                        if root.monitor-supported && root.confirming < 0: HorizontalLayout {
+                            alignment: start;
+                            AppButton {
+                                icon: "activity";
+                                text: root.monitor-open ? root.text.monitor-stop : root.text.monitor-start;
+                                selected: root.monitor-open;
+                                compact: root.compact;
+                                enabled: !root.commands-open;
+                                clicked => { root.monitor-change(!root.monitor-open); }
+                            }
+                        }
+                        if root.monitor-open: ScrollView {
+                            vertical-stretch: 1;
+                            min-height: 0px;
+                            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                            VerticalLayout {
+                                alignment: start;
+                                spacing: Theme.gap;
+                                if root.monitor-error != 0: Label {
+                                    color: Theme.danger;
+                                    text: root.monitor-error == 1 ? root.text.monitor-denied : root.text.monitor-unavailable;
+                                }
+                                if root.monitor-error == 0: HistoryPlot {
+                                    label: "CPU";
+                                    trace: root.cpu-trace;
+                                    value: root.cpu-value;
+                                    tint: Theme.accent;
+                                }
+                                if root.monitor-error == 0: HistoryPlot {
+                                    label: root.text.monitor-memory;
+                                    trace: root.memory-trace;
+                                    value: root.memory-value;
+                                    tint: Theme.info;
+                                }
+                                if root.monitor-error == 0: HistoryPlot {
+                                    label: root.text.monitor-network;
+                                    trace: root.network-trace;
+                                    value: root.network-value;
+                                    tint: Theme.session-live;
+                                }
+                            }
+                        }
+                        if !root.monitor-open && root.sessions.length == 0: EmptyState {
                             width: 100%;
-                            height: 100%;
+                            vertical-stretch: 1;
                             message: root.text.no-activity;
                             action-label: root.text.open-connection;
                             icon: "activity";
@@ -2498,7 +2605,7 @@ export component ShellWindow inherits Window {
                                 }
                             }
                         }
-                        if root.sessions.length > 0: ListView {
+                        if !root.monitor-open && root.sessions.length > 0: ListView {
                             for item[index] in root.sessions: Rectangle {
                                 background: Theme.panel;
                                 border-color: Theme.line;

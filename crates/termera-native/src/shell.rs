@@ -89,6 +89,10 @@ mod visual_smoke;
 #[path = "ai_dock.rs"]
 mod ai_dock;
 
+#[cfg(all(windows, feature = "terminal"))]
+#[path = "monitor.rs"]
+mod monitor;
+
 #[cfg(feature = "terminal")]
 #[path = "trust.rs"]
 mod trust;
@@ -401,6 +405,12 @@ impl Shell {
             clear_connection_filters: message("workspace-clear-search"),
             back_to_connections: message("workspace-back-connections"),
             session_actions: message("workspace-session-actions"),
+            monitor_start: message("native-monitor-start"),
+            monitor_stop: message("native-monitor-stop"),
+            monitor_memory: message("native-monitor-memory"),
+            monitor_network: message("native-monitor-network"),
+            monitor_denied: message("shell-permission-denied"),
+            monitor_unavailable: message("native-monitor-unavailable"),
             transfer_title: message("web-transfer-title"),
             transfer_empty: message("web-transfer-empty"),
             ai_title: message("native-ai-title"),
@@ -2097,6 +2107,8 @@ fn bind(window: &ShellWindow, state: &Gui) {
     ai_dock::bind(window, state);
     #[cfg(feature = "terminal")]
     trust::bind(window, state);
+    #[cfg(all(windows, feature = "terminal"))]
+    monitor::bind(window, state);
     #[cfg(target_os = "android")]
     android_files::bind(window, state);
 
@@ -2829,6 +2841,8 @@ fn launch(
     };
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     state.borrow_mut().files.shutdown();
+    #[cfg(all(windows, feature = "terminal"))]
+    window.invoke_monitor_change(false);
     #[cfg(target_os = "android")]
     state.borrow().files.shutdown();
     #[cfg(feature = "terminal")]
@@ -3102,6 +3116,8 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))]
     files_view::smoke(window, state).await?;
+    #[cfg(all(windows, feature = "terminal"))]
+    monitor::smoke(window).await?;
     let frame = window.window().take_snapshot()?;
     assert!(frame.width() > 0 && frame.height() > 0);
     eprintln!(

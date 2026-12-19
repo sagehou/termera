@@ -77,3 +77,7 @@ The production auth response advertises `x-termera-workstation: 1`. All routes b
 | DELETE /transfers/{ticket} | Cancel an active operation by its owner-scoped 32-hex ticket. |
 
 WebSocket binary input carries raw terminal bytes. A text frame of the form `{"kind":"terminal.resize","columns":100,"rows":30}` shares the bounded input queue with keystrokes. The session manager validates columns 1–400 and rows 1–200. Server output preserves the binary generation envelope. P24E and P24F should reuse the same owner, revocation and audit boundaries when exposing their own capabilities.
+
+## Local monitoring
+
+The Windows terminal build requests an owner-scoped [MonitorWatch](OPERATIONS.md#windows-overview) from `termera-ops` only while monitoring is open. `SummaryOnly` limits the valid fields to total CPU utilization, physical memory and interface counters. This desktop service exposes no browser route. Stopping clears the chart and cancels the producer. A late Windows API result cannot populate a subsequent watch.

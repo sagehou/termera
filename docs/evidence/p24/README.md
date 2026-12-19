@@ -2,6 +2,10 @@
 
 [Milestone](https://github.com/sagehou/termera/milestone/1) · [Delivery tracker #79](https://github.com/sagehou/termera/issues/79) · [Execution order](../../EXECUTION_ORDER.md) · [Scope](../../PLATFORM_CAPABILITIES.md) · [Acceptance](../../QUALITY.md) · [Release](../../RELEASE.md)
 
+## Windows monitoring checks
+
+The Windows operations test samples real local counters and verifies caching and watch release. The terminal build's smoke path requests two readings in Activity, leaves the page and checks that the monitor and its values are cleared. Synthetic tests cover counter reset, interface churn, overflow of the history window and CPU baselines. Installed Windows acceptance and permission-denial evidence remain outstanding.
+
 ## Android candidate checks
 
 At `afec45f` the [x86_64 emulator](https://github.com/sagehou/termera/actions/runs/50491806551/job/155795863271) passed SSH cancellation, Chinese VT output, reconnect with a fresh prompt, changed-key rejection and scoped local Files. The [ARM64 build](https://github.com/sagehou/termera/actions/runs/50491806592/job/155795863445) packaged a debug APK. At `789c2b6` the [emulator with OpenSSH](https://github.com/sagehou/termera/actions/runs/50492662037/job/155798530496) also verified download cancellation and retry, duplicate upload rejection, byte identity in both directions and no residual staging files in the fixture directory. The [ARM64 APK](https://github.com/sagehou/termera/actions/runs/50492662008/job/155798530232) built on the same revision. Physical IME, power, network handoff and device recovery remain open.

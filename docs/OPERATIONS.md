@@ -8,7 +8,7 @@
 | `Diagnostics` | Owner-authorized TCP reachability checks with deadlines, cancellation, and audit. |
 | `Firewall` / `FirewallPlan` | firewalld and UFW previews with exact commands and single-use confirmation plans. |
 
-The crate depends on `termera-domain` for request scope and stable errors and on the Rust standard library for time, processes, files, and sockets. It does not depend on Slint, Svelte, a terminal engine, or a platform SDK. Host metrics and firewall command adapters exist for Linux in this increment; other platforms are capability-gated and return `unsupported`.
+The crate uses `termera-domain` for request scope and stable errors, the Rust standard library for time, processes, files and sockets, and the Windows SDK bindings on Windows. Host metrics are available on Linux and Windows. Firewall commands are Linux-only.
 
 This increment covers monitoring, authorized connectivity diagnostics, and firewall management. Packet capture, SSH tunnels, temporary local services, notes and command history are documented below and remain later increments.
 
@@ -21,6 +21,16 @@ This increment covers monitoring, authorized connectivity diagnostics, and firew
 - Local command execution uses a fixed argument vector, never a shell. `SystemRunner` bounds each stream to 64 KiB, kills the child at the timeout, and checks cancellation while waiting.
 
 ## Host monitoring
+
+### Windows overview
+
+In the Windows terminal build, choose **Activity → Monitor this PC**. The view retains 60 readings at two-second intervals. The sampler runs off the UI thread with one sample in flight and a single latest-value channel. Stop monitoring, leave Activity or close Termera to release the watch and clear history. A failed read stops sampling and distinguishes denied access. No SSH session or administrative command is involved.
+
+`MonitorNote::SummaryOnly` marks the partial snapshot. Consumers must ignore non-overview fields, including per-core and swap values. [GetSystemTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes) measures busy time across the calling processor group on hosts with more than 64 logical processors. The kernel total includes idle time. [GlobalMemoryStatusEx](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-globalmemorystatusex) supplies physical totals. [GetIfTable2](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getiftable2) supplies interface byte counters. The chart shows combined throughput scaled to its rolling peak, with receive and transmit rates displayed separately. Virtual adapters can count traffic more than once. A missing baseline, truncated interface list, counter reset or interface change produces a gap. No addresses or adapter aliases are displayed.
+
+The adapter reuses Microsoft’s [windows-sys 0.101.0](https://docs.rs/crate/windows-sys/0.101.0) under MIT or Apache-2.0 and the [existing binding review](FILES.md). The locked release and checksum are unchanged. The Windows-only feature set adds IP Helper, NDIS, system information and threading. Unsafe calls are confined to the counter module. Its owned interface table is released with FreeMibTable and the traversal is capped at 4,096 SDK rows.
+
+### Watch API
 
 `Monitor::new(MonitorConfig)` selects the platform adapter. `Monitor::watch(owner)` registers one consumer and returns a `MonitorWatch`. `MonitorWatch::sample` returns a `MonitorReading` with:
 
@@ -73,7 +83,7 @@ The Linux source reads at most 65,536 `/proc` entries during a process scan. A s
 |---|---|---|
 | Linux | Implemented | `/proc`, `/sys`, `df`, and `systemctl`; no elevation required for the default read set. Some counters are restricted by kernel settings. |
 | macOS | Unsupported | A native `sysctl`, `host_statistics`, and `getifaddrs` adapter is required; the current increment returns `unsupported`. |
-| Windows | Unsupported | A native performance-counter and process-enumeration adapter is required; the current increment returns `unsupported`. |
+| Windows | Summary only | Local processor time, physical memory and up non-loopback interfaces. No inventory of processes, services, ports, disks or addresses. |
 | Android | Unsupported | App sandboxes do not expose host-wide process, port, or service data. |
 | Web | Server-side only | A browser cannot read local host metrics. A server deployment would use the host adapter under tenant scope; no browser-local claim is made. |
 

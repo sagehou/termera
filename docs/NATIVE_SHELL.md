@@ -90,3 +90,7 @@ To supply startup defaults, set `TERMERA_AI_ENDPOINT` in the application's envir
 Use **Insert into terminal draft** on a completed reply containing exactly one single-line shell block. It must use a sh, bash, zsh, shell, powershell or pwsh fence. Return to the bound SSH session first. Existing drafts block insertion until discarded. The draft accepts printable ASCII and alphanumeric text up to 4,095 UTF-8 bytes. Edit the text and choose **Copy draft** for the clipboard. Neither insertion nor pressing Enter in the editor sends terminal input. Drafts follow their live session across tab and dock changes, remain separate from the AI prompt and expire on disconnect.
 
 Only the typed question and that chat's prior exchanges go to the selected model on explicit Send. Session IDs, host labels and terminal output are not attached. No tool is offered or executed. Drafts and history remain in memory; a failed or stopped turn retains its draft. The dock allows up to 12 chats and 16 configured model IDs; a turn has a 120-second deadline. Common credential patterns are rejected, not a guarantee that every secret will be detected.
+
+## Windows Activity
+
+Choose **Activity → Monitor this PC** in a Windows terminal build. CPU and network rates appear after two measurements. A gap means the counter cannot be compared with the last sample. Stop monitoring to return to the sessions list. Leaving Activity also stops sampling. [Counter definitions](OPERATIONS.md#windows-overview)

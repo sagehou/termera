@@ -37,7 +37,7 @@ impl HostPlatform {
 
     /// Whether the current increment has a host-metrics reader for this platform.
     pub const fn supports_host_metrics(self) -> bool {
-        matches!(self, Self::Linux)
+        matches!(self, Self::Linux | Self::Windows)
     }
 
     /// Whether the current increment has a firewall command adapter for this platform.

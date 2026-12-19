@@ -18,6 +18,8 @@ use crate::{
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(windows)]
+mod windows;
 
 pub const MIN_MONITOR_INTERVAL: Duration = Duration::from_secs(1);
 pub const MAX_MONITOR_INTERVAL: Duration = Duration::from_secs(3600);
@@ -287,6 +289,7 @@ pub struct ServiceInfo {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MonitorNote {
     CpuBaseline,
+    SummaryOnly,
     DiskUsageUnavailable,
     ServiceInventoryUnavailable,
     InterfaceAddressesUnavailable,
@@ -298,6 +301,7 @@ impl MonitorNote {
     pub const fn code(self) -> &'static str {
         match self {
             Self::CpuBaseline => "cpu_baseline",
+            Self::SummaryOnly => "summary_only",
             Self::DiskUsageUnavailable => "disk_usage_unavailable",
             Self::ServiceInventoryUnavailable => "service_inventory_unavailable",
             Self::InterfaceAddressesUnavailable => "interface_addresses_unavailable",
@@ -359,12 +363,12 @@ impl<T: HostSource + ?Sized> HostSource for Arc<T> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 struct UnsupportedSource {
     platform: HostPlatform,
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 impl HostSource for UnsupportedSource {
     fn platform(&self) -> HostPlatform {
         self.platform
@@ -375,12 +379,17 @@ impl HostSource for UnsupportedSource {
     }
 }
 
+#[cfg(windows)]
+fn default_source() -> Box<dyn HostSource> {
+    Box::new(windows::WindowsSource::default())
+}
+
 #[cfg(target_os = "linux")]
 fn default_source() -> Box<dyn HostSource> {
     Box::new(linux::LinuxSource::new())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn default_source() -> Box<dyn HostSource> {
     Box::new(UnsupportedSource {
         platform: HostPlatform::current(),
