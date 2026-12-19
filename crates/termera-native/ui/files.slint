@@ -2104,6 +2104,19 @@ component FilePane inherits Rectangle {
             }
         }
 
+        if root.read-only && root.copy-available: AppButton {
+            text: root.copy-label;
+            icon: "transfer";
+            primary: true;
+            compact: true;
+            fill: true;
+            enabled: root.interactive && root.can-copy-selection;
+            clicked => {
+                root.activate();
+                root.copy-to-other();
+            }
+        }
+
         if !root.read-only && root.chrome: ScrollView {
             height: root.touch-controls ? Theme.touch-height : 36px;
 
@@ -2426,7 +2439,7 @@ export component FileWorkspace inherits Rectangle {
                 vertical-stretch: 1;
                 spacing: Theme.gap;
 
-                if root.left-mounted && !root.single-pane && (!root.compact || root.active-side == 0): FilePane {
+                if root.left-mounted && (root.single-pane ? root.single-side == 0 : (!root.compact || root.active-side == 0)): FilePane {
                     horizontal-stretch: 1;
                     pane-label: root.file-strings.left-pane;
                     strings: root.file-strings;

@@ -503,7 +503,7 @@ export component ShellWindow inherits Window {
     private property <int> files-focus-request: 0;
     private property <int> files-unmounted-focus: 0;
     private property <int> files-preview-focus: 0;
-    private property <int> files-active-side: 0;
+    in-out property <int> files-active-side: 0;
     private property <int> files-remote-clear-revision: 0;
     private property <string> files-preview-original-content;
     private property <bool> files-has-remote: !root.files-remote-peer.is-empty;
@@ -3150,7 +3150,13 @@ export component ShellWindow inherits Window {
                                 HorizontalLayout {
                                     alignment: start;
 
-                                    Button {
+                                    if root.files-system-picker && root.files-copying: Button {
+                                        text: root.file-strings.cancel;
+                                        min-height: Theme.touch-height;
+                                        enabled: !root.files-cancel-requested;
+                                        clicked => { root.files-cancel(); }
+                                    }
+                                    if !root.files-system-picker || !root.files-copying: Button {
                                         text: root.files-open-folder;
                                         primary: true;
                                         min-height: root.narrow-files ? Theme.touch-height : 36px;
@@ -3183,7 +3189,7 @@ export component ShellWindow inherits Window {
                                 active-side <=> root.files-active-side;
                                 compact: root.narrow-files;
                                 pointer-dock: root.desktop-tools;
-                                single-pane: root.files-system-picker;
+                                single-pane: root.files-system-picker && !root.files-has-remote;
                                 read-only: root.files-system-picker;
                                 left-can-modify: root.files-left-can-modify;
                                 right-can-modify: root.files-right-can-modify;
@@ -3400,11 +3406,13 @@ export component ShellWindow inherits Window {
                         }
 
                         Text {
+                            accessible-role: none;
+                            accessible-label: "";
                             text: root.text.ssh-login-account;
                             color: Theme.subtle;
                             font-size: Theme.font-caption;
                         }
-                        LineEdit {
+                        login-account := LineEdit {
                             min-width: 0px;
                             height: root.touch-platform ? Theme.touch-height : 34px;
                             accessible-label: root.text.ssh-login-account;
@@ -3413,6 +3421,8 @@ export component ShellWindow inherits Window {
                         }
 
                         Text {
+                            accessible-role: none;
+                            accessible-label: "";
                             text: root.text.ssh-login-password;
                             color: Theme.subtle;
                             font-size: Theme.font-caption;

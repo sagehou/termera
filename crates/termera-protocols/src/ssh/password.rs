@@ -79,6 +79,69 @@ impl PasswordTerminal {
             password: Mutex::new(Some(password)),
         })))
     }
+
+    /// Consume this prompt for a separate file session. All operations use
+    /// channels on this authenticated route. No password survives the login.
+    pub async fn open_files(self, shutdown: &CancellationToken) -> Result<super::SftpFiles, Error> {
+        let attempt = self.0.ok_or(Error::AuthenticationFailed)?;
+        let connection = attempt.authenticate(shutdown).await?;
+        Ok(super::SftpFiles::authenticated(
+            attempt.trust.owner,
+            connection,
+            shutdown,
+        ))
+    }
+}
+
+impl Attempt {
+    async fn authenticate(&self, stop: &CancellationToken) -> Result<super::SshConnection, Error> {
+        let password = self
+            .password
+            .lock()
+            .map_err(|_| Error::Internal)?
+            .take()
+            .ok_or(Error::AuthenticationFailed)?;
+        let key = &self.trust;
+        if self.first_use {
+            // Never learn a key from the authentication attempt itself.
+            if inspect_host_key(&key.endpoint, stop).await? != key.expected {
+                return Err(Error::SshHostKeyChanged);
+            }
+            let cancelled = || stop.is_cancelled();
+            let request = RequestContext::new(
+                self.trust.owner,
+                Instant::now() + CONNECT_TIMEOUT,
+                &cancelled,
+            );
+            match key
+                .keys
+                .set_trusted_host_key(request, &key.endpoint, None, Some(key.expected))
+                .await
+            {
+                // A competing confirmation is safe only if the pin still
+                // matches. The provider checks it again before dialing.
+                Ok(()) | Err(Error::Conflict) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let secret = PromptSecret {
+            owner: self.trust.owner,
+            reference: self
+                .transient
+                .credential()
+                .ok_or(Error::AuthenticationFailed)?,
+            value: Mutex::new(Some(password)),
+        };
+        let provider = SshProvider::new(key.clone(), Arc::new(secret));
+        provider
+            .connect(
+                self.trust.owner,
+                &self.transient,
+                &SshOptions::default(),
+                stop,
+            )
+            .await
+    }
 }
 
 impl Connector for PasswordTerminal {
@@ -118,53 +181,10 @@ impl Connector for PasswordTerminal {
             {
                 return Err(Error::NotFound);
             }
-            let password = attempt
-                .password
-                .lock()
-                .map_err(|_| Error::Internal)?
-                .take()
-                .ok_or(Error::AuthenticationFailed)?;
             let stop = CancellationToken::new();
             let _cancel_on_drop = stop.clone().drop_guard();
-            let key = &attempt.trust;
-            if attempt.first_use {
-                // Never learn a key from the authentication attempt itself.
-                if inspect_host_key(&key.endpoint, &stop).await? != key.expected {
-                    return Err(Error::SshHostKeyChanged);
-                }
-                let cancelled = || stop.is_cancelled();
-                let request = RequestContext::new(
-                    session.owner,
-                    Instant::now() + CONNECT_TIMEOUT,
-                    &cancelled,
-                );
-                match key
-                    .keys
-                    .set_trusted_host_key(request, &key.endpoint, None, Some(key.expected))
-                    .await
-                {
-                    // A competing confirmation is safe only if the pin still
-                    // matches. The provider checks it again before dialing.
-                    Ok(()) | Err(Error::Conflict) => {}
-                    Err(error) => return Err(error),
-                }
-            }
-            let secret = PromptSecret {
-                owner: session.owner,
-                reference: attempt
-                    .transient
-                    .credential()
-                    .ok_or(Error::AuthenticationFailed)?,
-                value: Mutex::new(Some(password)),
-            };
-            let provider = SshProvider::new(key.clone(), Arc::new(secret));
-            provider
-                .connect(
-                    session.owner,
-                    &attempt.transient,
-                    &SshOptions::default(),
-                    &stop,
-                )
+            attempt
+                .authenticate(&stop)
                 .await?
                 .open_resizable_shell(&stop)
                 .await

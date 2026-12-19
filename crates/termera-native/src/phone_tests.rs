@@ -156,8 +156,13 @@ fn phone_ssh_review_survives_keyboard_resize_and_requires_a_password() {
     window.set_ssh_login_password("test-only".into());
     for (width, height) in [(320., 240.), (700., 320.), (390., 780.)] {
         window.window().set_size(LogicalSize::new(width, height));
-        assert_eq!(control(&window, "Password").size().height, 48.);
-        assert_eq!(control(&window, "Account").size().height, 48.);
+        for (id, label) in [("login-password", "Password"), ("login-account", "Account")] {
+            let input = ElementHandle::find_by_element_id(&window, &format!("ShellWindow::{id}"))
+                .next()
+                .expect("SSH input field");
+            assert_eq!(input.accessible_label().as_deref(), Some(label));
+            assert_eq!(input.size().height, 48.);
+        }
         assert_eq!(control(&window, "Cancel").size().height, 48.);
         assert_eq!(window.get_ssh_login_fingerprint(), pin);
         assert!(!window.get_ssh_login_saved());
@@ -205,4 +210,55 @@ fn login_is_bound_to_the_completed_probe_and_trust_decision() {
     assert_eq!(prompt.reviewed_key(&pin, true), Ok([7; 32]));
     prompt.stop.cancel();
     assert_eq!(prompt.reviewed_key(&pin, true), Err(Error::Conflict));
+}
+
+#[test]
+fn system_picker_keeps_the_local_list_visible_before_and_after_sftp() {
+    use super::{FileRow, FileStrings, FilesRemoteStrings, WINDOW_FILES};
+
+    let window = phone();
+    window.set_files_supported(true);
+    window.set_files_system_picker(true);
+    window.set_file_strings(FileStrings {
+        left_pane: "Device".into(),
+        right_pane: "Server".into(),
+        entries: "Documents".into(),
+        ..Default::default()
+    });
+    window.set_files_remote_text(FilesRemoteStrings {
+        upload: "Upload".into(),
+        download: "Download".into(),
+        ..Default::default()
+    });
+    window.set_files_local_mounted(true);
+    window.set_files_mounted(true);
+    window.set_files_left_rows(model([FileRow {
+        name: "local.txt".into(),
+        ..Default::default()
+    }]));
+    window.set_page(WINDOW_FILES);
+    control(&window, "local.txt");
+    assert_eq!(
+        ElementHandle::find_by_accessible_label(&window, "Documents").count(),
+        1
+    );
+    window.set_files_remote_peer("SFTP".into());
+    window.set_files_right_rows(model([FileRow {
+        name: "remote.txt".into(),
+        ..Default::default()
+    }]));
+    window.set_files_right_copy_available(true);
+    window.set_files_left_copy_available(true);
+    let side = Rc::new(Cell::new(-1));
+    let recorded = side.clone();
+    window.on_files_copy(move |index| recorded.set(index));
+    control(&window, "Server").invoke_accessible_default_action();
+    control(&window, "remote.txt");
+    control(&window, "Download").invoke_accessible_default_action();
+    assert_eq!(side.get(), 1);
+    control(&window, "Device").invoke_accessible_default_action();
+    control(&window, "Upload").invoke_accessible_default_action();
+    assert_eq!(side.get(), 0);
+    window.set_files_remote_peer("".into());
+    control(&window, "local.txt");
 }

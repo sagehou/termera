@@ -196,3 +196,66 @@ async fn dropping_a_pending_probe_closes_the_socket_without_replaying_or_trustin
         Err(Error::AuthenticationFailed)
     ));
 }
+
+#[tokio::test]
+async fn password_file_mount_opens_multiple_channels_without_retaining_credentials() {
+    let server = Server::start_with_sftp().await;
+    let h = Harness::new();
+    let saved = profile(server.address, None);
+    let login = || {
+        PasswordTerminal::new(
+            owner(1),
+            &saved,
+            h.trust.clone(),
+            USER,
+            PASSWORD,
+            PromptPin::TrustNew(server.pin),
+        )
+        .unwrap()
+    };
+    let stop = CancellationToken::new();
+    let files = login().open_files(&stop).await.unwrap();
+    let root = FilePath::default();
+    let path = root.join(FileName::new("entry-0").unwrap());
+    let limit = NonZeroU32::new(10).unwrap();
+    assert_eq!(
+        files.read_range(request(owner(2)), &path, 0, limit).await,
+        Err(Error::NotFound)
+    );
+    let mut directory = files
+        .open_directory(request(owner(1)), &root)
+        .await
+        .unwrap();
+    assert!(
+        directory
+            .next_page(request(owner(1)))
+            .await
+            .unwrap()
+            .has_more
+    );
+    assert_eq!(
+        files
+            .read_range(request(owner(1)), &path, 0, limit)
+            .await
+            .unwrap(),
+        sftp_file_range(0, 10)
+    );
+    assert_eq!(server.authenticated_passwords.load(Ordering::Relaxed), 1);
+    server.cut_network().await;
+    assert!(
+        files
+            .read_range(request(owner(1)), &path, 0, limit)
+            .await
+            .is_err()
+    );
+    assert_eq!(server.authenticated_passwords.load(Ordering::Relaxed), 1);
+    stop.cancel();
+    assert_eq!(
+        files.read_range(request(owner(1)), &path, 0, limit).await,
+        Err(Error::Cancelled)
+    );
+    assert!(matches!(
+        login().open_files(&stop).await,
+        Err(Error::Cancelled)
+    ));
+}

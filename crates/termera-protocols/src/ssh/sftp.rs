@@ -29,7 +29,7 @@ use tokio::{
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::{
-    SshOptions, SshProvider,
+    SshConnection, SshOptions, SshProvider,
     transport::{ScopedIo, bounded, check_owner, within},
 };
 
@@ -41,15 +41,37 @@ const COPY_DATA: &str = "copy-data";
 /// File access for one authenticated SSH profile. Paths start in the remote
 /// account's initial directory and use that account's filesystem permissions.
 pub struct SftpFiles {
-    ssh: SshProvider,
+    route: Route,
     owner: Owner,
-    profile: ConnectionProfile,
-    options: SshOptions,
     lifetime: CancellationToken,
     slots: Arc<Semaphore>,
 }
 
+enum Route {
+    Dial(Box<Dial>),
+    Authenticated(Arc<SshConnection>),
+}
+
+struct Dial {
+    ssh: SshProvider,
+    profile: ConnectionProfile,
+    options: SshOptions,
+}
+
 impl SftpFiles {
+    pub(super) fn authenticated(
+        owner: Owner,
+        connection: SshConnection,
+        shutdown: &CancellationToken,
+    ) -> Self {
+        Self {
+            owner,
+            route: Route::Authenticated(Arc::new(connection)),
+            lifetime: shutdown.child_token(),
+            slots: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+        }
+    }
+
     pub fn new(
         ssh: SshProvider,
         owner: Owner,
@@ -61,10 +83,12 @@ impl SftpFiles {
             return Err(Error::InvalidInput);
         }
         Ok(Self {
-            ssh,
             owner,
-            profile,
-            options,
+            route: Route::Dial(Box::new(Dial {
+                ssh,
+                profile,
+                options,
+            })),
             lifetime: shutdown.child_token(),
             slots: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
         })
@@ -80,13 +104,19 @@ impl SftpFiles {
             .try_acquire_owned()
             .map_err(|_| Error::ResourceExhausted)?;
         let (session, hardlink, fsync, copy_data, posix_rename) = within(&stop, request, async {
-            // Keep the SSH key exchange state off the caller's async stack.
-            let route = Box::pin(
-                self.ssh
-                    .connect(self.owner, &self.profile, &self.options, &stop),
-            )
-            .await?;
-            let channel = route.open_sftp(&stop).await?;
+            let route = match &self.route {
+                Route::Dial(dial) => Arc::new(
+                    Box::pin(
+                        dial.ssh
+                            .connect(self.owner, &dial.profile, &dial.options, &stop),
+                    )
+                    .await?,
+                ),
+                // A prompt authorizes this transport only. A dead socket
+                // must never trigger a background password retry.
+                Route::Authenticated(connection) => connection.clone(),
+            };
+            let channel = route.sftp_channel(&stop).await?;
             let session = RawSftpSession::new_with_config(
                 ScopedIo::new(channel, stop.clone()),
                 Config {

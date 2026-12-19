@@ -109,3 +109,5 @@ The [Linux terminal smoke](https://github.com/sagehou/termera/actions/runs/50483
 ## Android terminal candidate · #83
 
 The [emulator workflow](../../../.github/workflows/android-files.yml) builds a separate x86_64 smoke APK with terminal support. It drives the Slint callbacks against disposable password SSH endpoints, cuts the first transport, checks a fresh connection and changes the endpoint key. The script verifies Unicode echo in the rendered model. This does not exercise physical IME composition. ARM64 packaging, hosted emulator results and installed-device acceptance must be recorded separately. Physical network handoff, battery restrictions, rotation, picker writes and SFTP transfer recovery remain open.
+
+The SFTP check uses a separate endpoint backed by OpenSSH's SFTP server, an app-scoped picker grant and two binary fixtures larger than a single read. The host verifies both outputs and checks for leftover server files. Device-only checks include revocation during writes, cloud providers, process death and retry after interrupted publication.

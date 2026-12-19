@@ -28,7 +28,7 @@ Build the Android ARM64 debug APK with `bash scripts/android/build-debug-apk.sh`
 
 ## Files
 
-On Android, choose **Open folder** and approve a folder in the system picker. Tap a folder to select it, then choose **Open folder** to navigate into it. Use **Parent folder** to move up and **Preview** to read a selected text file. **Change folder** opens the system picker again. Cancelling keeps the current folder open. [Android scoped browsing](FILES.md#android-scoped-browsing)
+On Android, choose **Open folder** and approve a folder in the system picker. Tap a folder to select it, then choose **Open folder** to navigate into it. Use **Parent folder** to move up and **Preview** to read a selected text file. Choose **Files** on a saved SSH profile to sign in to SFTP. With both directories open, select a file and choose **Upload** or **Download**. **Change folder** opens the system picker again. Cancelling keeps the current folder open. [Android scoped browsing](FILES.md#android-scoped-browsing)
 
 On Linux, macOS and Windows, open **Files** and enter an absolute folder path. Browse and select entries within that folder. The desktop shows both panes and the compact layout switches between them. Use F6 to switch panes, the arrow keys to select a row and Enter to open a directory.
 
@@ -71,7 +71,7 @@ The tests cover nested split placement, compact view, detachment and reattachmen
 
 The preview smoke checks UTF-8, the byte limit, cancelling an active read, and saving a copy after a name conflict. It also checks successful original saves and verifies that a stale snapshot or hard-linked file keeps the draft available. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
 
-The Android Files workflow runs an x86_64 emulator on GitHub Actions. The test uses two disposable SSH servers behind adb reverse to exercise cancellation, a checked first login, Unicode echo, transport loss, a new login with no replay, and rejection of a changed host key. It then opens the system picker, cancels a selection, then grants the app a disposable document tree. It exercises directory navigation, pagination, UTF-8 preview and rejection of access outside that tree. [Android Files workflow](../.github/workflows/android-files.yml)
+The Android Files workflow runs an x86_64 emulator on GitHub Actions. The test uses two disposable SSH servers behind adb reverse to exercise cancellation, a checked first login, Unicode echo, transport loss, a new login with no replay, and rejection of a changed host key. It then opens the system picker, cancels a selection, then grants the app a disposable document tree. It exercises directory navigation, pagination, UTF-8 preview and rejection of access outside that tree. The transfer check uses an OpenSSH subsystem and verifies both directions byte for byte, cancellation before download, retry and duplicate upload refusal. [Android Files workflow](../.github/workflows/android-files.yml)
 
 The shell uses Slint 1.19.1 and the platform backends validated in P04. The `shell-tests` feature adds the matching Slint test backend for accessibility probes. Android uses `jni` 0.22.4, also used by the P04 Android backend. [Slint platform proof](https://github.com/sagehou/termera/pull/30) · [GPLv3 dependency review](https://github.com/sagehou/termera/pull/28)
 

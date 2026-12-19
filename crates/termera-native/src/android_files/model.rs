@@ -11,6 +11,8 @@ pub(super) const MAX_PREVIEW: usize = MAX_READ_BYTES as usize;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum ReadScope {
     Picker,
+    #[cfg(target_os = "android")]
+    Remote,
     Current,
 }
 

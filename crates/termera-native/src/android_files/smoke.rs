@@ -155,7 +155,10 @@ async fn run(window: &ShellWindow, state: &Gui) -> Result<(), &'static str> {
             && window.get_files_left_selected() == -1
             && row(window, "nested").is_some(),
         "reselected tree did not recover cleanly",
-    )
+    )?;
+    #[cfg(feature = "terminal")]
+    transfer(window, state, &mut finished).await?;
+    Ok(())
 }
 
 fn row(window: &ShellWindow, name: &str) -> Option<i32> {
@@ -191,7 +194,7 @@ async fn ssh(window: &ShellWindow, state: &Gui) -> Result<(), &'static str> {
         .borrow()
         .files
         .platform
-        .smoke_pin()
+        .smoke_pin("org.termera.app.ssh_pin")
         .ok_or("missing fixture pin")?;
     check(
         state.borrow().profiles.is_empty(),
@@ -295,4 +298,112 @@ async fn wait_for(message: &'static str, ready: impl Fn() -> bool) -> Result<(),
         next.await.map_err(|_| "timer stopped")?;
     }
     Ok(())
+}
+
+#[cfg(feature = "terminal")]
+async fn transfer(
+    window: &ShellWindow,
+    state: &Gui,
+    finished: &mut watch::Receiver<u64>,
+) -> Result<(), &'static str> {
+    use super::super::ConnectionDraft;
+
+    smoke_log("sftp-login");
+    let pin = state
+        .borrow()
+        .files
+        .platform
+        .smoke_pin("org.termera.app.sftp_pin")
+        .ok_or("missing SFTP pin")?;
+    window.invoke_create_connection(ConnectionDraft {
+        name: "File fixture".into(),
+        address: "127.0.0.1:38223".into(),
+        username: "fixture".into(),
+        ..Default::default()
+    });
+    wait_for("save SFTP profile", || !window.get_busy()).await?;
+    let index = state
+        .borrow()
+        .profiles
+        .iter()
+        .position(|item| item.profile.name() == "File fixture")
+        .ok_or("missing SFTP profile")? as i32;
+    window.invoke_connection_requested(index, 1);
+    wait_for("SFTP probe", || {
+        !window.get_ssh_login_fingerprint().is_empty()
+    })
+    .await?;
+    check(
+        window.get_ssh_login_open()
+            && window.get_ssh_login_unknown()
+            && window.get_ssh_login_fingerprint().as_str() == pin,
+        "unexpected SFTP pin",
+    )?;
+    window.invoke_ssh_login_connect(
+        index,
+        "fixture".into(),
+        "disposable-fixture-password".into(),
+        pin.into(),
+    );
+    applied(finished).await?;
+    check(
+        !window.get_files_remote_peer().is_empty() && window.get_files_active_side() == 1,
+        "no SFTP pane",
+    )?;
+    let download = window
+        .get_files_right_rows()
+        .iter()
+        .position(|entry| entry.name == "download.bin")
+        .ok_or("missing download")? as i32;
+    window.invoke_files_select(1, download);
+    check(
+        window.get_files_right_copy_available(),
+        "download not offered",
+    )?;
+    window.invoke_files_copy(1);
+    window.invoke_files_cancel();
+    applied(finished).await?;
+    check(
+        window.get_files_notice() == state.borrow().message("files-copy-cancelled"),
+        "download did not cancel",
+    )?;
+    window.invoke_files_copy(1);
+    applied(finished).await?;
+    check(
+        window.get_files_notice() == state.borrow().message("files-copy-complete"),
+        "download failed",
+    )?;
+    let upload = row(window, "upload.bin").ok_or("missing upload")?;
+    window.set_files_active_side(0);
+    window.invoke_files_select(0, upload);
+    check(window.get_files_left_copy_available(), "upload not offered")?;
+    window.invoke_files_copy(0);
+    applied(finished).await?;
+    check(
+        window.get_files_notice() == state.borrow().message("files-copy-complete"),
+        "upload failed",
+    )?;
+    window.invoke_files_copy(0);
+    applied(finished).await?;
+    check(
+        window.get_files_notice() == state.borrow().message("files-destination-exists"),
+        "duplicate upload not blocked",
+    )?;
+    window.invoke_files_refresh(1);
+    applied(finished).await?;
+    check(
+        window
+            .get_files_right_rows()
+            .iter()
+            .any(|entry| entry.name == "upload.bin"),
+        "upload absent after refresh",
+    )?;
+    window.invoke_files_remote_disconnect();
+    check(
+        window.get_files_remote_peer().is_empty()
+            && window.get_files_right_rows().row_count() == 0
+            && !window.get_files_left_copy_available()
+            && row(window, "upload.bin").is_some(),
+        "disconnect lost grant or retained remote entries",
+    )
 }

@@ -69,6 +69,7 @@ class NoticeTests(unittest.TestCase):
         self.assertIn("debug-signed", android)
         self.assertIn("SSH password login", android)
         self.assertIn("Ghostty VT", android)
+        self.assertIn("SFTP transfers up to 4 MiB", android)
 
     def test_the_notice_lists_the_packaged_files(self):
         notice = package.notice("linux-x64", "0.1.0", COMMIT, ["termera"])

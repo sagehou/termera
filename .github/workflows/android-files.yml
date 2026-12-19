@@ -7,6 +7,8 @@ on:
       - 'Cargo.lock'
       - 'scripts/android/**'
       - 'proofs/ghostty-vt/install-pinned.py'
+      - 'crates/termera-test-fixtures/examples/web-ssh-fixture.rs'
+      - 'crates/termera-test-fixtures/tests/ssh/server.rs'
       - 'crates/termera-terminal/**'
       - 'crates/termera-protocols/src/ssh/**'
       - 'crates/termera-native/src/terminal.rs'
@@ -36,7 +38,7 @@ jobs:
       - name: Install Android build and emulator prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev openjdk-17-jdk-headless libdbus-1-dev patchelf
+          sudo apt-get install -y libfontconfig1-dev openjdk-17-jdk-headless libdbus-1-dev patchelf openssh-sftp-server
           rustup target add x86_64-linux-android
           export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
           sdk="$RUNNER_TEMP/termera-files-sdk"

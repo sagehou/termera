@@ -12,7 +12,7 @@
 | 产物 | 启动 | 边界 |
 |---|---|---|
 | `test-build-windows-x64` | 解开内层 ZIP，保留同目录中的 Ghostty DLL 和许可证，运行 `termera.exe`。 | 未签名便携测试程序，不是安装器。不要修改 Windows 安全策略。 |
-| `test-build-android-arm64` | 在测试设备或空白测试环境打开内层 APK。 | ARM64 调试签名版；如提示签名冲突，不要卸载有数据的旧版。默认包包含 SSH 密码登录和 Ghostty VT，尚待 ARM64 真机验收。 |
+| `test-build-android-arm64` | 在测试设备或空白测试环境打开内层 APK。 | ARM64 调试签名版；如提示签名冲突，不要卸载有数据的旧版。默认包包含 SSH 密码登录、Ghostty VT 和 SFTP 单文件传输（每个文件不超过 4 MiB），尚待 ARM64 真机验收。 |
 | `test-build-web-container` | 解开内层归档，执行 `docker load -i termera-web-service.tar`，使用命令输出的镜像标签。 | 只在隔离的测试实例启动。按 [Web 部署说明](WEB_SERVICE.md#provision-an-installation) 建测试账户、持久化目录和 SSH 目标；不要复用生产凭据或卷。 |
 
 ## 验收顺序

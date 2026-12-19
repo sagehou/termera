@@ -61,7 +61,7 @@ macOS, Linux desktop and Windows ARM64 retain compatibility paths outside the re
 
 ## Development status
 
-Main has a Slint shell, integrated desktop file operations, Android folder browsing and a [Docker Web client](docs/WEB_SERVICE.md) with personal profiles for approved SSH destinations, tenant permissions, interactive terminals and SFTP transfers limited to 4 MiB per file. The Windows terminal build connects saved SSH profiles and runs PowerShell and CMD through ConPTY. [Windows acceptance](docs/evidence/p24/README.md#p24b-windows-workstation) remains open. Database, infrastructure and AI services still need product views. [Evaluation builds](docs/RELEASE.md#test-builds) are for testing only.
+The candidate has a Slint shell, integrated desktop file operations, [Android SSH and scoped SFTP transfers](docs/FILES.md#android-scoped-browsing) and a [Docker Web client](docs/WEB_SERVICE.md) with personal profiles for approved SSH destinations, tenant permissions, interactive terminals and SFTP transfers limited to 4 MiB per file. The Windows terminal build connects saved SSH profiles and runs PowerShell and CMD through ConPTY. [Windows acceptance](docs/evidence/p24/README.md#p24b-windows-workstation) remains open. Database, infrastructure and AI services still need product views. [Evaluation builds](docs/RELEASE.md#test-builds) are for testing only.
 
 Start with [contributor checks](AGENTS.md#local-checks) and the [P24 dependency map](docs/EXECUTION_ORDER.md).
 

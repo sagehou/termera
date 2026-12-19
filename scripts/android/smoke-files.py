@@ -87,10 +87,13 @@ def tap_button(labels):
 
 
 @contextmanager
-def ssh_server():
+def ssh_server(root=None):
+    env = {**os.environ, "TERMERA_FIXTURE_CUT": "1"}
+    if root:
+        env.update(TERMERA_FIXTURE_PROGRAM="/usr/lib/openssh/sftp-server", TERMERA_FIXTURE_ROOT=str(root))
     with subprocess.Popen(
         [sys.argv[3]], stdout=subprocess.PIPE, stdin=subprocess.PIPE,
-        text=True, env={**os.environ, "TERMERA_FIXTURE_CUT": "1"},
+        text=True, env=env,
     ) as server:
         try:
             if not select.select([server.stdout], [], [], 15)[0]:
@@ -121,20 +124,39 @@ def main():
         adb("push", str(note), f"{ROOT}/nested/note.txt")
         adb("push", str(note), OUTSIDE)
 
-    with ssh_server() as (server, port, pin), ssh_server() as (_, other_port, _):
-        adb("reverse", "tcp:38222", f"tcp:{port}")
-        try:
-            exercise(server, pin, other_port)
-        finally:
-            adb("reverse", "--remove", "tcp:38222")
+        remote = Path(temp) / "sftp"
+        remote.mkdir()
+        upload = Path(temp) / "upload.bin"
+        download = remote / "download.bin"
+        upload.write_bytes(bytes(range(256)) * 1025)
+        download.write_bytes(bytes(reversed(range(256))) * 513)
+        adb("push", str(upload), f"{ROOT}/upload.bin")
+        with ssh_server() as (server, port, pin), ssh_server(remote) as (_, other_port, other_pin):
+            adb("reverse", "tcp:38222", f"tcp:{port}")
+            adb("reverse", "tcp:38223", f"tcp:{other_port}")
+            try:
+                exercise(server, pin, other_port, other_pin)
+                received = Path(temp) / "download.bin"
+                adb("pull", f"{ROOT}/download.bin", str(received))
+                if received.read_bytes() != download.read_bytes():
+                    raise RuntimeError("SFTP download mismatch")
+                if upload.read_bytes() != (remote / "upload.bin").read_bytes():
+                    raise RuntimeError("SFTP upload mismatch")
+                if sorted(p.name for p in remote.iterdir()) != ["download.bin", "upload.bin"]:
+                    raise RuntimeError("SFTP transfer left temporary files")
+                print("Android SAF and OpenSSH SFTP byte checks passed", flush=True)
+            finally:
+                adb("reverse", "--remove", "tcp:38222")
+                adb("reverse", "--remove", "tcp:38223")
 
 
-def exercise(server, pin, other_port):
+def exercise(server, pin, other_port, other_pin):
     adb("logcat", "-c")
     launch = adb(
         "shell", "am", "start", "-W", "-n", f"{PACKAGE}/.TermeraActivity",
         "--ez", f"{PACKAGE}.files_smoke", "true",
         "--es", f"{PACKAGE}.ssh_pin", pin,
+        "--es", f"{PACKAGE}.sftp_pin", other_pin,
     )
     print(launch.strip(), flush=True)
     if "Status: ok" not in launch:

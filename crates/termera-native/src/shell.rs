@@ -96,6 +96,8 @@ mod phone_tests;
 
 #[cfg(feature = "terminal")]
 struct SshPrompt {
+    #[cfg(target_os = "android")]
+    files: bool,
     profile: ConnectionProfile,
     stop: CancellationToken,
     offered: Option<(crate::domain::SshFingerprint, bool)>,
@@ -624,7 +626,12 @@ impl Shell {
                             .any(|(session, _)| session.connection_id == item.profile.id()),
                         terminal: item.capabilities.contains(&Capability::Terminal),
                         files: window.get_files_supported()
-                            && !window.get_files_system_picker()
+                            && (!window.get_files_system_picker()
+                                || (cfg!(feature = "terminal")
+                                    && matches!(
+                                        item.profile.target(),
+                                        ConnectionTarget::Ssh { .. }
+                                    )))
                             && item.profile.target().supports_files(),
                         desktop: item.capabilities.contains(&Capability::RemoteDesktop),
                     })
@@ -780,7 +787,12 @@ impl Shell {
         })
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[cfg(any(
+        feature = "terminal",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    ))]
     fn active_connection(&self) -> Option<ConnectionId> {
         let session = self.workspace.pane_layout(true).first()?.pane.session;
         self.workspace
@@ -896,7 +908,9 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
     if window.get_busy() {
         return;
     }
-    if capability == Capability::FileTransfer {
+    if capability == Capability::FileTransfer
+        && !cfg!(all(target_os = "android", feature = "terminal"))
+    {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         files_view::select_remote(window, state, id);
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -919,7 +933,7 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
     };
     #[cfg(feature = "terminal")]
     if matches!(profile.target(), ConnectionTarget::Ssh { .. }) {
-        if let Err(error) = ask_ssh(window, state, profile) {
+        if let Err(error) = ask_ssh(window, state, profile, capability) {
             state.borrow().report(window, error);
         }
         return;
@@ -928,7 +942,16 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
 }
 
 #[cfg(feature = "terminal")]
-fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Result<(), Error> {
+fn ask_ssh(
+    window: &ShellWindow,
+    state: &Gui,
+    profile: ConnectionProfile,
+    capability: Capability,
+) -> Result<(), Error> {
+    let files = capability == Capability::FileTransfer;
+    if files && (window.get_files_busy() || window.get_files_preview_open()) {
+        return Err(Error::Conflict);
+    }
     let ConnectionTarget::Ssh {
         host,
         port,
@@ -947,6 +970,8 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
             .position(|item| item.profile == profile)
             .ok_or(Error::NotFound)?;
         if let Some(old) = shell.ssh_prompt.replace(SshPrompt {
+            #[cfg(target_os = "android")]
+            files,
             profile: profile.clone(),
             stop: stop.clone(),
             offered: None,
@@ -962,7 +987,11 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
     };
     window.invoke_open_ssh_login(
         index,
-        profile.name().into(),
+        if files {
+            format!("SFTP · {}", profile.name()).into()
+        } else {
+            profile.name().into()
+        },
         ssh_address(endpoint.host(), *port).into(),
         username.as_deref().unwrap_or_default().into(),
         "".into(),
@@ -1041,14 +1070,27 @@ fn connect_ssh(
         } else {
             PromptPin::Saved(_key)
         };
-        Arc::new(PasswordTerminal::new(
-            owner,
-            profile,
-            shell.store.clone(),
-            account,
-            secret,
-            pin,
-        )?)
+        let login =
+            PasswordTerminal::new(owner, profile, shell.store.clone(), account, secret, pin)?;
+        if prompt.files {
+            if shell.files.busy || window.get_files_preview_open() {
+                return Err(Error::Conflict);
+            }
+            let label = format!(
+                "{} · {}@{}",
+                profile.name(),
+                account.trim(),
+                window.get_ssh_login_endpoint()
+            );
+            shell.ssh_prompt = None;
+            drop(shell);
+            window.set_ssh_login_open(false);
+            window.set_ssh_login_password("".into());
+            window.set_page(WINDOW_FILES);
+            android_files::open_remote(window, state, login, label);
+            return Ok(());
+        }
+        Arc::new(login)
     };
     #[cfg(not(target_os = "android"))]
     let source = crate::ssh_terminal(
@@ -2291,6 +2333,18 @@ fn bind(window: &ShellWindow, state: &Gui) {
                 return;
             }
         }
+        #[cfg(all(target_os = "android", feature = "terminal"))]
+        if window.get_page() == WINDOW_WORKSPACE
+            && window.get_files_remote_peer().is_empty()
+            && !window.get_files_busy()
+            && !window.get_files_preview_open()
+        {
+            let id = state.borrow().active_connection();
+            if let Some(id) = id {
+                start(&window, state, id, Capability::FileTransfer);
+                return;
+            }
+        }
         window.set_page(WINDOW_FILES);
     });
     bind!(on_files_dock_open_full, |window, _state| {
@@ -2703,6 +2757,8 @@ fn launch(
         let manager = state.borrow().terminals.manager().clone();
         let shutdown = runtime.block_on(manager.shutdown());
         result?;
+        #[cfg(target_os = "android")]
+        runtime.shutdown_timeout(Duration::from_millis(250));
         shutdown?;
         Ok(())
     }
