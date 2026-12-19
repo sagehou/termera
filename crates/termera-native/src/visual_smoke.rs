@@ -656,6 +656,34 @@ async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>>
     if let Ok(port) = std::env::var("TERMERA_VISUAL_AI_PORT") {
         let port = port.parse::<NonZeroU16>()?;
         open_gateway(window).await?;
+        for mode in [1, 2] {
+            window.invoke_gateway_request(
+                0,
+                mode,
+                "https://fixture.invalid/v1".into(),
+                "one, two".into(),
+                "fixture-value".into(),
+            );
+            settle().await?;
+            if window.get_gateway_mode() != mode
+                || window.get_ai_model_names() != "one, two"
+                || window.get_ai_config_status() != 1
+            {
+                return Err("temporary HTTPS gateway failed".into());
+            }
+            window.invoke_gateway_request(
+                0,
+                mode,
+                "http://127.0.0.1/v1".into(),
+                "three".into(),
+                "fixture-value".into(),
+            );
+            if window.get_ai_config_status() != -1
+                || window.get_ai_endpoint() != "https://fixture.invalid/v1"
+            {
+                return Err("credentialed HTTP changed the active gateway".into());
+            }
+        }
         window.invoke_ai_configure(
             format!("http://127.0.0.1:{port}/v1").into(),
             "fixture-local".into(),

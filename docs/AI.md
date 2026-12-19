@@ -4,6 +4,12 @@
 
 The crate depends on `termera-domain` for `Owner`, identifiers and stable errors, and on Tokio, reqwest with rustls, `serde_json` and `webpki-roots`. It does not depend on Slint, Svelte, a terminal engine, or a database driver. Executors for terminal, database, file and host tools are supplied by the clients that own those capabilities.
 
+## Desktop gateway
+
+[Desktop chat](NATIVE_SHELL.md#desktop-ai-chat) uses the streaming provider below. The desktop adapter buffers a whole turn before displaying it. A failed, cancelled, incomplete or tool-bearing reply cannot enter history. It checks the active key in both directions as well as common sensitive patterns. This cannot detect every encoding or unrelated secret.
+
+A user may explicitly save a single HTTPS configuration in Windows Credential Manager, macOS Keychain or Linux Secret Service. The adapter uses the separate com.sagehou.termera.ai service and one account per tenant and user. Each record binds the credential to the protocol, validated endpoint and complete model list. Only a fresh key can be applied with an edited destination. No fallback file is written when the service is unavailable. Access runs on a blocking worker with editing and sending disabled. The desktop chat has no tool executor or implicit terminal context. Web and Android do not consume desktop credentials.
+
 ## Provider contract
 
 | Item | Rule |

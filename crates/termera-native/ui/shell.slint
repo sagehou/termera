@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-import { AiDock, AiTab, AiLine, AiStrings } from "ai-dock.slint";
+import { GatewayEditor, AiDock, AiTab, AiLine, AiStrings } from "ai-dock.slint";
 export { AiTab, AiLine, AiStrings } from "ai-dock.slint";
 import { Theme } from "tokens.slint";
 import { AppButton, AppIcon, ConnectionCard, EmptyState, NavItem, SettingComboRow } from "controls.slint";
@@ -687,6 +687,10 @@ export component ShellWindow inherits Window {
     in property <string> ai-model-names;
     in property <bool> ai-config-locked;
     in-out property <int> ai-config-status;
+    in property <int> gateway-mode;
+    in-out property <int> gateway-revision;
+    in property <bool> gateway-busy;
+    callback gateway-request(int, int, string, string, string);
     callback ai-configure(string, string);
     callback ai-toggle();
     callback ai-new();
@@ -3017,47 +3021,19 @@ export component ShellWindow inherits Window {
                                     enabled: !root.commands-open;
                                     clicked => { root.legal-open = !root.legal-open; }
                                 }
-                                if root.desktop-settings && root.ai-supported && root.settings-section == 4: VerticalLayout {
-                                    vertical-stretch: 0;
-                                    spacing: Theme.space-4;
-                                    Label {
-                                        text: root.ai-labels.gateway;
-                                        font-size: Theme.heading-size;
-                                        font-weight: 650;
-                                    }
-                                    Label { text: root.ai-labels.address; }
-                                    gateway-address := LineEdit {
-                                        text: root.ai-endpoint;
-                                        placeholder-text: "http://127.0.0.1:11434/v1";
-                                        accessible-label: root.ai-labels.address;
-                                        read-only: root.ai-config-locked;
-                                        enabled: !root.commands-open;
-                                        min-height: 36px;
-                                        edited(_) => { root.ai-config-status = 0; }
-                                    }
-                                    Label { text: root.ai-labels.names; }
-                                    gateway-names := LineEdit {
-                                        text: root.ai-model-names;
-                                        accessible-label: root.ai-labels.names;
-                                        read-only: root.ai-config-locked;
-                                        enabled: !root.commands-open;
-                                        min-height: 36px;
-                                        edited(_) => { root.ai-config-status = 0; }
-                                    }
-                                    HorizontalLayout {
-                                        alignment: start;
-                                        AppButton {
-                                            text: root.ai-labels.apply;
-                                            primary: true;
-                                            enabled: !root.ai-config-locked && !root.commands-open
-                                                && !gateway-address.text.is-empty && !gateway-names.text.is-empty;
-                                            clicked => { root.ai-configure(gateway-address.text, gateway-names.text); }
-                                        }
-                                    }
-                                    if root.ai-config-locked || root.ai-config-status != 0: Label {
-                                        text: root.ai-config-locked ? root.ai-labels.locked :
-                                            root.ai-config-status > 0 ? root.ai-labels.applied : root.ai-labels.invalid;
-                                        color: root.ai-config-status < 0 ? Theme.danger : Theme.subtle;
+                                if root.desktop-settings && root.ai-supported && root.settings-section == 4: GatewayEditor {
+                                    labels: root.ai-labels;
+                                    active-mode: root.gateway-mode;
+                                    endpoint: root.ai-endpoint;
+                                    names: root.ai-model-names;
+                                    busy: root.gateway-busy;
+                                    locked: root.ai-config-locked;
+                                    blocked: root.commands-open;
+                                    revision: root.gateway-revision;
+                                    status <=> root.ai-config-status;
+                                    configure(url, names) => { root.ai-configure(url, names); }
+                                    request(action, mode, url, names, key) => {
+                                        root.gateway-request(action, mode, url, names, key);
                                     }
                                 }
                                 if root.desktop-settings && root.settings-section == 2: Label {
@@ -3122,6 +3098,7 @@ export component ShellWindow inherits Window {
                         models: root.ai-models;
                         model-index: root.ai-model;
                         waiting: root.ai-waiting;
+                        gateway-busy: root.gateway-busy;
                         live: root.ai-live;
                         mismatch: root.ai-mismatch;
                         draft-open: root.command-draft-open;

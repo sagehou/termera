@@ -346,6 +346,18 @@ impl Shell {
             applied: message("native-ai-applied"),
             invalid: message("native-ai-invalid"),
             locked: message("native-ai-locked"),
+            protocol: message("native-ai-protocol"),
+            local: message("native-ai-local"),
+            key: message("native-ai-key"),
+            save: message("native-ai-save"),
+            load: message("native-ai-load"),
+            forget: message("native-ai-forget"),
+            remove: message("native-ai-remove"),
+            using_vault: message("native-ai-using-vault"),
+            removed: message("native-ai-removed"),
+            unavailable: message("native-ai-unavailable"),
+            missing: message("native-ai-missing"),
+            working: message("native-ai-working"),
         });
         window.set_text(ShellStrings {
             commands: message("shell-commands"),
@@ -5561,6 +5573,11 @@ mod tests {
             gateway: "Gateway and models".into(),
             apply: "Apply until exit".into(),
             address: "Local URL".into(),
+            load: "Load saved gateway".into(),
+            forget: "Forget saved gateway".into(),
+            remove: "Confirm removal".into(),
+            cancel: "Cancel removal".into(),
+            local: "Local HTTP".into(),
             names: "Model IDs".into(),
             ..Default::default()
         });
@@ -5578,7 +5595,23 @@ mod tests {
             configured.take(),
             Some((window.get_ai_endpoint(), window.get_ai_model_names()))
         );
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let recorded = requests.clone();
+        window.on_gateway_request(move |action, mode, address, models, key| {
+            assert_eq!(mode, 0);
+            assert!(address.is_empty() && models.is_empty() && key.is_empty());
+            recorded.borrow_mut().push(action);
+        });
+        control("Load saved gateway").invoke_accessible_default_action();
+        control("Forget saved gateway").invoke_accessible_default_action();
+        control("Cancel removal").invoke_accessible_default_action();
+        assert_eq!(*requests.borrow(), [2]);
+        control("Forget saved gateway").invoke_accessible_default_action();
+        control("Confirm removal").invoke_accessible_default_action();
+        assert_eq!(*requests.borrow(), [2, 3]);
         window.set_ai_config_locked(true);
+        control("Load saved gateway").invoke_accessible_default_action();
+        assert_eq!(*requests.borrow(), [2, 3]);
         control("Apply until exit").invoke_accessible_default_action();
         assert!(configured.borrow().is_none());
         control("About and legal").invoke_accessible_default_action();

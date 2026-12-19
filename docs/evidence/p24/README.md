@@ -23,8 +23,11 @@ At 2d3bafd each hosted debug run compared five alternating pairs of 64 frames at
 |---|---:|---:|---:|---:|
 | [Windows](https://github.com/sagehou/termera/actions/runs/50493348306/job/155800673587) | 42,621 | 2,010 | 39,260 | 34,557 |
 | [Linux](https://github.com/sagehou/termera/actions/runs/50493348306/job/155800673568) | 47,078 | 2,946 | 47,714 | 49,616 |
+| [Intel macOS](https://github.com/sagehou/termera/actions/runs/50493348306/job/155800673615) | 113,635 | 5,325 | 148,063 | 126,114 |
 
 The Linux scrolling median increased and the sample ranges overlap. The follow-up in 26064ee checks all displayed cell data before reusing a moved row, and measures Slint model reuse separately. The earlier figures exclude that change.
+
+At 1d408e5 the [Linux terminal job](https://github.com/sagehou/termera/actions/runs/50497842517/job/155814335677) passed 78 native tests and Xvfb. The 64-frame scroll diagnostic reused 39 of 40 Slint rows and took 1,989 µs compared with 45,578 µs for a full rebuild. This measures the model update alone. It excludes transport, VT decoding, painting and presentation.
 
 ## Windows monitoring checks
 

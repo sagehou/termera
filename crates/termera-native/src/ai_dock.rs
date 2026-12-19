@@ -15,6 +15,9 @@ use termera_ai::{
     provider::{ChatEvent, FinishReason, HttpTransport, Provider, ProviderKind, ProviderProfile},
 };
 
+#[path = "ai_gateway.rs"]
+mod gateway;
+
 const MAX_CHATS: usize = 12;
 const MAX_MODELS: usize = 16;
 const MAX_DRAFT_BYTES: usize = 4095;
@@ -28,7 +31,7 @@ fn editable(value: &str) -> bool {
 
 // Accept exactly one complete, labelled, single-line block. Keep the original
 // text intact. Never strip control codes or reconstruct commands from prose.
-fn suggestion(reply: &str) -> Option<&str> {
+fn suggestion(reply: &str) -> Option<(usize, &str)> {
     let mut fences = reply
         .lines()
         .enumerate()
@@ -43,7 +46,34 @@ fn suggestion(reply: &str) -> Option<&str> {
         return None;
     }
     let line = reply.lines().nth(start + 1)?;
-    (!line.trim().is_empty() && editable(line) && !contains_secret(line)).then_some(line)
+    (!line.trim().is_empty() && editable(line) && !contains_secret(line)).then_some((start, line))
+}
+
+fn line_for_display(role: Role, body: &str) -> AiLine {
+    let mut line = AiLine {
+        body: body.into(),
+        user: role == Role::User,
+        ..Default::default()
+    };
+    if role == Role::Assistant
+        && let Some((start, command)) = suggestion(body)
+    {
+        // The validator has already established exactly three fenced lines.
+        line.before = body
+            .lines()
+            .take(start)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into();
+        line.command = command.into();
+        line.after = body
+            .lines()
+            .skip(start + 3)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into();
+    }
+    line
 }
 
 fn profiles(endpoint: &str, names: &str) -> Vec<ProviderProfile> {
@@ -62,6 +92,10 @@ fn profiles(endpoint: &str, names: &str) -> Vec<ProviderProfile> {
     ) {
         return vec![];
     }
+    model_profiles(ProviderKind::OpenAiCompatible, endpoint, names)
+}
+
+fn model_profiles(kind: ProviderKind, endpoint: &str, names: &str) -> Vec<ProviderProfile> {
     if names.len() > 4096 || contains_secret(names) || contains_secret(endpoint) {
         return Vec::new();
     }
@@ -70,13 +104,16 @@ fn profiles(endpoint: &str, names: &str) -> Vec<ProviderProfile> {
         if result.len() >= MAX_MODELS || result.iter().any(|p| p.model() == model) {
             return Vec::new();
         }
-        let Ok(profile) = ProviderProfile::new(ProviderKind::OpenAiCompatible, endpoint, model)
-        else {
+        let Ok(profile) = ProviderProfile::new(kind, endpoint, model) else {
             return Vec::new();
         };
         result.push(profile);
     }
     result
+}
+
+fn sensitive(text: &str, access: Option<&SecretText>) -> bool {
+    contains_secret(text) || access.is_some_and(|key| text.contains(key.expose()))
 }
 
 struct Pending {
@@ -129,9 +166,9 @@ impl Chat {
         )
     }
 
-    fn request(&self) -> Result<Conversation, &'static str> {
+    fn request(&self, access: Option<&SecretText>) -> Result<Conversation, &'static str> {
         let body = self.draft.trim();
-        if contains_secret(body) {
+        if sensitive(body, access) {
             return Err("native-ai-sensitive");
         }
         if body.chars().count() > MAX_MESSAGE_CHARS {
@@ -146,6 +183,8 @@ impl Chat {
 pub(super) struct Workbench {
     runtime: tokio::runtime::Handle,
     profiles: Vec<ProviderProfile>,
+    access: Option<Arc<SecretText>>,
+    vault_busy: bool,
     chats: Vec<Chat>,
     commands: BTreeMap<SessionId, String>,
     selected: usize,
@@ -161,6 +200,8 @@ impl Workbench {
         Self {
             runtime,
             profiles,
+            access: None,
+            vault_busy: false,
             chats: Vec::new(),
             commands: BTreeMap::new(),
             selected: 0,
@@ -184,18 +225,19 @@ impl Workbench {
         if let Some(message) = chat.conversation.messages().get(index)
             && message.role() == Role::Assistant
             && message.text() == body
-            && let Some(text) = suggestion(message.text())
+            && let Some((_, text)) = suggestion(message.text())
         {
             self.commands.insert(current, text.to_owned());
         }
     }
 
     fn locked(&self) -> bool {
-        self.chats.iter().any(|chat| {
-            chat.pending.is_some()
-                || !chat.draft.is_empty()
-                || !chat.conversation.messages().is_empty()
-        })
+        self.vault_busy
+            || self.chats.iter().any(|chat| {
+                chat.pending.is_some()
+                    || !chat.draft.is_empty()
+                    || !chat.conversation.messages().is_empty()
+            })
     }
 
     fn configure(&mut self, endpoint: &str, names: &str) -> bool {
@@ -206,19 +248,34 @@ impl Workbench {
         if next.is_empty() {
             return false;
         }
+        self.replace(next, None);
+        true
+    }
+
+    fn replace(&mut self, next: Vec<ProviderProfile>, access: Option<Arc<SecretText>>) {
         self.profiles = next;
+        self.access = access;
         for chat in &mut self.chats {
             chat.model = 0;
             chat.notice = None;
         }
-        true
     }
 
     fn show_gateway(&self, window: &ShellWindow) {
+        window.set_gateway_mode(
+            match (
+                self.access.is_some(),
+                self.profiles.first().map(ProviderProfile::kind),
+            ) {
+                (true, Some(ProviderKind::OpenAiCompatible)) => 1,
+                (true, Some(ProviderKind::AnthropicCompatible)) => 2,
+                _ => 0,
+            },
+        );
         window.set_ai_endpoint(
             self.profiles
                 .first()
-                .map(ProviderProfile::endpoint)
+                .map(gateway::base_url)
                 .unwrap_or_default()
                 .into(),
         );
@@ -230,6 +287,7 @@ impl Workbench {
                 .join(", ")
                 .into(),
         );
+        window.set_gateway_revision(window.get_gateway_revision().wrapping_add(1));
     }
 
     fn insert(&mut self, chat: Chat) {
@@ -266,13 +324,10 @@ async fn answer(
     mut conversation: Conversation,
     profile: ProviderProfile,
     scope: CallScope,
+    access: Option<Arc<SecretText>>,
 ) -> Result<Conversation, Error> {
-    // A public placeholder header for unauthenticated loopback servers only.
-    let provider = Provider::new(
-        profile,
-        SecretText::new("local")?,
-        Arc::new(HttpTransport::new()?),
-    );
+    let credential = gateway::credential(&profile, access.as_deref())?;
+    let provider = Provider::new(profile, credential, Arc::new(HttpTransport::new()?));
     let mut response = provider.open(&conversation, &[], &scope).await?;
     let mut reply = String::new();
     let mut complete = false;
@@ -292,7 +347,7 @@ async fn answer(
         }
     }
     scope.check()?;
-    if !complete || contains_secret(&reply) {
+    if !complete || sensitive(&reply, access.as_deref()) {
         return Err(Error::Unavailable);
     }
     conversation.push_assistant(&reply, vec![])?;
@@ -370,11 +425,11 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     window.set_ai_waiting(selected.is_some_and(|chat| chat.pending.is_some()));
     window.set_ai_draft(selected.map_or("", |chat| chat.draft.as_str()).into());
     let messages = selected.map_or(&[][..], |chat| chat.conversation.messages());
-    window.set_ai_lines(model(messages.iter().map(|m| AiLine {
-        user: m.role() == Role::User,
-        can_stage: m.role() == Role::Assistant && suggestion(m.text()).is_some(),
-        body: m.text().into(),
-    })));
+    window.set_ai_lines(model(
+        messages
+            .iter()
+            .map(|m| line_for_display(m.role(), m.text())),
+    ));
     window.set_ai_reply(messages.last().map_or("", |m| m.text()).into());
     let connected = selected.is_some_and(|chat| live(shell, chat.session));
     window.set_ai_live(connected);
@@ -396,7 +451,8 @@ fn send(window: &ShellWindow, state: &Gui) {
     let Some(chat) = shell.ai.chats.get(index) else {
         return;
     };
-    if !window.get_ai_dock_open()
+    if shell.ai.vault_busy
+        || !window.get_ai_dock_open()
         || !window.get_desktop_tools()
         || !live(&shell, chat.session)
         || chat.pending.is_some()
@@ -407,7 +463,7 @@ fn send(window: &ShellWindow, state: &Gui) {
     let Some(profile) = shell.ai.profiles.get(chat.model).cloned() else {
         return;
     };
-    let conversation = match chat.request() {
+    let conversation = match chat.request(shell.ai.access.as_deref()) {
         Ok(turn) => turn,
         Err(key) => {
             shell.ai.chats[index].notice = Some(key);
@@ -424,7 +480,12 @@ fn send(window: &ShellWindow, state: &Gui) {
         cancel: scope.cancellation().clone(),
     });
     render(window, &shell);
-    let task = shell.ai.runtime.spawn(answer(conversation, profile, scope));
+    let task = shell.ai.runtime.spawn(answer(
+        conversation,
+        profile,
+        scope,
+        shell.ai.access.clone(),
+    ));
     let gui = Rc::downgrade(state);
     let weak = window.as_weak();
     if slint::spawn_local(async move {
@@ -457,6 +518,7 @@ pub(super) fn bind(window: &ShellWindow, state: &Gui) {
             });
         }};
     }
+    gateway::bind(window, state);
     state.borrow().ai.show_gateway(window);
     action!(on_ai_configure, |w, s, endpoint, names| {
         if !w.get_ai_supported() || !w.get_desktop_settings() || w.get_settings_section() != 4 {
@@ -583,6 +645,9 @@ pub(super) fn bind(window: &ShellWindow, state: &Gui) {
     window.on_ai_edit(move |value| {
         let Some(w) = weak.upgrade() else { return };
         let mut shell = gui.borrow_mut();
+        if shell.ai.vault_busy {
+            return;
+        }
         let selected = shell.ai.selected;
         if let Some(chat) = shell.ai.chats.get_mut(selected)
             && chat.pending.is_none()
@@ -648,6 +713,9 @@ mod tests {
         ai.insert(chat(2));
         assert!(ai.configure(base, "one"));
         assert_eq!(ai.chats[0].model, 0);
+        ai.vault_busy = true;
+        assert!(!ai.configure(base, "changed"));
+        ai.vault_busy = false;
         ai.chats[0].draft = "unsent".into();
         let other = "http://127.0.0.1:9090/v1";
         assert!(!ai.configure(other, "two"));
@@ -665,10 +733,21 @@ mod tests {
     }
 
     #[test]
+    fn command_card_keeps_the_exact_reply_for_staging() {
+        let raw = "A\nB\r\n```bash\r\necho 你好\r\n```\r\nC";
+        let line = line_for_display(Role::Assistant, raw);
+        assert_eq!(line.before, "A\nB");
+        assert_eq!(line.command, "echo 你好");
+        assert_eq!(line.after, "C");
+        assert_eq!(line.body, raw);
+        assert!(line_for_display(Role::User, raw).command.is_empty());
+    }
+
+    #[test]
     fn only_one_complete_shell_block_can_be_staged() {
         assert_eq!(
             suggestion("Note\r\n```bash\r\necho 中文\r\n```\r\n"),
-            Some("echo 中文")
+            Some((1, "echo 中文"))
         );
         for reply in [
             "ls",
@@ -715,9 +794,13 @@ mod tests {
     fn reject_secrets_and_oversize_before_send() {
         let mut a = chat(1);
         a.draft = "Authorization: Bearer invalid-test-only".to_owned();
-        assert_eq!(a.request().unwrap_err(), "native-ai-sensitive");
+        assert_eq!(a.request(None).unwrap_err(), "native-ai-sensitive");
+        let key = SecretText::new("fixture-key").unwrap();
+        a.draft = "echo fixture-key".into();
+        assert_eq!(a.request(Some(&key)).unwrap_err(), "native-ai-sensitive");
+        assert!(sensitive("response fixture-key", Some(&key)));
         a.draft = "x".repeat(MAX_MESSAGE_CHARS + 1);
-        assert_eq!(a.request().unwrap_err(), "shell-resource-limit");
+        assert_eq!(a.request(None).unwrap_err(), "shell-resource-limit");
         assert!(a.conversation.messages().is_empty());
     }
 
@@ -727,7 +810,7 @@ mod tests {
         let mut a = chat(1);
         a.draft = "first question".into();
         a.model = 1;
-        let mut complete = a.request().unwrap();
+        let mut complete = a.request(None).unwrap();
         complete.push_assistant("answer for A", Vec::new()).unwrap();
         let id = complete.id();
         let cancelled = Cancellation::new();
