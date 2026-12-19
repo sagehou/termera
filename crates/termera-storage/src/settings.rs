@@ -83,3 +83,82 @@ pub(crate) fn remove_settings(db: &Connection, owner: Owner) -> Result<(), Error
     .map(|_| ())
     .map_err(database_error)
 }
+
+/// Device-local native display choices. Never included in a portable archive.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TerminalPreferences {
+    pub font_px: u8,
+    pub history_lines: u16,
+}
+
+impl Default for TerminalPreferences {
+    fn default() -> Self {
+        Self {
+            font_px: 14,
+            history_lines: 500,
+        }
+    }
+}
+
+impl TerminalPreferences {
+    pub const HISTORY: [u16; 4] = [300, 500, 1500, 5000];
+    pub const FONTS: std::ops::RangeInclusive<u8> = 11..=22;
+
+    pub fn validate(self) -> Result<Self, Error> {
+        if Self::FONTS.contains(&self.font_px) && Self::HISTORY.contains(&self.history_lines) {
+            Ok(self)
+        } else {
+            Err(Error::InvalidInput)
+        }
+    }
+}
+
+impl SqliteStore {
+    pub async fn terminal_preferences(
+        &self,
+        request: RequestContext<'_>,
+    ) -> Result<TerminalPreferences, Error> {
+        self.read(request, |db, owner| {
+            db.query_row(
+                "SELECT font_px, history_lines FROM terminal_preferences
+                 WHERE tenant = ?1 AND user = ?2",
+                params![owner.tenant_id.to_string(), owner.user_id.to_string()],
+                |row| {
+                    Ok(TerminalPreferences {
+                        font_px: row.get(0)?,
+                        history_lines: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(database_error)?
+            .unwrap_or_default()
+            .validate()
+        })
+        .await
+    }
+
+    pub async fn save_terminal_preferences(
+        &self,
+        request: RequestContext<'_>,
+        preferences: TerminalPreferences,
+    ) -> Result<(), Error> {
+        preferences.validate()?;
+        self.write(request, move |db, owner| {
+            db.execute(
+                "INSERT INTO terminal_preferences (tenant, user, font_px, history_lines)
+                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT (tenant, user) DO UPDATE SET
+                 font_px = excluded.font_px, history_lines = excluded.history_lines",
+                params![
+                    owner.tenant_id.to_string(),
+                    owner.user_id.to_string(),
+                    preferences.font_px,
+                    preferences.history_lines
+                ],
+            )
+            .map(|_| ())
+            .map_err(database_error)
+        })
+        .await
+    }
+}

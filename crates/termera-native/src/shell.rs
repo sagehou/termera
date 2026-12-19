@@ -18,7 +18,7 @@ use termera_i18n::{
     FluentArgs, Translations, language_label, resolve_language, supported_languages,
 };
 use termera_settings::{AppearanceSettings, SettingsDocument, UiTheme};
-use termera_storage::SqliteStore;
+use termera_storage::{SqliteStore, TerminalPreferences};
 
 #[cfg(not(feature = "terminal"))]
 use crate::domain::{CapabilityFuture, SessionProvider, SessionStart};
@@ -192,6 +192,7 @@ struct Shell {
     store: Arc<SqliteStore>,
     owner: Owner,
     settings: SettingsDocument,
+    display: TerminalPreferences,
     preferred_languages: Box<dyn Fn() -> Vec<String>>,
     preference: LocalePreference,
     text: Translations,
@@ -370,6 +371,10 @@ impl Shell {
             general: message("shell-general"),
             appearance: message("shell-appearance"),
             theme: message("shell-theme"),
+            terminal_settings: message("web-settings-terminal"),
+            terminal_font: message("web-terminal-font"),
+            terminal_history: message("native-history-new"),
+            terminal_reset: message("web-terminal-reset"),
             no_connections: message("shell-no-connections"),
             no_matching_connections: message("workspace-no-matches"),
             clear_connection_filters: message("workspace-clear-search"),
@@ -454,6 +459,7 @@ impl Shell {
         window.set_selected_fallback(fallback_index(&self.text));
         window.set_language_labels(model(choices));
         window.set_selected_language(language_index);
+        self.render_display(window);
         let mut group_labels = vec![message("shell-all-groups")];
         let mut groups: Vec<String> = self
             .profiles
@@ -623,6 +629,18 @@ impl Shell {
                     })
                 }),
         )
+    }
+
+    fn render_display(&self, window: &ShellWindow) {
+        window.set_font_pixels(i32::from(self.display.font_px));
+        window.set_font_index(i32::from(
+            self.display.font_px - *TerminalPreferences::FONTS.start(),
+        ));
+        let index = TerminalPreferences::HISTORY
+            .iter()
+            .position(|lines| *lines == self.display.history_lines)
+            .unwrap_or(1);
+        window.set_history_index(index as i32);
     }
 
     fn render_workspace(&self, window: &ShellWindow) {
@@ -1503,6 +1521,46 @@ fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::Jo
     save_preferences(window, state, updated, "shell-theme-save-error")
 }
 
+fn save_display(
+    window: &ShellWindow,
+    state: &Gui,
+    display: TerminalPreferences,
+) -> Option<slint::JoinHandle<()>> {
+    if window.get_busy() {
+        return None;
+    }
+    let (store, owner) = {
+        let shell = state.borrow();
+        (shell.store.clone(), shell.owner)
+    };
+    let weak = window.as_weak();
+    let gui = state.clone();
+    window.set_busy(true);
+    let task = slint::spawn_local(async move {
+        let result = store
+            .save_terminal_preferences(Shell::request(owner), display)
+            .await;
+        let Some(window) = weak.upgrade() else { return };
+        let mut shell = gui.borrow_mut();
+        if result.is_ok() {
+            shell.display = display;
+            #[cfg(feature = "terminal")]
+            shell.terminals.set_scrollback(display.history_lines);
+            window.set_status(SharedString::default());
+        } else {
+            window.set_status(shell.message("native-display-error"));
+        }
+        shell.render_display(&window);
+        window.set_busy(false);
+    });
+    if task.is_err() {
+        window.set_busy(false);
+        state.borrow().render_display(window);
+        window.set_status(state.borrow().message("native-display-error"));
+    }
+    task.ok()
+}
+
 fn fallback_index(text: &Translations) -> i32 {
     supported_languages()
         .position(|tag| tag == text.fallback_language())
@@ -1742,7 +1800,9 @@ fn send_terminal_input(window: &ShellWindow, state: &Gui, pane_id: i32, event: T
                     && (pane.active
                         || matches!(
                             &event,
-                            TerminalInput::Focus(false) | TerminalInput::Resize { .. }
+                            TerminalInput::Focus(false)
+                                | TerminalInput::Resize { .. }
+                                | TerminalInput::ResizeGrid { .. }
                         ))
             })
         else {
@@ -1850,7 +1910,7 @@ fn http_hyperlink(text: &str) -> Option<url::Url> {
 
 #[cfg(feature = "terminal")]
 fn check_hyperlink(window: &ShellWindow, state: &Gui, pane_id: i32, column: i32, row: i32) {
-    if !window.get_terminal_links_enabled()
+    if !window.get_desktop_terminal_enabled()
         || window.get_page() != WINDOW_WORKSPACE
         || window.get_active_pane_id() != pane_id
     {
@@ -2232,6 +2292,21 @@ fn bind(window: &ShellWindow, state: &Gui) {
     bind!(on_theme_selected, |window, state, index| {
         let _ = save_theme(&window, state, index);
     });
+    bind!(on_terminal_preferences, |window, state, font, history| {
+        if let (Some(font_px), Some(&history_lines)) = (
+            TerminalPreferences::FONTS.nth(usize_index(font)),
+            TerminalPreferences::HISTORY.get(usize_index(history)),
+        ) {
+            let prefs = TerminalPreferences {
+                font_px,
+                history_lines,
+            };
+            let _ = save_display(&window, state, prefs);
+        }
+    });
+    bind!(on_terminal_reset, |window, state| {
+        let _ = save_display(&window, state, TerminalPreferences::default());
+    });
     bind!(on_filter_commands, |window, state, query| {
         state.borrow_mut().filter_commands(&window, query.as_str());
     });
@@ -2397,7 +2472,14 @@ fn bind(window: &ShellWindow, state: &Gui) {
                     &window,
                     state,
                     pane,
-                    TerminalInput::Resize { columns, rows },
+                    TerminalInput::ResizeGrid {
+                        columns,
+                        rows,
+                        cell: [
+                            window.get_grid_width() as u16,
+                            window.get_grid_height() as u16,
+                        ],
+                    },
                 );
             }
         });
@@ -2468,6 +2550,9 @@ fn launch(
         Shell::request(owner),
         native_settings_default(cfg!(target_os = "windows"))?,
     ))?;
+    let display = runtime.block_on(store.terminal_preferences(Shell::request(owner)))?;
+    #[cfg(feature = "terminal")]
+    terminals.set_scrollback(display.history_lines);
     let environment = languages();
     let mut text = Translations::new_with_fallback(
         &initial,
@@ -2496,9 +2581,16 @@ fn launch(
         target_os = "macos",
         target_os = "windows"
     )));
+    window.set_font_options(model(
+        TerminalPreferences::FONTS.map(|px| format!("{px} px").into()),
+    ));
+    window.set_history_options(model(
+        TerminalPreferences::HISTORY.map(|lines| lines.to_string().into()),
+    ));
     window.set_files_system_picker(cfg!(target_os = "android"));
     window.set_touch_platform(cfg!(target_os = "android"));
-    window.set_terminal_links_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
+    window
+        .set_desktop_terminal_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
     window.set_license(include_str!("../../../LICENSE").into());
     window.invoke_apply_theme(theme_index(initial_settings.appearance().theme()));
     let mut shell = Shell {
@@ -2506,6 +2598,7 @@ fn launch(
         store: store.clone(),
         owner,
         settings: initial_settings,
+        display,
         text,
         profiles,
         recent,
@@ -2775,6 +2868,24 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
         app.locale_preference(Shell::request(owner)).await?.tag(),
         None
     );
+    let large = TerminalPreferences {
+        font_px: 18,
+        history_lines: 1500,
+    };
+    save_display(window, state, large)
+        .ok_or("unable to save terminal preferences")?
+        .await;
+    assert_eq!(window.get_grid_width(), 11);
+    assert_eq!(window.get_grid_height(), 22);
+    assert_eq!(
+        store.terminal_preferences(Shell::request(owner)).await?,
+        large
+    );
+    save_display(window, state, TerminalPreferences::default())
+        .ok_or("unable to restore terminal preferences")?
+        .await;
+    assert_eq!(window.get_grid_width(), 9);
+    assert_eq!(window.get_grid_height(), 18);
     let terminal_theme = state
         .borrow()
         .settings
@@ -5021,6 +5132,9 @@ mod tests {
             language: "Language".into(),
             fallback_language: "Fallback language for missing translations".into(),
             theme: "Interface theme".into(),
+            terminal_settings: "Terminal settings".into(),
+            terminal_font: "Font size".into(),
+            terminal_history: "New session history".into(),
             legal: "About and legal".into(),
             license_text: "License".into(),
             ..Default::default()
@@ -5056,6 +5170,11 @@ mod tests {
         control("Interface theme");
         window.invoke_apply_theme(3);
         assert_eq!(window.get_selected_theme(), 3);
+        window.set_desktop_terminal_enabled(true);
+        control("Terminal settings").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 3);
+        control("Font size");
+        control("New session history");
         control("About and legal").invoke_accessible_default_action();
         assert_eq!(window.get_settings_section(), 2);
         control("License");

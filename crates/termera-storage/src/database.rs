@@ -14,7 +14,7 @@ use termera_domain::{Error, Owner, RequestContext};
 use tokio::{runtime::Handle, sync::Semaphore};
 
 const APPLICATION_ID: i32 = 0x5445_524d;
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 const INITIAL_SCHEMA: &str = include_str!("schema_v1.sql");
 const SSH_SCHEMA: &str = include_str!("schema_v2.sql");
 const SETTINGS_SCHEMA: &str = include_str!("schema_v3.sql");
@@ -163,6 +163,11 @@ fn migrate(
         tx.execute_batch(settings_schema).map_err(database_error)?;
         current = 3;
     }
+    if current < 4 {
+        tx.execute_batch(include_str!("schema_v4.sql"))
+            .map_err(database_error)?;
+        current = 4;
+    }
     debug_assert_eq!(current, SCHEMA_VERSION);
     if version < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -257,7 +262,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            3
+            SCHEMA_VERSION
         );
         assert_eq!(
             db.query_row("SELECT locale FROM preferences", [], |row| row
@@ -298,7 +303,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            3
+            SCHEMA_VERSION
         );
         assert_eq!(
             db.query_row("SELECT locale FROM preferences", [], |row| row

@@ -13,9 +13,9 @@ use std::{
 use slint::ComponentHandle;
 use slint::{Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
-use termera_terminal::ghostty::ImageLayer;
 #[cfg(not(target_os = "android"))]
-use termera_terminal::{Screen, ghostty::Limits};
+use termera_terminal::Screen;
+use termera_terminal::ghostty::{ImageLayer, Limits};
 use termera_terminal::{TerminalRuntime, Viewport, ViewportRow};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -83,6 +83,7 @@ pub(super) struct Terminals {
     engine: Rc<TerminalRuntime>,
     manager: Arc<SessionManager>,
     runtime: Handle,
+    limits: watch::Sender<Limits>,
     views: RefCell<BTreeMap<SessionId, TerminalView>>,
 }
 
@@ -98,7 +99,8 @@ impl Terminals {
         source: Arc<dyn Connector>,
     ) -> std::io::Result<(Self, Arc<SessionManager>)> {
         let engine = Rc::new(TerminalRuntime::new()?);
-        let connector = engine.connector(source);
+        let (limits, receiver) = watch::channel(Limits::default());
+        let connector = engine.connector_with_limits(source, receiver);
         let manager = Arc::new(SessionManager::new(
             runtime.clone(),
             Arc::new(connector),
@@ -109,10 +111,18 @@ impl Terminals {
                 engine,
                 manager: manager.clone(),
                 runtime,
+                limits,
                 views: RefCell::new(BTreeMap::new()),
             },
             manager,
         ))
+    }
+
+    pub(super) fn set_scrollback(&self, lines: u16) {
+        self.limits.send_replace(Limits {
+            scrollback_lines: usize::from(lines),
+            ..Limits::default()
+        });
     }
 
     pub(super) fn manager(&self) -> &Arc<SessionManager> {

@@ -37,8 +37,6 @@ use crate::{
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const ABORT_WRITE_GRACE: Duration = Duration::from_millis(100);
-const CELL_WIDTH: u32 = 9;
-const CELL_HEIGHT: u32 = 18;
 
 type Frames = watch::Sender<Option<Arc<Viewport>>>;
 type Sessions = Arc<Mutex<BTreeMap<(Owner, SessionId), Entry>>>;
@@ -63,6 +61,11 @@ pub enum TerminalInput {
     Resize {
         columns: u16,
         rows: u16,
+    },
+    ResizeGrid {
+        columns: u16,
+        rows: u16,
+        cell: [u16; 2],
     },
     Scroll {
         delta: i32,
@@ -224,8 +227,19 @@ impl TerminalRuntime {
     }
 
     pub fn connector(&self, source: Arc<dyn Connector>) -> impl Connector + use<> {
+        self.connector_with_limits(source, watch::channel(Limits::default()).1)
+    }
+
+    /// Snapshot these bounds when admitting each transport. Existing screens
+    /// keep their history and never have to replay the terminal stream.
+    pub fn connector_with_limits(
+        &self,
+        source: Arc<dyn Connector>,
+        limits: watch::Receiver<Limits>,
+    ) -> impl Connector + use<> {
         TerminalConnector {
             source,
+            limits,
             register: self.register.clone(),
         }
     }
@@ -403,6 +417,7 @@ impl Drop for TerminalRuntime {
 }
 
 struct TerminalConnector {
+    limits: watch::Receiver<Limits>,
     source: Arc<dyn Connector>,
     register: mpsc::Sender<Registration>,
 }
@@ -429,6 +444,7 @@ impl Connector for TerminalConnector {
             let release = stop.clone().drop_guard();
             self.register
                 .try_send(Registration {
+                    limits: *self.limits.borrow(),
                     session,
                     ready,
                     source,
@@ -449,6 +465,7 @@ impl Connector for TerminalConnector {
 }
 
 struct Registration {
+    limits: Limits,
     session: Session,
     ready: oneshot::Sender<Result<(), Error>>,
     source: TerminalTransport,
@@ -487,6 +504,7 @@ fn register(
     runtime_stop: &CancellationToken,
 ) {
     let Registration {
+        limits,
         session,
         ready,
         source,
@@ -498,7 +516,7 @@ fn register(
     }
     let (input, commands) = mpsc::channel(INPUT_CAPACITY);
     let (zmodem, zmodem_handle) = zmodem::Transfer::new();
-    let opened = Screen::new(80, 24, Limits::default())
+    let opened = Screen::new(80, 24, limits)
         .map_err(|_| Error::Unavailable)
         .and_then(|screen| {
             let (frames, active) = admit(sessions, session, input, zmodem_handle)?;
@@ -755,17 +773,26 @@ fn prepare_input(
     if command.outcome.is_closed() {
         return Ok(None);
     }
+    let [width, height] = match &command.event {
+        TerminalInput::ResizeGrid { cell, .. } => cell.map(u32::from),
+        _ => screen.cell_size(),
+    };
     let size = match &command.event {
-        TerminalInput::Resize { columns, rows } if can_resize => {
+        TerminalInput::Resize { columns, rows }
+        | TerminalInput::ResizeGrid { columns, rows, .. }
+            if can_resize =>
+        {
             let current = screen
                 .engine()
                 .state()
                 .map_err(|_| io::ErrorKind::InvalidData)?;
-            ((current.cols, current.rows) != (*columns, *rows)).then_some(PtySize {
+            let changed = (current.cols, current.rows) != (*columns, *rows)
+                || screen.cell_size() != [width, height];
+            changed.then_some(PtySize {
                 columns: *columns,
                 rows: *rows,
-                width_px: u32::from(*columns) * CELL_WIDTH,
-                height_px: u32::from(*rows) * CELL_HEIGHT,
+                width_px: u32::from(*columns) * width,
+                height_px: u32::from(*rows) * height,
             })
         }
         _ => None,
@@ -779,14 +806,11 @@ fn prepare_input(
         TerminalInput::Paste(text) => screen.engine().paste(&text),
         TerminalInput::Focus(active) => screen.engine().focus(active),
         TerminalInput::Interrupt => Ok(vec![3]),
-        TerminalInput::MousePress { x, y } => {
-            screen.engine().mouse_press(x, y, CELL_WIDTH, CELL_HEIGHT)
-        }
-        TerminalInput::MouseButton(event) => {
-            screen.engine().mouse_button(event, CELL_WIDTH, CELL_HEIGHT)
-        }
-        TerminalInput::Resize { columns, rows } => {
-            screen.resize(columns, rows, CELL_WIDTH, CELL_HEIGHT)
+        TerminalInput::MousePress { x, y } => screen.engine().mouse_press(x, y, width, height),
+        TerminalInput::MouseButton(event) => screen.engine().mouse_button(event, width, height),
+        TerminalInput::Resize { columns, rows }
+        | TerminalInput::ResizeGrid { columns, rows, .. } => {
+            screen.resize(columns, rows, width, height)
         }
         TerminalInput::Scroll { delta, prompts } => {
             screen.scroll(delta, prompts).map(|()| Vec::new())

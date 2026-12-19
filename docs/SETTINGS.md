@@ -44,6 +44,8 @@ Configuration archive version 2 adds an optional `settings` object to the profil
 
 ## Clients
 
+Desktop builds with a terminal provide a Terminal section with a type sample, font size (11–22 px, default 14) and history for new transports (300, 500, 1500 or 5000 lines, default 500). The byte cap of 1 MiB still applies. Font changes reflow visible panes on return to the workspace. Reset restores both defaults. These preferences are stored separately per local owner, excluded from portable archives and sync, and independent of the browser preferences.
+
 The native Settings surface lists the manifest's languages instead of a hardcoded English and Simplified Chinese pair. The Web proof generates the same list from `locales/catalog.json`. A theme editor, background image picker, shortcut recorder and live palette preview are presentation work for the native and Web views; the model, validation, persistence, migration and synchronization are complete and tested.
 
 ## Update channel requirements

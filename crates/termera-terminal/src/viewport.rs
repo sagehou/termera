@@ -114,6 +114,10 @@ impl Screen {
         result
     }
 
+    pub fn cell_size(&self) -> [u32; 2] {
+        self.cell_size
+    }
+
     pub fn resize(
         &mut self,
         columns: u16,

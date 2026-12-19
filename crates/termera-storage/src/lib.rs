@@ -15,4 +15,5 @@ pub use archive::{
     merge_configuration,
 };
 pub use database::SqliteStore;
+pub use settings::TerminalPreferences;
 pub use workspace::{RecentConnection, SavedWorkspace};

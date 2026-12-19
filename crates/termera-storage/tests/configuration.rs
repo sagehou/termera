@@ -352,3 +352,48 @@ async fn legacy_archives_keep_current_settings() {
         1
     );
 }
+
+#[tokio::test]
+async fn native_terminal_preferences_are_bounded_local_and_owner_scoped() {
+    use termera_storage::TerminalPreferences;
+
+    let store = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    let prefs = TerminalPreferences {
+        font_px: 18,
+        history_lines: 1500,
+    };
+    store
+        .save_terminal_preferences(request(), prefs)
+        .await
+        .unwrap();
+    for invalid in [
+        TerminalPreferences {
+            font_px: 23,
+            ..prefs
+        },
+        TerminalPreferences {
+            history_lines: 65535,
+            ..prefs
+        },
+    ] {
+        assert_eq!(
+            store.save_terminal_preferences(request(), invalid).await,
+            Err(termera_domain::Error::InvalidInput)
+        );
+    }
+    let mut other = owner();
+    other.user_id = UserId::new(2).unwrap();
+    let context = RequestContext::new(other, Instant::now() + Duration::from_secs(5), &|| false);
+    assert_eq!(
+        store.terminal_preferences(context).await.unwrap(),
+        TerminalPreferences::default()
+    );
+    let archive = store.export_configuration(request()).await.unwrap();
+    let copy = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    copy.import_configuration(request(), archive).await.unwrap();
+    assert_eq!(
+        copy.terminal_preferences(request()).await.unwrap(),
+        TerminalPreferences::default()
+    );
+    assert_eq!(store.terminal_preferences(request()).await.unwrap(), prefs);
+}

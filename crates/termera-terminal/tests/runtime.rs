@@ -263,6 +263,34 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
         .unwrap()
         .unwrap();
     assert_eq!(geometry, b"\x1b[48;30;100;540;900t");
+    runtime
+        .input(
+            owner,
+            id,
+            TerminalInput::ResizeGrid {
+                columns: 100,
+                rows: 30,
+                cell: [12, 24],
+            },
+        )
+        .await
+        .unwrap();
+    let mut geometry = vec![0; b"\x1b[48;30;100;720;1200t".len()];
+    timeout(LIMIT, peer.read_exact(&mut geometry))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(geometry, b"\x1b[48;30;100;720;1200t");
+    runtime
+        .input(owner, id, TerminalInput::MousePress { x: 18.0, y: 20.0 })
+        .await
+        .unwrap();
+    let mut mouse = [0; 9];
+    timeout(LIMIT, peer.read_exact(&mut mouse))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&mouse, b"\x1b[<0;2;1M");
     peer.write_all(b"\x1b[H\x1b]8;;https://example.invalid/docs\x1b\\link\x1b]8;;\x1b\\")
         .await
         .unwrap();
