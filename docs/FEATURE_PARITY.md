@@ -13,7 +13,7 @@ Stages describe separate evidence. **Architecture** defines a contract. **Core**
 | VT, panes and recovery | Core session runtime and Ghostty adapter | Integration for live panes, [incremental text row updates](TERMINAL.md), selection, search and Activity reattach | Integration for browser VT, PTY resize, live session discovery and reattach | [Compact shell UI](NATIVE_SHELL.md#components), single header and key row with fixture frames; no live VT acceptance |
 | Local PTY and WSL | Provider with platform PTY selection | Integration for PowerShell and CMD, WSL deferred | — | — |
 | Local files | Provider and transfer queue | Integration for rooted desktop operations | — | Integration for picker, listing and read-only preview |
-| Remote files | Providers per table below | Integration for SFTP, single-file SCP, read-only FTP/FTPS, WebDAV and S3 with provider limits | [SFTP integration](FILES.md#docker-web-sftp) up to 4 MiB, bounded UTF-8 preview, [directory filter and duplicate upload handling](WEB_SERVICE.md#workspace-controls) | — |
+| Remote files | Providers per table below | Integration for SFTP, single-file SCP, read-only FTP/FTPS, WebDAV and S3 with provider limits | [SFTP integration](FILES.md#docker-web-sftp) up to 4 MiB, 64 KiB UTF-8 editing and checked saves, [directory filter and duplicate upload handling](WEB_SERVICE.md#workspace-controls) | — |
 | Database workbench | Core schema, grid, transactions and Providers | — | — | — |
 | Docker, Podman and Kubernetes | Providers, bounded logs, exec and plans | — | — | — |
 | Monitoring and diagnostics | Linux monitor and firewall Providers, scoped diagnostics | No Windows monitor or tools view | — | — |
@@ -85,7 +85,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Dual-pane file manager | in-progress | The desktop shell browses a selected local root and one optional remote endpoint (SFTP, FTP/FTPS, WebDAV or S3). Compact mode switches between available panes. [Native file workspace](NATIVE_SHELL.md#files) |
 | Transfer queue | in-progress | Desktop local copies and SFTP downloads can resume a retained partial in the current session. SFTP upload resume requires the server's `copy-data` extension. [File provider checks](FILES.md#resuming-an-interrupted-transfer) |
 | Batch operations | in-progress | Desktop Files supports per-pane multiselect, queued copy/upload/download of regular files, and confirmed deletion of files or empty folders. [Native file workspace](NATIVE_SHELL.md#files) |
-| Preview and editor | in-progress | Desktop and Android Files preview plain UTF-8 files up to 64 KiB. The desktop can publish draft copies at vacant names and save originals on supported local filesystems and SFTP servers. [Native file workspace](NATIVE_SHELL.md#files) |
+| Preview and editor | in-progress | Desktop and Android Files preview plain UTF-8 files up to 64 KiB. The [Web SFTP editor](FILES.md#docker-web-sftp) supports confirmed replacement and create-only copies. The desktop can publish draft copies at vacant names and save originals on supported local filesystems and SFTP servers. [Native file workspace](NATIVE_SHELL.md#files) |
 
 ## Remote desktop
 

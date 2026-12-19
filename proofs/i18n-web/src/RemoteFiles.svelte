@@ -2,7 +2,8 @@
 <script lang="ts">
   import { copyName, pageOf } from './workspace-layout';
   import { onMount, tick } from 'svelte';
-  import { PREVIEW_LIMIT, type RemoteFileState } from './remote-file-state.svelte';
+  import type { RemoteFileState } from './remote-file-state.svelte';
+  import { PREVIEW_LIMIT, draftText, startDraft } from './file-draft';
   import type { Entry, Profile } from './workstation';
 
   let { files, profile, msg }: {
@@ -42,6 +43,8 @@
 
   const valid = (name: string) => !!name && !['.', '..'].includes(name) && !/[/\\:]/.test(name);
   let preview = $state<{ name: string; text: string } | null>(null);
+  let editor: HTMLTextAreaElement | undefined = $state();
+  const bytes = $derived(files.draft ? new Blob([draftText(files.draft)]).size : 0);
   let invoker: HTMLButtonElement | undefined;
   let closeButton = $state<HTMLButtonElement>();
   let mounted = false;
@@ -79,6 +82,38 @@
     invoker = undefined;
   }
 
+  async function editPreview() {
+    if (!preview) return;
+    files.draft = startDraft([...files.folder, preview.name], preview.text);
+    if (files.draft.copyOnly) files.notice = 'web-file-mixed';
+    preview = null;
+    await tick();
+    editor?.focus();
+  }
+
+  function saveDraft(copy: boolean) {
+    const draft = files.draft;
+    if (!draft || files.busy) return;
+    const name = draft.path.at(-1)!;
+    if (copy) {
+      const next = window.prompt(msg('files-preview-name'), copyName(name, files.rows.map(row => row.name)));
+      if (next === null) return;
+      if (!valid(next) || new Blob([next]).size > 255) { files.notice = 'files-entry-invalid-name'; return; }
+      void files.save(next);
+    } else if (!draft.copyOnly && window.confirm(msg('web-file-confirm', {name: profile.name + ' · ~/' + draft.path.join('/')}))) {
+      void files.save();
+    }
+  }
+
+  function discardDraft() {
+    const draft = files.draft;
+    if (!draft || files.busy) return;
+    if (draft.value !== draft.initial && !window.confirm(msg('web-file-discard'))) return;
+    files.draft = null;
+    files.notice = '';
+    void closePreview();
+  }
+
   function handlePreviewKey(event: KeyboardEvent) {
     if (event.key === 'Escape' && !event.isComposing) {
       event.stopPropagation();
@@ -96,17 +131,43 @@
 
 </script>
 
-{#if preview}
+{#if files.draft}
+  {@const draft = files.draft}
+  <div class="preview">
+    <header>
+      <bdi>~/{draft.path.join('/')}</bdi>
+      <small class:over={bytes > PREVIEW_LIMIT}>{bytes} / {PREVIEW_LIMIT} B</small>
+    </header>
+    <textarea bind:this={editor} aria-label={msg('files-preview-content')}
+      autocapitalize="off" autocomplete="off" spellcheck="false" maxlength={PREVIEW_LIMIT + 1}
+      disabled={files.busy} value={draft.value} oninput={e => draft.value = e.currentTarget.value}></textarea>
+    <div role="status">{bytes > PREVIEW_LIMIT ? msg('files-preview-too-large') : files.notice ? msg(files.notice) : ''}</div>
+    <div class="tools">
+      {#if files.busy}
+        <progress></progress><button onclick={files.cancel}>{msg('files-cancel-copy')}</button>
+      {:else}
+        {#if !draft.copyOnly}
+          <button class="upload" disabled={bytes > PREVIEW_LIMIT || draft.initial === draft.value}
+            onclick={() => saveDraft(false)}>{msg('files-preview-save-original')}</button>
+        {/if}
+        <button class:upload={draft.copyOnly} disabled={bytes > PREVIEW_LIMIT}
+          onclick={() => saveDraft(true)}>{msg('files-preview-save')}</button>
+        <button onclick={discardDraft}>{msg('files-preview-discard')}</button>
+      {/if}
+    </div>
+  </div>
+{:else if preview}
   <div class="preview">
     <header>
       <bdi>{preview.name}</bdi>
+      <button onclick={editPreview} onkeydown={handlePreviewKey}>{msg('files-preview-edit-original')}</button>
       <button bind:this={closeButton} onclick={closePreview} onkeydown={handlePreviewKey}>{msg('files-preview-close')}</button>
     </header>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Keyboard scroll and local Escape return to the file row.) -->
     <pre tabindex="0" role="region" aria-label={msg('files-preview-content')} onkeydown={handlePreviewKey}><code>{preview.text}</code></pre>
   </div>
 {/if}
-<div hidden={!!preview}>
+<div hidden={!!preview || !!files.draft}>
 <div class="path"><bdi>{profile.name}</bdi> · ~/{files.folder.join('/')}</div>
 {#if conflict}
   <div class="conflict">
@@ -140,7 +201,7 @@
     {msg('files-entry-name')} {descending ? '↓' : '↑'}
   </button>
 </div>
-<div role="status">{files.notice ? msg(files.notice) : ''}</div>
+<div role="status">{!files.draft && files.notice ? msg(files.notice) : ''}</div>
 {#if !files.busy && !files.rows.length && !files.notice}<p>{msg('files-empty')}</p>{/if}
 <ul>
   {#each listing.rows as entry}
@@ -186,7 +247,15 @@
   .filter input { flex:1; min-inline-size:0; border-radius:.5rem; border:1px solid var(--line);
     font:inherit; color:inherit; background:var(--canvas); padding:.45rem; }
   .pages button { min-inline-size:2rem; }
-  :is(button, input):focus-visible { outline:2px solid var(--accent); }
+  :is(button, input, textarea):focus-visible { outline:2px solid var(--accent); }
+  textarea {
+    inline-size:100%; block-size:clamp(10rem, 45dvh, 40rem); box-sizing:border-box;
+    resize:vertical; border:1px solid var(--control-line); border-radius:.625rem;
+    background:var(--canvas); color:inherit; padding:.625rem; font:.875rem/1.5 monospace;
+    tab-size:4; overscroll-behavior:contain;
+  }
+  small.over { font-weight:bold; color:var(--accent); }
+  .preview .tools { margin-block-start:.5rem; }
   button:hover:not(:disabled) { border-color:var(--accent); }
 
   .preview { min-inline-size: 0; }

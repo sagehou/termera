@@ -266,6 +266,29 @@ test('OpenSSH SFTP operations enforce owner, bounds, interruption and integrity'
   expect(await shown.textContent()).toBe(content.toString());
   await button(page, 'Close preview').click();
   await expect(view).toBeFocused();
+
+  const file = join(folder, 'preview.txt');
+  const input = page.getByRole('textbox', {name:'File content'});
+  await view.click();
+  await button(page,'Edit').click();
+  await input.fill('配置 v2');
+  page.once('dialog', dialog => dialog.accept());
+  await button(page,'Save original').click();
+  await expect(page.getByText('File saved.', {exact:true})).toBeVisible();
+  expect(await readFile(file, 'utf8')).toBe('配置 v2');
+  await view.click();
+  await button(page,'Edit').click();
+  await input.fill('配置 v3');
+  // Same size, different bytes. The edited original must remain intact.
+  await writeFile(file, '配置 v4');
+  page.once('dialog', dialog => dialog.accept());
+  await button(page,'Save original').click();
+  await expect(page.getByText(/The original changed/)).toBeVisible();
+  page.once('dialog', dialog => dialog.accept('safe-copy.txt'));
+  await button(page,'Save copy').click();
+  await expect(page.getByText('Copy saved.', {exact:true})).toBeVisible();
+  expect(await readFile(file, 'utf8')).toBe('配置 v4');
+  expect(await readFile(join(folder, 'safe-copy.txt'), 'utf8')).toBe('配置 v3');
 });
 
 test('a paused SFTP upload remains attached to A while using a second profile, then returns to its folder', async ({page, request}) => {

@@ -73,7 +73,7 @@ The production auth response advertises `x-termera-workstation: 1`. All routes b
 | POST /access | Tenant administrator supplies user ID and role (manage, use or disabled). |
 | POST /profiles | Save with action save, optional personal id, approved source ID and name. Delete with action delete and personal id. No endpoint overrides. |
 | GET /sessions | Discover the authenticated owner's attachable sessions. Reauthenticate and attach explicitly via the session stream. |
-| POST /files/{profile}/{ticket} | A JSON line under 4096 bytes with action and path components, then raw upload bytes if applicable. [Limits and actions](FILES.md#docker-web-sftp) |
+| POST /files/{profile}/{ticket} | A JSON line under 4096 bytes with action and path components, then raw bytes if applicable. Browser requests include an endpoint precondition (host, port and username). New editor actions require it. `save_copy` carries draft bytes and `replace` carries `original_size` original bytes followed by the draft. Both require a lowercase SHA-256 `digest` of the draft. [Limits and actions](FILES.md#docker-web-sftp) |
 | DELETE /transfers/{ticket} | Cancel an active operation by its owner-scoped 32-hex ticket. |
 
 WebSocket binary input carries raw terminal bytes. A text frame of the form `{"kind":"terminal.resize","columns":100,"rows":30}` shares the bounded input queue with keystrokes. The session manager validates columns 1–400 and rows 1–200. Server output preserves the binary generation envelope. P24E and P24F should reuse the same owner, revocation and audit boundaries when exposing their own capabilities.

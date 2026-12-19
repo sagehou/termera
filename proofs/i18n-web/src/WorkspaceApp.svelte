@@ -144,8 +144,9 @@
   }
 
   function ensureFileState(id: string): void {
-    if (!authToken || fileStates.has(id) || !service?.profiles.some(item => item.id === id)) return;
-    fileStates = new Map(fileStates).set(id, new RemoteFileState(authToken, id, clearWorkspace));
+    const profile = service?.profiles.find(item => item.id === id);
+    if (!authToken || fileStates.has(id) || !profile) return;
+    fileStates = new Map(fileStates).set(id, new RemoteFileState(authToken, profile, clearWorkspace));
   }
 
   function selectFileProfile(id: string): void {
@@ -237,7 +238,7 @@
     } else {
       const remaining = new Map(fileStates);
       for (const [id, state] of fileStates) {
-        if (catalog.profiles.some(profile => profile.id === id)) continue;
+        if (catalog.profiles.some(profile => state.matches(profile))) continue;
         state.dispose();
         remaining.delete(id);
       }
@@ -279,7 +280,7 @@
     return pageOf(connections.filter(connection => {
       const profile = profileById.get(connection.id);
       if (!profile || !connection.capabilities.includes('terminal')) return false;
-      return [connection.name, profile.username, profile.host, String(profile.port)]
+      return [connection.name, profile.username ?? '', profile.host, String(profile.port)]
         .some(field => field.toLocaleLowerCase(language).includes(needle));
     }), hostPage);
   });
