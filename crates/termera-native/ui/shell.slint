@@ -2745,11 +2745,20 @@ export component ShellWindow inherits Window {
                                     enabled: root.files-notice-interactive;
                                     clicked => { root.trigger-files-discard-partial(); }
                                 }
-                                if !root.files-copying && root.files-queue-label.is-empty && !root.files-notice-has-actions && !root.files-notice-error: Text {
-                                    text: root.text.transfer-empty;
-                                    color: Theme.subtle;
-                                    wrap: word-wrap;
-                                    font-size: Theme.font-body;
+                                if !root.files-copying && root.files-queue-label.is-empty && !root.files-notice-has-actions && !root.files-notice-error: VerticalLayout {
+                                    spacing: Theme.space-3;
+                                    Text {
+                                        text: root.text.transfer-empty;
+                                        color: Theme.subtle;
+                                        wrap: word-wrap;
+                                        font-size: Theme.font-body;
+                                    }
+                                    AppButton {
+                                        text: root.text.open-files;
+                                        icon: "files";
+                                        enabled: !root.commands-open;
+                                        clicked => { root.open-files-tool(); }
+                                    }
                                 }
                             }
                             if root.files-surface && root.files-supported: VerticalLayout {

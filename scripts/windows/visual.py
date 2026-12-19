@@ -24,7 +24,7 @@ import package
 
 RELEASE = ROOT / "target" / "release"
 VIEWS = ("01-clean", "02-ssh", "03-ssh-local-files", "04-ssh-transfers", "05-settings",
-         "06-ssh-ai-workbench")
+         "06-ssh-ai-workbench", "07-ssh-conflict", "08-settings-terminal")
 
 
 class VisualAiHandler(BaseHTTPRequestHandler):

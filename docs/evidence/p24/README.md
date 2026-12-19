@@ -93,3 +93,9 @@ Record exact revisions and results on #82. This covers a hosted fixture. Indepen
 The [8e99ccf deployment](https://github.com/sagehou/termera/actions/runs/49247078927/job/151507582226) passed both initial Chromium cases including interactive VT over WSS and reattachment. Later runs add file, permission, selection and restart scenarios. Use the `web-acceptance` artifact for the image ID and successful workflow revision.
 
 At [c39bd9a](https://github.com/sagehou/termera/actions/runs/49247754166/job/151509857501) the expanded deployment suite passed on Ubuntu 24.04. Both interrupted SFTP directions retried with matching bytes. The same-tenant administrator revoked a live stream. Chromium recovered the live session after reload, then required a new connection across container restart. The alternate tenant's incorrect pin was rejected.
+
+## Workspace follow-up on #98
+
+[Draft #100](https://github.com/sagehou/termera/pull/100) tracks #81, #82, #86 and #94. The [Web proof](https://github.com/sagehou/termera/actions/runs/50479559865) and [OpenSSH deployment](https://github.com/sagehou/termera/actions/runs/50479559867) passed at 8527025. This covers searchable SSH instances, assistant navigation with scripted responses, panel sizing and duplicate uploads. The editor was added later and requires separate checks.
+
+The [Windows visual workflow](../../../.github/workflows/windows-visual.yml) also asks for a real local conflict beside live disposable SSH and the Terminal settings view in English and Simplified Chinese at both scales. Confirm the proposed name and that cancelling does not create the copy. The [terminal smoke](../../QUALITY.md) checks sparse model reuse separately from framebuffer output. Hosted runs do not establish installed-device acceptance or a performance comparison.

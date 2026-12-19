@@ -708,18 +708,16 @@ async fn capture_loopback(
     }
     verify_visual_ai(window).await?;
     let root = tempfile::tempdir()?;
+    std::fs::create_dir(root.path().join("archive"))?;
+    std::fs::write(root.path().join("archive/README.txt"), b"Existing file")?;
     std::fs::write(root.path().join("README.txt"), b"Disposable local file")?;
     std::fs::write(
         root.path().join("测试文件.txt"),
         b"Disposable local CJK filename",
     )?;
+    let mut updates = state.borrow().files.file_updates();
     super::files_view::mount(window, state, root.path().to_path_buf());
-    for _ in 0..50 {
-        if !window.get_files_busy() {
-            break;
-        }
-        settle().await?;
-    }
+    super::files_view::applied(&mut updates).await?;
     if !window
         .get_files_left_rows()
         .iter()
@@ -797,11 +795,58 @@ async fn capture_loopback(
         state.borrow().render(window);
         settle().await?;
         snapshot(window, output, &format!("04-ssh-transfers-{name}"), true)?;
+        if name == "zh" {
+            let archive = window
+                .get_files_right_rows()
+                .iter()
+                .position(|row| row.directory && row.name == "archive")
+                .ok_or("missing destination folder")?;
+            window.invoke_files_navigate(1, archive as i32);
+            super::files_view::applied(&mut updates).await?;
+        }
+        let readme = window
+            .get_files_left_rows()
+            .iter()
+            .position(|row| row.name == "README.txt")
+            .ok_or("missing source")?;
+        window.invoke_files_select(0, readme as i32);
+        window.invoke_files_copy(0);
+        super::files_view::applied(&mut updates).await?;
+        if !window.get_files_notice().contains("README (2).txt")
+            || !window.get_files_retry_available()
+            || std::fs::read(root.path().join("archive/README.txt"))? != b"Existing file"
+        {
+            return Err("transfer did not preserve the conflicting file".into());
+        }
+        settle().await?;
+        snapshot(window, output, &format!("07-ssh-conflict-{name}"), true)?;
+        window.invoke_files_discard_partial();
+        if window.get_files_retry_available() || root.path().join("archive/README (2).txt").exists()
+        {
+            return Err("cancelling a file conflict started a copy".into());
+        }
         window.set_transfer_dock_open(false);
-        window.set_page(3);
+        window.invoke_open_settings();
         state.borrow().render(window);
         settle().await?;
         snapshot(window, output, &format!("05-settings-{name}"), false)?;
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_text().terminal_settings.as_str(),
+        )
+        .next()
+        .ok_or("missing Terminal settings action")?
+        .invoke_accessible_default_action();
+        settle().await?;
+        if window.get_settings_section() != 3 {
+            return Err("failed to open Terminal settings".into());
+        }
+        snapshot(
+            window,
+            output,
+            &format!("08-settings-terminal-{name}"),
+            false,
+        )?;
     }
     Ok(())
 }
