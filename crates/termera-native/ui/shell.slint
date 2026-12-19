@@ -2593,7 +2593,8 @@ export component ShellWindow inherits Window {
                                         text: root.ai-endpoint;
                                         placeholder-text: "http://127.0.0.1:11434/v1";
                                         accessible-label: root.ai-labels.address;
-                                        enabled: !root.ai-config-locked && !root.commands-open;
+                                        read-only: root.ai-config-locked;
+                                        enabled: !root.commands-open;
                                         min-height: 36px;
                                         edited(_) => { root.ai-config-status = 0; }
                                     }
@@ -2601,7 +2602,8 @@ export component ShellWindow inherits Window {
                                     gateway-names := LineEdit {
                                         text: root.ai-model-names;
                                         accessible-label: root.ai-labels.names;
-                                        enabled: !root.ai-config-locked && !root.commands-open;
+                                        read-only: root.ai-config-locked;
+                                        enabled: !root.commands-open;
                                         min-height: 36px;
                                         edited(_) => { root.ai-config-status = 0; }
                                     }

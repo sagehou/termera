@@ -95,7 +95,7 @@ export component AppButton inherits Rectangle {
     horizontal-stretch: root.fill ? 1 : 0;
     vertical-stretch: 0;
     background: transparent;
-    opacity: root.enabled ? 1 : 0.45;
+    opacity: root.enabled || root.primary || Theme.high-contrast ? 1 : 0.8;
     accessible-role: button;
     accessible-label: root.accessible-name;
     accessible-enabled: root.enabled;
@@ -161,14 +161,14 @@ export component AppButton inherits Rectangle {
                 height: Theme.icon-small;
                 y: (parent.height - self.height) / 2;
                 name: root.icon;
-                icon-color: root.primary ? Theme.accent-foreground :
+                icon-color: !root.enabled ? Theme.subtle : root.primary ? Theme.accent-foreground :
                     (root.selected || scope.has-focus) ? Theme.accent :
                     root.danger ? Theme.danger : Theme.subtle;
             }
         }
         if !root.text.is-empty: Text {
             text: root.text;
-            color: root.primary ? Theme.accent-foreground :
+            color: !root.enabled ? Theme.subtle : root.primary ? Theme.accent-foreground :
                 root.danger ? Theme.danger :
                 (root.selected || scope.has-focus) ? Theme.accent :
                 root.session-tab ? Theme.subtle : Theme.foreground;

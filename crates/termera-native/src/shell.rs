@@ -4974,6 +4974,11 @@ mod tests {
         });
         window.set_files_local_mounted(true);
         window.set_files_mounted(true);
+        window.set_files_selection_text(FilesSelectionStrings {
+            multi_select: "Multi-select".into(),
+            select_all: "Select all".into(),
+            clear: "Clear selection".into(),
+        });
         window.set_files_left_rows(model(
             ["dock-fixture.txt", "README.txt", "测试文件.txt"].map(|name| FileRow {
                 name: name.into(),
@@ -5029,6 +5034,12 @@ mod tests {
         window.on_files_select(move |side, row| selected_by_pointer.set(Some((side, row))));
         visible_file.mock_single_click(slint::platform::PointerEventButton::Left);
         assert_eq!(selected.get(), Some((0, 0)));
+        let multi = ElementHandle::find_by_accessible_label(&window, "Multi-select")
+            .next()
+            .expect("desktop multi-select");
+        assert!(multi.size().width >= 80. && multi.size().height >= 32.);
+        multi.mock_single_click(slint::platform::PointerEventButton::Left);
+        assert_eq!(multi.accessible_checked(), Some(true));
         let filtered = Rc::new(RefCell::new(None));
         let recorded = filtered.clone();
         window.on_files_filter(move |side, query, order| {

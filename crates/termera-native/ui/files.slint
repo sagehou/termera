@@ -1148,6 +1148,9 @@ component SelectionActionGroup inherits Rectangle {
     in property <bool> busy: false;
     in property <bool> compact: false;
     in property <bool> show-multi-select: false;
+    // The pointer dock and touch panes both need equal-width segments.
+    // Only touch panes need the larger height.
+    private property <bool> distribute: root.compact || root.show-multi-select;
     in property <bool> show-select-all: false;
     in property <bool> show-clear: false;
     in property <bool> can-select-all: false;
@@ -1159,8 +1162,8 @@ component SelectionActionGroup inherits Rectangle {
     callback clear-selection();
 
     min-height: root.compact ? 46px : 34px;
-    min-width: root.compact ? 0px : action-layout.min-width;
-    horizontal-stretch: root.compact ? 1 : 0;
+    min-width: root.distribute ? 0px : action-layout.min-width;
+    horizontal-stretch: root.distribute ? 1 : 0;
     background: Theme.canvas;
     border-color: root.multi-select-mode ? Theme.accent : Theme.line;
     border-width: 1px;
@@ -1169,7 +1172,7 @@ component SelectionActionGroup inherits Rectangle {
     action-layout := HorizontalLayout {
         padding: 2px;
         spacing: 2px;
-        alignment: root.compact ? stretch : start;
+        alignment: root.distribute ? stretch : start;
 
         if root.show-multi-select: PaneToggleSegment {
             label: root.strings.multi-select;
@@ -1185,7 +1188,7 @@ component SelectionActionGroup inherits Rectangle {
 
         if root.show-select-all: PaneActionSegment {
             label: root.strings.select-all;
-            equal-width: root.compact;
+            equal-width: root.distribute;
             action-enabled: root.interactive && root.can-select-all;
             compact: root.compact;
             triggered => { root.select-all(); }
@@ -1197,7 +1200,7 @@ component SelectionActionGroup inherits Rectangle {
 
         if root.show-clear: PaneActionSegment {
             label: root.strings.clear;
-            equal-width: root.compact;
+            equal-width: root.distribute;
             action-enabled: root.interactive && root.can-clear;
             compact: root.compact;
             triggered => { root.clear-selection(); }

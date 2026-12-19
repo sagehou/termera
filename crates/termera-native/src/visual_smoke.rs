@@ -103,6 +103,36 @@ fn snapshot(
             return Err(format!("{name}: expected a dark Windows first launch").into());
         }
     }
+    if name.starts_with("05-settings-") {
+        // Read the button interior at the actual scale. A disabled primary
+        // button once painted dark accent text onto a dark panel.
+        let apply = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_ai_labels().apply.as_str(),
+        )
+        .next()
+        .ok_or("missing gateway action")?;
+        let pos = apply.absolute_position();
+        let size = apply.size();
+        let scale = window.window().scale_factor();
+        let bright = pixels
+            .as_slice()
+            .chunks_exact(pixels.width() as usize)
+            .skip(((pos.y + 5.0) * scale) as usize)
+            .take(((size.height - 10.0) * scale) as usize)
+            .flat_map(|row| {
+                row.iter()
+                    .skip(((pos.x + 6.0) * scale) as usize)
+                    .take(((size.width - 12.0) * scale) as usize)
+            })
+            .filter(|p| p.r >= 140 && p.g >= 140 && p.b >= 125)
+            .count();
+        if apply.accessible_enabled() != Some(false) || bright < 12 {
+            return Err(
+                format!("{name}: locked gateway action has {bright} readable pixels").into(),
+            );
+        }
+    }
     if require_terminal {
         let width = pixels.width() as usize;
         let height = pixels.height() as usize;
@@ -804,6 +834,15 @@ async fn capture_loopback(
         )
         .next()
         .ok_or("missing file list")?;
+        let multi = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_files_selection_text().multi_select.as_str(),
+        )
+        .next()
+        .ok_or("missing desktop multi-select")?;
+        if multi.size().width < 80.0 || multi.size().height < 32.0 {
+            return Err(format!("collapsed multi-select: {:?}", multi.size()).into());
+        }
         let origin = list.absolute_position();
         let bounds = list.size();
         if origin.x < 900.0
