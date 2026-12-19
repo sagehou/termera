@@ -254,7 +254,8 @@
       </div>
       {#if !live(chat)}<p class="ended" role="status">{msg('web-ai-unavailable')}</p>{/if}
       <form onsubmit={e => { e.preventDefault(); void send(chat); }}>
-        <textarea bind:this={input} aria-label={msg('web-ai-prompt')} placeholder={msg('web-ai-prompt')} rows="2"
+        <textarea bind:this={input} id={"chat-prompt-" + chat.id} name="prompt"
+          aria-label={msg('web-ai-prompt')} placeholder={msg('web-ai-prompt')} rows="2"
           disabled={!live(chat)} maxlength="8192" autocomplete="off" spellcheck="false" bind:value={chat.draft}
           onkeydown={e => {
             if (!e.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(chat); }
