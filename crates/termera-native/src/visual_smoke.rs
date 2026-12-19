@@ -765,31 +765,45 @@ async fn capture_loopback(
         window.set_files_dock_open(true);
         state.borrow().render(window);
         settle().await?;
-        let file =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, "README.txt")
-                .next()
-                .ok_or("Files dock did not expose the mounted local file row")?;
-        let position = file.absolute_position();
-        let size = file.size();
-        if position.x < 900.0
-            || position.y < 40.0
-            || position.y >= 450.0
-            || size.height < 12.0
-            || position.y + size.height >= 900.0
-        {
-            return Err("Files dock row is outside the usable desktop viewport".into());
-        }
-        if name == "zh"
-            && i_slint_backend_testing::ElementHandle::find_by_accessible_label(
-                window,
-                "测试文件.txt",
-            )
-            .next()
-            .is_none()
-        {
-            return Err("Files dock did not expose the CJK fixture filename".into());
-        }
         snapshot(window, output, &format!("03-ssh-local-files-{name}"), true)?;
+        // Directory enumeration order differs by filesystem. Keep the first-row
+        // limit, then check every fixture against the actual list and dock.
+        let list = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_file_strings().entries.as_str(),
+        )
+        .next()
+        .ok_or("missing file list")?;
+        let origin = list.absolute_position();
+        let bounds = list.size();
+        if origin.x < 900.0
+            || origin.y < 40.0
+            || origin.y >= 450.0
+            || origin.x + bounds.width > 1405.0
+            || origin.y + bounds.height >= 900.0
+        {
+            return Err(format!("Files dock list outside viewport: {origin:?} {bounds:?}").into());
+        }
+        for filename in ["archive", "README.txt", "测试文件.txt"] {
+            let file =
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, filename)
+                    .next()
+                    .ok_or("missing mounted file row")?;
+            let position = file.absolute_position();
+            let size = file.size();
+            if position.x < origin.x - 1.0
+                || position.y < origin.y - 1.0
+                || size.height < 12.0
+                || size.width < 100.0
+                || position.y + size.height > origin.y + bounds.height + 1.0
+                || position.x + size.width > origin.x + bounds.width + 1.0
+            {
+                return Err(format!(
+                    "File {filename} outside list: {position:?} {size:?} in {origin:?} {bounds:?}"
+                )
+                .into());
+            }
+        }
         window.set_files_dock_open(false);
         window.set_transfer_dock_open(true);
         state.borrow().render(window);

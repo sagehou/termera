@@ -2831,19 +2831,19 @@ export component ShellWindow inherits Window {
                                 }
                             }
                             if root.files-show-folder-action || root.files-show-choose-remote || root.files-has-remote: ScrollView {
-                                height: Theme.touch-height;
+                                height: root.desktop-tools ? Theme.pointer-target : Theme.touch-height;
                                 HorizontalLayout {
                                     spacing: Theme.small-gap;
                                     alignment: start;
                                     if root.files-show-folder-action: Button {
                                         text: root.files-local-mounted ? root.files-change-folder : root.files-open-folder;
-                                        min-height: Theme.touch-height;
+                                        min-height: root.desktop-tools ? Theme.pointer-target : Theme.touch-height;
                                         enabled: !root.files-busy && !root.commands-open;
                                         clicked => { root.open-local-folder-form(); }
                                     }
                                     if root.files-show-choose-remote: Button {
                                         text: root.files-remote-text.choose;
-                                        min-height: Theme.touch-height;
+                                        min-height: root.desktop-tools ? Theme.pointer-target : Theme.touch-height;
                                         enabled: !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
                                         clicked => {
                                             root.files-dock-open = false;
@@ -2852,7 +2852,7 @@ export component ShellWindow inherits Window {
                                     }
                                     if root.files-has-remote: Button {
                                         text: root.files-remote-text.disconnect;
-                                        min-height: Theme.touch-height;
+                                        min-height: root.desktop-tools ? Theme.pointer-target : Theme.touch-height;
                                         enabled: !root.files-busy && !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
                                         clicked => { root.files-remote-disconnect(); }
                                     }
@@ -3107,6 +3107,7 @@ export component ShellWindow inherits Window {
                                 visible: !root.files-preview-open;
                                 active-side <=> root.files-active-side;
                                 compact: root.narrow-files;
+                                pointer-dock: root.desktop-tools;
                                 single-pane: root.files-system-picker;
                                 read-only: root.files-system-picker;
                                 left-can-modify: root.files-left-can-modify;

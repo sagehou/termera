@@ -11,7 +11,7 @@
     profile: Profile;
     msg: (key: string, args?: Record<string,string>) => string;
   } = $props();
-  let picker: HTMLInputElement;
+  let picker = $state<HTMLInputElement>();
   let filter = $state('');
   let descending = $state(false);
   let page = $state(0);
@@ -184,12 +184,12 @@
   <button disabled={files.busy || !files.folder.length} onclick={() => navigate(files.folder.slice(0,-1))}>{msg('files-go-up')}</button>
   <button disabled={files.busy} onclick={() => files.run('list', files.folder)}>{msg('files-refresh')}</button>
   <button disabled={files.busy} onclick={() => change('mkdir')}>{msg('files-entry-create')}</button>
-  <input hidden type="file" bind:this={picker} onchange={() => {
-    const file = picker.files?.[0];
-    picker.value = '';
+  <input hidden type="file" bind:this={picker} onchange={event => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
     if (file) void files.run('upload', [...files.folder,file.name],file);
   }}/>
-  <button class="upload" disabled={files.busy} onclick={() => picker.click()}>{msg('files-scp-upload')}</button>
+  <button class="upload" disabled={files.busy} onclick={() => picker?.click()}>{msg('files-scp-upload')}</button>
   {#if files.busy}<progress></progress><button onclick={files.cancel}>{msg('files-cancel-copy')}</button>{/if}
   {#if files.retry}<button onclick={files.retryLast}>{msg('files-retry-copy')}</button>{/if}
 </div>

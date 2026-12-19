@@ -3954,6 +3954,7 @@ mod tests {
                 .expect("file control")
         };
         control("Right pane").invoke_accessible_default_action();
+        assert_eq!(control("remote.txt").size().height, 48.);
         let requested = Rc::new(std::cell::Cell::new(None));
         let recorded = requested.clone();
         window.on_files_entry_request(move |side, action| recorded.set(Some((side, action))));
@@ -4963,10 +4964,12 @@ mod tests {
         });
         window.set_files_local_mounted(true);
         window.set_files_mounted(true);
-        window.set_files_left_rows(model([FileRow {
-            name: "dock-fixture.txt".into(),
-            ..Default::default()
-        }]));
+        window.set_files_left_rows(model(
+            ["dock-fixture.txt", "README.txt", "测试文件.txt"].map(|name| FileRow {
+                name: name.into(),
+                ..Default::default()
+            }),
+        ));
         window.set_tab_labels(model(["Production".into()]));
         window.set_active_tab(0);
         window.set_page(WINDOW_WORKSPACE);
@@ -5005,7 +5008,12 @@ mod tests {
             position.x > 950. && position.y < 450. && position.y + size.height < 900.,
             "file row outside the dock viewport: {position:?} {size:?}",
         );
-        assert!(size.height >= 12.);
+        assert_eq!(size.height, 34.);
+        let third = ElementHandle::find_by_accessible_label(&window, "测试文件.txt")
+            .next()
+            .expect("third row in the desktop dock");
+        assert_eq!(third.absolute_position().y, position.y + 2. * size.height);
+        assert!(third.absolute_position().y + third.size().height < 900.);
         let selected = Rc::new(std::cell::Cell::new(None));
         let selected_by_pointer = selected.clone();
         window.on_files_select(move |side, row| selected_by_pointer.set(Some((side, row))));

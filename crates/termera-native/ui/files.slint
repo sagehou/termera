@@ -1220,6 +1220,8 @@ component FilePane inherits Rectangle {
     in-out property <bool> multi-select-mode: false;
     in property <bool> active: false;
     in property <bool> compact: false;
+    in property <bool> pointer-dock: false;
+    private property <bool> touch-controls: root.compact && !root.pointer-dock;
     in property <bool> busy: false;
     in property <bool> copying: false;
     in property <bool> interactive: true;
@@ -1242,7 +1244,7 @@ component FilePane inherits Rectangle {
     callback entry-request(int);
     callback preview-request();
 
-    private property <length> row-height: root.compact ? Theme.touch-height : 40px;
+    private property <length> row-height: root.pointer-dock ? 34px : root.compact ? Theme.touch-height : 40px;
     private property <int> row-count: root.rows.length;
     private property <bool> has-cursor: root.selected >= 0 && root.selected < root.rows.length;
     private property <bool> cursor-is-directory: root.has-cursor ? root.rows[root.selected].directory : false;
@@ -1347,7 +1349,7 @@ component FilePane inherits Rectangle {
         spacing: Theme.small-gap;
 
         HorizontalLayout {
-            height: root.compact ? Theme.touch-height : 36px;
+            height: root.touch-controls ? Theme.touch-height : 36px;
             vertical-stretch: 0;
             spacing: Theme.small-gap;
 
@@ -1408,7 +1410,7 @@ component FilePane inherits Rectangle {
                 horizontal-stretch: 1;
                 min-width: 0px;
                 preferred-width: 0px;
-                min-height: root.compact ? 40px : 36px;
+                min-height: root.touch-controls ? 40px : 36px;
                 background: Theme.canvas;
                 border-color: root.active ? Theme.line : Theme.surface;
                 border-width: 1px;
@@ -1475,7 +1477,7 @@ component FilePane inherits Rectangle {
             }
 
             if !root.selection-label.is-empty: Rectangle {
-                min-height: root.compact ? 40px : 36px;
+                min-height: root.touch-controls ? 40px : 36px;
                 background: Theme.surface;
                 border-color: root.active ? Theme.accent : Theme.line;
                 border-width: 1px;
@@ -1511,7 +1513,7 @@ component FilePane inherits Rectangle {
         }
 
         ScrollView {
-            height: root.compact ? Theme.touch-height : 32px;
+            height: root.touch-controls ? Theme.touch-height : 32px;
 
             HorizontalLayout {
                 spacing: 4px;
@@ -1523,7 +1525,7 @@ component FilePane inherits Rectangle {
                     icon: "up";
                     ghost: true;
                     dense: true;
-                    compact: root.compact;
+                    compact: root.touch-controls;
                     enabled: root.interactive && !root.busy && root.can-up;
                     clicked => {
                         root.activate();
@@ -1538,7 +1540,7 @@ component FilePane inherits Rectangle {
                     icon: "preview";
                     ghost: true;
                     dense: true;
-                    compact: root.compact;
+                    compact: root.touch-controls;
                     enabled: root.interactive && root.can-preview-selection;
                     clicked => {
                         root.activate();
@@ -1555,7 +1557,7 @@ component FilePane inherits Rectangle {
                     icon: "folder-open";
                     ghost: true;
                     dense: true;
-                    compact: root.compact;
+                    compact: root.touch-controls;
                     enabled: root.interactive && root.can-open-cursor;
                     clicked => {
                         root.activate();
@@ -1572,7 +1574,7 @@ component FilePane inherits Rectangle {
                     icon: "refresh";
                     ghost: true;
                     dense: true;
-                    compact: root.compact;
+                    compact: root.touch-controls;
                     enabled: root.interactive && !root.busy;
                     clicked => {
                         root.activate();
@@ -1587,7 +1589,7 @@ component FilePane inherits Rectangle {
                     icon: "copy";
                     ghost: true;
                     dense: true;
-                    compact: root.compact;
+                    compact: root.touch-controls;
                     primary: root.can-copy-selection;
                     enabled: root.interactive && root.can-copy-selection;
                     clicked => {
@@ -1602,11 +1604,11 @@ component FilePane inherits Rectangle {
         }
 
         if root.chrome && root.compact && root.show-selection-bar: SelectionActionGroup {
-            min-height: Theme.touch-height;
+            min-height: root.touch-controls ? Theme.touch-height : 36px;
             strings: root.selection-strings;
             interactive: root.interactive;
             busy: root.busy;
-            compact: root.compact;
+            compact: root.touch-controls;
             show-multi-select: root.show-multi-select-toggle;
             show-select-all: root.show-select-all;
             show-clear: root.show-clear-selection;
@@ -1635,7 +1637,7 @@ component FilePane inherits Rectangle {
         }
 
         if !root.read-only && root.chrome: ScrollView {
-            height: root.compact ? Theme.touch-height : 36px;
+            height: root.touch-controls ? Theme.touch-height : 36px;
 
             HorizontalLayout {
                 spacing: Theme.small-gap;
@@ -1647,7 +1649,7 @@ component FilePane inherits Rectangle {
                     can-create: root.can-create-entry;
                     can-rename: root.can-rename-selection;
                     can-delete: root.can-delete-selection;
-                    compact: root.compact;
+                    compact: root.touch-controls;
                     request-action(action) => {
                         root.activate();
                         if (action == 1 && root.can-create-entry)
@@ -1662,7 +1664,7 @@ component FilePane inherits Rectangle {
                     strings: root.selection-strings;
                     interactive: root.interactive;
                     busy: root.busy;
-                    compact: root.compact;
+                    compact: root.touch-controls;
                     show-multi-select: false;
                     show-select-all: root.show-select-all;
                     show-clear: root.show-clear-selection;
@@ -2062,7 +2064,7 @@ component FilePane inherits Rectangle {
 
                         Button {
                             text: root.strings.refresh;
-                            min-height: root.compact ? Theme.touch-height : 36px;
+                            min-height: root.touch-controls ? Theme.touch-height : 36px;
                             enabled: root.interactive && !root.busy;
                             clicked => {
                                 root.activate();
@@ -2077,7 +2079,7 @@ component FilePane inherits Rectangle {
 
         if root.has-more: Button {
             text: root.strings.load-more;
-            min-height: root.compact ? Theme.touch-height : 36px;
+            min-height: root.touch-controls ? Theme.touch-height : 36px;
             enabled: root.interactive && !root.busy;
             clicked => {
                 root.activate();
@@ -2118,6 +2120,7 @@ export component FileWorkspace inherits Rectangle {
     in property <int> single-side: 0;
     in property <bool> read-only: false;
     in property <bool> docked: false;
+    in property <bool> pointer-dock: false;
     in property <bool> left-can-modify: true;
     in property <bool> right-can-modify: true;
     in property <bool> remote-connected: false;
@@ -2326,7 +2329,7 @@ export component FileWorkspace inherits Rectangle {
                     min-width: 0px;
                     text: root.file-strings.left-pane;
                     selected: root.active-side == 0;
-                    min-height: Theme.touch-height;
+                    min-height: root.pointer-dock ? Theme.pointer-target : Theme.touch-height;
                     enabled: root.interactive;
                     accessible-description: root.left-path;
                     clicked => { root.switch-side(0); }
@@ -2337,7 +2340,7 @@ export component FileWorkspace inherits Rectangle {
                     min-width: 0px;
                     text: root.file-strings.right-pane;
                     selected: root.active-side == 1;
-                    min-height: Theme.touch-height;
+                    min-height: root.pointer-dock ? Theme.pointer-target : Theme.touch-height;
                     enabled: root.interactive;
                     accessible-description: root.right-path;
                     clicked => { root.switch-side(1); }
@@ -2376,6 +2379,7 @@ export component FileWorkspace inherits Rectangle {
                     can-rename: root.left-can-rename;
                     can-preview: root.left-mounted && root.left-can-preview;
                     read-only: root.read-only || !root.left-can-modify;
+                    pointer-dock: root.pointer-dock;
                     chrome: !root.docked;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 0; }
@@ -2419,6 +2423,7 @@ export component FileWorkspace inherits Rectangle {
                     can-rename: root.right-can-rename;
                     can-preview: root.right-can-preview;
                     read-only: root.read-only || !root.right-can-modify;
+                    pointer-dock: root.pointer-dock;
                     chrome: !root.docked;
                     focus-revision: root.focus-revision;
                     activate => { root.active-side = 1; }
