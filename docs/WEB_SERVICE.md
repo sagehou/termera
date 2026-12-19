@@ -41,6 +41,8 @@ The manifest takes `tenant_id`, `user_id`, `id`, `name`, `host`, `port`, `userna
 
 ## Workspace controls
 
+To enable the AI dock, set TERMERA_AI_PROVIDER to openai or anthropic, TERMERA_AI_ENDPOINT to a trusted HTTPS base URL, TERMERA_AI_MODELS to the allowed comma-separated model IDs and TERMERA_AI_CREDENTIAL_FILE to a read-only secret mount. A single TERMERA_AI_MODEL remains supported in place of the list. Each conversation can select its own model. A change takes effect on the next explicit Send. The provider receives that conversation’s prior messages. See [Web SSH chat](AI.md#web-ssh-chat).
+
 The wide desktop workspace has a searchable host list and a shared Files, Transfers and AI panel. Search authorized names, accounts, hosts or ports. Each host action opens a new SSH instance. A chat's target button returns to its bound terminal without sending input or changing the binding. A completed response with exactly one single-line shell block can be inserted into that terminal's empty input for review. Select the bound session first. The control only changes the editable draft. It never submits a command, runs a tool or reads terminal output. The user still controls submission. Drag the separator, use Left/Right in 16 px steps, or use Home/End for 292/510 px. Double-click restores 356 px. Narrow touch layouts keep the single-surface switcher.
 
 Preview a terminal palette, cursor shape and font size in Settings. Changes apply across this browser profile to open and new terminal views. They do not change the SSH account or the interface theme.

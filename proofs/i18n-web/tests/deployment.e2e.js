@@ -172,6 +172,40 @@ async function login(page) {
   await expect(page.getByRole('navigation', {name:'Workspace navigation'}).getByRole('button', {name:'Settings',exact:true})).toBeVisible();
 }
 
+test('production AI dock sends one explicit turn to the chosen service model', async ({page,request}) => {
+  await login(page);
+  await button(page,'Open terminal · Fixture SSH').click();
+  await expect(page.locator('#terminal-input')).toBeEnabled({timeout:12000});
+  await button(page.getByRole('navigation',{name:'Workspace tools'}),'AI workspace').click();
+  const dock = page.getByRole('complementary',{name:'AI workspace',exact:true});
+  const opening = page.waitForResponse(response => response.url().endsWith('/assistant/conversations'));
+  await button(dock,'New chat').click();
+  const opened = await opening;
+  const info = await opened.json();
+  expect(Object.keys(info).sort()).toEqual(['id','model','models']);
+  expect(info.models).toEqual(['fixture-first','fixture-second']);
+  const start = opened.url().replace(/conversations$/, 'runs');
+  for (const token of [other, coworker]) {
+    const denied = await request.post(start,{headers:auth(token),data:{conversation:info.id,text:'foreign'}});
+    expect(denied.status()).toBe(404);
+  }
+  const rejected = await request.post(start,{headers:auth(owner),
+    data:{conversation:info.id,text:'unknown model',model:'not-registered'}});
+  expect(rejected.status()).toBe(400);
+  const picker = dock.getByRole('combobox',{name:'AI model'});
+  await expect(picker).toHaveValue('fixture-first');
+  await picker.selectOption('fixture-second');
+  await dock.getByRole('textbox').fill('Review the fixture');
+  await button(dock,'Send').click();
+  await expect(dock.getByRole('log')).toContainText('Fixture complete');
+  await expect(page.locator('#terminal-input')).toHaveValue('');
+  await button(dock,'Close panel').click();
+  await page.getByLabel('Session actions', {exact:true}).click();
+  await button(page,'End session').click();
+  await button(page.getByRole('dialog', {name:'End session'}),'End session').click();
+  await expect(page.getByText('No active terminal session.', {exact:true})).toBeVisible();
+});
+
 test('personal profiles inherit an approved owner destination and cannot change trust', async ({page,request}) => {
   const save = {action:'save', name:'Personal', source:fixture};
   const edit = (token, data) => request.post('/api/v1/profiles', {headers:auth(token),data});

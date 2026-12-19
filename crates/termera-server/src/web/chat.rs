@@ -43,7 +43,7 @@ async fn open(
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
     let owner = web.http_owner(&headers)?;
     let target = binding(&web, owner, &wire)?;
-    let (chat, model) = web.assistant.open_chat(owner, target)?;
+    let (chat, models) = web.assistant.open_chat(owner, target)?;
     // Don't leak a slot if the lease expired while the conversation was created.
     if binding(&web, owner, &wire).ok() != Some(target) {
         let _ = web.assistant.close_chat(owner, target.id, Some(chat));
@@ -51,7 +51,7 @@ async fn open(
     }
     Ok((
         StatusCode::CREATED,
-        Json(serde_json::json!({"id":chat.to_string(),"model":model})),
+        Json(serde_json::json!({"id":chat.to_string(),"model":models[0],"models":models})),
     ))
 }
 
@@ -72,6 +72,7 @@ async fn close(
 struct Turn {
     conversation: String,
     text: String,
+    model: Option<String>,
 }
 
 async fn start(
@@ -94,7 +95,7 @@ async fn start(
     };
     let run = v1::Service::with_assistant(&web.app, &web.assistant)
         .bound_to(target)
-        .assistant_start_run(web.request(owner, &cancelled), input)
+        .start_with_model(web.request(owner, &cancelled), input, turn.model.as_deref())
         .await?;
     Ok((StatusCode::ACCEPTED, Json(run)))
 }

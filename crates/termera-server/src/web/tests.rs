@@ -268,6 +268,7 @@ async fn bound_chat_uses_exact_live_session_and_sends_only_explicit_text() {
                     input["messages"],
                     serde_json::json!([{"role":"user","content":"first\n\"second\""}])
                 );
+                assert_eq!(input["model"], "other-model");
                 assert!(input.get("tools").is_none());
                 let reply = b"data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
                 Ok(ModelResponse::new(
@@ -324,16 +325,30 @@ async fn bound_chat_uses_exact_live_session_and_sends_only_explicit_text() {
         post(&create, &first, "").await.status(),
         StatusCode::UNPROCESSABLE_ENTITY
     );
+    let profile = |host: &str, model: &str| {
+        ProviderProfile::new(ProviderKind::OpenAiCompatible, host, model).unwrap()
+    };
+    let host = "https://api.example.test/v1";
+    for other_profile in [
+        profile(host, "test-model"),
+        profile("https://elsewhere.invalid/v1", "other-model"),
+    ] {
+        assert_eq!(
+            web.assistant.register_models(
+                owner,
+                "default",
+                vec![profile(host, "test-model"), other_profile],
+                SecretText::new("test-only").unwrap(),
+                Arc::new(TestModel(None)),
+            ),
+            Err(Error::InvalidInput)
+        );
+    }
     web.assistant
-        .register_provider_with(
+        .register_models(
             owner,
             "default",
-            ProviderProfile::new(
-                ProviderKind::OpenAiCompatible,
-                "https://api.example.test/v1",
-                "test-model",
-            )
-            .unwrap(),
+            vec![profile(host, "test-model"), profile(host, "other-model")],
             SecretText::new("test-only").unwrap(),
             Arc::new(TestModel(None)),
         )
@@ -343,8 +358,13 @@ async fn bound_chat_uses_exact_live_session_and_sends_only_explicit_text() {
     }
     let chat = json(post(&create, &first, "").await).await;
     assert_eq!(chat["model"], "test-model");
+    assert_eq!(
+        chat["models"],
+        serde_json::json!(["test-model", "other-model"])
+    );
+    assert_eq!(chat.as_object().unwrap().len(), 3);
     let prompt =
-        serde_json::json!({"conversation":chat["id"],"text":"first\n\"second\""}).to_string();
+        serde_json::json!({"conversation":chat["id"],"text":"first\n\"second\"","model":"other-model"}).to_string();
     let start = format!("/sessions/{a}/assistant/runs");
     let wrong = format!("/sessions/{b}/assistant/runs");
     let single = serde_json::json!({"conversation":chat["id"],"text":"must not run"}).to_string();
@@ -360,6 +380,19 @@ async fn bound_chat_uses_exact_live_session_and_sends_only_explicit_text() {
         post(&start, &first, &malicious).await.status(),
         StatusCode::BAD_REQUEST
     );
+    for (model, text) in [
+        ("unknown", "hello"),
+        ("", "hello"),
+        ("test-model", "Authorization: private"),
+        ("other-model", "test-only"),
+    ] {
+        let denied =
+            serde_json::json!({"conversation":chat["id"], "model":model, "text":text}).to_string();
+        assert_eq!(
+            post(&start, &first, &denied).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
     let accepted = post(&start, &first, &prompt).await;
     assert_eq!(accepted.status(), StatusCode::ACCEPTED);
     let run = json(accepted).await;

@@ -82,3 +82,7 @@ WebSocket binary input carries raw terminal bytes. A text frame of the form `{"k
 ## Local monitoring
 
 The Windows terminal build requests an owner-scoped [MonitorWatch](OPERATIONS.md#windows-overview) from `termera-ops` only while monitoring is open. `SummaryOnly` limits the valid fields to total CPU utilization, physical memory and interface counters. This desktop service exposes no browser route. Stopping clears the chart and cancels the producer. A late Windows API result cannot populate a subsequent watch.
+
+### SSH chat model selection
+
+The bound conversations endpoint adds an ordered models array alongside the existing model field. A bound run accepts an optional model string. Omitting it selects the default. The server validates the ID against the current owner’s configuration and requires an attached SSH lease with the original state sequence. Unknown model IDs and secret-bearing prompts return invalid_input before opening the provider transport. The browser never supplies a credential or provider URL. [Chat contract](AI.md#web-ssh-chat)

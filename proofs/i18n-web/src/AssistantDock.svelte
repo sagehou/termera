@@ -13,7 +13,7 @@
 
   type Turn = { suggestion?: string | null; question: string; answer: string; notice: string };
   type Chat = {
-    id: string; binding: Binding; model: string; draft: string; turns: Turn[];
+    id: string; binding: Binding; model: string; models: string[]; draft: string; turns: Turn[];
     controller: AbortController | null; expired: boolean;
   };
 
@@ -137,7 +137,7 @@
     try {
       turn.notice = await ask(request, chat.binding, chat.id, question, controller.signal, answer => {
         if (live(chat) && !controller.signal.aborted) turn.answer = answer;
-      });
+      }, chat.models.length > 1 ? chat.model : undefined);
       if (!turn.notice && live(chat) && !controller.signal.aborted) {
         turn.suggestion = shellDraft(turn.answer, MAX_INPUT_BYTES);
       }
@@ -216,7 +216,18 @@
     {@const chat = selected}
     <div class="chat-panel" id={'assistant-panel-' + chat.id} role="tabpanel" aria-labelledby={'assistant-tab-' + chat.id}>
     <div class="bar">
-      <div class="model" title={chat.model}>{chat.model}</div>
+      {#if chat.models.length > 1}
+        <label class="model-label" for="chat-model">{msg('native-ai-model')}</label>
+        <select id={"chat-model-" + chat.id} name="model" class="model" title={chat.model}
+          aria-label={msg('native-ai-model')}
+          disabled={!live(chat) || !!chat.controller} bind:value={chat.model}>
+          {#each chat.models as name}
+            <option value={name}>{name}</option>
+          {/each}
+        </select>
+      {:else}
+        <div class="model" title={chat.model}>{chat.model}</div>
+      {/if}
       <button class="binding" type="button" disabled={!live(chat)}
         title={msg('web-ai-jump')} aria-label={msg('web-ai-jump') + ' · ' + label(chat.binding)}
         onclick={() => { if (live(chat)) onJump(chat.binding.id); }}>
@@ -285,6 +296,9 @@
   .picker { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:10px 4px; }
   label { font-weight:600; }
   p, .model { font-size:.8rem; color:var(--subtle); margin:0; overflow-wrap:anywhere; }
+  .model-label { font-size:.75rem; color:var(--subtle); }
+  select.model { color:var(--text); padding-inline:.375rem; border:1px solid var(--line); }
+  select.model + .binding { max-inline-size:42%; }
   .binding { color:var(--accent); min-width:0; max-inline-size:65%; display:flex; }
   .binding bdi { white-space:nowrap; overflow:clip; text-overflow:ellipsis; }
   .model { padding:0 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0; }
@@ -298,5 +312,5 @@
   textarea { background:transparent; flex:1; min-width:0; resize:none; padding:6px; }
   textarea::placeholder { color:var(--subtle); opacity:1; }
   textarea:focus-visible { outline:none; }
-  @media (pointer:coarse) { button, select { min-height:44px; } button { min-width:44px; } textarea { font-size:16px; } }
+  @media (pointer:coarse) { button, select { min-height:48px; } select.model { font-size:1rem; } button { min-width:44px; } textarea { font-size:16px; } }
 </style>

@@ -80,6 +80,30 @@ fn required_env(key: &'static str) -> io::Result<String> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("set {key}")))
 }
 
+fn configured_models(
+    kind: ProviderKind,
+    endpoint: &str,
+    names: &str,
+    key: &SecretText,
+) -> Result<Vec<ProviderProfile>, Error> {
+    if names.len() > 4096
+        || termera_ai::contains_secret(names)
+        || termera_ai::contains_secret(endpoint)
+        || names.contains(key.expose())
+        || endpoint.contains(key.expose())
+    {
+        return Err(Error::InvalidInput);
+    }
+    let mut profiles = Vec::<ProviderProfile>::new();
+    for name in names.split(',').map(str::trim) {
+        if profiles.len() >= 16 || profiles.iter().any(|p| p.model() == name) {
+            return Err(Error::InvalidInput);
+        }
+        profiles.push(ProviderProfile::new(kind, endpoint, name)?);
+    }
+    Ok(profiles)
+}
+
 /// Register one server-configured provider for every authenticated principal.
 ///
 /// The credential is read from an operator-provided file, never from a browser
@@ -97,19 +121,30 @@ fn configure_assistant(web: &Web) -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let endpoint = required_env("TERMERA_AI_ENDPOINT")?;
-    let model = required_env("TERMERA_AI_MODEL")?;
+    let models = match env::var_os("TERMERA_AI_MODELS") {
+        Some(_) if env::var_os("TERMERA_AI_MODEL").is_some() => {
+            return Err(
+                invalid_config("set only one of TERMERA_AI_MODEL or TERMERA_AI_MODELS").into(),
+            );
+        }
+        Some(_) => required_env("TERMERA_AI_MODELS")?,
+        None => required_env("TERMERA_AI_MODEL")?,
+    };
     let credential_path = required_path("TERMERA_AI_CREDENTIAL_FILE")?;
-    let credential = String::from_utf8(read_file(&credential_path, 8192)?)
-        .map_err(|_| invalid_config("the AI credential file must be UTF-8"))?;
-    let credential = credential.trim_end_matches(['\r', '\n']).to_owned();
-    let profile = ProviderProfile::new(kind, &endpoint, &model)?;
+    let credential = SecretBytes::new(read_file(&credential_path, 8192)?)?;
+    let credential = SecretText::new(
+        std::str::from_utf8(credential.as_bytes())
+            .map_err(|_| invalid_config("the AI credential file must be UTF-8"))?
+            .trim_end_matches(['\r', '\n']),
+    )?;
+    let profiles = configured_models(kind, &endpoint, &models, &credential)?;
     let transport: Arc<dyn ModelTransport> = Arc::new(HttpTransport::new()?);
     for owner in web.owners() {
-        web.assistant().register_provider_with(
+        web.assistant().register_models(
             owner,
             "default",
-            profile.clone(),
-            SecretText::new(credential.clone())?,
+            profiles.clone(),
+            SecretText::new(credential.expose())?,
             transport.clone(),
         )?;
     }
@@ -345,6 +380,31 @@ pub async fn provision_ssh(path: &Path) -> Result<(), Box<dyn std::error::Error>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn validate_operator_model_list_as_one_unit() {
+        let key = SecretText::new("disposable-test-value").unwrap();
+        let configure = |names: &str| {
+            configured_models(
+                ProviderKind::AnthropicCompatible,
+                "https://gateway.invalid/",
+                names,
+                &key,
+            )
+        };
+        let profiles = configure("a, demo/b").unwrap();
+        assert_eq!(profiles[0].model(), "a");
+        assert_eq!(profiles[1].model(), "demo/b");
+        assert_eq!(
+            profiles[1].request_url(),
+            "https://gateway.invalid/messages"
+        );
+        for invalid in ["", "a, ", "a,a", "bad id", "a,disposable-test-value"] {
+            assert!(configure(invalid).is_err());
+        }
+        let too_many = (0..17).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        assert!(configure(&too_many).is_err());
+    }
 
     fn principal(tenant: u128, user: u128, digest_byte: u8) -> serde_json::Value {
         json!({

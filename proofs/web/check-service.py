@@ -12,6 +12,8 @@ import select
 import subprocess
 import tempfile
 import time
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 
 
@@ -52,7 +54,41 @@ def stop(process):
             raise
 
 
-def run(args, folder, address, fingerprint):
+class ModelEndpoint(BaseHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+    def do_POST(self):
+        self.connection.settimeout(4)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 16384:
+                raise ValueError()
+            data = json.loads(self.rfile.read(size))
+            expected = [{"role": "user", "content": "Review the fixture"}]
+            if (self.path != "/v1/chat/completions" or
+                    self.headers.get("Authorization") != "Bearer " + self.server.credential or
+                    data.get("model") != "fixture-second" or data.get("messages") != expected or
+                    data.get("tools") or data.get("stream") is not True):
+                raise ValueError()
+        except (OSError, ValueError, AttributeError):
+            self.send_error(400)
+            self.server.rejected.set()
+            return
+        self.server.accepted.append(1)
+        frames = []
+        for part, finish in [("Reviewed\n", None), ("Fixture complete", "stop")]:
+            frame = {"choices": [{"index": 0, "delta": {"content": part}, "finish_reason": finish}]}
+            frames.append("data: " + json.dumps(frame) + "\n\n")
+        body = ("".join(frames) + "data: [DONE]\n\n").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def run(args, folder, address, fingerprint, model):
     owner_token, other_token, coworker_token = (secrets.token_hex(32) for _ in range(3))
     passphrase = secrets.token_hex(32)
     principals = [
@@ -68,6 +104,8 @@ def run(args, folder, address, fingerprint):
                      "token_sha256": hashlib.sha256(expired.encode()).hexdigest()})
     (folder / "principals.json").write_text(json.dumps(accounts))
     (folder / "passphrase").write_text(passphrase)
+    (folder / "model-key").write_text(model.credential)
+    (folder / "model-key").chmod(0o600)
     host, port = address.split(":")
     (folder / "ssh.json").write_text(json.dumps({
         **OWNER, "id": f"{1:032x}", "name": "Fixture SSH", "host": host, "port": int(port),
@@ -75,7 +113,12 @@ def run(args, folder, address, fingerprint):
     }))
     container = f"termera-web-{secrets.token_hex(5)}"
     env = dict(os.environ, TERMERA_WEB_BIND="127.0.0.1:8080", TERMERA_WEB_ORIGIN=PUBLIC)
+    env.pop("TERMERA_AI_MODEL", None)
+    env.update(TERMERA_AI_PROVIDER="openai",
+               TERMERA_AI_ENDPOINT=f"http://127.0.0.1:{model.server_port}/v1",
+               TERMERA_AI_MODELS="fixture-first,fixture-second")
     settings = {
+        "TERMERA_AI_CREDENTIAL_FILE": "model-key",
         "TERMERA_WEB_DATA_DIR": "state",
         "TERMERA_WEB_PRINCIPALS_FILE": "principals.json",
         "TERMERA_WEB_VAULT_PASSPHRASE_FILE": "passphrase",
@@ -86,7 +129,8 @@ def run(args, folder, address, fingerprint):
                    "--mount", f"type=bind,source={folder},target=/test"]
         for key, value in settings.items():
             command.extend(["--env", f"{key}=/test/{value}"])
-        command.extend(["--env", "TERMERA_WEB_BIND", "--env", "TERMERA_WEB_ORIGIN"])
+        command.extend(["--env", "TERMERA_WEB_BIND", "--env", "TERMERA_WEB_ORIGIN",
+                        "--env", "TERMERA_AI_PROVIDER", "--env", "TERMERA_AI_MODELS", "--env", "TERMERA_AI_ENDPOINT"])
         provision = [*command, "--interactive", args.image, "provision-ssh", "/test/ssh.json"]
         serve = [*command, "--name", container, args.image]
     else:
@@ -139,7 +183,7 @@ def run(args, folder, address, fingerprint):
                     cwd=CLIENT, env=browser_env, capture_output=True, text=True, timeout=150,
                 )
                 output = test.stdout + test.stderr
-                for secret in (expired, owner_token, other_token, coworker_token):
+                for secret in (expired, owner_token, other_token, coworker_token, model.credential):
                     output = output.replace(secret, "[redacted]")
                 print(output, end="")
                 test.check_returncode()
@@ -152,7 +196,7 @@ def run(args, folder, address, fingerprint):
             assert server.returncode == 0
             log.seek(0)
             contents = log.read().decode()
-            for secret in (expired, owner_token, other_token, coworker_token, passphrase, PASSWORD.decode(), INPUT):
+            for secret in (expired, owner_token, other_token, coworker_token, passphrase, PASSWORD.decode(), INPUT, model.credential, "Review the fixture"):
                 assert secret not in contents
             if verify_browser:
                 events = [json.loads(line) for line in contents.splitlines() if line.startswith("{")]
@@ -233,7 +277,18 @@ def exercise(args):
             raise RuntimeError("SSH fixture startup deadline")
         address, fingerprint = fixture.stdout.readline().split()
         with tempfile.TemporaryDirectory(prefix="termera-service-") as tmp:
-            run(args, Path(tmp), address, fingerprint)
+            with ThreadingHTTPServer(("127.0.0.1", 0), ModelEndpoint) as model:
+                model.credential = secrets.token_hex(32)
+                model.accepted = []
+                model.rejected = threading.Event()
+                thread = threading.Thread(target=model.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    run(args, Path(tmp), address, fingerprint, model)
+                    assert len(model.accepted) == 1 and not model.rejected.is_set()
+                finally:
+                    model.shutdown()
+                    thread.join(timeout=5)
     finally:
         stop(fixture)
 

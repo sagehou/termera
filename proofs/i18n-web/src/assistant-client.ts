@@ -30,9 +30,14 @@ function route(binding: Binding) {
 
 export async function openChat(request: Request, binding: Binding, signal: AbortSignal) {
   const response = await request(route(binding) + 'conversations', signal, {});
-  const { id, model } = await response.json();
-  if (typeof model !== 'string' || !model.trim()) throw new Error('invalid provider');
-  return { id: numeric(id), model };
+  const { id, model, models = [model] } = await response.json();
+  if (typeof model !== 'string' || !model.trim() ||
+      !Array.isArray(models) || models.length < 1 || models.length > 16 ||
+      models[0] !== model || new Set(models).size !== models.length ||
+      models.some(value => typeof value !== 'string' || !value.trim() || value.length > 128)) {
+    throw new Error('invalid provider');
+  }
+  return { id: numeric(id), model: model as string, models: models as string[] };
 }
 
 export async function closeChat(request: Request, binding: Binding, id: string) {
@@ -54,14 +59,14 @@ function wait(signal: AbortSignal) {
 // Only follow an explicitly submitted run: the server exposes bounded cursor
 // snapshots, not a push channel. Never retry a POST on an ambiguous failure.
 export async function ask(request: Request, binding: Binding, conversation: string, text: string,
-  cancel: AbortSignal, update: (answer: string) => void) {
+  cancel: AbortSignal, update: (answer: string) => void, model?: string) {
   if (!text.trim() || text.length > 8192) throw new Error('invalid prompt');
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(125000)]);
   const runs = route(binding) + 'runs';
   signal.throwIfAborted();
   // Once dispatched we need the accepted run ID to cancel server work.
   // Keep this step independently bounded even if Stop was already pressed.
-  const started = await request(runs, AbortSignal.timeout(10000), { conversation: numeric(conversation), text });
+  const started = await request(runs, AbortSignal.timeout(10000), { conversation: numeric(conversation), text, ...(model ? {model} : {}) });
   const path = runs + '/' + numeric((await started.json()).run);
   let after = '0';
   let answer = '';

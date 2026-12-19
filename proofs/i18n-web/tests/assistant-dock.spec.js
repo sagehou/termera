@@ -38,7 +38,7 @@ test('AI dock retains separate chats and drafts for two SSH sessions with the sa
     expect(scope).toBe('assistant');
     if (kind === 'conversations' && !entry) {
       bound.push(id);
-      return r.fulfill({json:{id:String(bound.length),model:'test model'}});
+      return r.fulfill({json:{id:String(bound.length),model:'test model',models:['test model','second model']}});
     }
     if (kind === 'runs' && !entry) {
       runs.push({id,...r.request().postDataJSON()});
@@ -68,11 +68,16 @@ test('AI dock retains separate chats and drafts for two SSH sessions with the sa
   await dock.getByRole('button',{name:'New chat',exact:true}).click();
   await expect(dock.getByLabel('Bind to SSH session')).toHaveValue(ids[1]);
   await dock.getByRole('button',{name:'New chat',exact:true}).last().click();
+  const model = dock.getByRole('combobox',{name:'AI model'});
+  await model.focus();
+  await model.press('ArrowDown');
+  await expect(model).toHaveValue('second model');
+  expect(runs).toHaveLength(0);
   await prompt.fill('B prompt');
   await dock.getByRole('button',{name:'Send',exact:true}).click();
   await expect(dock.getByText('Scoped reply')).toBeVisible();
   expect(bound).toEqual(ids);
-  expect(runs).toEqual([{id:ids[1],conversation:'2',text:'B prompt'}]);
+  expect(runs).toEqual([{id:ids[1],conversation:'2',text:'B prompt',model:'second model'}]);
   const tabs = dock.getByRole('tablist',{name:'AI workspace'});
   const draft = page.locator('#terminal-input');
   const insert = dock.getByRole('button', {name:'Insert into terminal draft'});
@@ -91,6 +96,7 @@ test('AI dock retains separate chats and drafts for two SSH sessions with the sa
   await page.locator('#tab-' + ids[1]).click();
   await expect(draft).toHaveValue('printf test');
   await tabs.getByRole('tab',{name:/#1$/}).click();
+  await expect(model).toHaveValue('test model');
   await expect(prompt).toHaveValue('A draft');
   await dock.getByRole('button',{name:'Open bound terminal · Shared host · #1'}).click();
   await expect(page.locator('#tab-' + ids[0])).toHaveAttribute('aria-selected','true');

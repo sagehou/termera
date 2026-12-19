@@ -35,7 +35,7 @@ test('only explicit text reaches a bound run, final answer replaces partial delt
   };
   const signal = new AbortController().signal;
   const info = await openChat(request,pinned,signal);
-  assert.deepEqual(info,{id:'12',model:'model'});
+  assert.deepEqual(info,{id:'12',model:'model',models:['model']});
   const updates = [];
   assert.equal(await ask(request,pinned,info.id,'explicit\nonly',signal,v=>updates.push(v)), '');
   assert.deepEqual(updates,['part','partial']);
@@ -83,4 +83,22 @@ test('only one complete visible shell line fits a terminal draft including its n
     block('a')+'\n'+block('b'),'```sh\nincomplete','```json\n42\n```']) {
     assert.equal(shellDraft(text, 4096), null);
   }
+});
+
+test('only an explicit model from a well-formed menu is submitted at Send', async () => {
+  const signal = AbortSignal.timeout(3000);
+  for (const models of [null, [], ['b'], ['a','a'], ['a',0], ['a',' '], ['a', 'b'.repeat(129)],
+      Array.from({length:17},(_,i)=>i ? String(i) : 'a')]) {
+    await assert.rejects(openChat(async () => Response.json({id:'5',model:'a',models}),pinned,signal));
+  }
+  const sent = [];
+  const queue = [{id:'5',model:'a',models:['a','b']},{run:'7'},
+    {events:[{kind:'completed',text:'ok'}],finished:true}];
+  const request = async (path, signal, body) => {
+    sent.push(body);
+    return Response.json(queue.shift());
+  };
+  const chat = await openChat(request,pinned,signal);
+  await ask(request,pinned,chat.id,'hi',signal,()=>{},chat.models[1]);
+  assert.deepEqual(sent[1],{conversation:'5',text:'hi',model:'b'});
 });
