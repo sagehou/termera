@@ -35,6 +35,23 @@ struct ProviderJob<T> {
     cancel: Arc<JavaObject>,
 }
 
+// An outer request deadline can drop finish_job while Java is still in a
+// provider call. Signal it on that exit path too. The worker keeps its slot.
+struct PendingSignal(Option<Arc<JavaObject>>);
+
+impl Drop for PendingSignal {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.0.take() {
+            tokio::task::spawn_blocking(move || {
+                let _ = attach(|env| {
+                    env.call_method(&cancel.0, jni_str!("cancel"), jni_sig!("()V"), &[])?
+                        .v()
+                });
+            });
+        }
+    }
+}
+
 struct PendingPick {
     request: i64,
     complete: oneshot::Sender<Result<String, Error>>,
@@ -284,20 +301,17 @@ impl Platform {
         ProviderJob { task, cancel }: ProviderJob<T>,
         stop: &CancellationToken,
     ) -> Result<T, Error> {
-        let error = tokio::select! {
-            result = task => return result.map_err(|_| Error::Internal)?,
-            _ = self.shutdown.cancelled() => Error::Cancelled,
-            _ = stop.cancelled() => Error::Cancelled,
-            _ = tokio::time::sleep(PROVIDER_TIMEOUT) => Error::DeadlineExceeded,
-        };
-        // A slow provider may ignore cancellation. The original worker keeps its slot.
-        tokio::task::spawn_blocking(move || {
-            let _ = attach(|env| {
-                env.call_method(&cancel.0, jni_str!("cancel"), jni_sig!("()V"), &[])?
-                    .v()
-            });
-        });
-        Err(error)
+        let mut signal = PendingSignal(Some(cancel));
+        tokio::select! {
+            biased;
+            result = task => {
+                signal.0 = None;
+                result.map_err(|_| Error::Internal)?
+            }
+            _ = self.shutdown.cancelled() => Err(Error::Cancelled),
+            _ = stop.cancelled() => Err(Error::Cancelled),
+            _ = tokio::time::sleep(PROVIDER_TIMEOUT) => Err(Error::DeadlineExceeded),
+        }
     }
 }
 

@@ -387,10 +387,22 @@ async fn transfer(
         window.get_files_notice() == state.borrow().message("files-copy-complete"),
         "download failed",
     )?;
+    check(
+        row(window, "download.bin").is_some(),
+        "download list did not refresh",
+    )?;
     let upload = row(window, "upload.bin").ok_or("missing upload")?;
     window.set_files_active_side(0);
     window.invoke_files_select(0, upload);
     check(window.get_files_left_copy_available(), "upload not offered")?;
+    window.invoke_files_copy(0);
+    window.invoke_files_cancel();
+    applied(finished).await?;
+    check(
+        window.get_files_notice() == state.borrow().message("files-copy-cancelled")
+            && window.get_files_left_selected() == upload,
+        "upload did not cancel or lost selection",
+    )?;
     window.invoke_files_copy(0);
     applied(finished).await?;
     check(
@@ -403,8 +415,7 @@ async fn transfer(
         window.get_files_notice() == state.borrow().message("files-destination-exists"),
         "duplicate upload not blocked",
     )?;
-    window.invoke_files_refresh(1);
-    applied(finished).await?;
+
     check(
         window
             .get_files_right_rows()

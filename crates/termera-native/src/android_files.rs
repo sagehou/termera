@@ -104,6 +104,12 @@ impl Browser {
         self.platform.shutdown();
     }
 
+    fn forget_tree(&mut self, window: &ShellWindow) {
+        self.folder = None;
+        self.selected = None;
+        close_preview(window);
+    }
+
     fn select(&mut self, window: &ShellWindow, index: i32) {
         if self.busy || window.get_files_preview_open() {
             return;
@@ -165,11 +171,15 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
             .notice
             .map_or_else(Default::default, |key| shell.message(key)),
     );
-    window.set_files_notice_error(
-        browser.notice.is_some_and(|notice| {
-            !matches!(notice, "files-copy-complete" | "files-copy-cancelled")
-        }),
-    );
+    window.set_files_notice_error(browser.notice.is_some_and(|notice| {
+        !matches!(
+            notice,
+            "files-copy-complete"
+                | "files-copy-cancelled"
+                | "files-remote-connect-cancelled"
+                | "files-preview-saved-refresh"
+        )
+    }));
 
     if let Some(folder) = &browser.folder {
         let mut path = shell.message("files-selected-folder").to_string();
@@ -237,18 +247,15 @@ fn run<T, Work>(
         let mut shell = state.borrow_mut();
         let browser = &mut shell.files;
         browser.busy = false;
-        let remote = browser.operation.take().is_some();
+        browser.operation = None;
         window.set_files_copying(false);
         window.set_files_cancel_requested(false);
         match result {
             Ok(result) => done(&window, browser, result),
-            Err(Error::Cancelled) if remote => browser.notice = Some("files-copy-cancelled"),
-            Err(Error::Cancelled) => {}
+            Err(Error::Cancelled) => browser.notice = scope.cancel_notice(),
             Err(error) => {
                 if scope.invalidates_tree(error) {
-                    browser.folder = None;
-                    browser.selected = None;
-                    close_preview(&window);
+                    browser.forget_tree(&window);
                 }
                 browser.notice = Some(error_message(error));
             }

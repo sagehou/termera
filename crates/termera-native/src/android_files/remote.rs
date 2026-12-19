@@ -157,6 +157,7 @@ struct Job {
 fn run<T, Work>(
     window: &ShellWindow,
     gui: &Gui,
+    scope: ReadScope,
     label: &str,
     size: Option<u64>,
     work: impl FnOnce(Job) -> Work,
@@ -196,7 +197,7 @@ fn run<T, Work>(
     super::run(
         window,
         gui,
-        ReadScope::Remote,
+        scope,
         |platform| {
             let deadline = Instant::now() + TIMEOUT;
             let future = work(Job {
@@ -230,6 +231,7 @@ pub(in crate::shell) fn open(
     run(
         window,
         gui,
+        ReadScope::Connect,
         "files-remote-connecting",
         None,
         |job| async move {
@@ -295,6 +297,7 @@ pub(super) fn browse(window: &ShellWindow, gui: &Gui, action: Action) {
         run(
             window,
             gui,
+            ReadScope::Remote,
             "files-loading",
             None,
             |job| async move {
@@ -317,6 +320,7 @@ pub(super) fn browse(window: &ShellWindow, gui: &Gui, action: Action) {
         run(
             window,
             gui,
+            ReadScope::Remote,
             "files-loading",
             None,
             |job| async move { Mount::list(label, files, path, &job).await },
@@ -378,6 +382,7 @@ pub(super) fn preview(window: &ShellWindow, gui: &Gui) {
     run(
         window,
         gui,
+        ReadScope::Remote,
         "files-loading",
         None,
         |job| async move {
@@ -422,8 +427,29 @@ impl FileReader for Upload {
     }
 }
 
+enum TransferResult {
+    Uploaded(Mount),
+    Downloaded(super::Location, super::Page),
+    GrantLost,
+    SavedWithoutRefresh { grant_lost: bool },
+}
+
+impl Job {
+    // Directory refresh is optional after an acknowledged write. A late
+    // cancellation or slow provider must not turn success into a failed copy.
+    async fn refresh<T>(&self, work: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+        let until = self.deadline - Duration::from_secs(1);
+        tokio::select! {
+            biased;
+            _ = self.stop.cancelled() => Err(Error::Cancelled),
+            _ = tokio::time::sleep_until(until.into()) => Err(Error::DeadlineExceeded),
+            result = work => result,
+        }
+    }
+}
+
 pub(super) fn copy(window: &ShellWindow, gui: &Gui, side: i32) {
-    let (location, files, remote_path, name, size, source) = {
+    let (location, files, peer, remote_path, name, size, source) = {
         let shell = gui.borrow();
         let browser = &shell.files;
         let (Some(folder), Some(mount)) = (&browser.folder, &browser.remote) else {
@@ -457,6 +483,7 @@ pub(super) fn copy(window: &ShellWindow, gui: &Gui, side: i32) {
         (
             folder.location.clone(),
             mount.files.clone(),
+            mount.label.clone(),
             mount.path.clone(),
             name,
             size,
@@ -471,6 +498,7 @@ pub(super) fn copy(window: &ShellWindow, gui: &Gui, side: i32) {
     run(
         window,
         gui,
+        ReadScope::Transfer,
         label,
         size,
         |job| async move {
@@ -479,10 +507,14 @@ pub(super) fn copy(window: &ShellWindow, gui: &Gui, side: i32) {
             }
             let path = remote_path.join(FileName::new(name.clone())?);
             if let Some(id) = source {
-                let data = job
+                let data = match job
                     .platform
                     .read_document(location.tree, id, MAX_TRANSFER, &job.stop)
-                    .await?;
+                    .await
+                {
+                    Err(Error::PermissionDenied) => return Ok(TransferResult::GrantLost),
+                    result => result?,
+                };
                 if data.len() > MAX_TRANSFER {
                     return Err(Error::ResourceExhausted);
                 }
@@ -492,17 +524,65 @@ pub(super) fn copy(window: &ShellWindow, gui: &Gui, side: i32) {
                 let cancelled = || job.stop.is_cancelled();
                 let request = RequestContext::new(job.owner, job.deadline, &cancelled);
                 files
-                    .upload_new_file(request, &path, &mut Upload(data), &job.stop, job.progress)
+                    .upload_new_file(
+                        request,
+                        &path,
+                        &mut Upload(data),
+                        &job.stop,
+                        job.progress.clone(),
+                    )
                     .await?;
+                Ok(
+                    match job
+                        .refresh(Mount::list(peer, files, remote_path, &job))
+                        .await
+                    {
+                        Ok(mount) => TransferResult::Uploaded(mount),
+                        Err(_) => TransferResult::SavedWithoutRefresh { grant_lost: false },
+                    },
+                )
             } else {
                 let data = read(&job, &files, &path, MAX_TRANSFER).await?;
                 let parent = location.trail.last().map(|doc| doc.id.clone());
-                job.platform
-                    .save_download(location.tree, parent, name, data, &job.stop)
-                    .await?;
+                match job
+                    .platform
+                    .save_download(location.tree.clone(), parent.clone(), name, data, &job.stop)
+                    .await
+                {
+                    Err(Error::PermissionDenied) => return Ok(TransferResult::GrantLost),
+                    result => result?,
+                }
+                Ok(
+                    match job
+                        .refresh(job.platform.page(location.tree.clone(), parent, 0))
+                        .await
+                    {
+                        Ok(page) => TransferResult::Downloaded(location, page),
+                        Err(error) => TransferResult::SavedWithoutRefresh {
+                            grant_lost: error == Error::PermissionDenied,
+                        },
+                    },
+                )
             }
-            Ok(())
         },
-        |_, browser, ()| browser.notice = Some("files-copy-complete"),
+        |window, browser, result| {
+            browser.notice = Some("files-copy-complete");
+            match result {
+                TransferResult::Uploaded(mount) => browser.remote = Some(mount),
+                TransferResult::Downloaded(location, page) => {
+                    super::apply_page(browser, location, page, super::Browse::Refresh)
+                }
+                TransferResult::GrantLost => {
+                    browser.forget_tree(window);
+                    browser.notice = Some("shell-permission-denied");
+                }
+                TransferResult::SavedWithoutRefresh { grant_lost } => {
+                    if grant_lost {
+                        browser.forget_tree(window);
+                    }
+                    browser.notice = Some("files-preview-saved-refresh");
+                }
+            }
+        },
     );
 }
