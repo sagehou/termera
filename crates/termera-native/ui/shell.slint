@@ -42,6 +42,13 @@ export struct ShellStrings {
     cursor-shape: string,
     cursor-blink: string,
     terminal-reset: string,
+    trusted-hosts: string,
+    trust-empty: string,
+    trust-review: string,
+    trust-remove: string,
+    trust-conflict: string,
+    trust-failed: string,
+    trust-refresh: string,
     no-connections: string,
     no-matching-connections: string,
     clear-connection-filters: string,
@@ -165,6 +172,8 @@ export struct SessionTabInfo {
     live: bool,
     state-label: string,
 }
+
+export struct TrustedRow { endpoint: string, fingerprint: string }
 
 export struct PaneRow {
     id: int,
@@ -401,6 +410,17 @@ export component ShellWindow inherits Window {
     out property <bool> desktop-settings: root.page == 3 && !root.compact;
     private property <int> return-page: 0;
     out property <int> settings-section: 0;
+    in-out property <[TrustedRow]> trust-rows;
+    in-out property <bool> trust-busy;
+    in property <int> trust-error;
+    private property <bool> trust-expanded;
+    private property <int> review-index: -1;
+    callback trust-request(int, string, string);
+    function refresh-trust() {
+        root.review-index = -1;
+        root.trust-request(-1, "", "");
+    }
+    changed settings-section => { root.review-index = -1; }
     in property <[string]> command-labels;
     in property <[string]> group-labels;
     in-out property <int> selected-group: 0;
@@ -731,6 +751,8 @@ export component ShellWindow inherits Window {
         }
     }
     changed page => {
+        root.trust-expanded = false;
+        root.review-index = -1;
         root.phone-actions-open = false;
         root.captured-pane = -1;
         root.terminal-search-revision += 1;
@@ -1226,6 +1248,13 @@ export component ShellWindow inherits Window {
                         selected: root.settings-section == 4;
                         enabled: !root.commands-open;
                         clicked => { root.settings-section = 4; root.ai-config-status = 0; }
+                    }
+                    if root.desktop-settings && root.terminal-settings-enabled: NavItem {
+                        text: root.text.trusted-hosts;
+                        icon: "shield";
+                        selected: root.settings-section == 5;
+                        enabled: !root.commands-open;
+                        clicked => { root.settings-section = 5; root.refresh-trust(); }
                     }
                     if root.desktop-settings: NavItem {
                         text: root.text.legal;
@@ -2654,6 +2683,107 @@ export component ShellWindow inherits Window {
                                             text: root.text.terminal-reset;
                                             enabled: !root.busy && !root.commands-open && (root.font-index != 3 || root.history-index != 1 || root.cursor-index != 0 || root.cursor-blink);
                                             clicked => { root.terminal-reset(); }
+                                        }
+                                    }
+                                }
+                                if root.compact && root.terminal-settings-enabled: AppButton {
+                                    text: root.text.trusted-hosts;
+                                    icon: "shield";
+                                    compact: true;
+                                    selected: root.trust-expanded;
+                                    enabled: !root.commands-open;
+                                    clicked => {
+                                        root.trust-expanded = !root.trust-expanded;
+                                        if root.trust-expanded { root.refresh-trust(); }
+                                    }
+                                }
+                                if root.terminal-settings-enabled && (root.compact ? root.trust-expanded : root.settings-section == 5): VerticalLayout {
+                                    spacing: Theme.small-gap;
+                                    HorizontalLayout {
+                                        spacing: Theme.small-gap;
+                                        if !root.compact: Label {
+                                            text: root.text.trusted-hosts;
+                                            font-size: Theme.heading-size;
+                                            font-weight: 650;
+                                            horizontal-stretch: 1;
+                                        }
+                                        AppButton {
+                                            icon: "refresh";
+                                            text: root.text.trust-refresh;
+                                            compact: root.compact;
+                                            enabled: !root.commands-open && !root.trust-busy;
+                                            clicked => { root.refresh-trust(); }
+                                        }
+                                    }
+                                    if root.trust-error != 0: Label {
+                                        text: root.trust-error == 1 ? root.text.trust-conflict : root.text.trust-failed;
+                                        color: Theme.danger;
+                                    }
+                                    if !root.trust-busy && root.trust-error == 0 && root.trust-rows.length == 0: Label {
+                                        text: root.text.trust-empty;
+                                        color: Theme.subtle;
+                                    }
+                                    if root.review-index >= 0 && root.review-index < root.trust-rows.length: VerticalLayout {
+                                        spacing: Theme.small-gap;
+                                        Text {
+                                            text: root.trust-rows[root.review-index].endpoint;
+                                            color: Theme.foreground;
+                                            font-weight: 650;
+                                            wrap: word-wrap;
+                                        }
+                                        Text {
+                                            text: root.trust-rows[root.review-index].fingerprint;
+                                            color: Theme.foreground;
+                                            font-family: "monospace";
+                                            wrap: word-wrap;
+                                        }
+                                        Text { text: root.text.trust-review; color: Theme.subtle; wrap: word-wrap; }
+                                        HorizontalLayout {
+                                            alignment: start;
+                                            spacing: Theme.small-gap;
+                                            AppButton {
+                                                text: root.text.cancel;
+                                                compact: root.compact;
+                                                enabled: !root.commands-open;
+                                                clicked => { root.review-index = -1; }
+                                            }
+                                            AppButton {
+                                                text: root.text.trust-remove;
+                                                danger: true;
+                                                compact: root.compact;
+                                                enabled: !root.commands-open && !root.trust-busy;
+                                                clicked => {
+                                                    let index = root.review-index;
+                                                    let pin = root.trust-rows[index];
+                                                    root.review-index = -1;
+                                                    root.trust-request(index, pin.endpoint, pin.fingerprint);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if root.trust-rows.length > 0 && root.review-index < 0: ListView {
+                                        height: min(max(180px, settings-scroll.height - 82px), root.trust-rows.length * 78px);
+                                        for pin[index] in root.trust-rows: Rectangle {
+                                            height: 78px;
+                                            border-radius: Theme.radius;
+                                            background: Theme.surface;
+                                            HorizontalLayout {
+                                                padding: 8px;
+                                                spacing: 8px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    Text { min-width: 0px; text: pin.endpoint; color: Theme.foreground; font-weight: 600; overflow: elide; }
+                                                    Text { min-width: 0px; text: pin.fingerprint; color: Theme.subtle; font-family: "monospace"; font-size: Theme.font-caption; overflow: elide; }
+                                                }
+                                                AppButton {
+                                                    icon: "chevron-right";
+                                                    accessible-name: root.text.trusted-hosts + " · " + pin.endpoint;
+                                                    ghost: true;
+                                                    compact: root.compact;
+                                                    enabled: !root.commands-open;
+                                                    clicked => { root.review-index = index; }
+                                                }
+                                            }
                                         }
                                     }
                                 }

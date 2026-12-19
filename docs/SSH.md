@@ -35,3 +35,7 @@ The [native shell](NATIVE_SHELL.md) inspects the host key before requesting auth
 ## Android password prompt
 
 The terminal APK probes the SSH endpoint before enabling login. Verify the full SHA256 fingerprint with the operator. The prompt binds the offered key and first-use decision to an immutable profile snapshot. A replacement prompt cancels the previous probe. A changed pin stops login before sending credentials. The password connector rechecks first-use keys and saves only the approved fingerprint. It consumes the password once and declines automatic resume. A new attempt requires fresh input. Terminal history limits are sampled when the SSH transport starts.
+
+## Reviewing saved host keys
+
+The [native Settings page](SETTINGS.md#clients) lists at most 1,024 endpoints for the current owner. Forgetting a key compares the reviewed SHA256 fingerprint with the current value in the write transaction. A pending terminal login that saw a saved key cannot restore it after removal. The desktop provider also checks the exact reviewed key on new SSH channels requiring a fresh connection. Existing authenticated transports are independent of the trust list. End them separately in Activity or disconnect Files when revoking access.

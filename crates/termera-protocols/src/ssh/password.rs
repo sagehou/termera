@@ -194,6 +194,22 @@ impl Connector for PasswordTerminal {
 
 /// Compare the live store with the exact fingerprint from the prompt on the
 /// provider's own read. A concurrent key rotation must not redirect a password.
+/// Read-only trust for a reviewed endpoint. A removed pin cannot be learned
+/// again by a pending login, and a replacement requires a new review.
+pub fn reviewed_host_keys(
+    keys: Arc<dyn HostKeyStore>,
+    owner: Owner,
+    endpoint: SshEndpoint,
+    expected: SshFingerprint,
+) -> Arc<dyn HostKeyStore> {
+    Arc::new(ReviewedKey {
+        keys,
+        owner,
+        endpoint,
+        expected,
+    })
+}
+
 struct ReviewedKey {
     keys: Arc<dyn HostKeyStore>,
     owner: Owner,

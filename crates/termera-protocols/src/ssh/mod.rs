@@ -11,7 +11,7 @@ mod tunnel;
 mod x11;
 
 pub use auth::{Authentication, Challenge, ChallengeResponder, Prompt};
-pub use password::{PasswordTerminal, PromptPin};
+pub use password::{PasswordTerminal, PromptPin, reviewed_host_keys};
 pub use scp::{ScpFile, ScpFiles};
 pub use sftp::{SftpFile, SftpFiles, SftpUpload};
 pub use tunnel::{Tunnel, TunnelMode};

@@ -89,6 +89,10 @@ mod visual_smoke;
 #[path = "ai_dock.rs"]
 mod ai_dock;
 
+#[cfg(feature = "terminal")]
+#[path = "trust.rs"]
+mod trust;
+
 slint::include_modules!();
 #[cfg(all(test, feature = "shell-tests", not(target_os = "android")))]
 #[path = "phone_tests.rs"]
@@ -385,6 +389,13 @@ impl Shell {
             cursor_shape: message("web-terminal-cursor-style"),
             cursor_blink: message("web-terminal-cursor-blink"),
             terminal_reset: message("web-terminal-reset"),
+            trusted_hosts: message("native-trust-title"),
+            trust_empty: message("native-trust-empty"),
+            trust_remove: message("native-trust-remove"),
+            trust_review: message("native-trust-review"),
+            trust_conflict: message("native-trust-conflict"),
+            trust_failed: message("shell-failed"),
+            trust_refresh: message("files-refresh"),
             no_connections: message("shell-no-connections"),
             no_matching_connections: message("workspace-no-matches"),
             clear_connection_filters: message("workspace-clear-search"),
@@ -1079,7 +1090,7 @@ fn connect_ssh(
     let profile = &prompt.profile;
     let retry = prompt.retry;
     let unknown = window.get_ssh_login_unknown();
-    let _key = prompt.reviewed_key(fingerprint, unknown)?;
+    let reviewed = prompt.reviewed_key(fingerprint, unknown)?;
     if !window.get_ssh_login_open()
         || window.get_busy()
         || index < 0
@@ -1093,9 +1104,9 @@ fn connect_ssh(
     let source = {
         use termera_protocols::ssh::{PasswordTerminal, PromptPin};
         let pin = if unknown {
-            PromptPin::TrustNew(_key)
+            PromptPin::TrustNew(reviewed)
         } else {
-            PromptPin::Saved(_key)
+            PromptPin::Saved(reviewed)
         };
         let login =
             PasswordTerminal::new(owner, profile, shell.store.clone(), account, secret, pin)?;
@@ -1120,14 +1131,22 @@ fn connect_ssh(
         Arc::new(login)
     };
     #[cfg(not(target_os = "android"))]
-    let source = crate::ssh_terminal(
-        owner,
-        profile,
-        shell.store.clone(),
-        account,
-        secret,
-        fingerprint,
-    )?;
+    let source = {
+        let ConnectionTarget::Ssh { host, port, .. } = profile.target() else {
+            return Err(Error::Unsupported);
+        };
+        let keys: Arc<dyn HostKeyStore> = if unknown {
+            shell.store.clone()
+        } else {
+            termera_protocols::ssh::reviewed_host_keys(
+                shell.store.clone(),
+                owner,
+                crate::domain::SshEndpoint::new(host, *port)?,
+                reviewed,
+            )
+        };
+        crate::ssh_terminal(owner, profile, keys, account, secret, fingerprint)?
+    };
     let connector = shell.terminals.connector(source);
     let started = shell.terminals.manager().start_with_connector(
         Arc::new(connector),
@@ -2076,6 +2095,8 @@ fn bind(window: &ShellWindow, state: &Gui) {
     files_view::bind(window, state);
     #[cfg(not(target_os = "android"))]
     ai_dock::bind(window, state);
+    #[cfg(feature = "terminal")]
+    trust::bind(window, state);
     #[cfg(target_os = "android")]
     android_files::bind(window, state);
 
@@ -5305,6 +5326,9 @@ mod tests {
             terminal_history: "New session history".into(),
             cursor_shape: "Cursor shape".into(),
             cursor_blink: "Blink cursor".into(),
+            trusted_hosts: "SSH host keys".into(),
+            trust_remove: "Forget key".into(),
+            cancel: "Cancel review".into(),
             legal: "About and legal".into(),
             license_text: "License".into(),
             ..Default::default()
@@ -5351,6 +5375,28 @@ mod tests {
         window.on_terminal_preferences(move |_, _| recorded.set(true));
         control("Blink cursor").invoke_accessible_default_action();
         assert!(settings_changed.get() && window.get_cursor_blink());
+        let requested = Rc::new(RefCell::new(None));
+        let recorded = requested.clone();
+        window.on_trust_request(move |index, host, pin| {
+            recorded.replace(Some((index, host, pin)));
+        });
+        control("SSH host keys").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 5);
+        assert_eq!(requested.take(), Some((-1, "".into(), "".into())));
+        window.set_trust_rows(model([super::TrustedRow {
+            endpoint: "[::1]:2222".into(),
+            fingerprint: "SHA256:fixture".into(),
+        }]));
+        slint::platform::update_timers_and_animations();
+        control("SSH host keys · [::1]:2222").invoke_accessible_default_action();
+        control("Cancel review").invoke_accessible_default_action();
+        assert!(requested.borrow().is_none());
+        control("SSH host keys · [::1]:2222").invoke_accessible_default_action();
+        control("Forget key").invoke_accessible_default_action();
+        assert_eq!(
+            requested.take(),
+            Some((0, "[::1]:2222".into(), "SHA256:fixture".into()))
+        );
         window.set_ai_supported(true);
         window.set_ai_labels(AiStrings {
             gateway: "Gateway and models".into(),

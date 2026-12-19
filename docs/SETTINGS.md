@@ -44,6 +44,8 @@ Configuration archive version 2 adds an optional `settings` object to the profil
 
 ## Clients
 
+In native terminal builds open **Settings → SSH host keys**. Select an endpoint to review its full SHA256 fingerprint. Cancel keeps the key. Forget key removes only that owner’s reviewed host and port if the saved fingerprint still matches. Refresh reads the current list from local storage, including keys for deleted profiles. Removing a pin leaves live sessions and open SFTP mounts alone. Verify any new key independently before reconnecting.
+
 Desktop and Android builds with a terminal provide a Terminal section with a live preview, cursor shape (underline, bar or block), optional blink, font size (11–22 px, default 14) and history for new transports (300, 500, 1500 or 5000 lines, default 500). The byte cap of 1 MiB still applies. Font changes reflow visible panes on return to the workspace. A steady underline is the default. Blinking runs only in the preview or while an active pane captures input with a visible cursor. Reset restores all four defaults. These preferences are stored separately per local owner, excluded from portable archives and sync, and independent of the browser preferences.
 
 [Gateway and models](NATIVE_SHELL.md#desktop-ai-chat) applies a numeric IPv4 loopback OpenAI-compatible endpoint for this desktop run. Both startup environment values and manual edits require the whole model list to validate. Duplicate IDs, invalid entries and lists over 16 are rejected. No configuration is written to disk or synced. A fresh start uses the environment again.
