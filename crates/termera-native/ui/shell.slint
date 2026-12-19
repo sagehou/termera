@@ -698,9 +698,18 @@ export component ShellWindow inherits Window {
     callback ai-close(int);
     callback ai-choose(int);
     callback ai-stop();
+    in property <bool> ai-reviewing;
+    in-out property <string> ai-excerpt;
+    callback ai-capture();
+    callback ai-trim(string);
+    callback ai-share(string);
+    callback ai-detach();
     callback ai-send();
     callback ai-edit(string);
     callback ai-jump();
+    in property <string> ai-destination;
+    in property <string> ai-rebind-token;
+    callback ai-rebind(string);
     callback ai-stage(int, string);
     in-out property <string> command-draft;
     in property <bool> command-draft-open;
@@ -3105,6 +3114,12 @@ export component ShellWindow inherits Window {
                         stage(index, body) => { root.ai-stage(index, body); }
                         can-new: root.ai-can-new;
                         draft <=> root.ai-draft;
+                        reviewing: root.ai-reviewing;
+                        excerpt <=> root.ai-excerpt;
+                        capture => { root.ai-capture(); }
+                        trim(value) => { root.ai-trim(value); }
+                        detach => { root.ai-detach(); }
+                        share(value) => { root.ai-share(value); }
                         notice: root.ai-notice;
                         toggle => { root.ai-toggle(); }
                         create => { root.ai-new(); }
@@ -3115,6 +3130,9 @@ export component ShellWindow inherits Window {
                         send => { root.ai-send(); }
                         stop => { root.ai-stop(); }
                         jump => { root.ai-jump(); }
+                        destination: root.ai-destination;
+                        rebind-token: root.ai-rebind-token;
+                        rebind(token) => { root.ai-rebind(token); }
                         configure => { root.open-settings(); root.settings-section = 4; }
                     }
                     if root.files-surface || (root.desktop-tools && root.transfer-dock-open): Rectangle {

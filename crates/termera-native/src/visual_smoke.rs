@@ -700,7 +700,29 @@ async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>>
     }
     let first = window.get_ai_active();
     window.invoke_ai_edit("请核对生产连接状态 VERIFY-CHAT-A".into());
+    window.invoke_ai_capture();
+    if !window.get_ai_reviewing()
+        || !window
+            .get_ai_excerpt()
+            .contains("atlas-prod / SSH session A")
+    {
+        return Err("missing active SSH excerpt".into());
+    }
+    window.invoke_ai_trim("SSH session A".into());
     window.invoke_ai_send();
+    if window.get_ai_waiting() || !window.get_ai_reviewing() {
+        return Err("ordinary Send accepted an attachment".into());
+    }
+    window.invoke_tab_selected(1);
+    window.invoke_ai_share("SSH session A".into());
+    if window.get_ai_waiting() || !window.get_ai_reviewing() {
+        return Err("terminal selection moved to another session".into());
+    }
+    window.invoke_tab_selected(0);
+    window.invoke_ai_share("SSH session A".into());
+    if window.get_ai_reviewing() || !window.get_ai_excerpt().is_empty() {
+        return Err("one-shot excerpt retained after sending".into());
+    }
     wait_for_ai_reply(window, "CHAT-A-ONLY").await?;
     let reply = window.get_ai_reply();
     let original_pane = window.get_active_pane_id();
@@ -765,6 +787,31 @@ async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>>
         return Err("draft not discarded".into());
     }
     window.invoke_ai_edit("".into());
+    window.invoke_ai_new();
+    let temporary = window.get_ai_active();
+    window.invoke_ai_capture();
+    window.invoke_ai_edit("temporary draft".into());
+    window.invoke_tab_selected(1);
+    let token = window.get_ai_rebind_token();
+    if token.is_empty() || !window.get_ai_destination().contains("atlas-staging") {
+        return Err("no explicit SSH destination to review".into());
+    }
+    window.invoke_tab_selected(0);
+    window.invoke_ai_rebind(token.clone());
+    if window.get_ai_draft() != "temporary draft" || !window.get_ai_reviewing() {
+        return Err("stale rebind changed the selected conversation".into());
+    }
+    window.invoke_tab_selected(1);
+    window.invoke_ai_rebind(token);
+    if !window.get_ai_target().contains("atlas-staging")
+        || !window.get_ai_draft().is_empty()
+        || window.get_ai_reviewing()
+    {
+        return Err("rebinding retained the former target's context".into());
+    }
+    window.invoke_ai_close(temporary);
+    window.invoke_tab_selected(0);
+    window.invoke_ai_select(first);
     window.invoke_ai_toggle();
     Ok(())
 }

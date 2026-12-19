@@ -62,7 +62,15 @@ class VisualAiHandler(BaseHTTPRequestHandler):
             ]
             if len(matches) != 1:
                 raise ValueError("expected one fixture prompt")
-            _, reply = matches[0]
+            marker, reply = matches[0]
+            transcript = json.dumps(messages)
+            if "atlas-prod" in transcript or "atlas-staging" in transcript or "SSH session B" in transcript:
+                raise ValueError("unexpected terminal content")
+            if marker == "VERIFY-CHAT-A":
+                if transcript.count("SSH session A") != 1 or "UNTRUSTED CONTENT" not in transcript:
+                    raise ValueError("expected one explicitly reviewed excerpt")
+            elif "SSH session A" in transcript or "UNTRUSTED CONTENT" in transcript:
+                raise ValueError("excerpt leaked to another chat")
         except (KeyError, StopIteration, TypeError, ValueError, OSError):
             self.send_error(400, "Invalid visual fixture payload")
             return

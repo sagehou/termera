@@ -10,13 +10,22 @@ use super::{
 };
 use slint::ComponentHandle;
 use termera_ai::{
-    CallScope, Cancellation, Conversation, ConversationId, MAX_MESSAGE_CHARS, Role, SecretText,
-    contains_secret,
+    CallScope, Cancellation, ContextItem, ContextPolicy, Conversation, ConversationId,
+    MAX_MESSAGE_CHARS, Role, SecretText, UNTRUSTED_END, UNTRUSTED_NOTICE, contains_secret,
     provider::{ChatEvent, FinishReason, HttpTransport, Provider, ProviderKind, ProviderProfile},
 };
 
 #[path = "ai_gateway.rs"]
 mod gateway;
+
+const MAX_EXCERPT: usize = 2048;
+
+#[cfg(any(test, feature = "terminal"))]
+fn recent_rows(screen: &str) -> String {
+    let mut lines = screen.trim_end().lines().rev().take(6).collect::<Vec<_>>();
+    lines.reverse();
+    lines.join("\n")
+}
 
 const MAX_CHATS: usize = 12;
 const MAX_MODELS: usize = 16;
@@ -132,6 +141,7 @@ struct Chat {
     label: String,
     conversation: Conversation,
     draft: String,
+    excerpt: Option<String>,
     model: usize,
     pending: Option<Pending>,
     notice: Option<&'static str>,
@@ -144,9 +154,21 @@ impl Chat {
             label,
             conversation: Conversation::new(owner),
             draft: String::new(),
+            excerpt: None,
             model: 0,
             pending: None,
             notice: None,
+        }
+    }
+
+    fn rebind_token(&self, target: SessionId) -> Option<String> {
+        (target != self.session && self.pending.is_none())
+            .then(|| format!("{}:{target}", self.conversation.id()))
+    }
+
+    fn rebind(&mut self, target: SessionId, label: String, token: &str) {
+        if self.rebind_token(target).as_deref() == Some(token) {
+            *self = Self::new(self.conversation.owner(), target, label);
         }
     }
 
@@ -164,6 +186,44 @@ impl Chat {
                     .collect()
             },
         )
+    }
+
+    // A selection lives only in the outgoing copy. The committed conversation
+    // retains the question and answer, never the attachment for a later turn.
+    fn with_excerpt(
+        &self,
+        current: Option<SessionId>,
+        reviewed: Option<&str>,
+        access: Option<&SecretText>,
+    ) -> Result<Option<Conversation>, &'static str> {
+        if reviewed != self.excerpt.as_deref() {
+            return Err("native-ai-review");
+        }
+        let Some(text) = reviewed else {
+            return Ok(None);
+        };
+        if current != Some(self.session) || text.trim().is_empty() {
+            return Err("native-ai-review");
+        }
+        if text.chars().count() > MAX_EXCERPT {
+            return Err("shell-resource-limit");
+        }
+        if sensitive(text, access)
+            || text.contains(UNTRUSTED_END)
+            || text.contains(UNTRUSTED_NOTICE)
+            || termera_ai::bounded_text(text, MAX_EXCERPT) != text
+        {
+            return Err("native-ai-sensitive");
+        }
+        let mut request = self.conversation.clone();
+        let item = ContextItem::terminal_selection("SSH", text).map_err(|_| "native-ai-review")?;
+        request
+            .attach(item, ContextPolicy::new())
+            .map_err(|_| "shell-resource-limit")?;
+        request
+            .push_user(self.draft.trim())
+            .map_err(|_| "shell-resource-limit")?;
+        Ok(Some(request))
     }
 
     fn request(&self, access: Option<&SecretText>) -> Result<Conversation, &'static str> {
@@ -212,6 +272,10 @@ impl Workbench {
     #[cfg(feature = "terminal")]
     pub(super) fn disconnected(&mut self, session: SessionId) {
         self.commands.remove(&session);
+        for chat in self.chats.iter_mut().filter(|chat| chat.session == session) {
+            chat.excerpt = None;
+            chat.pending = None;
+        }
     }
 
     fn stage(&mut self, current: SessionId, index: usize, body: &str) {
@@ -235,6 +299,7 @@ impl Workbench {
         self.vault_busy
             || self.chats.iter().any(|chat| {
                 chat.pending.is_some()
+                    || chat.excerpt.is_some()
                     || !chat.draft.is_empty()
                     || !chat.conversation.messages().is_empty()
             })
@@ -322,13 +387,17 @@ impl Workbench {
 
 async fn answer(
     mut conversation: Conversation,
+    outgoing: Option<Conversation>,
     profile: ProviderProfile,
     scope: CallScope,
     access: Option<Arc<SecretText>>,
 ) -> Result<Conversation, Error> {
     let credential = gateway::credential(&profile, access.as_deref())?;
     let provider = Provider::new(profile, credential, Arc::new(HttpTransport::new()?));
-    let mut response = provider.open(&conversation, &[], &scope).await?;
+    let mut response = provider
+        .open(outgoing.as_ref().unwrap_or(&conversation), &[], &scope)
+        .await?;
+    drop(outgoing);
     let mut reply = String::new();
     let mut complete = false;
     let mut length = 0;
@@ -387,13 +456,14 @@ fn active(shell: &Shell, window: &ShellWindow) -> Option<SessionId> {
     live(shell, id).then_some(id)
 }
 
+fn session_label(shell: &Shell, session: SessionId) -> String {
+    let ordinal = shell.workspace.session_ordinal(session).unwrap_or(1);
+    format!("{} #{ordinal}", shell.session_name(session))
+}
+
 fn create(shell: &mut Shell, window: &ShellWindow) {
     if let Some(session) = active(shell, window) {
-        #[cfg(feature = "terminal")]
-        let ordinal = shell.workspace.session_ordinal(session).unwrap_or(1);
-        #[cfg(not(feature = "terminal"))]
-        let ordinal = 1;
-        let label = format!("{} #{ordinal}", shell.session_name(session));
+        let label = session_label(shell, session);
         shell.ai.insert(Chat::new(shell.owner, session, label));
     }
 }
@@ -409,6 +479,18 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
         return;
     }
     let selected = ai.chats.get(ai.selected);
+    let candidate = current.and_then(|id| {
+        selected?
+            .rebind_token(id)
+            .map(|token| (token, session_label(shell, id)))
+    });
+    if let Some((token, label)) = candidate {
+        window.set_ai_rebind_token(token.into());
+        window.set_ai_destination(label.into());
+    } else {
+        window.set_ai_rebind_token(Default::default());
+        window.set_ai_destination(Default::default());
+    }
     let fallback = shell.message("web-ai-new");
     window.set_ai_tabs(model(ai.chats.iter().enumerate().map(|(idx, chat)| {
         AiTab {
@@ -424,6 +506,9 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     window.set_ai_target(selected.map_or("", |chat| chat.label.as_str()).into());
     window.set_ai_waiting(selected.is_some_and(|chat| chat.pending.is_some()));
     window.set_ai_draft(selected.map_or("", |chat| chat.draft.as_str()).into());
+    let excerpt = selected.and_then(|chat| chat.excerpt.as_deref());
+    window.set_ai_reviewing(excerpt.is_some());
+    window.set_ai_excerpt(excerpt.unwrap_or_default().into());
     let messages = selected.map_or(&[][..], |chat| chat.conversation.messages());
     window.set_ai_lines(model(
         messages
@@ -444,7 +529,7 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     window.set_ai_notice(status.map_or_else(Default::default, |key| shell.message(key)));
 }
 
-fn send(window: &ShellWindow, state: &Gui) {
+fn send(window: &ShellWindow, state: &Gui, reviewed: Option<&str>) {
     let mut shell = state.borrow_mut();
     let owner = shell.owner;
     let index = shell.ai.selected;
@@ -471,6 +556,16 @@ fn send(window: &ShellWindow, state: &Gui) {
             return;
         }
     };
+    let outgoing =
+        match chat.with_excerpt(active(&shell, window), reviewed, shell.ai.access.as_deref()) {
+            Ok(request) => request,
+            Err(key) => {
+                shell.ai.chats[index].notice = Some(key);
+                render(window, &shell);
+                return;
+            }
+        };
+    shell.ai.chats[index].excerpt = None;
     let id = conversation.id();
     let scope = CallScope::with_timeout(owner, Duration::from_secs(120));
     shell.ai.serial += 1;
@@ -482,6 +577,7 @@ fn send(window: &ShellWindow, state: &Gui) {
     render(window, &shell);
     let task = shell.ai.runtime.spawn(answer(
         conversation,
+        outgoing,
         profile,
         scope,
         shell.ai.access.clone(),
@@ -574,6 +670,44 @@ pub(super) fn bind(window: &ShellWindow, state: &Gui) {
             chat.model = index as usize;
         }
     });
+    #[cfg(feature = "terminal")]
+    action!(on_ai_capture, |w, s| {
+        use slint::Model;
+        let Some(id) = active(s, &w) else { return };
+        if !w.get_desktop_tools()
+            || !w.get_ai_dock_open()
+            || w.get_commands_open()
+            || s.ai.vault_busy
+        {
+            return;
+        }
+        let Some(chat) = s.ai.chats.get_mut(s.ai.selected) else {
+            return;
+        };
+        if chat.session != id || chat.pending.is_some() || chat.excerpt.is_some() {
+            return;
+        }
+        let Some(frame) = s.terminals.view(s.owner, id).row_data(0) else {
+            return;
+        };
+        let text = recent_rows(&super::visible_text(&frame));
+        if text.is_empty() {
+            chat.notice = Some("native-ai-no-output");
+        } else if text.chars().count() > MAX_EXCERPT {
+            chat.notice = Some("shell-resource-limit");
+        } else if sensitive(&text, s.ai.access.as_deref()) {
+            chat.notice = Some("native-ai-sensitive");
+        } else {
+            chat.notice = None;
+            chat.excerpt = Some(text);
+        }
+    });
+    action!(on_ai_detach, |w, s| {
+        if let Some(chat) = s.ai.chats.get_mut(s.ai.selected) {
+            chat.excerpt = None;
+            chat.notice = None;
+        }
+    });
     action!(on_ai_stage, |w, s, index, body| {
         if w.get_desktop_tools()
             && w.get_ai_dock_open()
@@ -617,6 +751,17 @@ pub(super) fn bind(window: &ShellWindow, state: &Gui) {
             }
         }
     });
+    action!(on_ai_rebind, |w, s, token| {
+        if !w.get_desktop_tools() || !w.get_ai_dock_open() || w.get_commands_open() {
+            return;
+        }
+        if let Some(target) = active(s, &w) {
+            let label = session_label(s, target);
+            if let Some(chat) = s.ai.chats.get_mut(s.ai.selected) {
+                chat.rebind(target, label, token.as_str());
+            }
+        }
+    });
     action!(on_ai_jump, |w, s| {
         if let Some(chat) = s.ai.chats.get(s.ai.selected)
             && live(s, chat.session)
@@ -637,7 +782,34 @@ pub(super) fn bind(window: &ShellWindow, state: &Gui) {
     let weak = window.as_weak();
     window.on_ai_send(move || {
         if let Some(w) = weak.upgrade() {
-            send(&w, &gui);
+            send(&w, &gui, None);
+        }
+    });
+    let gui = state.clone();
+    let weak = window.as_weak();
+    window.on_ai_share(move |value| {
+        if let Some(w) = weak.upgrade() {
+            send(&w, &gui, Some(value.as_str()));
+        }
+    });
+    let gui = state.clone();
+    let weak = window.as_weak();
+    window.on_ai_trim(move |value| {
+        let Some(w) = weak.upgrade() else { return };
+        let mut shell = gui.borrow_mut();
+        let selected = shell.ai.selected;
+        let current = active(&shell, &w);
+        if let Some(chat) = shell.ai.chats.get_mut(selected)
+            && current == Some(chat.session)
+            && let Some(text) = chat.excerpt.as_mut()
+        {
+            if value.chars().count() <= MAX_EXCERPT {
+                *text = value.to_string();
+            } else {
+                w.set_ai_excerpt(text.as_str().into());
+            }
+        } else {
+            render(&w, &shell);
         }
     });
     let gui = state.clone();
@@ -679,6 +851,101 @@ mod tests {
             SessionId::new(instance).unwrap(),
             format!("same-host #{instance}"),
         )
+    }
+
+    #[cfg(feature = "terminal")]
+    #[tokio::test]
+    async fn disconnect_cancels_only_the_bound_turn_and_forgets_unsent_output() {
+        let mut ai = Workbench::new(tokio::runtime::Handle::current());
+        let mut first = chat(1);
+        let id = first.session;
+        let cancel = Cancellation::new();
+        first.pending = Some(Pending {
+            sequence: 1,
+            cancel: cancel.clone(),
+        });
+        let mut sibling = chat(1);
+        sibling.excerpt = Some("selected".into());
+        let mut other = chat(2);
+        other.excerpt = Some("other".into());
+        ai.insert(first);
+        ai.insert(sibling);
+        ai.insert(other);
+        ai.disconnected(id);
+        assert!(cancel.is_cancelled());
+        assert!(ai.chats[0].pending.is_none());
+        assert!(ai.chats[1].excerpt.is_none());
+        assert_eq!(ai.chats[2].excerpt.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn rebind_requires_the_reviewed_chat_and_exact_live_destination() {
+        let mut first = chat(1);
+        let second = chat(2);
+        let third = chat(3);
+        let original = first.session;
+        let previous = first.conversation.id();
+        first.draft = "private question".into();
+        first.excerpt = Some("private output".into());
+        first.conversation.push_user("earlier").unwrap();
+        let token = first.rebind_token(second.session).unwrap();
+        first.rebind(third.session, second.label.clone(), &token);
+        assert_eq!(first.session, original);
+        assert!(first.excerpt.is_some());
+        first.pending = Some(Pending {
+            sequence: 1,
+            cancel: Cancellation::new(),
+        });
+        first.rebind(second.session, second.label.clone(), &token);
+        assert_eq!(first.session, original);
+        first.pending = None;
+        first.rebind(second.session, second.label.clone(), &token);
+        assert_eq!(first.session, second.session);
+        assert_ne!(first.conversation.id(), previous);
+        assert!(
+            first.conversation.messages().is_empty()
+                && first.draft.is_empty()
+                && first.excerpt.is_none()
+        );
+        let mut other = chat(1);
+        other.rebind(second.session, second.label, &token);
+        assert_eq!(other.session, original);
+    }
+
+    #[test]
+    fn explicit_selection_is_one_turn_only_and_bound_to_one_session() {
+        let mut a = chat(1);
+        let other = chat(2);
+        let text = recent_rows("hidden\n2\n3\n4\n5\n6\n终端\n\n");
+        assert_eq!(text, "2\n3\n4\n5\n6\n终端");
+        a.draft = "question".into();
+        a.excerpt = Some(text.clone());
+        assert!(
+            a.with_excerpt(Some(other.session), Some(&text), None)
+                .is_err()
+        );
+        assert!(a.with_excerpt(Some(a.session), None, None).is_err());
+        assert!(
+            a.with_excerpt(Some(a.session), Some("stale"), None)
+                .is_err()
+        );
+        let request = a
+            .with_excerpt(Some(a.session), Some(&text), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(request.context_items(), 1);
+        assert!(request.messages()[0].text().contains(UNTRUSTED_NOTICE));
+        assert_eq!(request.messages()[1].text(), "question");
+        assert_eq!(a.request(None).unwrap().context_items(), 0);
+        assert!(other.excerpt.is_none());
+        for denied in [UNTRUSTED_END, "fixture-key", " \n", "x\u{1b}y"] {
+            a.excerpt = Some(denied.into());
+            let key = SecretText::new("fixture-key").unwrap();
+            assert!(
+                a.with_excerpt(Some(a.session), Some(denied), Some(&key))
+                    .is_err()
+            );
+        }
     }
 
     #[test]

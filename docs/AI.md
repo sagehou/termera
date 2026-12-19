@@ -10,6 +10,8 @@ The crate depends on `termera-domain` for `Owner`, identifiers and stable errors
 
 A user may explicitly save a single HTTPS configuration in Windows Credential Manager, macOS Keychain or Linux Secret Service. The adapter uses the separate com.sagehou.termera.ai service and one account per tenant and user. Each record binds the credential to the protocol, validated endpoint and complete model list. Only a fresh key can be applied with an edited destination. No fallback file is written when the service is unavailable. Access runs on a blocking worker with editing and sending disabled. The desktop chat has no tool executor or implicit terminal context. Web and Android do not consume desktop credentials.
 
+An explicit terminal excerpt uses ContextItem::terminal_selection and the default credential-denying policy on a separate copy of the outgoing conversation. The active SSH session must match both at capture and at send. The stored chat excludes the attachment and a retry requires fresh selection. The provider can repeat content in its answer. [Review and limits](NATIVE_SHELL.md#desktop-ai-chat)
+
 ## Provider contract
 
 | Item | Rule |

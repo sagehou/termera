@@ -7,6 +7,8 @@ import { Theme } from "tokens.slint";
 export struct AiTab { index: int, title: string, target: string }
 export struct AiLine { user: bool, body: string, before: string, command: string, after: string }
 export struct AiStrings {
+    rebind: string, reset-chat: string, confirm-rebind: string,
+    attach: string, detach: string, review: string, share: string,
     stage: string, draft: string, copy: string, discard: string,
     title: string, new-chat: string, close-chat: string, confirm: string,
     cancel: string, close: string, jump: string, user: string, history: string,
@@ -248,6 +250,12 @@ export component AiDock inherits Rectangle {
     in property <string> target;
     in property <string> notice;
     in-out property <string> draft;
+    in-out property <string> excerpt;
+    in property <bool> reviewing;
+    callback capture();
+    callback detach();
+    callback trim(string);
+    callback share(string);
     private property <bool> history: false;
     private property <int> closing: -1;
     private property <int> start-index: max(0, root.active - 1);
@@ -257,6 +265,12 @@ export component AiDock inherits Rectangle {
     callback close(int);
     callback choose(int);
     callback jump();
+    in property <string> destination;
+    in property <string> rebind-token;
+    private property <string> reviewed-target;
+    private property <bool> rebinding: !root.reviewed-target.is-empty && root.reviewed-target == root.rebind-token;
+    changed rebind-token => { root.reviewed-target = ""; }
+    callback rebind(string);
     callback configure();
     callback send();
     callback stop();
@@ -364,10 +378,42 @@ export component AiDock inherits Rectangle {
                     clicked => { root.jump(); }
                 }
             }
-            if root.mismatch: AppButton {
-                text: root.labels.jump;
-                ghost: true;
-                clicked => { root.jump(); }
+            if root.mismatch || !root.rebind-token.is-empty: VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-bottom: 6px;
+                spacing: 6px;
+                if root.rebinding: Text {
+                    text: root.labels.reset-chat + " " + root.destination;
+                    wrap: word-wrap;
+                    color: Theme.warning;
+                    font-size: Theme.font-body;
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    if root.mismatch || root.rebinding: AppButton {
+                        text: root.rebinding ? root.labels.cancel : root.labels.jump;
+                        ghost: true;
+                        clicked => {
+                            if root.rebinding { root.reviewed-target = ""; }
+                            else { root.jump(); }
+                        }
+                    }
+                    if !root.rebind-token.is-empty: AppButton {
+                        text: root.rebinding ? root.labels.confirm-rebind : root.labels.rebind;
+                        danger: root.rebinding;
+                        enabled: root.closing < 0;
+                        clicked => {
+                            if root.rebinding {
+                                root.rebind(root.reviewed-target);
+                                root.reviewed-target = "";
+                            } else {
+                                root.reviewed-target = root.rebind-token;
+                            }
+                        }
+                    }
+                }
             }
             Rule {}
             transcript := ScrollView {
@@ -464,23 +510,63 @@ export component AiDock inherits Rectangle {
             VerticalLayout {
                 padding: 10px;
                 spacing: 6px;
+                if root.reviewing: VerticalLayout {
+                    spacing: 4px;
+                    HorizontalLayout {
+                        Text {
+                            text: root.labels.review;
+                            color: Theme.accent;
+                            font-size: Theme.font-body;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                            min-width: 0px;
+                            horizontal-stretch: 1;
+                        }
+                        AppButton {
+                            icon: "close";
+                            accessible-name: root.labels.detach;
+                            ghost: true;
+                            clicked => { root.detach(); }
+                        }
+                    }
+                    TextEdit {
+                        text <=> root.excerpt;
+                        accessible-label: root.labels.review;
+                        height: 96px;
+                        min-width: 0px;
+                        enabled: root.live && !root.mismatch && !root.waiting;
+                        edited(value) => { root.trim(value); }
+                    }
+                }
                 TextEdit {
                     height: 66px;
                     min-width: 0px;
                     placeholder-text: root.labels.prompt;
                     accessible-label: root.labels.prompt;
                     text <=> root.draft;
-                    enabled: root.active >= 0 && root.models.length > 0 && !root.waiting && !root.gateway-busy;
+                    enabled: !root.rebinding && root.active >= 0 && root.models.length > 0 && !root.waiting && !root.gateway-busy;
                     edited(value) => { root.edit(value); }
                 }
                 HorizontalLayout {
                     spacing: 6px;
+                    if root.live && !root.reviewing && root.models.length > 0: AppButton {
+                        accessible-name: root.labels.attach;
+                        icon: "terminal";
+                        ghost: true;
+                        enabled: !root.mismatch && !root.waiting && !root.gateway-busy && root.closing < 0;
+                        clicked => { root.capture(); }
+                    }
                     Text { min-width: 0px; horizontal-stretch: 1; text: root.labels.privacy; font-size: 10px; wrap: word-wrap; color: Theme.subtle; vertical-alignment: center; }
                     AppButton {
-                        text: root.waiting ? root.labels.stop : root.labels.send;
-                        enabled: !root.gateway-busy && root.closing < 0 && (root.waiting || (root.live && root.models.length > 0 && !root.draft.is-empty));
+                        text: root.waiting ? root.labels.stop : root.reviewing ? root.labels.share : root.labels.send;
+                        enabled: !root.rebinding && !root.gateway-busy && root.closing < 0 && (root.waiting || (root.live && root.models.length > 0 && !root.draft.is-empty
+                            && (!root.reviewing || (!root.mismatch && !root.excerpt.is-empty))));
                         primary: self.enabled && !root.waiting;
-                        clicked => { if root.waiting { root.stop(); } else { root.send(); } }
+                        clicked => {
+                            if root.waiting { root.stop(); }
+                            else if root.reviewing { root.share(root.excerpt); }
+                            else { root.send(); }
+                        }
                     }
                 }
             }
