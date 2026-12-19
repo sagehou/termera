@@ -234,6 +234,7 @@ async fn ssh(window: &ShellWindow, state: &Gui) -> Result<(), &'static str> {
         })
     };
     window.invoke_connection_requested(0, 0);
+    let mut previous_pane = None;
     for (first, marker) in [(true, "中A"), (false, "新B")] {
         wait_for("host probe", || {
             !window.get_ssh_login_fingerprint().is_empty() || !window.get_ssh_login_open()
@@ -264,10 +265,21 @@ async fn ssh(window: &ShellWindow, state: &Gui) -> Result<(), &'static str> {
             })
         })
         .await?;
-        window.invoke_terminal_committed(window.get_active_pane_id(), marker.into());
+        let pane = window.get_active_pane_id();
+        check(
+            state.borrow().workspace.sessions().count() == 1
+                && window.get_tab_labels().row_count() == 1
+                && previous_pane != Some(pane),
+            "retry retained stale session or pane identity",
+        )?;
+        if let Some(old) = previous_pane {
+            window.invoke_terminal_committed(old, "stale".into());
+        }
+        previous_pane = Some(pane);
+        window.invoke_terminal_committed(pane, marker.into());
         wait_for("SSH echo", || contains(marker)).await?;
         check(
-            first || !contains("中A"),
+            first || (!contains("中A") && !contains("stale")),
             "previous input leaked into fresh session",
         )?;
         smoke_log(if first { "ssh-cut" } else { "ssh-rotate" });
@@ -277,7 +289,9 @@ async fn ssh(window: &ShellWindow, state: &Gui) -> Result<(), &'static str> {
     wait_for("reject changed key", || !window.get_ssh_login_open()).await?;
     check(
         window.get_status() == state.borrow().message("shell-ssh-fingerprint-changed")
-            && state.borrow().ssh_prompt.is_none(),
+            && state.borrow().ssh_prompt.is_none()
+            && previous_pane == Some(window.get_active_pane_id())
+            && retry(),
         "changed key was not rejected",
     )?;
     smoke_log("ssh-pass");

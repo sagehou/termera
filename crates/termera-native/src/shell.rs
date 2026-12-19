@@ -96,6 +96,7 @@ mod phone_tests;
 
 #[cfg(feature = "terminal")]
 struct SshPrompt {
+    retry: Option<(u32, SessionId)>,
     #[cfg(target_os = "android")]
     files: bool,
     profile: ConnectionProfile,
@@ -905,6 +906,16 @@ fn with_action(
 }
 
 fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capability) {
+    start_in(window, state, id, capability, None);
+}
+
+fn start_in(
+    window: &ShellWindow,
+    state: &Gui,
+    id: ConnectionId,
+    capability: Capability,
+    retry: Option<(u32, SessionId)>,
+) {
     if window.get_busy() {
         return;
     }
@@ -933,12 +944,12 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
     };
     #[cfg(feature = "terminal")]
     if matches!(profile.target(), ConnectionTarget::Ssh { .. }) {
-        if let Err(error) = ask_ssh(window, state, profile, capability) {
+        if let Err(error) = ask_ssh(window, state, profile, capability, retry) {
             state.borrow().report(window, error);
         }
         return;
     }
-    open_session(window, state, id, capability);
+    open_session(window, state, id, capability, retry);
 }
 
 #[cfg(feature = "terminal")]
@@ -947,6 +958,7 @@ fn ask_ssh(
     state: &Gui,
     profile: ConnectionProfile,
     capability: Capability,
+    retry: Option<(u32, SessionId)>,
 ) -> Result<(), Error> {
     let files = capability == Capability::FileTransfer;
     if files && (window.get_files_busy() || window.get_files_preview_open()) {
@@ -970,6 +982,7 @@ fn ask_ssh(
             .position(|item| item.profile == profile)
             .ok_or(Error::NotFound)?;
         if let Some(old) = shell.ssh_prompt.replace(SshPrompt {
+            retry,
             #[cfg(target_os = "android")]
             files,
             profile: profile.clone(),
@@ -1051,6 +1064,7 @@ fn connect_ssh(
     let mut shell = state.borrow_mut();
     let prompt = shell.ssh_prompt.as_ref().ok_or(Error::Cancelled)?;
     let profile = &prompt.profile;
+    let retry = prompt.retry;
     let unknown = window.get_ssh_login_unknown();
     let _key = prompt.reviewed_key(fingerprint, unknown)?;
     if !window.get_ssh_login_open()
@@ -1118,11 +1132,7 @@ fn connect_ssh(
     shell.ssh_prompt = None;
     window.set_ssh_login_open(false);
     window.set_ssh_login_password("".into());
-    let split = shell.split.take();
-    if let Err(error) = shell.workspace.open_session(session, split) {
-        shell.terminals.close(owner, session.id);
-        return Err(error);
-    }
+    attach_started(&mut shell, session, retry)?;
     if !shell.recent.contains(&id) {
         shell.recent.insert(0, id);
     }
@@ -1148,7 +1158,31 @@ fn connect_ssh(
     Ok(())
 }
 
-fn open_session(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capability) {
+fn attach_started(
+    shell: &mut Shell,
+    session: Session,
+    retry: Option<(u32, SessionId)>,
+) -> Result<(), Error> {
+    let result = match retry {
+        Some(target) => shell.workspace.replace_terminal(target, session),
+        None => shell.workspace.open_session(session, shell.split),
+    };
+    #[cfg(feature = "terminal")]
+    if result.is_err() {
+        shell.terminals.close(shell.owner, session.id);
+    }
+    result?;
+    shell.split = None;
+    Ok(())
+}
+
+fn open_session(
+    window: &ShellWindow,
+    state: &Gui,
+    id: ConnectionId,
+    capability: Capability,
+    retry: Option<(u32, SessionId)>,
+) {
     let (app, store, owner) = {
         let state = state.borrow();
         (state.app.clone(), state.store.clone(), state.owner)
@@ -1180,13 +1214,7 @@ fn open_session(window: &ShellWindow, state: &Gui, id: ConnectionId, capability:
         let opened = result.as_ref().ok().map(|session| session.id);
         with_action(&window, &gui, |state| {
             let session = result?;
-            let attached = state.workspace.open_session(session, state.split);
-            #[cfg(feature = "terminal")]
-            if attached.is_err() {
-                state.terminals.close(state.owner, session.id);
-            }
-            attached?;
-            state.split = None;
+            attach_started(state, session, retry)?;
             if !state.recent.contains(&id) {
                 state.recent.insert(0, id);
             }
@@ -2438,7 +2466,18 @@ fn bind(window: &ShellWindow, state: &Gui) {
             };
             let Some(session) = session else { return };
             if retry {
-                start(&window, state, session.connection_id, session.capability);
+                if matches!(
+                    state.borrow().session_state(&session),
+                    SessionState::Closed | SessionState::Failed(_)
+                ) {
+                    start_in(
+                        &window,
+                        state,
+                        session.connection_id,
+                        session.capability,
+                        Some((pane as u32, session.id)),
+                    );
+                }
             } else {
                 with_action(&window, state, |shell| {
                     shell.workspace.end_session(session.id)?;

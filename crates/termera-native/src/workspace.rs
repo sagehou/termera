@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(any(feature = "terminal", test))]
+#[cfg(any(feature = "shell", feature = "terminal", test))]
 use termera_core::domain::Capability;
 use termera_core::domain::{Error, Owner, Session, SessionId};
 
@@ -56,7 +56,7 @@ impl Layout {
         }
     }
 
-    #[cfg(any(feature = "terminal", test))]
+    #[cfg(any(feature = "shell", feature = "terminal", test))]
     fn pane_mut(&mut self, id: u32) -> Option<&mut Pane> {
         match self {
             Self::Pane(pane) => (pane.id == id).then_some(pane),
@@ -235,6 +235,51 @@ impl Workspace {
         self.attach(session.id, split)?;
         self.ordinals.insert(session.id, ordinal);
         self.sessions.insert(session.id, session);
+        Ok(())
+    }
+
+    #[cfg(any(feature = "shell", test))]
+    pub(super) fn replace_terminal(
+        &mut self,
+        (pane_id, old): (u32, SessionId),
+        fresh: Session,
+    ) -> Result<(), Error> {
+        let previous = self.sessions.get(&old).ok_or(Error::NotFound)?;
+        if fresh.owner != self.owner || previous.connection_id != fresh.connection_id {
+            return Err(Error::NotFound);
+        }
+        if self.sessions.contains_key(&fresh.id)
+            || previous.capability != Capability::Terminal
+            || fresh.capability != Capability::Terminal
+        {
+            return Err(Error::Conflict);
+        }
+        let ordinal = self.session_ordinal(old).ok_or(Error::Internal)?;
+        let id = self
+            .last_pane
+            .checked_add(1)
+            .ok_or(Error::ResourceExhausted)?;
+        let tab = self
+            .selected
+            .and_then(|i| self.tabs.get_mut(i))
+            .ok_or(Error::NotFound)?;
+        let target = tab
+            .layout
+            .pane_mut(pane_id)
+            .filter(|pane| pane.session == old)
+            .ok_or(Error::NotFound)?;
+        // Fresh identity fences delayed key, resize and broadcast callbacks.
+        *target = Pane {
+            id,
+            session: fresh.id,
+            broadcast: false,
+        };
+        tab.active = id;
+        self.last_pane = id;
+        self.sessions.remove(&old);
+        self.sessions.insert(fresh.id, fresh);
+        self.ordinals.remove(&old);
+        self.ordinals.insert(fresh.id, ordinal);
         Ok(())
     }
 
@@ -426,6 +471,59 @@ mod tests {
             capability: Capability::Terminal,
             state: SessionState::Active,
         }
+    }
+
+    #[test]
+    fn retry_replaces_only_the_intended_split_at_capacity_and_fences_old_input() {
+        let first = session(1);
+        let mut workspace = Workspace::new(first.owner);
+        workspace.open_session(first, None).unwrap();
+        let same = |id| Session {
+            connection_id: first.connection_id,
+            ..session(id)
+        };
+        workspace
+            .open_session(same(2), Some(SplitDirection::Right))
+            .unwrap();
+        workspace.set_broadcast(1, true).unwrap();
+        workspace.set_broadcast(2, true).unwrap();
+        for id in 3..=MAX_SESSIONS as u128 {
+            workspace.open_session(session(id), None).unwrap();
+        }
+        let target = (1, first.id);
+        let fresh = same(100);
+        assert_eq!(
+            workspace.replace_terminal(target, fresh),
+            Err(Error::NotFound)
+        );
+        workspace.select_tab(0).unwrap();
+        let initial = workspace.pane_layout(false);
+        for rejected in [
+            session(100),
+            Session {
+                owner: owner(2),
+                ..fresh
+            },
+            same(2),
+        ] {
+            assert!(workspace.replace_terminal(target, rejected).is_err());
+            assert_eq!(workspace.pane_layout(false), initial);
+        }
+        workspace.replace_terminal(target, fresh).unwrap();
+        let panes = workspace.pane_layout(false);
+        assert_eq!(panes[0].bounds, initial[0].bounds);
+        assert_eq!(panes[1].pane, initial[1].pane);
+        assert_eq!(panes[0].pane.session, fresh.id);
+        assert!(panes[0].active && !panes[0].pane.broadcast);
+        assert_eq!(workspace.session_ordinal(fresh.id), Some(1));
+        assert_eq!(workspace.session_ordinal(same(2).id), Some(2));
+        assert_eq!(workspace.sessions().count(), MAX_SESSIONS);
+        assert_eq!(workspace.select_pane(1), Err(Error::NotFound));
+        assert_eq!(workspace.reattach(first.id), Err(Error::NotFound));
+        assert_eq!(
+            workspace.replace_terminal(target, same(101)),
+            Err(Error::NotFound)
+        );
     }
 
     #[test]

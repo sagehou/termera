@@ -8,7 +8,7 @@ P10 implements the Connections, Workspace, Activity and Settings surfaces in Sli
 cargo run --locked -p termera-native --features terminal
 ```
 
-Set up the [pinned Ghostty library](TERMINAL.md) first. On Windows add its bin directory to PATH. Save an SSH endpoint or choose PowerShell or CMD. Edit a saved endpoint to change the next connection. End all sessions for the profile in Activity before deleting it. On narrow screens the login form scrolls above the fixed action buttons. Compare the SSH fingerprint with an independent source before trusting it. Cancel and start a new attempt to retry. Files opens a separate provider for the selected endpoint.
+Set up the [pinned Ghostty library](TERMINAL.md) first. On Windows add its bin directory to PATH. Save an SSH endpoint or choose PowerShell or CMD. Edit a saved endpoint to change the next connection. End all sessions for the profile in Activity before deleting it. On narrow screens the login form scrolls above the fixed action buttons. Compare the SSH fingerprint with an independent source before trusting it. Reopening a disconnected terminal keeps its tab, split position and host number. A fresh session starts with broadcast off. Cancelling login or rejecting a changed key leaves the disconnected pane available. Files opens a separate provider for the selected endpoint.
 
 Each pane attaches by owner and session ID. Closing a view detaches it. Use Activity to return to a running session or end it. Reopening a lost connection starts a new shell without resending commands. [P24B evidence](evidence/p24/README.md#p24b-windows-workstation)
 

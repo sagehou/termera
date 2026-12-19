@@ -200,6 +200,7 @@ fn login_is_bound_to_the_completed_probe_and_trust_decision() {
     use tokio_util::sync::CancellationToken;
 
     let mut prompt = SshPrompt {
+        retry: None,
         profile: ConnectionProfile::new(
             ConnectionId::new(1).unwrap(),
             "SSH".into(),
