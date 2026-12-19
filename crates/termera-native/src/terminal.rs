@@ -263,7 +263,7 @@ fn present(target: &VecModel<TerminalFrame>, previous: Option<&Viewport>, next: 
         return;
     };
     for (index, (before, after)) in old.rows.iter().zip(&next.rows).enumerate() {
-        if before != after {
+        if !Arc::ptr_eq(before, after) && before != after {
             current.rows.set_row_data(index, render_row(after));
         }
     }
@@ -305,7 +305,7 @@ fn frame(viewport: &Viewport) -> TerminalFrame {
     }
     TerminalFrame {
         columns: i32::from(viewport.state.cols),
-        rows: model(viewport.rows.iter().map(render_row)),
+        rows: model(viewport.rows.iter().map(|row| render_row(row))),
         cursor_row: i32::from(viewport.state.cursor_y),
         cursor_column: i32::from(viewport.state.cursor_x),
         cursor_visible: viewport.state.cursor_visible(),

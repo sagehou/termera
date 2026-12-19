@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use crate::ghostty::{Error, Frame, InlineImage, Limits, SearchMatch, State, Terminal};
+use crate::ghostty::{Cell, Error, Frame, InlineImage, Limits, SearchMatch, State, Terminal};
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -31,49 +35,46 @@ pub struct ViewportRow {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Viewport {
     pub state: State,
-    pub rows: Vec<ViewportRow>,
+    pub rows: Vec<Arc<ViewportRow>>,
     pub images: Vec<InlineImage>,
+}
+
+fn decode_row(cells: &[Cell]) -> Arc<ViewportRow> {
+    let mut row = ViewportRow::default();
+    for (x, cell) in cells.iter().enumerate() {
+        let column = x as u16;
+        if cell.has_background() {
+            match row.backgrounds.last_mut() {
+                Some(run) if run.color == cell.background && run.column + run.width == column => {
+                    run.width += 1
+                }
+                _ => row.backgrounds.push(BackgroundRun {
+                    column,
+                    width: 1,
+                    color: cell.background,
+                }),
+            }
+        }
+        if cell.width > 0 {
+            let text: String = cell.text().collect();
+            if !text.is_empty() {
+                row.glyphs.push(Glyph {
+                    column,
+                    width: cell.width,
+                    text,
+                    color: cell.foreground,
+                    bold: cell.bold(),
+                });
+            }
+        }
+    }
+    Arc::new(row)
 }
 
 impl From<&Frame> for Viewport {
     fn from(frame: &Frame) -> Self {
-        let rows = frame
-            .rows()
-            .map(|cells| {
-                let mut row = ViewportRow::default();
-                for (x, cell) in cells.iter().enumerate() {
-                    let column = x as u16;
-                    if cell.has_background() {
-                        match row.backgrounds.last_mut() {
-                            Some(run)
-                                if run.color == cell.background
-                                    && run.column + run.width == column =>
-                            {
-                                run.width += 1
-                            }
-                            _ => row.backgrounds.push(BackgroundRun {
-                                column,
-                                width: 1,
-                                color: cell.background,
-                            }),
-                        }
-                    }
-                    if cell.width > 0 {
-                        let text: String = cell.text().collect();
-                        if !text.is_empty() {
-                            row.glyphs.push(Glyph {
-                                column,
-                                width: cell.width,
-                                text,
-                                color: cell.foreground,
-                                bold: cell.bold(),
-                            });
-                        }
-                    }
-                }
-                row
-            })
-            .collect();
+        let rows = frame.rows().map(decode_row).collect();
+
         Self {
             state: frame.state(),
             rows,
@@ -86,6 +87,8 @@ impl From<&Frame> for Viewport {
 /// The client can keep one viewport after detaching or switch to a newer one.
 pub struct Screen {
     terminal: Terminal,
+    // Keep only the current visible rows, shared with subscribers.
+    previous: HashMap<[u64; 2], Arc<ViewportRow>>,
     synchronized_since: Option<Instant>,
     dirty: bool,
     cell_size: [u32; 2],
@@ -97,6 +100,7 @@ impl Screen {
         terminal.resize(columns, rows, 9, 18)?;
         Ok(Self {
             terminal,
+            previous: HashMap::new(),
             synchronized_since: None,
             dirty: true,
             cell_size: [9, 18],
@@ -176,14 +180,39 @@ impl Screen {
         {
             return Ok(None);
         }
-        let frame = self.terminal.copy_frame()?;
-        let mut viewport = Viewport::from(&frame);
-        viewport.images = self.terminal.frame_images()?;
+        // An error can occur after consuming dirty flags. Drop the old
+        // identities before any fallible operation so a retry fully decodes.
+        let mut previous = std::mem::take(&mut self.previous);
+        let (state, rendered) = self
+            .terminal
+            .render_rows(|id| previous.remove(&id), decode_row)?;
+        let images = self.terminal.frame_images()?;
+        previous.clear();
+        let rows = rendered
+            .into_iter()
+            .map(|(id, row)| {
+                previous.insert(id, row.clone());
+                row
+            })
+            .collect();
+        self.previous = previous;
         self.dirty = false;
-        Ok(Some(viewport))
+        Ok(Some(Viewport {
+            state,
+            rows,
+            images,
+        }))
+    }
+
+    /// Encoding input and querying dimensions never advance render state.
+    #[cfg(feature = "runtime")]
+    pub(crate) fn input_engine(&mut self) -> &mut Terminal {
+        &mut self.terminal
     }
 
     pub fn engine(&mut self) -> &mut Terminal {
+        // Raw frame and image queries can advance the render state.
+        self.previous.clear();
         &mut self.terminal
     }
 }
@@ -191,6 +220,112 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incremental_rows_match_independent_full_frames_across_terminal_transitions() {
+        let mut screen = Screen::new(24, 6, Limits::default()).unwrap();
+        let mut reference = Screen::new(24, 6, Limits::default()).unwrap();
+        let now = Instant::now();
+        let compare = |screen: &mut Screen, reference: &mut Screen| {
+            let actual = screen.viewport(now).unwrap().unwrap();
+            let mut full = Viewport::from(&reference.terminal.copy_frame().unwrap());
+            full.images = reference.terminal.frame_images().unwrap();
+            assert_eq!(actual, full);
+            assert_eq!(screen.previous.len(), actual.rows.len());
+            actual
+        };
+        let mut previous: Option<Viewport> = None;
+        for (index, bytes) in [
+            "left\r\n\x1b[32mgreen\x1b[0m\r\nwide 界\r\nlast",
+            "\rupdate",
+            "\x1b[2;1H\x1b[1;41mgreen\x1b[0m",
+            "\x1b[?25l\x1b[6;1H",
+            "a\r\nb\r\nc\r\nd\r\n",
+            "\x1b[2;5r\x1b[5;1H\r\nregion\x1b[r",
+            "\x1b[?1049halt\r\ntext",
+            "\x1b[2J\x1b[H界e\u{301}",
+            "\x1b[?1049l",
+            "\x1b]4;2;rgb:ff/40/10\x07\x1b[32mtest",
+            "\x1b[?25h\x1b[0m\x1b[H",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for target in [&mut screen, &mut reference] {
+                target.ingest(bytes.as_bytes(), now).unwrap();
+            }
+            let next = compare(&mut screen, &mut reference);
+            if index == 1 {
+                let prior = previous.as_ref().unwrap();
+                assert!(Arc::ptr_eq(&prior.rows[0], &next.rows[0]));
+                assert!(!Arc::ptr_eq(&prior.rows[3], &next.rows[3]));
+            }
+            previous = Some(next);
+        }
+        for delta in [-3, 3] {
+            screen.scroll(delta, false).unwrap();
+            reference.scroll(delta, false).unwrap();
+            compare(&mut screen, &mut reference);
+        }
+        for (cols, lines) in [(10, 4), (80, 24), (24, 6)] {
+            for target in [&mut screen, &mut reference] {
+                target.resize(cols, lines, 9, 18).unwrap();
+            }
+            compare(&mut screen, &mut reference);
+        }
+        // A caller can consume dirty flags using a raw engine query.
+        screen.ingest(b"changed", now).unwrap();
+        reference.ingest(b"changed", now).unwrap();
+        let _ = screen.engine().frame().unwrap();
+        compare(&mut screen, &mut reference);
+    }
+
+    #[test]
+    #[ignore = "diagnostic samples, explicitly run by the native workflows"]
+    fn sample_viewport_updates() {
+        const FRAMES: usize = 64;
+        let initial = vec!["a".repeat(100); 40].join("\r\n");
+        for workload in ["prompt", "scroll"] {
+            let input: Vec<_> = (0..FRAMES)
+                .map(|step| {
+                    if workload == "prompt" {
+                        format!("\r> {step:02}")
+                    } else {
+                        format!("\r\n{step:02} {}", "x".repeat(96))
+                    }
+                })
+                .collect();
+            for round in 0..5 {
+                let mut expected = None;
+                for incremental in [round % 2 == 0, round % 2 != 0] {
+                    let mut screen = Screen::new(120, 40, Limits::default()).unwrap();
+                    let now = Instant::now();
+                    screen.ingest(initial.as_bytes(), now).unwrap();
+                    let mut frame = screen.viewport(now).unwrap().unwrap();
+                    let start = Instant::now();
+                    for edit in &input {
+                        screen.ingest(edit.as_bytes(), now).unwrap();
+                        frame = if incremental {
+                            screen.viewport(now).unwrap().unwrap()
+                        } else {
+                            let mut full = Viewport::from(&screen.terminal.copy_frame().unwrap());
+                            full.images = screen.terminal.frame_images().unwrap();
+                            full
+                        };
+                        std::hint::black_box(&frame);
+                    }
+                    let micros = start.elapsed().as_micros();
+                    println!(
+                        "VT 120x40 workload={workload} round={round} incremental={incremental} frames={FRAMES} total_us={micros}"
+                    );
+                    if let Some(previous) = expected {
+                        assert_eq!(previous, frame);
+                    }
+                    expected = Some(frame);
+                }
+            }
+        }
+    }
 
     #[test]
     fn repeated_find_cycles_into_history_and_back_to_the_newest_match() {

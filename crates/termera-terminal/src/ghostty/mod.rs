@@ -151,6 +151,8 @@ impl Cell {
     }
 }
 
+pub(crate) type RenderedRows<T> = (State, Vec<([u64; 2], T)>);
+
 pub struct Frame {
     state: State,
     cells: Vec<Cell>,
@@ -340,6 +342,52 @@ impl Terminal {
         status(unsafe {
             ffi::termera_vt_frame(self.handle.as_ptr(), cells.as_mut_ptr(), cells.len())
         })?;
+        self.viewport_cursor(&mut state)?;
+        Ok(Frame { state, cells })
+    }
+
+    /// Decode only rows missing from the immediately previous render state.
+    /// The opaque identity is scoped to this terminal and both words matter.
+    pub(crate) fn render_rows<T>(
+        &mut self,
+        mut reuse: impl FnMut([u64; 2]) -> Option<T>,
+        mut decode: impl FnMut(&[Cell]) -> T,
+    ) -> Result<RenderedRows<T>, Error> {
+        let mut state = self.state()?;
+        check_dimensions(state.cols, state.rows, 1, 1)?;
+        let mut full = true;
+        // SAFETY: The handle and its iterator are exclusive for the whole loop.
+        status(unsafe { ffi::termera_vt_begin_rows(self.handle.as_ptr(), &mut full) })?;
+        let mut cells = Vec::new();
+        let mut rows = Vec::with_capacity(usize::from(state.rows));
+        for _ in 0..state.rows {
+            let mut id = [0; 2];
+            let mut dirty = true;
+            // SAFETY: C writes two u64 words and one bool, and rejects a missing row.
+            status(unsafe {
+                ffi::termera_vt_next_row(self.handle.as_ptr(), id.as_mut_ptr(), &mut dirty)
+            })?;
+            if !full
+                && !dirty
+                && id != [0; 2]
+                && let Some(row) = reuse(id)
+            {
+                rows.push((id, row));
+                continue;
+            }
+            cells.resize(usize::from(state.cols), Cell::default());
+            // SAFETY: The bridge checks capacity and fills all fields consumed by
+            // Cell accessors. Only the first count codepoints are meaningful.
+            status(unsafe {
+                ffi::termera_vt_copy_row(self.handle.as_ptr(), cells.as_mut_ptr(), cells.len())
+            })?;
+            rows.push((id, decode(&cells)));
+        }
+        self.viewport_cursor(&mut state)?;
+        Ok((state, rows))
+    }
+
+    fn viewport_cursor(&mut self, state: &mut State) -> Result<(), Error> {
         let mut viewport_cursor = false;
         // SAFETY: The render state is current and the pointers refer to writable scalars.
         status(unsafe {
@@ -351,7 +399,7 @@ impl Terminal {
             )
         })?;
         state.cursor_visible &= u8::from(viewport_cursor);
-        Ok(Frame { state, cells })
+        Ok(())
     }
 
     pub fn scroll(&mut self, delta: i32, prompts: bool) -> Result<(), Error> {

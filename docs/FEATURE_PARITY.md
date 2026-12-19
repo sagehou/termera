@@ -58,7 +58,7 @@ P07 exercises saved profiles, capability discovery and session creation with in-
 | Raw TCP | planned | Raw byte stream |
 | Serial | validating | Platform device access and configuration |
 | Local shells | in-progress | PowerShell and CMD on Windows, bash on Unix. Physical desktop checks pending. |
-| VT terminal state and input encoding | in-progress | The pinned Ghostty parser publishes a bounded viewport and Slint displays styled cells. [Terminal runtime](TERMINAL.md) |
+| VT terminal state and input encoding | in-progress | The pinned Ghostty parser publishes a bounded viewport. Unchanged rows are shared across adjacent frames and Slint displays styled cells. [Terminal runtime](TERMINAL.md) |
 | Inline terminal images | in-progress | Kitty RGB/RGBA placement and Slint composition are implemented. Sixel and iTerm2 image rendering remain deferred. [Terminal runtime](TERMINAL.md) |
 | WSL | planned | Windows only |
 | Workspace tabs and arbitrary split panes | in-progress | The Slint shell exercises nested layout, detachment and reattachment with live desktop sessions and deterministic smoke fixtures. [Native shell](NATIVE_SHELL.md). The session runtime verifies lifecycle under detached subscriptions. [Session runtime](SESSION_RUNTIME.md) |

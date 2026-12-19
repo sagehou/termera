@@ -783,7 +783,7 @@ fn prepare_input(
             if can_resize =>
         {
             let current = screen
-                .engine()
+                .input_engine()
                 .state()
                 .map_err(|_| io::ErrorKind::InvalidData)?;
             let changed = (current.cols, current.rows) != (*columns, *rows)
@@ -798,16 +798,20 @@ fn prepare_input(
         _ => None,
     };
     let bytes = match command.event {
-        TerminalInput::Key(key) => screen.engine().key(key),
+        TerminalInput::Key(key) => screen.input_engine().key(key),
         TerminalInput::ModifiedKey { key, control, alt } => {
-            screen.engine().encode_key(key, control, alt)
+            screen.input_engine().encode_key(key, control, alt)
         }
         TerminalInput::Commit(text) => Ok(text.into_bytes()),
-        TerminalInput::Paste(text) => screen.engine().paste(&text),
-        TerminalInput::Focus(active) => screen.engine().focus(active),
+        TerminalInput::Paste(text) => screen.input_engine().paste(&text),
+        TerminalInput::Focus(active) => screen.input_engine().focus(active),
         TerminalInput::Interrupt => Ok(vec![3]),
-        TerminalInput::MousePress { x, y } => screen.engine().mouse_press(x, y, width, height),
-        TerminalInput::MouseButton(event) => screen.engine().mouse_button(event, width, height),
+        TerminalInput::MousePress { x, y } => {
+            screen.input_engine().mouse_press(x, y, width, height)
+        }
+        TerminalInput::MouseButton(event) => {
+            screen.input_engine().mouse_button(event, width, height)
+        }
         TerminalInput::Resize { columns, rows }
         | TerminalInput::ResizeGrid { columns, rows, .. } => {
             screen.resize(columns, rows, width, height)
