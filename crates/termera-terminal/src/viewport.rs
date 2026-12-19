@@ -41,6 +41,43 @@ pub struct Viewport {
     pub images: Vec<InlineImage>,
 }
 
+// A scrolling viewport invalidates the entire Ghostty render state. Read
+// every such row, but reuse the strings and row models when all displayed
+// attributes still match. A row id by itself never proves equality here.
+fn matches_cells(row: &ViewportRow, cells: &[Cell]) -> bool {
+    let mut runs = row.backgrounds.iter().peekable();
+    let mut glyphs = row.glyphs.iter();
+    for (index, cell) in cells.iter().enumerate() {
+        let x = index as u16;
+        let background = if let Some(run) = runs.peek().filter(|run| run.column <= x) {
+            let color = run.color;
+            if x + 1 == run.column + run.width {
+                runs.next();
+            }
+            Some(color)
+        } else {
+            None
+        };
+        if background != cell.has_background().then_some(cell.background) {
+            return false;
+        }
+        if cell.width > 0 && cell.has_text() {
+            let Some(glyph) = glyphs.next() else {
+                return false;
+            };
+            if glyph.column != x
+                || glyph.width != cell.width
+                || glyph.bold != cell.bold()
+                || glyph.color != cell.foreground
+                || !cell.text_matches(&glyph.text)
+            {
+                return false;
+            }
+        }
+    }
+    glyphs.next().is_none() && runs.next().is_none()
+}
+
 fn decode_row(cells: &[Cell]) -> Arc<ViewportRow> {
     let mut row = ViewportRow::default();
     for (x, cell) in cells.iter().enumerate() {
@@ -191,9 +228,14 @@ impl Screen {
         // An error can occur after consuming dirty flags. Drop the old
         // identities before any fallible operation so a retry fully decodes.
         let mut previous = std::mem::take(&mut self.previous);
-        let (state, rendered) = self
-            .terminal
-            .render_rows(|id| previous.remove(&id), decode_row)?;
+        let (state, rendered) = self.terminal.render_rows(
+            |id| previous.remove(&id),
+            |cells, cached| {
+                cached
+                    .filter(|row| matches_cells(row, cells))
+                    .unwrap_or_else(|| decode_row(cells))
+            },
+        )?;
         let images = self.terminal.frame_images()?;
         previous.clear();
         let rows = rendered
@@ -255,6 +297,24 @@ mod tests {
             assert_eq!(row.backgrounds[0].color, colors.foreground);
             assert!(screen.viewport(now).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn scrolling_reuses_moved_rows_only_after_comparing_fresh_cells() {
+        let now = Instant::now();
+        let mut screen = Screen::new(40, 5, Limits::default()).unwrap();
+        screen
+            .ingest("0\r\n1 界\r\n\x1b[42m2  \x1b[0m\r\n3\r\n4".as_bytes(), now)
+            .unwrap();
+        let before = screen.viewport(now).unwrap().unwrap();
+        screen.ingest(b"\r\n5\x1b[3;1H\x1b[1m3", now).unwrap();
+        let after = screen.viewport(now).unwrap().unwrap();
+        assert!(Arc::ptr_eq(&before.rows[1], &after.rows[0]));
+        assert!(Arc::ptr_eq(&before.rows[2], &after.rows[1]));
+        assert!(!Arc::ptr_eq(&before.rows[3], &after.rows[2]));
+        assert!(after.rows[2].glyphs[0].bold);
+        let expected = Viewport::from(&screen.terminal.copy_frame().unwrap());
+        assert_eq!(after, expected);
     }
 
     #[test]

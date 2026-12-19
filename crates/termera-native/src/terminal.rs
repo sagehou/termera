@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+    sync::Arc,
+};
 
 #[cfg(not(target_os = "android"))]
 use std::{
@@ -291,9 +296,39 @@ fn present(target: &VecModel<TerminalFrame>, previous: Option<&Viewport>, next: 
         target.set_row_data(0, frame(next));
         return;
     };
-    for (index, (before, after)) in old.rows.iter().zip(&next.rows).enumerate() {
-        if !Arc::ptr_eq(before, after) && before != after {
-            current.rows.set_row_data(index, render_row(after));
+    // Cache old positions only for a scroll or multi-row edit. Collect
+    // replacements before mutating the model so both directions are safe.
+    let mut changes = old
+        .rows
+        .iter()
+        .zip(&next.rows)
+        .enumerate()
+        .filter(|(_, (before, after))| !Arc::ptr_eq(before, after) && before != after)
+        .map(|(index, (_, after))| (index, after));
+    if let Some((first, row)) = changes.next() {
+        if let Some(second) = changes.next() {
+            let positions: HashMap<_, _> = old
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(i, previous)| (Arc::as_ptr(previous), i))
+                .collect();
+            let updates: Vec<_> = [(first, row), second]
+                .into_iter()
+                .chain(changes)
+                .map(|(index, after)| {
+                    let rendered = positions
+                        .get(&Arc::as_ptr(after))
+                        .and_then(|&i| current.rows.row_data(i))
+                        .unwrap_or_else(|| render_row(after));
+                    (index, rendered)
+                })
+                .collect();
+            for (index, rendered) in updates {
+                current.rows.set_row_data(index, rendered);
+            }
+        } else {
+            current.rows.set_row_data(first, render_row(row));
         }
     }
     if old.state.cursor_x != next.state.cursor_x
@@ -566,46 +601,56 @@ pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
 fn check_prompt_updates() -> Result<(), Box<dyn StdError>> {
     const FRAMES: usize = 64;
     let now = Instant::now();
-    let mut screen = Screen::new(120, 40, Limits::default())?;
     let line = "a".repeat(100);
-    let content = [line.as_str(); 40].join("\r\n");
-    screen.ingest(content.as_bytes(), now)?;
-    let first = screen.viewport(now)?.ok_or("missing prompt")?;
-    screen.ingest(b"\r> ", now)?;
-    let second = screen.viewport(now)?.ok_or("missing edit")?;
-    let target = VecModel::default();
-    present(&target, None, &first);
-    let rows = target.row_data(0).unwrap().rows;
-    let before: Vec<_> = rows.iter().map(|row| row.glyphs).collect();
-    present(&target, Some(&first), &second);
-    let updated = target.row_data(0).unwrap();
-    let reused = updated
-        .rows
-        .iter()
-        .zip(before)
-        .filter(|(row, old)| row.glyphs == *old)
-        .count();
-    assert_eq!(reused, 39);
-    assert_eq!(visible_text(&updated), visible_text(&frame(&second)));
-    for incremental in [false, true] {
-        let start = Instant::now();
-        for i in 0..FRAMES {
-            let (previous, next) = if i % 2 == 0 {
-                (&second, &first)
-            } else {
-                (&first, &second)
-            };
-            present(&target, incremental.then_some(previous), next);
+    let content = (0..40)
+        .map(|i| format!("{i:02} {line}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    for (workload, input, offset) in [("prompt", "\r> ", 0), ("scroll", "\r\n40", 1)] {
+        let mut screen = Screen::new(120, 40, Limits::default())?;
+        screen.ingest(content.as_bytes(), now)?;
+        let first = screen.viewport(now)?.ok_or("missing initial viewport")?;
+        screen.ingest(input.as_bytes(), now)?;
+        let second = screen.viewport(now)?.ok_or("missing updated viewport")?;
+        let target = VecModel::default();
+        present(&target, None, &first);
+        let previous: Vec<_> = target
+            .row_data(0)
+            .unwrap()
+            .rows
+            .iter()
+            .map(|row| row.glyphs)
+            .collect();
+        present(&target, Some(&first), &second);
+        let updated = target.row_data(0).unwrap();
+        let reused = updated
+            .rows
+            .iter()
+            .zip(previous.into_iter().skip(offset))
+            .filter(|(row, old)| row.glyphs == *old)
+            .count();
+        assert_eq!(reused, 39);
+        assert_eq!(visible_text(&updated), visible_text(&frame(&second)));
+        for incremental in [false, true] {
+            let start = Instant::now();
+            for i in 0..FRAMES {
+                let (previous, next) = if i % 2 == 0 {
+                    (&second, &first)
+                } else {
+                    (&first, &second)
+                };
+                present(&target, incremental.then_some(previous), next);
+            }
+            println!(
+                "Slint {workload} 120x40 incremental={incremental} frames={FRAMES} reused_rows={} total_us={}",
+                if incremental { reused } else { 0 },
+                start.elapsed().as_micros()
+            );
+            assert_eq!(
+                visible_text(&target.row_data(0).unwrap()),
+                visible_text(&frame(&second))
+            );
         }
-        println!(
-            "Slint prompt 120x40 incremental={incremental} frames={FRAMES} reused_rows={} total_us={}",
-            if incremental { reused } else { 0 },
-            start.elapsed().as_micros()
-        );
-        assert_eq!(
-            visible_text(&target.row_data(0).unwrap()),
-            visible_text(&updated)
-        );
     }
     Ok(())
 }
@@ -613,6 +658,34 @@ fn check_prompt_updates() -> Result<(), Box<dyn StdError>> {
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrolling_preserves_slint_models_in_both_directions() {
+        let mut screen = Screen::new(40, 4, Limits::default()).unwrap();
+        let now = Instant::now();
+        screen
+            .ingest("aa\r\nbb\r\ncc界\r\ndd".as_bytes(), now)
+            .unwrap();
+        let before = screen.viewport(now).unwrap().unwrap();
+        let target = VecModel::default();
+        present(&target, None, &before);
+        let rows = target.row_data(0).unwrap().rows;
+        let kept = rows.row_data(2).unwrap().glyphs;
+        screen.ingest(b"\r\nee", now).unwrap();
+        let after = screen.viewport(now).unwrap().unwrap();
+        present(&target, Some(&before), &after);
+        assert!(kept == rows.row_data(1).unwrap().glyphs);
+        assert_eq!(
+            visible_text(&target.row_data(0).unwrap()),
+            "bb\ncc界\ndd\nee"
+        );
+        present(&target, Some(&after), &before);
+        assert!(kept == rows.row_data(2).unwrap().glyphs);
+        assert_eq!(
+            visible_text(&target.row_data(0).unwrap()),
+            "aa\nbb\ncc界\ndd"
+        );
+    }
 
     #[test]
     fn sparse_updates_keep_unchanged_rows_and_rebuild_on_resize() {

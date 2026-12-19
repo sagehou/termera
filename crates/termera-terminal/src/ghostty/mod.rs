@@ -147,6 +147,17 @@ impl Cell {
             .map(|&cp| char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER))
     }
 
+    pub(crate) fn has_text(&self) -> bool {
+        self.count != 0
+    }
+
+    pub(crate) fn text_matches(&self, text: &str) -> bool {
+        if self.count == 1 && self.codepoints[0] < 128 {
+            return text.as_bytes() == [self.codepoints[0] as u8];
+        }
+        self.text().eq(text.chars())
+    }
+
     pub fn truncated(&self) -> bool {
         self.truncated != 0
     }
@@ -370,7 +381,7 @@ impl Terminal {
     pub(crate) fn render_rows<T>(
         &mut self,
         mut reuse: impl FnMut([u64; 2]) -> Option<T>,
-        mut decode: impl FnMut(&[Cell]) -> T,
+        mut decode: impl FnMut(&[Cell], Option<T>) -> T,
     ) -> Result<RenderedRows<T>, Error> {
         let mut state = self.state()?;
         check_dimensions(state.cols, state.rows, 1, 1)?;
@@ -386,10 +397,10 @@ impl Terminal {
             status(unsafe {
                 ffi::termera_vt_next_row(self.handle.as_ptr(), id.as_mut_ptr(), &mut dirty)
             })?;
+            let cached = if id == [0; 2] { None } else { reuse(id) };
             if !full
                 && !dirty
-                && id != [0; 2]
-                && let Some(row) = reuse(id)
+                && let Some(row) = cached
             {
                 rows.push((id, row));
                 continue;
@@ -400,7 +411,7 @@ impl Terminal {
             status(unsafe {
                 ffi::termera_vt_copy_row(self.handle.as_ptr(), cells.as_mut_ptr(), cells.len())
             })?;
-            rows.push((id, decode(&cells)));
+            rows.push((id, decode(&cells, cached)));
         }
         self.viewport_cursor(&mut state)?;
         Ok((state, rows))
