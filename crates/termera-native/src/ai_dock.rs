@@ -2,7 +2,7 @@
 
 //! Text-only desktop AI. The binding is UI identity, never provider context.
 //! Neither this adapter nor a reply has access to the terminal input channel.
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
 
 use super::{
     AiLine, AiTab, Capability, ConnectionTarget, Error, Gui, Owner, SessionId, SessionState, Shell,
@@ -17,6 +17,34 @@ use termera_ai::{
 
 const MAX_CHATS: usize = 12;
 const MAX_MODELS: usize = 16;
+const MAX_DRAFT_BYTES: usize = 4095;
+
+fn editable(value: &str) -> bool {
+    value.len() <= MAX_DRAFT_BYTES
+        && value
+            .chars()
+            .all(|c| c == ' ' || c.is_ascii_graphic() || c.is_alphanumeric())
+}
+
+// Accept exactly one complete, labelled, single-line block. Keep the original
+// text intact. Never strip control codes or reconstruct commands from prose.
+fn suggestion(reply: &str) -> Option<&str> {
+    let mut fences = reply
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.trim_start().starts_with("```"));
+    let (start, opening) = fences.next()?;
+    if !matches!(
+        opening,
+        "```sh" | "```bash" | "```zsh" | "```shell" | "```powershell" | "```pwsh"
+    ) || fences.next()? != (start + 2, "```")
+        || fences.next().is_some()
+    {
+        return None;
+    }
+    let line = reply.lines().nth(start + 1)?;
+    (!line.trim().is_empty() && editable(line) && !contains_secret(line)).then_some(line)
+}
 
 fn profiles(endpoint: &str, names: &str) -> Vec<ProviderProfile> {
     // Accept a numeric loopback origin only. No credentials, redirects or DNS.
@@ -119,6 +147,7 @@ pub(super) struct Workbench {
     runtime: tokio::runtime::Handle,
     profiles: Vec<ProviderProfile>,
     chats: Vec<Chat>,
+    commands: BTreeMap<SessionId, String>,
     selected: usize,
     serial: u64,
 }
@@ -133,8 +162,31 @@ impl Workbench {
             runtime,
             profiles,
             chats: Vec::new(),
+            commands: BTreeMap::new(),
             selected: 0,
             serial: 0,
+        }
+    }
+
+    #[cfg(feature = "terminal")]
+    pub(super) fn disconnected(&mut self, session: SessionId) {
+        self.commands.remove(&session);
+    }
+
+    fn stage(&mut self, current: SessionId, index: usize, body: &str) {
+        let Some(chat) = self.chats.get(self.selected) else {
+            return;
+        };
+        if chat.session != current || chat.pending.is_some() || self.commands.contains_key(&current)
+        {
+            return;
+        }
+        if let Some(message) = chat.conversation.messages().get(index)
+            && message.role() == Role::Assistant
+            && message.text() == body
+            && let Some(text) = suggestion(message.text())
+        {
+            self.commands.insert(current, text.to_owned());
         }
     }
 
@@ -294,11 +346,14 @@ fn create(shell: &mut Shell, window: &ShellWindow) {
 pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     let ai = &shell.ai;
     window.set_ai_config_locked(ai.locked());
+    let current = active(shell, window);
+    let command = current.and_then(|id| ai.commands.get(&id));
+    window.set_command_draft_open(command.is_some());
+    window.set_command_draft(command.map_or("", String::as_str).into());
     if !window.get_ai_dock_open() {
         return;
     }
     let selected = ai.chats.get(ai.selected);
-    let current = active(shell, window);
     let fallback = shell.message("web-ai-new");
     window.set_ai_tabs(model(ai.chats.iter().enumerate().map(|(idx, chat)| {
         AiTab {
@@ -317,6 +372,7 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     let messages = selected.map_or(&[][..], |chat| chat.conversation.messages());
     window.set_ai_lines(model(messages.iter().map(|m| AiLine {
         user: m.role() == Role::User,
+        can_stage: m.role() == Role::Assistant && suggestion(m.text()).is_some(),
         body: m.text().into(),
     })));
     window.set_ai_reply(messages.last().map_or("", |m| m.text()).into());
@@ -456,6 +512,49 @@ pub(super) fn bind(window: &ShellWindow, state: &Gui) {
             chat.model = index as usize;
         }
     });
+    action!(on_ai_stage, |w, s, index, body| {
+        if w.get_desktop_tools()
+            && w.get_ai_dock_open()
+            && !w.get_commands_open()
+            && let Some(id) = active(s, &w)
+        {
+            s.ai.stage(id, index as usize, body.as_str());
+        }
+    });
+    action!(on_command_discard, |w, s, pane| {
+        if w.get_active_pane_id() == pane
+            && let Some(id) = active(s, &w)
+        {
+            s.ai.commands.remove(&id);
+        }
+    });
+    action!(on_command_copy, |w, s, pane| {
+        if w.get_active_pane_id() == pane
+            && !w.get_commands_open()
+            && let Some(id) = active(s, &w)
+            && let Some(value) = s.ai.commands.get(&id)
+            && !value.trim().is_empty()
+            && value == w.get_command_draft().as_str()
+        {
+            w.invoke_copy_text(value.as_str().into());
+        }
+    });
+    let gui = state.clone();
+    let weak = window.as_weak();
+    window.on_command_edit(move |pane, text| {
+        let Some(window) = weak.upgrade() else { return };
+        let mut shell = gui.borrow_mut();
+        if window.get_active_pane_id() == pane
+            && let Some(id) = active(&shell, &window)
+            && let Some(draft) = shell.ai.commands.get_mut(&id)
+        {
+            if editable(text.as_str()) {
+                *draft = text.to_string();
+            } else {
+                window.set_command_draft(draft.as_str().into());
+            }
+        }
+    });
     action!(on_ai_jump, |w, s| {
         if let Some(chat) = s.ai.chats.get(s.ai.selected)
             && live(s, chat.session)
@@ -563,6 +662,53 @@ mod tests {
         assert!(!ai.configure(other, "two"));
         assert_eq!(ai.profiles[0].endpoint(), base);
         assert_eq!(ai.profiles[0].model(), "one");
+    }
+
+    #[test]
+    fn only_one_complete_shell_block_can_be_staged() {
+        assert_eq!(
+            suggestion("Note\r\n```bash\r\necho 中文\r\n```\r\n"),
+            Some("echo 中文")
+        );
+        for reply in [
+            "ls",
+            "```js\nls\n```",
+            "```sh\nls",
+            "```sh\nls\nid\n```",
+            "```sh\nls\n```\n```sh\nid\n```",
+            "```pwsh\n \n```",
+            "```sh\nx\x1by\n```",
+            "```bash\nx\u{202e}y\n```",
+            "```sh\nx\u{2028}y\n```",
+        ] {
+            assert!(suggestion(reply).is_none());
+        }
+        assert!(!editable(&"a".repeat(MAX_DRAFT_BYTES + 1)));
+    }
+
+    #[tokio::test]
+    async fn stage_checks_session_message_author_and_existing_draft() {
+        let mut ai = Workbench::new(tokio::runtime::Handle::current());
+        let mut a = chat(1);
+        let b = chat(2);
+        let id = a.session;
+        let body = "```sh\nprintf example\n```";
+        a.conversation.push_user(body).unwrap();
+        a.conversation.push_assistant(body, Vec::new()).unwrap();
+        ai.insert(a);
+        ai.stage(b.session, 1, body);
+        ai.stage(id, 0, body);
+        ai.stage(id, 1, "different");
+        assert!(ai.commands.is_empty());
+        ai.stage(id, 1, body);
+        assert_eq!(ai.commands[&id], "printf example");
+        ai.commands.get_mut(&id).unwrap().clear();
+        ai.stage(id, 1, body);
+        assert!(ai.commands[&id].is_empty());
+        ai.insert(b);
+        ai.stage(id, 1, body);
+        assert_eq!(ai.commands.len(), 1);
+        assert!(ai.chats.iter().all(|chat| chat.draft.is_empty()));
     }
 
     #[test]

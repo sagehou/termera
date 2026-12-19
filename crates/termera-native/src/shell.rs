@@ -318,6 +318,10 @@ impl Shell {
             cancel: message("shell-cancel"),
             close: message("native-ai-hide"),
             jump: message("native-ai-jump"),
+            stage: message("web-ai-draft"),
+            draft: message("native-command-draft"),
+            copy: message("native-command-copy"),
+            discard: message("files-preview-discard"),
             user: message("web-ai-you"),
             history: message("native-ai-history"),
             privacy: message("web-ai-privacy"),
@@ -1261,6 +1265,13 @@ fn observe_terminal_session(window: &ShellWindow, state: &Gui, id: SessionId) {
             let (Some(window), Some(state)) = (weak_window.upgrade(), weak_state.upgrade()) else {
                 return;
             };
+            #[cfg(not(target_os = "android"))]
+            if matches!(
+                terminal_state,
+                SessionState::Failed(_) | SessionState::Closed
+            ) {
+                state.borrow_mut().ai.disconnected(id);
+            }
             state.borrow().render_workspace(&window);
             drop(state);
             drop(window);

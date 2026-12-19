@@ -165,3 +165,5 @@ python3 -B -m unittest discover -s tools -p 'test_*.py'
 ```
 
 `.github/workflows/ai.yml` runs the AI suite on Linux, Windows and macOS and re-runs the dependency-boundary check. `.github/workflows/ci.yml` runs the workspace suite, including the `termera-server` assistant tests, and `.github/workflows/web-service.yml` builds the server with `web-proof` and `web-service`. Acceptance evidence is attached to the draft pull request for #16.
+
+The [desktop draft action](NATIVE_SHELL.md#desktop-ai-chat) checks the selected conversation, assistant message and current live SSH session before staging a single-line suggestion. The editor can copy a draft explicitly. It has no terminal write capability or model context attachment.

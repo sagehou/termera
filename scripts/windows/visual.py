@@ -55,7 +55,7 @@ class VisualAiHandler(BaseHTTPRequestHandler):
                 raise ValueError("expected a text-only prompt")
             matches = [
                 (token, reply) for token, reply in (
-                    ("VERIFY-CHAT-A", "这是独立的生产会话。当前只收到你输入的问题，未读取终端输出。 CHAT-A-ONLY"),
+                    ("VERIFY-CHAT-A", "可先检查当前目录。 CHAT-A-ONLY\n```sh\nprintf DRAFT-ONLY\n```"),
                     ("VERIFY-CHAT-B", "预发会话是独立连接。 CHAT-B-ONLY"),
                 ) if token in prompt
             ]

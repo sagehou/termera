@@ -5,8 +5,9 @@ import { AppButton, AppIcon } from "controls.slint";
 import { Theme } from "tokens.slint";
 
 export struct AiTab { index: int, title: string, target: string }
-export struct AiLine { user: bool, body: string }
+export struct AiLine { user: bool, body: string, can-stage: bool }
 export struct AiStrings {
+    stage: string, draft: string, copy: string, discard: string,
     title: string, new-chat: string, close-chat: string, confirm: string,
     cancel: string, close: string, jump: string, user: string, history: string,
     gateway: string, address: string, names: string, apply: string,
@@ -96,6 +97,8 @@ export component AiDock inherits Rectangle {
     in property <bool> can-new;
     in property <bool> live;
     in property <bool> mismatch;
+    in property <bool> draft-open;
+    callback stage(int, string);
     in property <string> target;
     in property <string> notice;
     in-out property <string> draft;
@@ -228,7 +231,7 @@ export component AiDock inherits Rectangle {
                     padding: 12px;
                     alignment: start;
                     spacing: 13px;
-                    for line in root.lines: VerticalLayout {
+                    for line[index] in root.lines: VerticalLayout {
                         spacing: 5px;
                         Text { text: line.user ? root.labels.user : "Termera AI"; font-weight: 600; font-size: Theme.font-body-small; color: Theme.subtle; }
                         Rectangle {
@@ -245,6 +248,15 @@ export component AiDock inherits Rectangle {
                                     font-size: Theme.font-body;
                                     color: Theme.foreground;
                                 }
+                            }
+                        }
+                        if line.can-stage && root.live && !root.mismatch && !root.draft-open: HorizontalLayout {
+                            alignment: start;
+                            AppButton {
+                                text: root.labels.stage;
+                                icon: "terminal";
+                                enabled: !root.waiting && root.closing < 0;
+                                clicked => { root.stage(index, line.body); }
                             }
                         }
                     }

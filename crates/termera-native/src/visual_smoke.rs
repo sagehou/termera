@@ -674,9 +674,32 @@ async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>>
     window.invoke_ai_edit("请核对生产连接状态 VERIFY-CHAT-A".into());
     window.invoke_ai_send();
     wait_for_ai_reply(window, "CHAT-A-ONLY").await?;
+    let reply = window.get_ai_reply();
+    let original_pane = window.get_active_pane_id();
+    let stage = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+        window,
+        window.get_ai_labels().stage.as_str(),
+    )
+    .next()
+    .ok_or("missing terminal draft action")?;
+    stage.invoke_accessible_default_action();
+    if window.get_command_draft() != "printf DRAFT-ONLY" {
+        return Err("the suggestion did not enter the bound terminal draft".into());
+    }
+    window.set_command_draft("printf EDITED-ONLY".into());
+    window.invoke_command_edit(original_pane, window.get_command_draft());
+    window.invoke_ai_stage(1, reply.clone());
+    if window.get_command_draft() != "printf EDITED-ONLY" {
+        return Err("an existing terminal draft was overwritten".into());
+    }
     window.invoke_ai_edit("先保留这条草稿".into());
     window.invoke_tab_selected(1);
     verify_workspace_host(window, "atlas-staging")?;
+    window.invoke_ai_stage(1, reply);
+    window.invoke_command_discard(original_pane);
+    if !window.get_command_draft().is_empty() {
+        return Err("the production draft reached the staging session".into());
+    }
     if !window.get_ai_target().contains("atlas-prod") {
         return Err("switching the terminal silently rebound the existing AI chat".into());
     }
@@ -702,6 +725,16 @@ async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>>
         || window.get_ai_reply().contains("CHAT-B-ONLY")
     {
         return Err("returning to the first AI chat lost its target, draft, or reply".into());
+    }
+    if window.get_command_draft() != "printf EDITED-ONLY"
+        || assert_output(window, "DRAFT-ONLY").is_ok()
+        || assert_output(window, "EDITED-ONLY").is_ok()
+    {
+        return Err("draft was lost or sent to the SSH echo fixture".into());
+    }
+    window.invoke_command_discard(original_pane);
+    if !window.get_command_draft().is_empty() {
+        return Err("draft not discarded".into());
     }
     window.invoke_ai_edit("".into());
     window.invoke_ai_toggle();

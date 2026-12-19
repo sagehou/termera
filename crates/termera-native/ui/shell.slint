@@ -582,6 +582,12 @@ export component ShellWindow inherits Window {
     callback ai-send();
     callback ai-edit(string);
     callback ai-jump();
+    callback ai-stage(int, string);
+    in-out property <string> command-draft;
+    in property <bool> command-draft-open;
+    callback command-edit(int, string);
+    callback command-copy(int);
+    callback command-discard(int);
     in-out property <bool> files-dock-open: false;
     in-out property <bool> transfer-dock-open: false;
     out property <bool> desktop-tools: root.width >= 1000px && !root.touch-platform
@@ -2321,6 +2327,37 @@ export component ShellWindow inherits Window {
                                             clicked => { root.terminal-link = ""; }
                                         }
                                     }
+                                    if item.active && item.state-label.is-empty && root.command-draft-open && root.desktop-tools: Rectangle {
+                                        height: 46px;
+                                        background: Theme.panel;
+                                        HorizontalLayout {
+                                            padding: 6px;
+                                            spacing: 4px;
+                                            LineEdit {
+                                                min-width: 0px;
+                                                horizontal-stretch: 1;
+                                                text <=> root.command-draft;
+                                                placeholder-text: root.ai-labels.draft;
+                                                accessible-label: root.ai-labels.draft;
+                                                enabled: !root.commands-open;
+                                                edited(value) => { root.command-edit(item.id, value); }
+                                            }
+                                            AppButton {
+                                                icon: "copy";
+                                                text: parent.width >= 480px ? root.ai-labels.copy : "";
+                                                accessible-name: root.ai-labels.copy;
+                                                enabled: !root.commands-open && !root.command-draft.is-empty;
+                                                clicked => { root.command-copy(item.id); }
+                                            }
+                                            AppButton {
+                                                icon: "close";
+                                                ghost: true;
+                                                accessible-name: root.ai-labels.discard;
+                                                enabled: !root.commands-open;
+                                                clicked => { root.command-discard(item.id); }
+                                            }
+                                        }
+                                    }
                                     if item.terminal-frames.length > 0: TerminalPaneInput {
                                         unified-footer: root.unified-terminal-footer;
                                         session-label: item.title;
@@ -2734,6 +2771,8 @@ export component ShellWindow inherits Window {
                         waiting: root.ai-waiting;
                         live: root.ai-live;
                         mismatch: root.ai-mismatch;
+                        draft-open: root.command-draft-open;
+                        stage(index, body) => { root.ai-stage(index, body); }
                         can-new: root.ai-can-new;
                         draft <=> root.ai-draft;
                         notice: root.ai-notice;
