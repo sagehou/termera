@@ -13,6 +13,13 @@ import { FilesPreview, FilesPreviewStrings } from "files-preview.slint";
 export { FileRow, FileSelectionAction, FileStrings, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesRemoteStrings } from "files.slint";
 export { FilesPreviewStrings } from "files-preview.slint";
 
+export struct TransferRow {
+    ticket: int,
+    path: string,
+    review: bool,
+    action: string,
+}
+
 export struct ShellStrings {
     commands: string,
     search-commands: string,
@@ -554,6 +561,8 @@ export component ShellWindow inherits Window {
     in property <string> files-change-folder;
     in property <string> files-folder-path;
     in property <string> files-copy-label;
+    in-out property <[TransferRow]> transfer-rows;
+    callback transfer-action(int, bool);
     in property <string> files-queue-label;
     in property <string> files-clear-queue-label;
     in property <string> files-retry-label;
@@ -3147,7 +3156,36 @@ export component ShellWindow inherits Window {
                                     enabled: root.files-notice-interactive;
                                     clicked => { root.trigger-files-discard-partial(); }
                                 }
-                                if !root.files-copying && root.files-queue-label.is-empty && !root.files-notice-has-actions && !root.files-notice-error: VerticalLayout {
+                                if root.transfer-rows.length > 0: ListView {
+                                    min-height: 0px;
+                                    vertical-stretch: 1;
+                                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                                    for job in root.transfer-rows: Rectangle {
+                                        height: 52px;
+                                        background: job.review ? Theme.warning-muted : Theme.panel;
+                                        border-radius: Theme.radius;
+                                        HorizontalLayout {
+                                            spacing: Theme.space-3;
+                                            padding: Theme.space-3;
+                                            Text {
+                                                text: job.path;
+                                                color: Theme.foreground;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                font-size: Theme.font-body;
+                                                min-width: 0px;
+                                                overflow: elide;
+                                            }
+                                            AppButton {
+                                                text: job.action;
+                                                accessible-name: job.action + " " + job.path;
+                                                enabled: root.files-notice-interactive;
+                                                clicked => { root.transfer-action(job.ticket, job.review); }
+                                            }
+                                        }
+                                    }
+                                }
+                                if !root.files-copying && root.transfer-rows.length == 0 && root.files-queue-label.is-empty && !root.files-notice-has-actions && !root.files-notice-error: VerticalLayout {
                                     spacing: Theme.space-3;
                                     Text {
                                         text: root.text.transfer-empty;

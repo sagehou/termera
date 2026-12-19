@@ -130,11 +130,11 @@ Folder creation, single-entry rename, confirmed delete, copy into the remote pan
 
 ## Resuming an interrupted transfer
 
-The desktop queue can keep the last interrupted transfer's confirmed bytes. On retry, local copies and SFTP downloads compare those bytes with the source through bounded reads and then append the suffix to the existing staging file. An SFTP download reads the prefix again over the connection to verify it. A different source length or prefix invalidates the checkpoint. The complete file is published at a vacant name by the same hard-link operation as a new transfer.
+The desktop queue retains confirmed bytes for each resumable interruption. Active, waiting and interrupted transfers share a limit of 17 jobs. The Transfers dock uses job identifiers so a late removal cannot affect a different job that has taken the same row. On retry, local copies and SFTP downloads compare those bytes with the source through bounded reads and then append the suffix to the existing staging file. An SFTP download reads the prefix again over the connection to verify it. A different source length or prefix invalidates the checkpoint. The complete file is published at a vacant name by the same hard-link operation as a new transfer.
 
 For uploads, OpenSSH `copy-data` version 1 lets a fresh SFTP session copy the acknowledged prefix into a new exclusive staging file. Termera compares that prefix with the source before sending new chunks. It keeps the old staging file until the copied prefix has been checked. Uploads still require `hardlink@openssh.com` for publication. Servers without `copy-data` can retry the upload from byte zero. [OpenSSH protocol](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/PROTOCOL)
 
-Checkpoints live with the running queue and its provider. **Discard partial** releases the retained file. A subsequent queue failure can replace the retained transfer, and disconnecting drops the checkpoint for that SFTP connection. A remote interruption can leave a private staging file if the server is unreachable during cleanup. [Native file workspace](NATIVE_SHELL.md#files)
+Checkpoints live with the running queue and its provider. **Discard partial** releases the retained file. Later failures have their own entries. Disconnecting removes the checkpoints for that SFTP connection, and mounting a different local root releases prior checkpoints. A remote interruption can leave a private staging file if the server is unreachable during cleanup. [Native file workspace](NATIVE_SHELL.md#files)
 
 ## Text preview and copies
 
