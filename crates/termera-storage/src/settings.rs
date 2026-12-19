@@ -89,6 +89,9 @@ pub(crate) fn remove_settings(db: &Connection, owner: Owner) -> Result<(), Error
 pub struct TerminalPreferences {
     pub font_px: u8,
     pub history_lines: u16,
+    /// 0 is underline, 1 is bar, 2 is block. Stable local schema values.
+    pub cursor_shape: u8,
+    pub cursor_blink: bool,
 }
 
 impl Default for TerminalPreferences {
@@ -96,6 +99,8 @@ impl Default for TerminalPreferences {
         Self {
             font_px: 14,
             history_lines: 500,
+            cursor_shape: 0,
+            cursor_blink: false,
         }
     }
 }
@@ -105,7 +110,10 @@ impl TerminalPreferences {
     pub const FONTS: std::ops::RangeInclusive<u8> = 11..=22;
 
     pub fn validate(self) -> Result<Self, Error> {
-        if Self::FONTS.contains(&self.font_px) && Self::HISTORY.contains(&self.history_lines) {
+        if Self::FONTS.contains(&self.font_px)
+            && Self::HISTORY.contains(&self.history_lines)
+            && self.cursor_shape <= 2
+        {
             Ok(self)
         } else {
             Err(Error::InvalidInput)
@@ -120,13 +128,15 @@ impl SqliteStore {
     ) -> Result<TerminalPreferences, Error> {
         self.read(request, |db, owner| {
             db.query_row(
-                "SELECT font_px, history_lines FROM terminal_preferences
+                "SELECT font_px, history_lines, cursor_shape, cursor_blink FROM terminal_preferences
                  WHERE tenant = ?1 AND user = ?2",
                 params![owner.tenant_id.to_string(), owner.user_id.to_string()],
                 |row| {
                     Ok(TerminalPreferences {
                         font_px: row.get(0)?,
                         history_lines: row.get(1)?,
+                        cursor_shape: row.get(2)?,
+                        cursor_blink: row.get(3)?,
                     })
                 },
             )
@@ -146,14 +156,17 @@ impl SqliteStore {
         preferences.validate()?;
         self.write(request, move |db, owner| {
             db.execute(
-                "INSERT INTO terminal_preferences (tenant, user, font_px, history_lines)
-                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT (tenant, user) DO UPDATE SET
-                 font_px = excluded.font_px, history_lines = excluded.history_lines",
+                "INSERT INTO terminal_preferences (tenant, user, font_px, history_lines, cursor_shape, cursor_blink)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (tenant, user) DO UPDATE SET
+                 font_px = excluded.font_px, history_lines = excluded.history_lines,
+                 cursor_shape = excluded.cursor_shape, cursor_blink = excluded.cursor_blink",
                 params![
                     owner.tenant_id.to_string(),
                     owner.user_id.to_string(),
                     preferences.font_px,
-                    preferences.history_lines
+                    preferences.history_lines,
+                    preferences.cursor_shape,
+                    preferences.cursor_blink
                 ],
             )
             .map(|_| ())

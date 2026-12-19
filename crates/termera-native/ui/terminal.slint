@@ -56,7 +56,27 @@ component PlacedImage inherits Image {
     image-fit: fill;
 }
 
+export component TerminalCursor inherits Rectangle {
+    in property <length> cell-width;
+    in property <length> cell-height;
+    in property <int> shape;
+    in property <bool> blink;
+    in property <bool> desktop;
+    private property <bool> dim: false;
+    width: root.shape == 1 ? 2px : root.cell-width;
+    height: root.shape == 0 ? 2px : root.cell-height;
+    background: root.desktop ? Theme.workspace-cursor : Theme.terminal-cursor;
+    opacity: root.blink && root.dim ? 0 : root.shape == 2 ? 0.55 : 1;
+    Timer {
+        running: root.blink;
+        interval: 550ms;
+        triggered => { root.dim = !root.dim; }
+    }
+}
+
 export component TerminalViewport inherits Rectangle {
+    in property <int> cursor-shape;
+    in property <bool> cursor-blink;
     in property <TerminalFrame> frame;
     in property <length> cell-width: 9px;
     in property <length> cell-height: 18px;
@@ -119,12 +139,14 @@ export component TerminalViewport inherits Rectangle {
         cell-height: root.cell-height;
     }
 
-    if root.frame.cursor-visible: Rectangle {
+    if root.frame.cursor-visible: TerminalCursor {
         x: root.frame.cursor-column * root.cell-width;
-        y: (root.frame.cursor-row + 1) * root.cell-height - 2px;
-        width: root.cell-width;
-        height: 2px;
-        background: root.desktop ? Theme.workspace-cursor : Theme.terminal-cursor;
+        y: (root.frame.cursor-row + 1) * root.cell-height - self.height;
+        cell-width: root.cell-width;
+        cell-height: root.cell-height;
+        desktop: root.desktop;
+        shape: root.cursor-shape;
+        blink: root.cursor-blink;
     }
 }
 

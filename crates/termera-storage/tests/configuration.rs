@@ -361,12 +361,18 @@ async fn native_terminal_preferences_are_bounded_local_and_owner_scoped() {
     let prefs = TerminalPreferences {
         font_px: 18,
         history_lines: 1500,
+        cursor_shape: 2,
+        cursor_blink: true,
     };
     store
         .save_terminal_preferences(request(), prefs)
         .await
         .unwrap();
     for invalid in [
+        TerminalPreferences {
+            cursor_shape: 3,
+            ..prefs
+        },
         TerminalPreferences {
             font_px: 23,
             ..prefs

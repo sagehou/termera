@@ -44,7 +44,7 @@ Configuration archive version 2 adds an optional `settings` object to the profil
 
 ## Clients
 
-Desktop builds with a terminal provide a Terminal section with a type sample, font size (11–22 px, default 14) and history for new transports (300, 500, 1500 or 5000 lines, default 500). The byte cap of 1 MiB still applies. Font changes reflow visible panes on return to the workspace. Reset restores both defaults. These preferences are stored separately per local owner, excluded from portable archives and sync, and independent of the browser preferences.
+Desktop and Android builds with a terminal provide a Terminal section with a live preview, cursor shape (underline, bar or block), optional blink, font size (11–22 px, default 14) and history for new transports (300, 500, 1500 or 5000 lines, default 500). The byte cap of 1 MiB still applies. Font changes reflow visible panes on return to the workspace. A steady underline is the default. Blinking runs only in the preview or while an active pane captures input with a visible cursor. Reset restores all four defaults. These preferences are stored separately per local owner, excluded from portable archives and sync, and independent of the browser preferences.
 
 [Gateway and models](NATIVE_SHELL.md#desktop-ai-chat) applies a numeric IPv4 loopback OpenAI-compatible endpoint for this desktop run. Both startup environment values and manual edits require the whole model list to validate. Duplicate IDs, invalid entries and lists over 16 are rejected. No configuration is written to disk or synced. A fresh start uses the environment again.
 

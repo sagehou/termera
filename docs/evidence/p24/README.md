@@ -4,7 +4,7 @@
 
 ## Android candidate checks
 
-At `afec45f` the [x86_64 emulator](https://github.com/sagehou/termera/actions/runs/50491806551/job/155795863271) passed SSH cancellation, Chinese VT output, reconnect with a fresh prompt, changed-key rejection and scoped local Files. The [ARM64 build](https://github.com/sagehou/termera/actions/runs/50491806592/job/155795863445) packaged a debug APK. At `789c2b6` the [emulator with OpenSSH](https://github.com/sagehou/termera/actions/runs/50492662037/job/155798530496) also verified download cancellation and retry, duplicate upload rejection, byte identity in both directions and no residual staging files in the fixture directory. Physical IME, power, network handoff and device recovery remain open.
+At `afec45f` the [x86_64 emulator](https://github.com/sagehou/termera/actions/runs/50491806551/job/155795863271) passed SSH cancellation, Chinese VT output, reconnect with a fresh prompt, changed-key rejection and scoped local Files. The [ARM64 build](https://github.com/sagehou/termera/actions/runs/50491806592/job/155795863445) packaged a debug APK. At `789c2b6` the [emulator with OpenSSH](https://github.com/sagehou/termera/actions/runs/50492662037/job/155798530496) also verified download cancellation and retry, duplicate upload rejection, byte identity in both directions and no residual staging files in the fixture directory. The [ARM64 APK](https://github.com/sagehou/termera/actions/runs/50492662008/job/155798530232) built on the same revision. Physical IME, power, network handoff and device recovery remain open.
 
 ## Baseline and reconciliation
 

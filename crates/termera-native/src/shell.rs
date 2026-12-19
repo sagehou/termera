@@ -378,6 +378,8 @@ impl Shell {
             terminal_settings: message("web-settings-terminal"),
             terminal_font: message("web-terminal-font"),
             terminal_history: message("native-history-new"),
+            cursor_shape: message("web-terminal-cursor-style"),
+            cursor_blink: message("web-terminal-cursor-blink"),
             terminal_reset: message("web-terminal-reset"),
             no_connections: message("shell-no-connections"),
             no_matching_connections: message("workspace-no-matches"),
@@ -474,6 +476,11 @@ impl Shell {
         groups.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
         group_labels.extend(groups.into_iter().map(Into::into));
         window.set_group_labels(model(group_labels));
+        window.set_cursor_options(model([
+            message("web-cursor-underline"),
+            message("web-cursor-bar"),
+            message("web-cursor-block"),
+        ]));
         window.set_theme_labels(model([
             message("shell-theme-system"),
             message("shell-theme-light"),
@@ -650,6 +657,8 @@ impl Shell {
             .position(|lines| *lines == self.display.history_lines)
             .unwrap_or(1);
         window.set_history_index(index as i32);
+        window.set_cursor_index(i32::from(self.display.cursor_shape));
+        window.set_cursor_blink(self.display.cursor_blink);
     }
 
     fn render_workspace(&self, window: &ShellWindow) {
@@ -2396,6 +2405,8 @@ fn bind(window: &ShellWindow, state: &Gui) {
             let prefs = TerminalPreferences {
                 font_px,
                 history_lines,
+                cursor_shape: u8::try_from(window.get_cursor_index()).unwrap_or(u8::MAX),
+                cursor_blink: window.get_cursor_blink(),
             };
             let _ = save_display(&window, state, prefs);
         }
@@ -2979,12 +2990,16 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
     let large = TerminalPreferences {
         font_px: 18,
         history_lines: 1500,
+        cursor_shape: 1,
+        cursor_blink: true,
     };
     save_display(window, state, large)
         .ok_or("unable to save terminal preferences")?
         .await;
     assert_eq!(window.get_grid_width(), 11);
     assert_eq!(window.get_grid_height(), 22);
+    assert_eq!(window.get_cursor_index(), 1);
+    assert!(window.get_cursor_blink());
     assert_eq!(
         store.terminal_preferences(Shell::request(owner)).await?,
         large
@@ -2994,6 +3009,8 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
         .await;
     assert_eq!(window.get_grid_width(), 9);
     assert_eq!(window.get_grid_height(), 18);
+    assert_eq!(window.get_cursor_index(), 0);
+    assert!(!window.get_cursor_blink());
     let terminal_theme = state
         .borrow()
         .settings
@@ -5275,6 +5292,8 @@ mod tests {
             terminal_settings: "Terminal settings".into(),
             terminal_font: "Font size".into(),
             terminal_history: "New session history".into(),
+            cursor_shape: "Cursor shape".into(),
+            cursor_blink: "Blink cursor".into(),
             legal: "About and legal".into(),
             license_text: "License".into(),
             ..Default::default()
@@ -5315,6 +5334,12 @@ mod tests {
         assert_eq!(window.get_settings_section(), 3);
         control("Font size");
         control("New session history");
+        control("Cursor shape");
+        let settings_changed = Rc::new(std::cell::Cell::new(false));
+        let recorded = settings_changed.clone();
+        window.on_terminal_preferences(move |_, _| recorded.set(true));
+        control("Blink cursor").invoke_accessible_default_action();
+        assert!(settings_changed.get() && window.get_cursor_blink());
         window.set_ai_supported(true);
         window.set_ai_labels(AiStrings {
             gateway: "Gateway and models".into(),

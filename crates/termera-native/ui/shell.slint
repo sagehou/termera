@@ -5,7 +5,7 @@ import { AiDock, AiTab, AiLine, AiStrings } from "ai-dock.slint";
 export { AiTab, AiLine, AiStrings } from "ai-dock.slint";
 import { Theme } from "tokens.slint";
 import { AppButton, AppIcon, ConnectionCard, EmptyState, NavItem, SettingComboRow } from "controls.slint";
-import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
+import { TerminalFrame, TerminalPaneInput, TerminalViewport, TerminalCursor } from "terminal.slint";
 
 export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
 import { FileRow, FileSelectionAction, FileStrings, FilesEntryForm, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesRemoteForm, FilesRemoteStrings, FileWorkspace } from "files.slint";
@@ -39,6 +39,8 @@ export struct ShellStrings {
     terminal-settings: string,
     terminal-font: string,
     terminal-history: string,
+    cursor-shape: string,
+    cursor-blink: string,
     terminal-reset: string,
     no-connections: string,
     no-matching-connections: string,
@@ -410,6 +412,9 @@ export component ShellWindow inherits Window {
     in property <[string]> theme-labels;
     in property <[string]> font-options;
     in property <[string]> history-options;
+    in property <[string]> cursor-options;
+    in-out property <int> cursor-index: 0;
+    in-out property <bool> cursor-blink: false;
     in-out property <int> font-index: 3;
     in-out property <int> history-index: 1;
     in property <int> font-pixels: 14;
@@ -2264,6 +2269,9 @@ export component ShellWindow inherits Window {
                                             cell-width: root.grid-width * 1px;
                                             cell-height: root.grid-height * 1px;
                                             glyph-size: root.font-pixels * 1px;
+                                            cursor-shape: root.cursor-index;
+                                            cursor-blink: root.cursor-blink && item.active && root.captured-pane == item.id
+                                                && !root.commands-open && !root.ssh-login-open && root.page == 1;
                                             width: max(view.visible-width - view.inset, terminal-frame.columns * (root.grid-width * 1px));
                                             height: max(view.visible-height - view.inset, terminal-frame.rows.length * (root.grid-height * 1px));
                                             frame: terminal-frame;
@@ -2550,15 +2558,25 @@ export component ShellWindow inherits Window {
                                         border-radius: Theme.radius;
                                         background: Theme.workspace-terminal;
                                         clip: true;
-                                        Text {
+                                        sample := Text {
                                             x: 16px;
-                                            width: parent.width - 32px;
+                                            width: min(self.preferred-width, parent.width - 36px - root.grid-width * 1px);
+                                            height: parent.height;
                                             text: "$ Termera 0123456789";
                                             color: #ede9db;
                                             font-size: root.font-pixels * 1px;
                                             font-family: root.terminal-font-family;
                                             overflow: elide;
                                             vertical-alignment: center;
+                                        }
+                                        TerminalCursor {
+                                            x: sample.x + sample.width + 2px;
+                                            y: (parent.height + self.cell-height) / 2 - self.height;
+                                            cell-width: root.grid-width * 1px;
+                                            cell-height: root.grid-height * 1px;
+                                            desktop: true;
+                                            shape: root.cursor-index;
+                                            blink: root.cursor-blink && root.page == 3;
                                         }
                                     }
                                     SettingComboRow {
@@ -2577,11 +2595,27 @@ export component ShellWindow inherits Window {
                                         enabled: !root.busy && !root.commands-open;
                                         selected(index) => { root.terminal-preferences(root.font-index, index); }
                                     }
+                                    SettingComboRow {
+                                        label: root.text.cursor-shape;
+                                        model: root.cursor-options;
+                                        current-index <=> root.cursor-index;
+                                        compact: root.compact || settings-scroll.visible-width < 520px;
+                                        enabled: !root.busy && !root.commands-open;
+                                        selected(index) => { root.terminal-preferences(root.font-index, root.history-index); }
+                                    }
+                                    CheckBox {
+                                        text: root.text.cursor-blink;
+                                        accessible-label: root.text.cursor-blink;
+                                        checked <=> root.cursor-blink;
+                                        enabled: !root.busy && !root.commands-open;
+                                        min-height: root.touch-platform ? Theme.touch-height : Theme.pointer-target;
+                                        toggled => { root.terminal-preferences(root.font-index, root.history-index); }
+                                    }
                                     HorizontalLayout {
                                         alignment: start;
                                         AppButton {
                                             text: root.text.terminal-reset;
-                                            enabled: !root.busy && !root.commands-open && (root.font-index != 3 || root.history-index != 1);
+                                            enabled: !root.busy && !root.commands-open && (root.font-index != 3 || root.history-index != 1 || root.cursor-index != 0 || root.cursor-blink);
                                             clicked => { root.terminal-reset(); }
                                         }
                                     }
