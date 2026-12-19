@@ -605,7 +605,37 @@ fn verify_workspace_host(window: &ShellWindow, expected: &str) -> Result<(), Box
     Ok(())
 }
 
+async fn open_gateway(window: &ShellWindow) -> Result<(), Box<dyn StdError>> {
+    window.invoke_open_settings();
+    settle().await?;
+    i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+        window,
+        window.get_ai_labels().gateway.as_str(),
+    )
+    .next()
+    .ok_or("missing Gateway settings action")?
+    .invoke_accessible_default_action();
+    settle().await?;
+    if window.get_settings_section() != 4 {
+        return Err("failed to open Gateway settings".into());
+    }
+    Ok(())
+}
+
 async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>> {
+    if let Ok(port) = std::env::var("TERMERA_VISUAL_AI_PORT") {
+        let port = port.parse::<NonZeroU16>()?;
+        open_gateway(window).await?;
+        window.invoke_ai_configure(
+            format!("http://127.0.0.1:{port}/v1").into(),
+            "fixture-local".into(),
+        );
+        if window.get_ai_config_status() != 1 || window.get_ai_model_names() != "fixture-local" {
+            return Err("local model was not applied".into());
+        }
+        window.set_page(super::WINDOW_WORKSPACE);
+        settle().await?;
+    }
     window.invoke_ai_toggle();
     if window.get_ai_tabs().row_count() != 1 || !window.get_ai_target().contains("atlas-prod") {
         return Err("first native AI chat was not bound to the production SSH tab".into());
@@ -862,9 +892,10 @@ async fn capture_loopback(
             return Err("cancelling a file conflict started a copy".into());
         }
         window.set_files_dock_open(false);
-        window.invoke_open_settings();
-        state.borrow().render(window);
-        settle().await?;
+        open_gateway(window).await?;
+        if !window.get_ai_config_locked() {
+            return Err("gateway still editable with retained messages".into());
+        }
         snapshot(window, output, &format!("05-settings-{name}"), false)?;
         i_slint_backend_testing::ElementHandle::find_by_accessible_label(
             window,

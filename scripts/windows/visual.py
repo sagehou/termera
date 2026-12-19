@@ -99,8 +99,8 @@ def capture_ssh_and_ai(exe, server, views, ai_port):
                 env = dict(os.environ, SLINT_BACKEND="winit-software",
                            SLINT_SCALE_FACTOR=str(percent / 100),
                            TERMERA_VISUAL_LOOPBACK=endpoint, TERMERA_SCREENSHOT_DIR=str(folder),
-                           TERMERA_AI_ENDPOINT=f"http://127.0.0.1:{ai_port}/v1",
-                           TERMERA_AI_MODELS="fixture-local")
+                           TERMERA_VISUAL_AI_PORT=str(ai_port),
+                           TERMERA_AI_ENDPOINT="", TERMERA_AI_MODELS="")
                 subprocess.run([exe, "--visual-smoke"], env=env, timeout=90, check=True)
                 for view in VIEWS:
                     for lang in ("zh", "en"):
@@ -137,7 +137,7 @@ def probe_packaged_startup(archive, exe_digest, views):
         profile = Path(directory) / "Clean profile"
         env = dict(os.environ, TERMERA_DATA_DIR=str(profile))
         for variable in ("SLINT_BACKEND", "SLINT_SCALE_FACTOR", "TERMERA_VISUAL_LOOPBACK",
-                         "TERMERA_SCREENSHOT_DIR", "TERMERA_AI_ENDPOINT", "TERMERA_AI_MODELS"):
+                         "TERMERA_SCREENSHOT_DIR", "TERMERA_VISUAL_AI_PORT", "TERMERA_AI_ENDPOINT", "TERMERA_AI_MODELS"):
             env.pop(variable, None)
         log = Path(directory) / "desktop-startup.log"
         with log.open("w+b") as output:

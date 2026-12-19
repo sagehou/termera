@@ -328,6 +328,13 @@ impl Shell {
             send: message("terminal-send"),
             stop: message("web-ai-stop"),
             model: message("native-ai-model"),
+            gateway: message("native-ai-gateway"),
+            address: message("native-ai-address"),
+            names: message("native-ai-names"),
+            apply: message("native-ai-apply"),
+            applied: message("native-ai-applied"),
+            invalid: message("native-ai-invalid"),
+            locked: message("native-ai-locked"),
         });
         window.set_text(ShellStrings {
             commands: message("shell-commands"),
@@ -5197,6 +5204,31 @@ mod tests {
         assert_eq!(window.get_settings_section(), 3);
         control("Font size");
         control("New session history");
+        window.set_ai_supported(true);
+        window.set_ai_labels(AiStrings {
+            gateway: "Gateway and models".into(),
+            apply: "Apply until exit".into(),
+            address: "Local URL".into(),
+            names: "Model IDs".into(),
+            ..Default::default()
+        });
+        window.set_ai_endpoint("http://127.0.0.1:11434/v1".into());
+        window.set_ai_model_names("local".into());
+        control("Gateway and models").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 4);
+        let configured = Rc::new(RefCell::new(None));
+        let recorded = configured.clone();
+        window.on_ai_configure(move |endpoint, models| {
+            recorded.replace(Some((endpoint, models)));
+        });
+        control("Apply until exit").invoke_accessible_default_action();
+        assert_eq!(
+            configured.take(),
+            Some((window.get_ai_endpoint(), window.get_ai_model_names()))
+        );
+        window.set_ai_config_locked(true);
+        control("Apply until exit").invoke_accessible_default_action();
+        assert!(configured.borrow().is_none());
         control("About and legal").invoke_accessible_default_action();
         assert_eq!(window.get_settings_section(), 2);
         control("License");

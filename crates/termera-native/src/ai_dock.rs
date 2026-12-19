@@ -34,13 +34,21 @@ fn profiles(endpoint: &str, names: &str) -> Vec<ProviderProfile> {
     ) {
         return vec![];
     }
-    names
-        .split(',')
-        .take(MAX_MODELS)
-        .filter_map(|name| {
-            ProviderProfile::new(ProviderKind::OpenAiCompatible, endpoint, name.trim()).ok()
-        })
-        .collect()
+    if names.len() > 4096 || contains_secret(names) || contains_secret(endpoint) {
+        return Vec::new();
+    }
+    let mut result = Vec::<ProviderProfile>::new();
+    for model in names.split(',').map(str::trim) {
+        if result.len() >= MAX_MODELS || result.iter().any(|p| p.model() == model) {
+            return Vec::new();
+        }
+        let Ok(profile) = ProviderProfile::new(ProviderKind::OpenAiCompatible, endpoint, model)
+        else {
+            return Vec::new();
+        };
+        result.push(profile);
+    }
+    result
 }
 
 struct Pending {
@@ -128,6 +136,48 @@ impl Workbench {
             selected: 0,
             serial: 0,
         }
+    }
+
+    fn locked(&self) -> bool {
+        self.chats.iter().any(|chat| {
+            chat.pending.is_some()
+                || !chat.draft.is_empty()
+                || !chat.conversation.messages().is_empty()
+        })
+    }
+
+    fn configure(&mut self, endpoint: &str, names: &str) -> bool {
+        if self.locked() {
+            return false;
+        }
+        let next = profiles(endpoint.trim(), names);
+        if next.is_empty() {
+            return false;
+        }
+        self.profiles = next;
+        for chat in &mut self.chats {
+            chat.model = 0;
+            chat.notice = None;
+        }
+        true
+    }
+
+    fn show_gateway(&self, window: &ShellWindow) {
+        window.set_ai_endpoint(
+            self.profiles
+                .first()
+                .map(ProviderProfile::endpoint)
+                .unwrap_or_default()
+                .into(),
+        );
+        window.set_ai_model_names(
+            self.profiles
+                .iter()
+                .map(ProviderProfile::model)
+                .collect::<Vec<_>>()
+                .join(", ")
+                .into(),
+        );
     }
 
     fn insert(&mut self, chat: Chat) {
@@ -242,10 +292,11 @@ fn create(shell: &mut Shell, window: &ShellWindow) {
 }
 
 pub(super) fn render(window: &ShellWindow, shell: &Shell) {
+    let ai = &shell.ai;
+    window.set_ai_config_locked(ai.locked());
     if !window.get_ai_dock_open() {
         return;
     }
-    let ai = &shell.ai;
     let selected = ai.chats.get(ai.selected);
     let current = active(shell, window);
     let fallback = shell.message("web-ai-new");
@@ -350,6 +401,17 @@ pub(super) fn bind(window: &ShellWindow, state: &Gui) {
             });
         }};
     }
+    state.borrow().ai.show_gateway(window);
+    action!(on_ai_configure, |w, s, endpoint, names| {
+        if !w.get_ai_supported() || !w.get_desktop_settings() || w.get_settings_section() != 4 {
+            return;
+        }
+        let applied = s.ai.configure(endpoint.as_str(), names.as_str());
+        if applied {
+            s.ai.show_gateway(&w);
+        }
+        w.set_ai_config_status(if applied { 1 } else { -1 });
+    });
     action!(on_ai_toggle, |w, s| {
         if !w.get_desktop_tools() || !w.get_ai_supported() {
             return;
@@ -434,6 +496,7 @@ pub(super) fn bind(window: &ShellWindow, state: &Gui) {
                 render(&w, &shell);
             }
         }
+        w.set_ai_config_locked(shell.ai.locked());
     });
 }
 
@@ -463,6 +526,43 @@ mod tests {
             profiles("http://127.0.0.1:8080/v1", "first, second").len(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn gateway_changes_are_atomic_and_cannot_move_history_or_drafts() {
+        let mut ai = Workbench::new(tokio::runtime::Handle::current());
+        let base = "http://127.0.0.1:11434/v1";
+        assert!(ai.configure(base, "first, second"));
+        for names in ["first,first", "valid, invalid model", "first,", ""] {
+            assert!(!ai.configure(base, names));
+        }
+        let oversized = (0..=MAX_MODELS)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(!ai.configure(base, &oversized));
+        assert!(!ai.configure("http://127.0.0.1:80/v1?key=x", "third"));
+        assert_eq!(ai.profiles[1].model(), "second");
+        let mut first = chat(1);
+        first.model = 1;
+        ai.insert(first);
+        ai.insert(chat(2));
+        assert!(ai.configure(base, "one"));
+        assert_eq!(ai.chats[0].model, 0);
+        ai.chats[0].draft = "unsent".into();
+        let other = "http://127.0.0.1:9090/v1";
+        assert!(!ai.configure(other, "two"));
+        ai.chats[0].draft.clear();
+        ai.chats[0].pending = Some(Pending {
+            sequence: 1,
+            cancel: Cancellation::new(),
+        });
+        assert!(!ai.configure(other, "two"));
+        ai.chats[0].pending = None;
+        ai.chats[0].conversation.push_user("retained").unwrap();
+        assert!(!ai.configure(other, "two"));
+        assert_eq!(ai.profiles[0].endpoint(), base);
+        assert_eq!(ai.profiles[0].model(), "one");
     }
 
     #[test]

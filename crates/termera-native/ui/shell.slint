@@ -562,6 +562,11 @@ export component ShellWindow inherits Window {
     in property <bool> ai-live;
     in property <bool> ai-mismatch;
     in property <bool> ai-can-new;
+    in property <string> ai-endpoint;
+    in property <string> ai-model-names;
+    in property <bool> ai-config-locked;
+    in-out property <int> ai-config-status;
+    callback ai-configure(string, string);
     callback ai-toggle();
     callback ai-new();
     callback ai-select(int);
@@ -801,6 +806,7 @@ export component ShellWindow inherits Window {
         if root.page != 3 {
             root.return-page = root.page;
             root.settings-section = 0;
+            root.ai-config-status = 0;
             root.legal-open = false;
             root.page = 3;
         }
@@ -1192,6 +1198,13 @@ export component ShellWindow inherits Window {
                         selected: root.settings-section == 3;
                         enabled: !root.commands-open;
                         clicked => { root.settings-section = 3; }
+                    }
+                    if root.desktop-settings && root.ai-supported: NavItem {
+                        text: root.ai-labels.gateway;
+                        icon: "spark";
+                        selected: root.settings-section == 4;
+                        enabled: !root.commands-open;
+                        clicked => { root.settings-section = 4; root.ai-config-status = 0; }
                     }
                     if root.desktop-settings: NavItem {
                         text: root.text.legal;
@@ -2567,6 +2580,47 @@ export component ShellWindow inherits Window {
                                     enabled: !root.commands-open;
                                     clicked => { root.legal-open = !root.legal-open; }
                                 }
+                                if root.desktop-settings && root.ai-supported && root.settings-section == 4: VerticalLayout {
+                                    vertical-stretch: 0;
+                                    spacing: Theme.space-4;
+                                    Label {
+                                        text: root.ai-labels.gateway;
+                                        font-size: Theme.heading-size;
+                                        font-weight: 650;
+                                    }
+                                    Label { text: root.ai-labels.address; }
+                                    gateway-address := LineEdit {
+                                        text: root.ai-endpoint;
+                                        placeholder-text: "http://127.0.0.1:11434/v1";
+                                        accessible-label: root.ai-labels.address;
+                                        enabled: !root.ai-config-locked && !root.commands-open;
+                                        min-height: 36px;
+                                        edited(_) => { root.ai-config-status = 0; }
+                                    }
+                                    Label { text: root.ai-labels.names; }
+                                    gateway-names := LineEdit {
+                                        text: root.ai-model-names;
+                                        accessible-label: root.ai-labels.names;
+                                        enabled: !root.ai-config-locked && !root.commands-open;
+                                        min-height: 36px;
+                                        edited(_) => { root.ai-config-status = 0; }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        AppButton {
+                                            text: root.ai-labels.apply;
+                                            primary: true;
+                                            enabled: !root.ai-config-locked && !root.commands-open
+                                                && !gateway-address.text.is-empty && !gateway-names.text.is-empty;
+                                            clicked => { root.ai-configure(gateway-address.text, gateway-names.text); }
+                                        }
+                                    }
+                                    if root.ai-config-locked || root.ai-config-status != 0: Label {
+                                        text: root.ai-config-locked ? root.ai-labels.locked :
+                                            root.ai-config-status > 0 ? root.ai-labels.applied : root.ai-labels.invalid;
+                                        color: root.ai-config-status < 0 ? Theme.danger : Theme.subtle;
+                                    }
+                                }
                                 if root.desktop-settings && root.settings-section == 2: Label {
                                     text: root.text.legal;
                                     font-size: Theme.heading-size;
@@ -2643,6 +2697,7 @@ export component ShellWindow inherits Window {
                         send => { root.ai-send(); }
                         stop => { root.ai-stop(); }
                         jump => { root.ai-jump(); }
+                        configure => { root.open-settings(); root.settings-section = 4; }
                     }
                     if root.files-surface || (root.desktop-tools && root.transfer-dock-open): Rectangle {
                         horizontal-stretch: root.desktop-tools ? 0 : 1;

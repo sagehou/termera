@@ -9,6 +9,8 @@ export struct AiLine { user: bool, body: string }
 export struct AiStrings {
     title: string, new-chat: string, close-chat: string, confirm: string,
     cancel: string, close: string, jump: string, user: string, history: string,
+    gateway: string, address: string, names: string, apply: string,
+    applied: string, invalid: string, locked: string,
     privacy: string, prompt: string, send: string, stop: string, model: string,
 }
 
@@ -106,6 +108,7 @@ export component AiDock inherits Rectangle {
     callback close(int);
     callback choose(int);
     callback jump();
+    callback configure();
     callback send();
     callback stop();
     callback edit(string);
@@ -247,6 +250,11 @@ export component AiDock inherits Rectangle {
                     }
                 }
             }
+            if root.models.length == 0 && root.live: AppButton {
+                text: root.labels.gateway;
+                icon: "settings";
+                clicked => { root.configure(); }
+            }
             if !root.notice.is-empty: VerticalLayout {
                 padding: 10px;
                 Text {
@@ -267,7 +275,7 @@ export component AiDock inherits Rectangle {
                     placeholder-text: root.labels.prompt;
                     accessible-label: root.labels.prompt;
                     text <=> root.draft;
-                    enabled: root.active >= 0 && !root.waiting;
+                    enabled: root.active >= 0 && root.models.length > 0 && !root.waiting;
                     edited(value) => { root.edit(value); }
                 }
                 HorizontalLayout {
