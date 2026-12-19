@@ -44,6 +44,8 @@ Configuration archive version 2 adds an optional `settings` object to the profil
 
 ## Clients
 
+Native **Diagnostics** shows the application version, OS and architecture, UI scale, terminal engine version and the active supported language. Copy diagnostics sends exactly that preview to the clipboard. It excludes paths, hostnames, account names, transcripts, credentials and identifiers.
+
 Desktop **Files and transfers** stores name conflict and retry preferences per local owner outside portable archives. The default is to ask and verify resumable partials. Automatic numbering applies to names already loaded in the target pane at admission. An unforeseen collision still asks. Restart from zero discards a checkpoint only when the user explicitly retries. Changing the setting alone never starts a transfer or discards bytes. Neither option grants access to any directory.
 
 In native terminal builds open **Settings → SSH host keys**. Select an endpoint to review its full SHA256 fingerprint. Cancel keeps the key. Forget key removes only that owner’s reviewed host and port if the saved fingerprint still matches. Refresh reads the current list from local storage, including keys for deleted profiles. Removing a pin leaves live sessions and open SFTP mounts alone. Verify any new key independently before reconnecting.

@@ -396,6 +396,8 @@ impl Shell {
             cursor_blink: message("web-terminal-cursor-blink"),
             terminal_reset: message("native-display-reset"),
             terminal_palette: message("web-terminal-palette"),
+            diagnostics: message("native-diagnostics"),
+            copy_diagnostics: message("native-copy-diagnostics"),
             trusted_hosts: message("native-trust-title"),
             trust_empty: message("native-trust-empty"),
             trust_remove: message("native-trust-remove"),
@@ -1653,6 +1655,26 @@ fn windows_interface_font(language: &str) -> &'static str {
     }
 }
 
+// Produce diagnostics from an allowlist. No profile, terminal, file, model or
+// environment values are part of the report.
+fn diagnostic_report(locale: &str, scale: f32) -> SharedString {
+    let language = supported_languages()
+        .find(|tag| *tag == locale)
+        .unwrap_or("en");
+    #[cfg(feature = "terminal")]
+    let engine = termera_terminal::ghostty::VERSION;
+    #[cfg(not(feature = "terminal"))]
+    let engine = "off";
+    format!(
+        "Termera {}\n{} · {}\nSlint · {:.0}%\nlibghostty-vt · {engine}\nLocale · {language}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        scale.clamp(0.5, 8.0) * 100.0,
+    )
+    .into()
+}
+
 fn theme_index(theme: UiTheme) -> i32 {
     match theme {
         UiTheme::System => 0,
@@ -2498,6 +2520,12 @@ fn bind(window: &ShellWindow, state: &Gui) {
     });
     bind!(on_fallback_selected, |window, state, index| {
         let _ = save_fallback(&window, state, index);
+    });
+    bind!(on_read_diagnostics, |window, state| {
+        window.set_diagnostic_report(diagnostic_report(
+            state.borrow().text.language(),
+            window.window().scale_factor(),
+        ));
     });
     bind!(on_theme_selected, |window, state, index| {
         let _ = save_theme(&window, state, index);
@@ -5017,6 +5045,16 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_allow_only_embedded_languages_and_fixed_build_fields() {
+        let report = diagnostic_report("en\nuser@private.example", 1.5);
+        assert_eq!(report.lines().count(), 5);
+        assert!(report.ends_with("Locale · en"));
+        assert!(!report.contains("private"));
+        assert!(report.contains("150%"));
+        assert!(diagnostic_report("zh-Hans", 1.).ends_with("Locale · zh-Hans"));
+    }
+
+    #[test]
     fn native_theme_choices_preserve_the_system_light_dark_contract() {
         assert_eq!(theme_index(UiTheme::System), 0);
         assert_eq!(theme_index(UiTheme::Light), 1);
@@ -5423,6 +5461,8 @@ mod tests {
             theme: "Interface theme".into(),
             terminal_settings: "Terminal settings".into(),
             terminal_palette: "Terminal palette".into(),
+            diagnostics: "Diagnostics".into(),
+            copy_diagnostics: "Copy diagnostics".into(),
             terminal_font: "Font size".into(),
             terminal_history: "New session history".into(),
             cursor_shape: "Cursor shape".into(),
@@ -5486,6 +5526,15 @@ mod tests {
         window.set_transfer_settings_title("Files and transfers".into());
         window.set_conflict_label("Name conflicts".into());
         window.set_retry_policy_label("Retry behaviour".into());
+        let weak = window.as_weak();
+        window.on_read_diagnostics(move || {
+            weak.unwrap()
+                .set_diagnostic_report(diagnostic_report("en", 1.0))
+        });
+        control("Diagnostics").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 7);
+        assert!(window.get_diagnostic_report().contains("Termera"));
+        control("Copy diagnostics");
         control("Files and transfers").invoke_accessible_default_action();
         assert_eq!(window.get_settings_section(), 6);
         control("Name conflicts");

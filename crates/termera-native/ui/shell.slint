@@ -50,6 +50,8 @@ export struct ShellStrings {
     cursor-blink: string,
     terminal-reset: string,
     terminal-palette: string,
+    diagnostics: string,
+    copy-diagnostics: string,
     trusted-hosts: string,
     trust-empty: string,
     trust-review: string,
@@ -561,6 +563,9 @@ export component ShellWindow inherits Window {
     in property <string> files-change-folder;
     in property <string> files-folder-path;
     in property <string> files-copy-label;
+    in-out property <string> diagnostic-report;
+    private property <bool> diagnostics-expanded;
+    callback read-diagnostics();
     in property <string> transfer-settings-title;
     in property <string> conflict-label;
     in property <string> retry-policy-label;
@@ -843,6 +848,7 @@ export component ShellWindow inherits Window {
     changed page => {
         if root.page != 2 && root.monitor-open { root.monitor-change(false); }
         root.trust-expanded = false;
+        root.diagnostics-expanded = false;
         root.review-index = -1;
         root.phone-actions-open = false;
         root.captured-pane = -1;
@@ -1353,6 +1359,13 @@ export component ShellWindow inherits Window {
                         selected: root.settings-section == 5;
                         enabled: !root.commands-open;
                         clicked => { root.settings-section = 5; root.refresh-trust(); }
+                    }
+                    if root.desktop-settings: NavItem {
+                        text: root.text.diagnostics;
+                        icon: "activity";
+                        selected: root.settings-section == 7;
+                        enabled: !root.commands-open;
+                        clicked => { root.read-diagnostics(); root.settings-section = 7; }
                     }
                     if root.desktop-settings: NavItem {
                         text: root.text.legal;
@@ -2957,6 +2970,43 @@ export component ShellWindow inherits Window {
                                                     clicked => { root.review-index = index; }
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+                                if root.compact: AppButton {
+                                    text: root.text.diagnostics;
+                                    compact: true;
+                                    ghost: true;
+                                    selected: root.diagnostics-expanded;
+                                    enabled: !root.commands-open;
+                                    clicked => {
+                                        root.read-diagnostics();
+                                        root.diagnostics-expanded = !root.diagnostics-expanded;
+                                    }
+                                }
+                                if root.compact ? root.diagnostics-expanded : root.settings-section == 7: VerticalLayout {
+                                    spacing: Theme.gap;
+                                    vertical-stretch: 0;
+                                    if !root.compact: Label {
+                                        text: root.text.diagnostics;
+                                        font-size: Theme.heading-size;
+                                        font-weight: 650;
+                                    }
+                                    Text {
+                                        text: root.diagnostic-report;
+                                        color: Theme.foreground;
+                                        font-family: "monospace";
+                                        font-size: Theme.font-body;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        AppButton {
+                                            icon: "copy";
+                                            text: root.text.copy-diagnostics;
+                                            compact: root.compact;
+                                            enabled: !root.commands-open && !root.diagnostic-report.is-empty;
+                                            clicked => { root.copy-text(root.diagnostic-report); }
                                         }
                                     }
                                 }
