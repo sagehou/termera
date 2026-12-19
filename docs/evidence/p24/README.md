@@ -2,6 +2,10 @@
 
 [Milestone](https://github.com/sagehou/termera/milestone/1) · [Delivery tracker #79](https://github.com/sagehou/termera/issues/79) · [Execution order](../../EXECUTION_ORDER.md) · [Scope](../../PLATFORM_CAPABILITIES.md) · [Acceptance](../../QUALITY.md) · [Release](../../RELEASE.md)
 
+## Android candidate checks
+
+At `afec45f` the [x86_64 emulator](https://github.com/sagehou/termera/actions/runs/50491806551/job/155795863271) passed SSH cancellation, Chinese VT output, reconnect with a fresh prompt, changed-key rejection and scoped local Files. The [ARM64 build](https://github.com/sagehou/termera/actions/runs/50491806592/job/155795863445) packaged a debug APK. These checks predate the SFTP integration. Physical IME, power, network handoff and device recovery remain open.
+
 ## Baseline and reconciliation
 
 On 2026-12-14 the default branch was [6f0fac8](https://github.com/sagehou/termera/commit/6f0fac8a3787c54c32d336d28bd7af136ed7b74f). This is a source and hosted evidence review. No installed Windows, physical Android or complete Docker workstation run was performed for this audit.

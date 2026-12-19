@@ -163,7 +163,19 @@ fn phone_ssh_review_survives_keyboard_resize_and_requires_a_password() {
             assert_eq!(input.accessible_label().as_deref(), Some(label));
             assert_eq!(input.size().height, 48.);
         }
-        assert_eq!(control(&window, "Cancel").size().height, 48.);
+        for (id, label) in [
+            ("login-cancel", "Cancel"),
+            ("login-confirm", "Trust and connect"),
+        ] {
+            let button = ElementHandle::find_by_element_id(&window, &format!("ShellWindow::{id}"))
+                .next()
+                .expect("SSH action");
+            assert_eq!(button.accessible_label().as_deref(), Some(label));
+            assert_eq!(button.size().height, 48.);
+            let pos = button.absolute_position();
+            assert!(pos.y >= 0. && pos.y + button.size().height <= height);
+            assert!(pos.x >= 0. && pos.x + button.size().width <= width);
+        }
         assert_eq!(window.get_ssh_login_fingerprint(), pin);
         assert!(!window.get_ssh_login_saved());
     }

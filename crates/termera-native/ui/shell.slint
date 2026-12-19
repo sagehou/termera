@@ -3367,7 +3367,7 @@ export component ShellWindow inherits Window {
                 x: (parent.width - self.width) / 2;
                 y: max(Theme.gap, (parent.height - self.height) / 2);
                 width: min(parent.width - Theme.gap * 2, 420px);
-                height: min(parent.height - Theme.gap * 2, login-layout.preferred-height + 2px);
+                height: min(parent.height - Theme.gap * 2, login-layout.preferred-height + login-actions.height + Theme.gap + 2px);
                 background: Theme.panel;
                 border-color: Theme.line;
                 border-width: 1px;
@@ -3378,7 +3378,7 @@ export component ShellWindow inherits Window {
                     x: 1px;
                     y: 1px;
                     width: parent.width - 2px;
-                    height: parent.height - 2px;
+                    height: login-actions.y - self.y;
                     horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                     content-width: self.visible-width;
                     content-height: login-layout.preferred-height;
@@ -3476,26 +3476,30 @@ export component ShellWindow inherits Window {
                                 }
                             }
                         }
+                    }
+                }
 
-                        HorizontalLayout {
-                            alignment: end;
-                            spacing: 8px;
-                            AppButton {
-                                text: root.text.cancel;
-                                ghost: true;
-                                compact: root.compact || root.touch-platform;
-                                clicked => { root.ssh-login-cancel(); }
-                            }
-                            AppButton {
-                                text: root.ssh-login-unknown ? root.text.ssh-trust-connect : root.text.ssh-login-connect;
-                                primary: true;
-                                compact: root.compact || root.touch-platform;
-                                enabled: !root.busy && !root.ssh-login-account.is-empty && !root.ssh-login-fingerprint.is-empty
-                                    && (!root.ssh-login-password.is-empty || root.ssh-login-saved);
-                                clicked => {
-                                    root.ssh-login-connect(root.ssh-login-index, root.ssh-login-account, root.ssh-login-password, root.ssh-login-fingerprint);
-                                }
-                            }
+                login-actions := HorizontalLayout {
+                    x: Theme.gap + 1px;
+                    width: parent.width - 2 * self.x;
+                    height: root.compact || root.touch-platform ? Theme.touch-height : Theme.pointer-target;
+                    y: parent.height - self.height - Theme.gap - 1px;
+                    alignment: end;
+                    spacing: 8px;
+                    login-cancel := AppButton {
+                        text: root.text.cancel;
+                        ghost: true;
+                        compact: root.compact || root.touch-platform;
+                        clicked => { root.ssh-login-cancel(); }
+                    }
+                    login-confirm := AppButton {
+                        text: root.ssh-login-unknown ? root.text.ssh-trust-connect : root.text.ssh-login-connect;
+                        primary: true;
+                        compact: root.compact || root.touch-platform;
+                        enabled: !root.busy && !root.ssh-login-account.is-empty && !root.ssh-login-fingerprint.is-empty
+                            && (!root.ssh-login-password.is-empty || root.ssh-login-saved);
+                        clicked => {
+                            root.ssh-login-connect(root.ssh-login-index, root.ssh-login-account, root.ssh-login-password, root.ssh-login-fingerprint);
                         }
                     }
                 }
