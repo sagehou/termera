@@ -2293,8 +2293,9 @@ fn bind(window: &ShellWindow, state: &Gui) {
         let _ = save_theme(&window, state, index);
     });
     bind!(on_terminal_preferences, |window, state, font, history| {
+        let mut fonts = TerminalPreferences::FONTS;
         if let (Some(font_px), Some(&history_lines)) = (
-            TerminalPreferences::FONTS.nth(usize_index(font)),
+            fonts.nth(usize_index(font)),
             TerminalPreferences::HISTORY.get(usize_index(history)),
         ) {
             let prefs = TerminalPreferences {

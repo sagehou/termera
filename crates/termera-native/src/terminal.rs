@@ -476,6 +476,8 @@ fn fixture_frame() -> Result<TerminalFrame, Box<dyn StdError>> {
 
 #[cfg(not(target_os = "android"))]
 pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
+    #[cfg(feature = "shell-tests")]
+    check_prompt_updates()?;
     let window = TerminalProofWindow::new()?;
     window.set_frame(fixture_frame()?);
     window.show()?;
@@ -522,6 +524,56 @@ pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
     } else {
         Err("terminal window closed before verification".into())
     }
+}
+
+// Keep parsing, transport, GPU and window startup out of the row-model sample.
+// Only the deterministic reuse count is a gate. CI timings are diagnostic.
+#[cfg(all(feature = "shell-tests", not(target_os = "android")))]
+fn check_prompt_updates() -> Result<(), Box<dyn StdError>> {
+    const FRAMES: usize = 64;
+    let now = Instant::now();
+    let mut screen = Screen::new(120, 40, Limits::default())?;
+    let line = "a".repeat(100);
+    let content = [line.as_str(); 40].join("\r\n");
+    screen.ingest(content.as_bytes(), now)?;
+    let first = screen.viewport(now)?.ok_or("missing prompt")?;
+    screen.ingest(b"\r> ", now)?;
+    let second = screen.viewport(now)?.ok_or("missing edit")?;
+    let target = VecModel::default();
+    present(&target, None, &first);
+    let rows = target.row_data(0).unwrap().rows;
+    let before: Vec<_> = rows.iter().map(|row| row.glyphs).collect();
+    present(&target, Some(&first), &second);
+    let updated = target.row_data(0).unwrap();
+    let reused = updated
+        .rows
+        .iter()
+        .zip(before)
+        .filter(|(row, old)| row.glyphs == *old)
+        .count();
+    assert_eq!(reused, 39);
+    assert_eq!(visible_text(&updated), visible_text(&frame(&second)));
+    for incremental in [false, true] {
+        let start = Instant::now();
+        for i in 0..FRAMES {
+            let (previous, next) = if i % 2 == 0 {
+                (&second, &first)
+            } else {
+                (&first, &second)
+            };
+            present(&target, incremental.then_some(previous), next);
+        }
+        println!(
+            "Slint prompt 120x40 incremental={incremental} frames={FRAMES} reused_rows={} total_us={}",
+            if incremental { reused } else { 0 },
+            start.elapsed().as_micros()
+        );
+        assert_eq!(
+            visible_text(&target.row_data(0).unwrap()),
+            visible_text(&updated)
+        );
+    }
+    Ok(())
 }
 
 #[cfg(all(test, not(target_os = "android")))]

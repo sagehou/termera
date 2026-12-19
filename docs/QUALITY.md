@@ -52,6 +52,8 @@ Platform measurement notes:
 
 Never compare one app's main process against another app's full process tree. Do not hide helper processes, GPU allocations, or caches to make results look better.
 
+The Windows native terminal smoke logs elapsed microseconds for 64 alternating 120×40 Slint model updates with a one-row prompt change. It asserts 39 retained glyph models and compares text with a full rebuild. This diagnostic uses a debug build and excludes parsing, transport, drawing and GPU presentation. Only reuse and correctness are pass conditions.
+
 ## Automated regression suite
 
 The deterministic bounds run in ordinary CI; the longer soak and physical-device sampling run on the [regression schedule](../.github/workflows/regression.yml), by manual dispatch, or when regression-suite and sampler files change.
