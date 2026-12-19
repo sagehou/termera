@@ -5,9 +5,9 @@
   import { ApiError } from './workspace-client';
   import { ask, available, bindTarget, closeChat, openChat, type Binding, type Request, type Target } from './assistant-client';
 
-  let { token, account, instance, targets, activeSessionId, msg, onExpired }: {
+  let { token, account, instance, targets, activeSessionId, msg, onExpired, onJump }: {
     token: string; account: string; instance: string; targets: Target[]; activeSessionId: string | null;
-    msg: (key: string) => string; onExpired: () => void;
+    msg: (key: string) => string; onExpired: () => void; onJump: (id: string) => void;
   } = $props();
 
   type Turn = { question: string; answer: string; notice: string };
@@ -211,7 +211,14 @@
   {:else}
     {@const chat = selected}
     <div class="chat-panel" id={'assistant-panel-' + chat.id} role="tabpanel" aria-labelledby={'assistant-tab-' + chat.id}>
-    <div class="model" title={chat.model}>{chat.model}</div>
+    <div class="bar">
+      <div class="model" title={chat.model}>{chat.model}</div>
+      <button class="binding" type="button" disabled={!live(chat)}
+        title={msg('web-ai-jump')} aria-label={msg('web-ai-jump') + ' · ' + label(chat.binding)}
+        onclick={() => { if (live(chat)) onJump(chat.binding.id); }}>
+        <bdi>›_ {label(chat.binding)}</bdi>
+      </button>
+    </div>
     {#key chat.id}
       <div class="log" bind:this={log} role="log" aria-label={label(chat.binding)}>
         {#if !chat.turns.length}<p>{msg('web-ai-privacy')}</p>{/if}
@@ -266,7 +273,9 @@
   .picker { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:10px 4px; }
   label { font-weight:600; }
   p, .model { font-size:.8rem; color:var(--subtle); margin:0; overflow-wrap:anywhere; }
-  .model { padding:0 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; }
+  .binding { color:var(--accent); min-width:0; max-inline-size:65%; display:flex; }
+  .binding bdi { white-space:nowrap; overflow:clip; text-overflow:ellipsis; }
+  .model { padding:0 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0; }
   .log { flex:1; min-height:48px; overflow:auto; padding:4px; overflow-wrap:anywhere; }
   .question, .answer { white-space:pre-wrap; margin-bottom:14px; }
   .question { width:fit-content; max-width:93%; margin-left:auto; background:var(--surface); padding:8px 12px; border-radius:14px; }

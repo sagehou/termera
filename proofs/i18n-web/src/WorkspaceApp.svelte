@@ -3,6 +3,7 @@
 <script lang="ts">
   import type { FluentVariable } from '@fluent/bundle';
   import { tick } from 'svelte';
+  import { dockWidth, pageOf } from './workspace-layout';
   import { Viewport } from './vt';
   import { call, type Catalog, type Profile } from './workstation';
   import RemoteFiles from './RemoteFiles.svelte';
@@ -97,6 +98,10 @@
   let systemDark = $state(window.matchMedia('(prefers-color-scheme: dark)').matches);
   let viewportHeight: string | undefined = $state();
   let query = $state('');
+  let hostQuery = $state('');
+  let hostPage = $state(0);
+  let panelWidth = $state(356);
+  let drag: { id: number; start: number; width: number } | null = null;
   let findOpen = $state(false);
   let findInputEl: HTMLInputElement | undefined = $state();
   let findQuery = $state('');
@@ -268,6 +273,32 @@
   let tabs = $derived(sessions.filter(item => !item.detached));
   let activeSession = $derived(tabs.find(item => item.id === activeSessionId) ?? null);
   let endTarget = $derived(sessions.find(item => item.id === endTargetId) ?? null);
+  const profileById = $derived(new Map(service?.profiles.map(p => [p.id, p])));
+  const sidebar = $derived.by(() => {
+    const needle = hostQuery.trim().toLocaleLowerCase(language);
+    return pageOf(connections.filter(connection => {
+      const profile = profileById.get(connection.id);
+      if (!profile || !connection.capabilities.includes('terminal')) return false;
+      return [connection.name, profile.username, profile.host, String(profile.port)]
+        .some(field => field.toLocaleLowerCase(language).includes(needle));
+    }), hostPage);
+  });
+  const liveHosts = $derived(new Set(sessions.filter(item =>
+    item.state.name === 'active' && !item.ending && item.streamStatus === 'connected',
+  ).map(item => item.connectionId)));
+
+  function adjustPanel(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    switch (event.key) {
+      case 'ArrowLeft': panelWidth = dockWidth(panelWidth + 16); break;
+      case 'ArrowRight': panelWidth = dockWidth(panelWidth - 16); break;
+      case 'Home': panelWidth = 292; break;
+      case 'End': panelWidth = 510; break;
+      default: return;
+    }
+    event.preventDefault();
+  }
+
   let visibleConnections = $derived(
     connections.filter(item =>
       `${item.name} ${formatProtocol(item.protocol)}`.toLocaleLowerCase(language)
@@ -625,6 +656,10 @@
     openingRequest = null;
     view = 'connections';
     query = '';
+    hostQuery = '';
+    hostPage = 0;
+    drag = null;
+    panelWidth = 356;
     resetTerminalTools();
     if (endDialog?.open) endDialog.close();
   }
@@ -958,7 +993,7 @@
     const req = trackRequest();
     openingRequest = req;
     void tick().then(() => {
-      if (openingRequest === req && view === 'connections') {
+      if (openingRequest === req && (view === 'connections' || view === 'workspace')) {
         document.getElementById(`cancel-${connection.id}`)?.focus();
       }
     });
@@ -1248,9 +1283,66 @@
       </section>
     </main>
   {:else}
-    <div class="workbench" data-view={view} data-dock={view === 'settings' ? null : dock}>
-      <aside class="rail">
+    <div class="workbench" style:--panel-width={panelWidth + 'px'} data-view={view} data-dock={view === 'settings' ? null : dock}>
+      <aside class="rail" class:with-hosts={service && view === 'workspace'}>
         <div class="brand"><span class="brand-mark" aria-hidden="true">T</span><span class="rail-text">{msg('workspace-heading')}</span></div>
+        {#if service && view === 'workspace'}
+          <section class="hosts" aria-label={msg('shell-hosts')}>
+            <header>
+              <h2>{msg('shell-hosts')}</h2>
+              {#if service.role === 'manage' && approved.length}
+                <button type="button" aria-label={msg('shell-create-connection')} title={msg('shell-create-connection')}
+                  onclick={() => { goTo('connections'); edit(); }}>
+                  {@render icon('M5 12H19M12 5V19')}
+                </button>
+              {/if}
+            </header>
+            <label class="host-filter">
+              {@render icon('M10 4A6 6 0 1 0 10 16A6 6 0 1 0 10 4M14.5 14.5L20 20')}
+              <input type="search" aria-label={msg('shell-find-hosts')} placeholder={msg('shell-find-hosts')}
+                bind:value={hostQuery} oninput={() => hostPage = 0} disabled={!!openingConnectionId} />
+            </label>
+            <div class="host-list">
+              {#each sidebar.rows as host (host.id)}
+                {@const profile = profileById.get(host.id)}
+                {#if profile}
+                  {@const endpoint = profile.username + '@' + profile.host + ':' + profile.port}
+                  {#if openingConnectionId === host.id}
+                    <button id={'cancel-' + host.id} onclick={cancelOpening}>{msg('workspace-cancel-connection')}</button>
+                  {:else}
+                    <button type="button" class="host" id={'connect-' + host.id}
+                      aria-current={activeSession?.connectionId === host.id ? 'true' : undefined}
+                      aria-label={msg('shell-open-terminal') + ' · ' + host.name}
+                      title={msg('shell-open-terminal') + ' · ' + endpoint}
+                      disabled={openingConnectionId !== null} onclick={() => void openSession(host)}>
+                      {@render icon('M3 5H21V11H3ZM3 14H21V20H3ZM6 8H7M6 17H7')}
+                      <span><bdi>{host.name}</bdi><small dir="auto">{endpoint}</small></span>
+                      {#if liveHosts.has(host.id)}<i title={msg('stream-state-connected')}></i>{/if}
+                    </button>
+                  {/if}
+                {/if}
+              {:else}
+                <div class="empty">
+                  <p>{msg(hostQuery ? 'workspace-no-matches' : 'connections-empty')}</p>
+                  {#if hostQuery}
+                    <button onclick={() => { hostQuery = ''; hostPage = 0; }}>{msg('workspace-clear-search')}</button>
+                  {:else}
+                    <button onclick={() => void loadConnections()}>{msg('connections-refresh')}</button>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+            {#if sidebar.count > 1}
+              <header>
+                <button disabled={!sidebar.index || !!openingConnectionId} aria-label={msg('web-page-prev')}
+                  onclick={() => hostPage = sidebar.index - 1}>‹</button>
+                <span>{sidebar.index + 1} / {sidebar.count}</span>
+                <button disabled={sidebar.index === sidebar.count - 1 || !!openingConnectionId} aria-label={msg('web-page-next')}
+                  onclick={() => hostPage = sidebar.index + 1}>›</button>
+              </header>
+            {/if}
+          </section>
+        {/if}
         <nav aria-label={msg('workspace-destinations')}>
           {#each destinations as destination (destination.id)}
             <button type="button" data-destination={destination.id}
@@ -1579,6 +1671,23 @@
           </div>
         {/if}
       </main>
+      {#if service && dock && view !== 'settings'}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Focusable splitters handle arrows, Home and End.) -->
+        <div class="splitter" role="separator" tabindex="0" aria-orientation="vertical"
+          aria-label={msg('web-dock-width')} aria-valuemin="292" aria-valuemax="510" aria-valuenow={panelWidth}
+          aria-controls={dock === 'ai' ? 'workspace-ai-dock' : 'workspace-dock'}
+          onkeydown={adjustPanel} ondblclick={() => panelWidth = 356}
+          onpointerdown={event => {
+            if (event.button !== 0 || !event.isPrimary) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            drag = {id:event.pointerId, start:event.clientX, width:panelWidth};
+          }}
+          onpointermove={event => {
+            if (drag?.id === event.pointerId && event.currentTarget.hasPointerCapture(event.pointerId))
+              panelWidth = dockWidth(drag.width + drag.start - event.clientX);
+          }}
+          onlostpointercapture={() => drag = null}></div>
+      {/if}
       {#if authToken && service}
         {#key JSON.stringify([service.account, service.instance, authGeneration])}
           <aside id="workspace-ai-dock" class="right-dock ai-dock" aria-label={msg('web-ai-title')} hidden={dock !== 'ai' || view === 'settings'}>
@@ -1593,7 +1702,13 @@
                 service?.profiles.some(profile => profile.id === session.connectionId)).map(session => ({
                   id: session.id, name: session.connectionName,
                 }))}
-              {activeSessionId} {msg} onExpired={clearWorkspace} />
+              {activeSessionId} {msg} onExpired={clearWorkspace}
+              onJump={id => {
+                if (sessions.some(s => s.id === id && s.state.name === 'active' && !s.ending)) {
+                  activateSession(id, true);
+                  if (window.matchMedia('(max-width: 42rem), (pointer: coarse) and (max-width: 45rem)').matches) dock = null;
+                }
+              }} />
           </aside>
         {/key}
       {/if}
@@ -1639,7 +1754,10 @@
                     {/each}
                   </ul>
                 {:else}
-                  <p>{msg('web-transfer-empty')}</p>
+                  <div class="empty">
+                    <p>{msg('web-transfer-empty')}</p>
+                    <button class="primary" onclick={() => openFiles()}>{msg('shell-open-files')}</button>
+                  </div>
                 {/if}
               </div>
             {/if}
@@ -1883,6 +2001,37 @@
     .rail-text { display: inline; }
   }
 
+  .hosts, .splitter { display: none; }
+  @media (min-width: 64rem) {
+    .workbench { --rail-width: 13.125rem; padding: .625rem; gap: .5rem; }
+    .workbench:has(.right-dock:not([hidden])) {
+      grid-template-columns: var(--rail-width) minmax(0, 1fr) 0 var(--panel-width) var(--tool-width);
+    }
+    .splitter {
+      display: grid; place-items: center; inline-size: 14px; margin-inline: -7px;
+      touch-action: none; cursor: col-resize; outline-offset: -3px; border-radius: 6px;
+    }
+    .splitter::before { content: ''; block-size: 2.5rem; inline-size: 2px; background: var(--control-line); }
+    .splitter:is(:hover,:focus-visible)::before { background: var(--accent); }
+    .rail.with-hosts { padding: .5rem; }
+    .with-hosts nav { flex: none; border-block-start: 1px solid var(--line); padding-block-start: .375rem; }
+    .hosts { display: flex; flex-direction: column; gap: .5rem; min-block-size: 8rem; flex: 1; }
+    .hosts header, .host-filter { display: flex; align-items: center; justify-content: space-between; padding-inline-start: .5rem; }
+    .hosts header button { min-inline-size: 2.125rem; padding: .25rem; justify-content: center; }
+    .host-filter { border: 1px solid var(--line); border-radius: .625rem; color: var(--subtle); }
+    .host-filter input { background: transparent; border: 0; inline-size: 100%; padding-inline: .375rem; }
+    .host-list { overflow: auto; flex: 1; overscroll-behavior: contain; scrollbar-width: thin; }
+    .host-list .host {
+      inline-size: 100%; gap: .5rem; padding: .5rem .375rem; border-radius: .625rem;
+    }
+    .host-list .host:hover:not(:disabled) { background: var(--hover); }
+    .host-list .host[aria-current] { color: var(--accent); background: var(--accent-muted); }
+    .host span { display: grid; gap: .125rem; min-inline-size: 0; flex: 1; }
+    .host :is(small,bdi) { text-overflow: ellipsis; white-space: nowrap; overflow: clip; }
+    .host bdi { font-weight: 600; }
+    .host small { color: var(--subtle); font-size: .7rem; }
+    .host i { inline-size: .4rem; block-size: .4rem; background: var(--accent); border-radius: 50%; }
+  }
   .content { min-inline-size: 0; min-block-size: 0; overflow: auto; }
   .content[data-view='workspace'] { display: flex; flex-direction: column; overflow: hidden; }
   .page-bar, .workbar {
@@ -1895,7 +2044,7 @@
     border-block-end: 1px solid var(--line);
     min-block-size: 2.625rem;
   }
-  .live-vt { position:absolute; inset:0; overflow:hidden; padding:.5rem; background:#080e13; }
+  .live-vt { position:absolute; inset:0; overflow:hidden; padding:.5rem; background:var(--terminal); }
   .editor { display:grid; gap:.75rem; max-width:36rem; padding:1rem; background:var(--panel); border:1px solid var(--line); }
   .editor label { display:grid; gap:.25rem; }
   .editor code, .setting-row code, .record-list details { overflow-wrap:anywhere; min-width:0; }
@@ -2042,6 +2191,7 @@
       grid-template-rows: minmax(0, 1fr);
     }
     .workbench[data-view='workspace']:has(.right-dock:not([hidden])) .content,
+    .workbench[data-view='workspace'] .splitter,
     .workbench[data-view='workspace'] .tool-dock,
     .workbench[data-view='workspace'] .rail, .session-tabs, .new-tab,
     .terminal-status.connected { display: none; }

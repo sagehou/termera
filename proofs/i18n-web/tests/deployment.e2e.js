@@ -234,6 +234,17 @@ test('OpenSSH SFTP operations enforce owner, bounds, interruption and integrity'
     if (upload) await expect(button(page,'Download')).toBeEnabled();
     else expect((await readFile(await (await download).path())).equals(buffer)).toBe(true);
   }
+  // A duplicate remains on the server until the client chooses a new name.
+  const second = Buffer.from('second copy');
+  await page.locator('input[type=file]').setInputFiles({name:'data.bin',mimeType:'application/octet-stream',buffer:second});
+  await button(page,'Keep both').click();
+  await expect(page.getByText('data (2).bin',{exact:true})).toBeVisible();
+  const folder = join(process.env.TERMERA_FIXTURE_ROOT,'renamed');
+  expect((await readFile(join(folder,'data.bin'))).equals(buffer)).toBe(true);
+  expect((await readFile(join(folder,'data (2).bin'))).equals(second)).toBe(true);
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('li').filter({hasText:'data (2).bin'}).getByRole('button',{name:'Delete'}).click();
+  await expect(page.getByText('data (2).bin',{exact:true})).toHaveCount(0);
   // Preview is a separate read with a smaller cap, including for direct API callers.
   const preview = (token, name) => request.post('/api/v1/files/' + fixture + '/' + fixture, {
     headers: auth(token), data: Buffer.from(JSON.stringify({action:'preview', path:['renamed',name]}) + '\n'),

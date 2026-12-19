@@ -437,6 +437,15 @@ web-transcript = Text history
 web-check = SHA-256 verification failed.
 web-refresh = Refresh before retrying a cancelled change.
 
+web-page-prev = Previous page
+web-page-next = Next page
+web-dock-width = Tool panel width
+web-file-filter = Filter this directory
+web-file-both = Keep both
+web-file-none = No matching files
+web-name-desc = Name descending
+web-name-asc = Name ascending
+web-ai-jump = Open bound terminal
 web-dock-tools = Workspace tools
 web-dock-close = Close panel
 web-transfer-title = Transfers

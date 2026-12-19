@@ -409,6 +409,15 @@ web-transcript = テキスト履歴
 web-check = SHA-256 の検証に失敗しました。
 web-refresh = 変更をキャンセルしたら更新してから再試行してください。
 
+web-page-prev = 前のページ
+web-page-next = 次のページ
+web-dock-width = ツールパネルの幅
+web-file-filter = このディレクトリを絞り込む
+web-file-both = 両方を保持
+web-file-none = 一致するファイルはありません。
+web-name-desc = 名前の降順
+web-name-asc = 名前の昇順
+web-ai-jump = 紐付けた端末を開く
 web-dock-tools = ワークスペースツール
 web-dock-close = パネルを閉じる
 web-transfer-title = 転送

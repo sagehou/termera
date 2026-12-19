@@ -118,3 +118,42 @@ test('closing the nonmodal file dock drops an outstanding preview without reopen
   await expect(button(page, 'Preview')).toBeEnabled();
   await expect(page.getByRole('region', {name: 'File content'})).toHaveCount(0);
 });
+
+test('directory filter, dock resizing and a create-only conflict survive panel changes', async ({page}) => {
+  await page.setViewportSize({width:1440, height:900});
+  await openFiles(page, 4, () => { throw new Error('unexpected preview'); });
+  const splitter = page.getByRole('separator', {name:'Tool panel width'});
+  const dock = page.getByRole('complementary', {name:'Files', exact:true});
+  const width = async () => Math.round((await dock.boundingBox()).width);
+  expect(await width()).toBe(356);
+  await splitter.press('ArrowLeft');
+  expect(await width()).toBe(372);
+  await splitter.press('Home');
+  expect(await width()).toBe(292);
+  await splitter.press('End');
+  expect(await width()).toBe(510);
+  const search = page.getByRole('searchbox', {name:'Filter this directory'});
+  await search.fill('link');
+  await expect(button(page, 'Preview')).toHaveCount(0);
+  await search.fill('');
+  await button(page, 'Name descending').click();
+  const requests = [];
+  await page.route('**/api/v1/files/**', async route => {
+    const body = route.request().postDataBuffer();
+    const op = JSON.parse(body.subarray(0, body.indexOf(10)).toString('utf8'));
+    if (op.action === 'list') return route.fulfill({json:[]});
+    expect(op.action).toBe('upload');
+    expect(route.request().url()).toContain('/files/' + profile.id + '/');
+    expect(body.subarray(body.indexOf(10) + 1).toString()).toBe('safe');
+    requests.push(op.path);
+    if (requests.length === 1) return route.fulfill({status:409, json:{code:'conflict'}});
+    return route.fulfill({json:{digest:op.digest}});
+  });
+  await dock.locator('input[type=file]').setInputFiles({name:'配置.txt', mimeType:'text/plain', buffer:Buffer.from('safe')});
+  await expect(dock.getByText('配置 (2).txt', {exact:true})).toBeVisible();
+  await button(page,'Close panel').click();
+  await button(page,'Open files').click();
+  await button(page,'Keep both').click();
+  await expect.poll(() => requests).toEqual([['配置.txt'],['配置 (2).txt']]);
+  await expect(button(page,'Keep both')).toHaveCount(0);
+});

@@ -39,6 +39,12 @@ termera-web provision-ssh /path/to/ssh-profile.json
 
 The manifest takes `tenant_id`, `user_id`, `id`, `name`, `host`, `port`, `username` and `fingerprint`. The ID has the same representation as the tenant and user IDs. Supply the host's verified OpenSSH `SHA256:…` fingerprint for that exact endpoint. Provisioning accepts a new profile ID and rejects a conflicting endpoint fingerprint. The secret is read to EOF as UTF-8. The SQLite profile only contains a credential reference. Keep target hosts and credentials under deployment operator control. [SSH trust model](SSH.md) · [Encrypted persistence](PERSISTENCE.md)
 
+## Workspace controls
+
+The wide desktop workspace has a searchable host list and a shared Files, Transfers and AI panel. Search authorized names, accounts, hosts or ports. Each host action opens a new SSH instance. A chat's target button returns to its bound terminal without sending input or changing the binding. Drag the separator, use Left/Right in 16 px steps, or use Home/End for 292/510 px. Double-click restores 356 px. Narrow touch layouts keep the single-surface switcher.
+
+Filter or sort the current remote directory without another SSH request. Host and file lists mount at most 32 entries per page in the sidebar and dock. After a duplicate upload, **Keep both** submits the same file to a different name in the original folder on that profile. Publication remains create-only, including when another writer takes the proposed name. The operator can cancel the pending choice. This does not add overwrite permission.
+
 ## Run behind a TLS proxy
 
 ```sh

@@ -413,6 +413,15 @@ web-transcript = 文本记录
 web-check = SHA-256 校验失败。
 web-refresh = 取消更改后，请刷新确认结果再重试。
 
+web-page-prev = 上一页
+web-page-next = 下一页
+web-dock-width = 工具面板宽度
+web-file-filter = 筛选当前目录
+web-file-both = 保留两份
+web-file-none = 没有匹配的文件。
+web-name-desc = 名称降序
+web-name-asc = 名称升序
+web-ai-jump = 转到绑定终端
 web-dock-tools = 工作区工具
 web-dock-close = 关闭面板
 web-transfer-title = 传输

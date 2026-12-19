@@ -55,8 +55,12 @@ test('AI dock retains separate chats and drafts for two SSH sessions with the sa
   await tools.getByRole('button',{name:'AI workspace'}).click();
   await dock.getByRole('button',{name:'New chat',exact:true}).click();
   await prompt.fill('A draft');
-  await rail.getByRole('button',{name:'Connections',exact:true}).click();
-  await open();
+  const hosts = page.getByRole('region', {name:'Hosts', exact:true});
+  const filter = hosts.getByRole('searchbox', {name:'Find hosts'});
+  await filter.fill('unrelated');
+  await expect(hosts.getByRole('button',{name:'Open terminal · Shared host'})).toHaveCount(0);
+  await filter.fill('example.test');
+  await hosts.getByRole('button',{name:'Open terminal · Shared host'}).click();
   await dock.getByRole('button',{name:'New chat',exact:true}).click();
   await expect(dock.getByLabel('Bind to SSH session')).toHaveValue(ids[1]);
   await dock.getByRole('button',{name:'New chat',exact:true}).last().click();
@@ -67,6 +71,9 @@ test('AI dock retains separate chats and drafts for two SSH sessions with the sa
   expect(runs).toEqual([{id:ids[1],conversation:'2',text:'B prompt'}]);
   const tabs = dock.getByRole('tablist',{name:'AI workspace'});
   await tabs.getByRole('tab',{name:/#1$/}).click();
+  await expect(prompt).toHaveValue('A draft');
+  await dock.getByRole('button',{name:'Open bound terminal · Shared host · #1'}).click();
+  await expect(page.locator('#tab-' + ids[0])).toHaveAttribute('aria-selected','true');
   await expect(prompt).toHaveValue('A draft');
   // Changing the application page must not destroy those authenticated chats.
   await rail.getByRole('button',{name:'Settings',exact:true}).click();

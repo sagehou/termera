@@ -13,11 +13,11 @@ Stages describe separate evidence. **Architecture** defines a contract. **Core**
 | VT, panes and recovery | Core session runtime and Ghostty adapter | Integration for live panes, [incremental text row updates](TERMINAL.md), selection, search and Activity reattach | Integration for browser VT, PTY resize, live session discovery and reattach | [Compact shell UI](NATIVE_SHELL.md#components), single header and key row with fixture frames; no live VT acceptance |
 | Local PTY and WSL | Provider with platform PTY selection | Integration for PowerShell and CMD, WSL deferred | — | — |
 | Local files | Provider and transfer queue | Integration for rooted desktop operations | — | Integration for picker, listing and read-only preview |
-| Remote files | Providers per table below | Integration for SFTP, single-file SCP, read-only FTP/FTPS, WebDAV and S3 with provider limits | [SFTP integration](FILES.md#docker-web-sftp) up to 4 MiB; bounded UTF-8 preview | — |
+| Remote files | Providers per table below | Integration for SFTP, single-file SCP, read-only FTP/FTPS, WebDAV and S3 with provider limits | [SFTP integration](FILES.md#docker-web-sftp) up to 4 MiB, bounded UTF-8 preview, [directory filter and duplicate upload handling](WEB_SERVICE.md#workspace-controls) | — |
 | Database workbench | Core schema, grid, transactions and Providers | — | — | — |
 | Docker, Podman and Kubernetes | Providers, bounded logs, exec and plans | — | — | — |
 | Monitoring and diagnostics | Linux monitor and firewall Providers, scoped diagnostics | No Windows monitor or tools view | — | — |
-| AI, Skills and MCP | Core, Providers and assistant API | [Desktop chat dock](NATIVE_SHELL.md#desktop-ai-chat) for SSH-bound typed messages to a local OpenAI-compatible endpoint. No commands, tools or terminal attachments. | SSH-bound text conversations tested with a scripted model; no deployed model registry, real tools or approval UI | — |
+| AI, Skills and MCP | Core, Providers and assistant API | [Desktop chat dock](NATIVE_SHELL.md#desktop-ai-chat) for SSH-bound typed messages to a local OpenAI-compatible endpoint. No commands, tools or terminal attachments. | SSH-bound text conversations and jump to bound session tested with a scripted model; no deployed model registry, real tools or approval UI | — |
 | RDP and VNC | Providers and optional frame adapter | Missing complete pane and trust workflow | — | — |
 | Sync, archives, themes and keybindings | Core and sync Providers | [Terminal font and new session history](SETTINGS.md#clients), language and UI theme, no full sync or shortcut editor | Local theme, font, history and cursor preferences | — |
 | Locale and legal | Core catalogs | Integration for shell settings and license | Integration for locale and license footer | Shell UI, device checks pending |
@@ -157,7 +157,7 @@ P20 starts with the UI-independent AI layer. Both provider protocols stream into
 
 | Feature | Status | Notes |
 |---|---|---|
-| Connection groups, search, batch management | planned | Profile CRUD is P0. Group and batch controls can follow. |
+| Connection groups, search, batch management | in-progress | Native groups and search, Web host and endpoint search. Batch management remains open. |
 | Import/export and migration from common SSH clients | in-progress | P09 implements versioned, encryptable metadata archives. P21 adds archive version 2 with settings, version 1 compatibility, deterministic merge and credential-preserving replacement. External formats have a migration design. [Persistence contract](PERSISTENCE.md) · [Settings contract](SETTINGS.md) |
 | Encrypted sync via Git, WebDAV, SFTP, S3, SMB | in-progress | UI-independent append-only revisions with age encryption, three-way merge, reported conflicts, resumable journal, and Git, WebDAV, SFTP and S3 transports. SMB is blocked by the released-crypto dependency in [#63](https://github.com/sagehou/termera/issues/63). Hosted checks exercise a local Git repository and loopback WebDAV, MinIO and OpenSSH servers. [Sync contract](SYNC.md) · [Hosted sync run](https://github.com/sagehou/termera/actions/runs/48107783634) |
 | Themes, terminal themes, custom backgrounds | in-progress | Validated interface themes, built-in and custom ANSI terminal palettes with a 3:1 contrast floor, solid-colour and local image backgrounds, versioned migration, persistence and archive support. Native and Web theme editors and background rendering are pending. [Settings contract](SETTINGS.md) |

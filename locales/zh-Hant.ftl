@@ -417,6 +417,15 @@ web-transcript = 文字記錄
 web-check = SHA-256 驗證失敗。
 web-refresh = 取消變更後，請重新整理再重試。
 
+web-page-prev = 上一頁
+web-page-next = 下一頁
+web-dock-width = 工具面板寬度
+web-file-filter = 篩選目前目錄
+web-file-both = 保留兩份
+web-file-none = 沒有符合的檔案。
+web-name-desc = 名稱降冪
+web-name-asc = 名稱升冪
+web-ai-jump = 前往綁定的終端機
 web-dock-tools = 工作區工具
 web-dock-close = 關閉面板
 web-transfer-title = 傳輸
