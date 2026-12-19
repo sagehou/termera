@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ask, available, bindTarget, closeChat, openChat } from '../src/assistant-client.ts';
+import { ask, available, bindTarget, closeChat, openChat, shellDraft } from '../src/assistant-client.ts';
 
 const a = {id:'server-001', name:'production'};
 const b = {id:'server-002', name:'production'};
@@ -73,4 +73,14 @@ test('untrusted approval events, malformed IDs and oversized input fail closed',
   await assert.rejects(ask(request,pinned,'../','test',signal,assert.fail));
   await assert.rejects(ask(request,pinned,'1','question',signal,assert.fail));
   assert.deepEqual(calls,[root+'runs',root+'runs/22?after=0',root+'runs/22/cancel']);
+});
+
+test('only one complete visible shell line fits a terminal draft including its newline', () => {
+  const block = text => 'Explain\n```sh\n' + text + '\n```';
+  assert.equal(shellDraft(block('echo 界'), 9), 'echo 界');
+  assert.equal(shellDraft(block('echo 界'), 8), null);
+  for (const text of ['plain prose',block('x\ny'),block('\u202ex'),block('x\x1b'),block('\t'),
+    block('a')+'\n'+block('b'),'```sh\nincomplete','```json\n42\n```']) {
+    assert.equal(shellDraft(text, 4096), null);
+  }
 });

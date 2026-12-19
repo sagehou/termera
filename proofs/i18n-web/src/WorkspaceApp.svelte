@@ -9,7 +9,7 @@
   import RemoteFiles from './RemoteFiles.svelte';
   import AssistantDock from './AssistantDock.svelte';
   import { RemoteFileState } from './remote-file-state.svelte';
-  import { defaultTerminalPreferences, readTerminalPreferences, storeTerminalPreferences, type TerminalPreferences } from './terminal-preferences';
+  import { palettes, cursors, defaultTerminalPreferences, readTerminalPreferences, storeTerminalPreferences, type TerminalPreferences } from './terminal-preferences';
   import { catalogs, languages } from './catalog.generated.ts';
   import type { Language } from './catalog.generated.ts';
   import { resolveLanguage } from './matching';
@@ -131,6 +131,7 @@
   let dock: Dock | null = $state(null);
   let fileStates = $state.raw<ReadonlyMap<string, RemoteFileState>>(new Map());
   let terminalPreferences = $state(readTerminalPreferences());
+  const colors = $derived(palettes[terminalPreferences.palette]);
   let selectedFileProfile = $derived(service?.profiles.find(p => p.id === fileProfile));
   let selectedFileState = $derived(selectedFileProfile && fileStates.get(selectedFileProfile.id));
   let transferStates = $derived(Array.from(fileStates, ([id, state]) => ({
@@ -1531,7 +1532,7 @@
                 {/if}
                 <div class="terminal-viewport">
                   {#if production && !history && !findOpen}
-                    <div class="live-vt" role="region" aria-label={msg('terminal-output-label', {profile:session.connectionName})} use:mountVT={session.id}></div>
+                    <div class="live-vt" style:background={colors.background} role="region" aria-label={msg('terminal-output-label', {profile:session.connectionName})} use:mountVT={session.id}></div>
                   {:else}
                   {@const output = selectedOutput ?? session.output.text()}
                   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable terminal output supports keyboard scrolling and selection.) -->
@@ -1644,6 +1645,16 @@
               </select>
             </div>
             <h2>{msg('web-settings-terminal')}</h2>
+            <div class="type-sample" aria-hidden="true" style:color={colors.foreground}
+              style:background={colors.background} style:font-size={terminalPreferences.fontSize + 'px'}>
+              <span style:color={colors.cursor}>$</span> Termera 0123456789<i data-style={terminalPreferences.cursorStyle} style:background={colors.cursor}></i>
+            </div>
+            <label class="setting-row">{msg('web-terminal-palette')}
+              <select value={terminalPreferences.palette} onchange={event =>
+                updateTerminalPreferences({...terminalPreferences, palette:event.currentTarget.value as TerminalPreferences['palette']})}>
+                {#each Object.keys(palettes) as name}<option value={name}>{msg('web-palette-' + name)}</option>{/each}
+              </select>
+            </label>
             <label class="setting-row">{msg('web-terminal-font')}
               <select value={terminalPreferences.fontSize} onchange={event =>
                 updateTerminalPreferences({...terminalPreferences, fontSize:Number(event.currentTarget.value)})}>
@@ -1654,6 +1665,12 @@
               <select value={terminalPreferences.scrollback} onchange={event =>
                 updateTerminalPreferences({...terminalPreferences, scrollback:Number(event.currentTarget.value)})}>
                 {#each [300,750,1500] as lines}<option value={lines}>{lines}</option>{/each}
+              </select>
+            </label>
+            <label class="setting-row">{msg('web-terminal-cursor-style')}
+              <select value={terminalPreferences.cursorStyle} onchange={event =>
+                updateTerminalPreferences({...terminalPreferences, cursorStyle:event.currentTarget.value as TerminalPreferences['cursorStyle']})}>
+                {#each cursors as name}<option value={name}>{msg('web-cursor-' + name)}</option>{/each}
               </select>
             </label>
             <label class="setting-row">{msg('web-terminal-cursor-blink')}
@@ -1704,6 +1721,14 @@
                   id: session.id, name: session.connectionName,
                 }))}
               {activeSessionId} {msg} onExpired={clearWorkspace}
+              canDraft={view === 'workspace' && !!activeSession && isSessionWritable(activeSession) && !activeSession.draftInput}
+              onDraft={(id, line) => {
+                const session = activeSession;
+                if (view !== 'workspace' || !session || session.id !== id || session.draftInput || !isSessionWritable(session)) return;
+                session.draftInput = line;
+                session.inputErrorKey = null;
+                if (window.matchMedia('(max-width: 42rem), (pointer: coarse) and (max-width: 45rem)').matches) dock = null;
+              }}
               onJump={id => {
                 if (sessions.some(s => s.id === id && s.state.name === 'active' && !s.ending)) {
                   activateSession(id, true);
@@ -2071,6 +2096,13 @@
   .workspace-empty { padding-inline: .75rem; }
   .list-busy { inline-size: min(15rem, 100%); accent-color: var(--accent); }
   .settings { max-inline-size: 35rem; }
+  .type-sample {
+    padding: 1.25rem 1rem; border-radius:.75rem; font-family:ui-monospace, monospace;
+    line-height:1.6; overflow-wrap:anywhere; border:1px solid var(--line);
+  }
+  .type-sample i { display:inline-block; inline-size:1ch; block-size:1em; vertical-align:text-bottom; margin-inline-start:.25ch; }
+  .type-sample i[data-style=bar] { inline-size:2px; }
+  .type-sample i[data-style=underline] { block-size:2px; }
   .setting-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
   .setting-row select { min-inline-size: min(12rem, 100%); max-inline-size: 100%; }
 

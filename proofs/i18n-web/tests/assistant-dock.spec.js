@@ -14,6 +14,7 @@ test('AI dock retains separate chats and drafts for two SSH sessions with the sa
   let sessions = 0;
   const bound = [];
   const runs = [];
+  const inputFrames = [];
   await page.route('**/api/v1/auth', r => r.fulfill({status:204,headers:{'x-termera-workstation':'1'}}));
   await page.route('**/api/v1/workstation', r => r.fulfill({json:{
     instance,account:'fixture',profiles:[profile],role:'use',users:[],
@@ -27,6 +28,9 @@ test('AI dock retains separate chats and drafts for two SSH sessions with the sa
     return r.fulfill({status:201,json:{id,connection_id:profile.id,capability:'terminal',state:{name:'active',error:null}}});
   });
   for (const id of ids) await page.routeWebSocket(`**/api/v1/sessions/${id}/stream`, ws => {
+    ws.onMessage(data => {
+      if (typeof data !== 'string' || !data.includes('resize')) inputFrames.push(id);
+    });
     ws.send(JSON.stringify({kind:'session.state_changed',session_id:id,sequence:'1',state:{name:'active',error:null}}));
   });
   await page.route('**/api/v1/sessions/*/assistant/**', r => {
@@ -40,7 +44,7 @@ test('AI dock retains separate chats and drafts for two SSH sessions with the sa
       runs.push({id,...r.request().postDataJSON()});
       return r.fulfill({json:{run:String(runs.length)}});
     }
-    if (kind === 'runs') return r.fulfill({json:{events:[{kind:'completed',text:'Scoped reply'}],finished:true}});
+    if (kind === 'runs') return r.fulfill({json:{events:[{kind:'completed',text:'Scoped reply\n```sh\nprintf test\n```'}],finished:true}});
     return r.fulfill({status:204});
   });
   const rail = page.getByRole('navigation',{name:'Workspace navigation'});
@@ -70,6 +74,22 @@ test('AI dock retains separate chats and drafts for two SSH sessions with the sa
   expect(bound).toEqual(ids);
   expect(runs).toEqual([{id:ids[1],conversation:'2',text:'B prompt'}]);
   const tabs = dock.getByRole('tablist',{name:'AI workspace'});
+  const draft = page.locator('#terminal-input');
+  const insert = dock.getByRole('button', {name:'Insert into terminal draft'});
+  await draft.fill('keep');
+  await expect(insert).toBeDisabled();
+  await draft.fill('');
+  await expect(insert).toBeEnabled();
+  const sent = inputFrames.length;
+  await insert.click();
+  await expect(draft).toHaveValue('printf test');
+  await expect(insert).toBeDisabled();
+  expect(inputFrames).toHaveLength(sent);
+  await page.locator('#tab-' + ids[0]).click();
+  await expect(draft).toHaveValue('');
+  await expect(insert).toBeDisabled();
+  await page.locator('#tab-' + ids[1]).click();
+  await expect(draft).toHaveValue('printf test');
   await tabs.getByRole('tab',{name:/#1$/}).click();
   await expect(prompt).toHaveValue('A draft');
   await dock.getByRole('button',{name:'Open bound terminal · Shared host · #1'}).click();

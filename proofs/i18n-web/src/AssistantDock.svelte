@@ -2,15 +2,16 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
   import { call } from './workstation';
-  import { ApiError } from './workspace-client';
-  import { ask, available, bindTarget, closeChat, openChat, type Binding, type Request, type Target } from './assistant-client';
+  import { ApiError, MAX_INPUT_BYTES } from './workspace-client';
+  import { ask, available, bindTarget, closeChat, openChat, shellDraft, type Binding, type Request, type Target } from './assistant-client';
 
-  let { token, account, instance, targets, activeSessionId, msg, onExpired, onJump }: {
+  let { token, account, instance, targets, activeSessionId, msg, onExpired, onJump, canDraft, onDraft }: {
     token: string; account: string; instance: string; targets: Target[]; activeSessionId: string | null;
     msg: (key: string) => string; onExpired: () => void; onJump: (id: string) => void;
+    canDraft: boolean; onDraft: (id: string, line: string) => void;
   } = $props();
 
-  type Turn = { question: string; answer: string; notice: string };
+  type Turn = { suggestion?: string | null; question: string; answer: string; notice: string };
   type Chat = {
     id: string; binding: Binding; model: string; draft: string; turns: Turn[];
     controller: AbortController | null; expired: boolean;
@@ -137,6 +138,9 @@
       turn.notice = await ask(request, chat.binding, chat.id, question, controller.signal, answer => {
         if (live(chat) && !controller.signal.aborted) turn.answer = answer;
       });
+      if (!turn.notice && live(chat) && !controller.signal.aborted) {
+        turn.suggestion = shellDraft(turn.answer, MAX_INPUT_BYTES);
+      }
     } catch (error) {
       if (disposed || !chats.includes(chat)) return;
       turn.notice = controller.signal.aborted ? 'web-ai-stopped' : errorKey(error);
@@ -225,6 +229,14 @@
         {#each chat.turns as turn}
           <div class="question" aria-label={msg('web-ai-you')}>{turn.question}</div>
           {#if turn.answer}<div class="answer" dir="auto">{turn.answer}</div>{/if}
+          {#if turn.suggestion && live(chat)}
+            <button class="suggestion" type="button" disabled={!canDraft || chat.binding.id !== activeSessionId}
+              title={!canDraft || chat.binding.id !== activeSessionId ? msg('web-ai-draft-help') : undefined}
+              onclick={() => {
+                if (turn.suggestion && live(chat) && canDraft && chat.binding.id === activeSessionId)
+                  onDraft(chat.binding.id, turn.suggestion);
+              }}>{msg('web-ai-draft')}</button>
+          {/if}
           {#if turn.notice}<p role="status">{msg(turn.notice)}</p>{/if}
         {/each}
         {#if chat.controller && !chat.turns.at(-1)?.answer}<p role="status">{msg('web-ai-waiting')}</p>{/if}
@@ -279,6 +291,7 @@
   .log { flex:1; min-height:48px; overflow:auto; padding:4px; overflow-wrap:anywhere; }
   .question, .answer { white-space:pre-wrap; margin-bottom:14px; }
   .question { width:fit-content; max-width:93%; margin-left:auto; background:var(--surface); padding:8px 12px; border-radius:14px; }
+  .suggestion { margin-block:-.4rem .75rem; color:var(--accent); font-size:.8rem; }
   .ended, [role="alert"] { color:var(--danger); }
   form { align-items:flex-end; border-radius:16px; padding:6px; background:var(--surface); }
   form:focus-within { box-shadow:inset 0 0 0 1px var(--accent); }

@@ -103,3 +103,18 @@ export async function ask(request: Request, binding: Binding, conversation: stri
     }
   }
 }
+
+// Only offer a complete, single-line shell block as editable text. Never
+// interpret markup, strip terminal escapes or infer commands from prose.
+export function shellDraft(reply: string, byteLimit: number): string | null {
+  const lines = reply.split(/\r?\n/);
+  const fences = lines.filter(line => line.trimStart().startsWith('```'));
+  if (fences.length !== 2 || !/^```(?:sh|bash|zsh|shell|powershell|pwsh)$/.test(fences[0]) ||
+    fences[1] !== '```') return null;
+  const index = lines.indexOf(fences[0]);
+  if (lines[index + 2] !== fences[1]) return null;
+  const line = lines[index + 1];
+  if (!line.trim() || !line.isWellFormed() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(line) ||
+    new TextEncoder().encode(line).byteLength + 1 > byteLimit) return null;
+  return line;
+}

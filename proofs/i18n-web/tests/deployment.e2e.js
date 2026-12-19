@@ -344,11 +344,19 @@ test('a paused SFTP upload remains attached to A while using a second profile, t
       await button(page,'Settings').click();
       await page.getByLabel('Terminal font size').selectOption('17');
       await page.getByLabel('Scrollback lines').selectOption('750');
+      await page.getByLabel('Terminal palette').selectOption('paper');
+      await page.getByLabel('Cursor shape').selectOption('bar');
+      await expect(page.locator('.type-sample')).toHaveCSS('background-color','rgb(247, 247, 242)');
       await page.reload();
       await login(page);
       await button(page,'Settings').click();
       await expect(page.getByLabel('Terminal font size')).toHaveValue('17');
       await expect(page.getByLabel('Scrollback lines')).toHaveValue('750');
+      await expect(page.getByLabel('Terminal palette')).toHaveValue('paper');
+      await expect(page.getByLabel('Cursor shape')).toHaveValue('bar');
+      await button(page, 'Reset terminal settings').click();
+      await expect(page.getByLabel('Terminal palette')).toHaveValue('graphite');
+      await expect(page.getByLabel('Cursor shape')).toHaveValue('block');
     } finally {
       await unlink(control('pause')).catch(()=>{});
       await unlink(control('started')).catch(()=>{});
