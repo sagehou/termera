@@ -26,6 +26,8 @@ on:
     paths:
       - '.github/workflows/test-build.yml'
       - 'scripts/test-build/**'
+      - 'scripts/windows/startup.py'
+      - 'scripts/benchmarks/sample_windows.ps1'
 
 permissions:
   contents: read
@@ -293,6 +295,42 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
+  startup:
+    name: Hosted Windows first-window sampling
+    needs: desktop
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.TEST_BUILD_COMMIT }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/windows
+            scripts/benchmarks
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-build-windows-x64
+          path: candidate
+      - name: Compare five fresh launches per portable build
+        env:
+          TERMERA_RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          curl.exe --fail --silent --show-error --location --retry 2 --max-time 120 `
+            "https://github.com/t8y2/motty/releases/download/v0.4.93/motty-0.4.93-windows-amd64.zip" `
+            --output "$env:RUNNER_TEMP/reference.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/windows/startup.py candidate "$env:RUNNER_TEMP/reference.zip" "$env:RUNNER_TEMP/startup"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-startup-samples
+          path: |
+            ${{ runner.temp }}/startup/*.csv
+            ${{ runner.temp }}/startup/*.json
+          retention-days: 7
 
   summary:
     name: Verify and summarise the test build
