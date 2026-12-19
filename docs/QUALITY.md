@@ -54,6 +54,8 @@ Never compare one app's main process against another app's full process tree. Do
 
 The Windows native terminal smoke logs elapsed microseconds for 64 alternating 120×40 Slint model updates with a one-row prompt change. It asserts 39 retained glyph models and compares text with a full rebuild. This diagnostic uses a debug build and excludes parsing, transport, drawing and GPU presentation. Only reuse and correctness are pass conditions.
 
+The Windows visual job checks the packaged executable with a disposable clean profile. After a five-second delay it takes six startup samples with the Windows sampler outside the process tree. The `windows-native-views` artifact includes `startup-tree.csv`, the EXE digest in `manifest.txt` and `review.html`. Extract the artifact before opening the review. It pairs local synthetic views with the four approved images loaded from the pinned public #94 commit on GitHub. This short hosted diagnostic cannot establish steady-state memory or parity.
+
 ## Automated regression suite
 
 The deterministic bounds run in ordinary CI; the longer soak and physical-device sampling run on the [regression schedule](../.github/workflows/regression.yml), by manual dispatch, or when regression-suite and sampler files change.

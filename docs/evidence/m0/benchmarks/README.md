@@ -95,7 +95,9 @@ Run the PowerShell sampler from the desktop session that owns the app. It follow
   -IntervalSeconds 1 -Output windows-warm-idle-run-1.csv
 ```
 
-Do not add `gpu_committed_bytes` to process memory. Leave it blank when the counter set is unavailable.
+`cpu_cores` divides total process CPU seconds by elapsed seconds for a stable, fully read tree. One busy logical core is 1. The first sample and intervals with missing or changed processes are blank. Root exit or replacement ends the run. Check `processes_read` against `processes` before using the memory totals. Short-lived workers between samples still require a process trace.
+
+Do not add `gpu_committed_bytes` to process memory. Leave it blank when the counter set is unavailable or no process matches.
 
 ### Sample an Android package
 

@@ -18,6 +18,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zipfile import ZipFile
 
+from evidence import comparison, summarize
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "test-build"))
 import package
@@ -113,7 +115,7 @@ def capture_ssh_and_ai(exe, server, views, ai_port):
             fixture.terminate()
 
 
-def probe_packaged_startup(archive, exe_digest):
+def probe_packaged_startup(archive, exe_digest, views):
     """Launch what users unzip, not a special screenshot or smoke entry point."""
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     window_callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -164,6 +166,17 @@ def probe_packaged_startup(archive, exe_digest):
                     if not user32.EnumWindows(inspect, 0):
                         raise ctypes.WinError(ctypes.get_last_error())
                     if windows and (profile / "config.sqlite3").is_file():
+                        # Short diagnostic on the actual packaged EXE. The sampler
+                        # runs outside the app process tree and receives no secrets.
+                        time.sleep(5)
+                        sample = views / "startup-tree.csv"
+                        subprocess.run([
+                            "pwsh", "-NoProfile", "-NonInteractive", "-File",
+                            str(ROOT / "scripts" / "benchmarks" / "sample_windows.ps1"),
+                            "-RootProcessId", str(process.pid), "-Samples", "6",
+                            "-IntervalSeconds", "1", "-Output", str(sample),
+                        ], check=True, timeout=45)
+                        print("Hosted startup process tree", json.dumps(summarize(sample, 6)))
                         # WM_CLOSE must pass through the application's normal UI event loop.
                         if not user32.PostMessageW(windows[0], 0x0010, 0, 0):
                             raise ctypes.WinError(ctypes.get_last_error())
@@ -201,7 +214,8 @@ def main():
     )
     package.verify(archive, checksum)
     exe_digest = package.digest(exe)
-    probe_packaged_startup(archive, exe_digest)
+    (views / "review.html").write_text(comparison(sha), encoding="utf-8")
+    probe_packaged_startup(archive, exe_digest, views)
     fonts_dir = Path(os.environ["WINDIR"]) / "Fonts"
     cjk_fonts = ", ".join(
         name for name in ("msyh.ttc", "simsun.ttc", "simhei.ttf", "Deng.ttf")
@@ -210,6 +224,7 @@ def main():
     (views / "manifest.txt").write_text(
         f"commit={sha}\nexe_sha256={exe_digest}\narchive_sha256={package.digest(archive)}\n"
         "Packaged EXE additionally opened and closed its visible Windows window with no test flag and a clean disk profile.\n"
+        "startup-tree.csv covers six hosted samples after a five-second delay. No reference run or warm-idle verdict.\n"
         "Windows x64; Slint winit software client area; 1440x900 logical at 100% and 150% app scale.\n"
         "Clean in-memory profile, then two separate pinned loopback SSH tabs with a disposable echo server.\n"
         "The native AI dock used a disposable loopback text-only SSE model with two distinct chats.\n"
