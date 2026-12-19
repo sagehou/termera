@@ -16,7 +16,7 @@ use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Tra
 use termera_terminal::ghostty::ImageLayer;
 #[cfg(not(target_os = "android"))]
 use termera_terminal::{Screen, ghostty::Limits};
-use termera_terminal::{TerminalRuntime, Viewport};
+use termera_terminal::{TerminalRuntime, Viewport, ViewportRow};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     runtime::Handle,
@@ -176,15 +176,15 @@ impl Terminals {
             else {
                 return;
             };
+            let mut previous = None;
             loop {
                 let viewport = source.borrow_and_update().clone();
                 if let Some(viewport) = viewport {
-                    if target.row_count() == 0 {
-                        target.push(frame(&viewport));
+                    present(&target, previous.as_deref(), &viewport);
+                    if previous.is_none() {
                         shown.send_replace(true);
-                    } else {
-                        target.set_row_data(0, frame(&viewport));
                     }
+                    previous = Some(viewport);
                 }
                 if source.changed().await.is_err() {
                     return;
@@ -214,6 +214,55 @@ fn terminal_color([r, g, b]: [u8; 3]) -> Color {
     Color::from_rgb_u8(r, g, b)
 }
 
+fn render_row(row: &ViewportRow) -> TerminalRow {
+    TerminalRow {
+        backgrounds: model(row.backgrounds.iter().map(|run| TerminalBackground {
+            column: i32::from(run.column),
+            columns: i32::from(run.width),
+            color: terminal_color(run.color),
+        })),
+        glyphs: model(row.glyphs.iter().map(|glyph| TerminalGlyph {
+            column: i32::from(glyph.column),
+            columns: i32::from(glyph.width),
+            content: glyph.text.as_str().into(),
+            color: terminal_color(glyph.color),
+            bold: glyph.bold,
+        })),
+    }
+}
+
+// The previous viewport belongs to this subscription. Compare actual rows,
+// since watch can coalesce any number of intermediate frames while we draw.
+fn present(target: &VecModel<TerminalFrame>, previous: Option<&Viewport>, next: &Viewport) {
+    let Some(mut current) = target.row_data(0) else {
+        target.push(frame(next));
+        return;
+    };
+    let Some(old) = previous.filter(|old| {
+        old.state.cols == next.state.cols
+            && old.rows.len() == next.rows.len()
+            && old.images.is_empty()
+            && next.images.is_empty()
+    }) else {
+        target.set_row_data(0, frame(next));
+        return;
+    };
+    for (index, (before, after)) in old.rows.iter().zip(&next.rows).enumerate() {
+        if before != after {
+            current.rows.set_row_data(index, render_row(after));
+        }
+    }
+    if old.state.cursor_x != next.state.cursor_x
+        || old.state.cursor_y != next.state.cursor_y
+        || old.state.cursor_visible() != next.state.cursor_visible()
+    {
+        current.cursor_row = i32::from(next.state.cursor_y);
+        current.cursor_column = i32::from(next.state.cursor_x);
+        current.cursor_visible = next.state.cursor_visible();
+        target.set_row_data(0, current);
+    }
+}
+
 fn frame(viewport: &Viewport) -> TerminalFrame {
     let mut below_background = Vec::new();
     let mut below_text = Vec::new();
@@ -241,20 +290,7 @@ fn frame(viewport: &Viewport) -> TerminalFrame {
     }
     TerminalFrame {
         columns: i32::from(viewport.state.cols),
-        rows: model(viewport.rows.iter().map(|row| TerminalRow {
-            backgrounds: model(row.backgrounds.iter().map(|run| TerminalBackground {
-                column: i32::from(run.column),
-                columns: i32::from(run.width),
-                color: terminal_color(run.color),
-            })),
-            glyphs: model(row.glyphs.iter().map(|glyph| TerminalGlyph {
-                column: i32::from(glyph.column),
-                columns: i32::from(glyph.width),
-                content: glyph.text.as_str().into(),
-                color: terminal_color(glyph.color),
-                bold: glyph.bold,
-            })),
-        })),
+        rows: model(viewport.rows.iter().map(render_row)),
         cursor_row: i32::from(viewport.state.cursor_y),
         cursor_column: i32::from(viewport.state.cursor_x),
         cursor_visible: viewport.state.cursor_visible(),
@@ -481,6 +517,38 @@ pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_updates_keep_unchanged_rows_and_rebuild_on_resize() {
+        let now = Instant::now();
+        let mut screen = Screen::new(80, 24, Limits::default()).unwrap();
+        screen.ingest("界\r\nabc".as_bytes(), now).unwrap();
+        let first = screen.viewport(now).unwrap().unwrap();
+        let target = VecModel::default();
+        present(&target, None, &first);
+        let initial = target.row_data(0).unwrap();
+        let kept = initial.rows.row_data(0).unwrap().glyphs;
+        let changed = initial.rows.row_data(1).unwrap().glyphs;
+        screen.ingest(b"\r\x1b[31mabc", now).unwrap();
+        let second = screen.viewport(now).unwrap().unwrap();
+        present(&target, Some(&first), &second);
+        let styled = target.row_data(0).unwrap();
+        assert!(kept == styled.rows.row_data(0).unwrap().glyphs);
+        assert!(changed != styled.rows.row_data(1).unwrap().glyphs);
+        assert_eq!(visible_text(&styled), "界\nabc");
+        screen.ingest(b"\x1b[?25l\x1b[4;8H", now).unwrap();
+        let third = screen.viewport(now).unwrap().unwrap();
+        present(&target, Some(&second), &third);
+        let moved = target.row_data(0).unwrap();
+        assert_eq!((moved.cursor_column, moved.cursor_row), (7, 3));
+        assert!(!moved.cursor_visible);
+        screen.resize(100, 30, 9, 18).unwrap();
+        let resized = screen.viewport(now).unwrap().unwrap();
+        present(&target, Some(&third), &resized);
+        let last = target.row_data(0).unwrap();
+        assert_eq!((last.columns, last.rows.row_count()), (100, 30));
+        assert_eq!(visible_text(&last), visible_text(&frame(&resized)));
+    }
 
     #[test]
     fn slint_rows_preserve_wide_cells_and_the_owned_cursor() {

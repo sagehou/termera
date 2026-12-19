@@ -24,6 +24,8 @@ The [benchmark procedure](evidence/m0/benchmarks/README.md) pins the reference b
 For comparative claims, run the same published uniTerm release/build and the Termera candidate on the same physical machine, OS image, display scale, power profile, and workload. Record the exact commit, dependency versions, build profile, and benchmark script.
 
 Select applicable scenarios for each shipped workload. Keep synthetic stress separate from supported concurrency. Measure the browser and server separately under the documented Web session limits. macOS and Linux desktop samples are optional compatibility evidence.
+For the additional Windows x64 desktop comparison use [Motty v0.4.93](https://github.com/t8y2/motty/releases/tag/v0.4.93), portable archive `motty-0.4.93-windows-amd64.zip`, SHA-256 `fcc6e037080ba63cab6c6d3880c780d5027b39738928e7ebb96cfae1df7157b8` from upstream release metadata. Keep uniTerm as a separate reference. Match grid, scrollback, font, SSH fixture and visible panes. Record private bytes, working set, CPU, GPU, input-to-paint latency and throughput separately. Compare sparse prompt edits and continuous scrolling as distinct workloads. Use at least five independent runs per build and metric with `scripts/benchmarks/compare_runs.py`. A renderer unit test cannot establish application performance. Physical comparisons are outstanding.
+
 1. Cold start and warm start.
 2. Warm idle after fonts, shaders, and caches settle.
 3. One, 10, and 30 active terminal sessions.

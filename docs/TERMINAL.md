@@ -8,6 +8,8 @@ The viewport publishes at most one frame every 16 ms per session. Idle sessions 
 
 Run `cargo run --locked -p termera-native --features terminal` for a live SSH or local PTY viewport. Only smoke and screenshot modes inject fixture bytes. Only visible panes subscribe to viewport updates. Closing a pane or tab leaves the parser running. Activity reattaches the session or ends its transport.
 
+Visible native panes keep a reference to the last delivered viewport for the lifetime of each subscription. At a stable text grid size the renderer compares complete rows, including styling and background runs, and updates only changed Slint row models. Cursor changes update the outer model. A resize or an image in either frame rebuilds the frame. This also handles skipped watch updates. The engine still produces full snapshots. The sparse update test covers style-only changes, Unicode, cursor visibility and resize.
+
 The Slint renderer composites decoded Kitty RGB and RGBA placements in layer and z-index order. It copies the validated source rectangle to a viewport budget of 32 placements and 2 MiB of decoded pixels. The P05 engine policy keeps file and shared-memory media disabled.
 
 **Capture input** focuses the terminal's native text input. The view forwards committed text, basic terminal keys and mouse button presses and releases through an owner-scoped queue. `Ctrl+Alt+Home` returns focus to the capture button. The desktop paste shortcut routes through Ghostty's paste policy and honors bracketed-paste mode. The SSH integration fixture exercises the same parser and input queue against the P11 connector.
