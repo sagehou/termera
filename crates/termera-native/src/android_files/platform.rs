@@ -254,6 +254,31 @@ impl Platform {
 
 #[cfg(feature = "android-files-smoke")]
 impl Platform {
+    #[cfg(feature = "terminal")]
+    pub(super) fn smoke_pin(&self) -> Option<String> {
+        attach(|env| {
+            let intent = env
+                .call_method(
+                    &self.activity.0,
+                    jni_str!("getIntent"),
+                    jni_sig!("()Landroid/content/Intent;"),
+                    &[],
+                )?
+                .l()?;
+            let extra = env.new_string("org.termera.app.ssh_pin")?;
+            let pin = env
+                .call_method(
+                    intent,
+                    jni_str!("getStringExtra"),
+                    jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                    &[JValue::Object(extra.as_ref())],
+                )?
+                .l()?;
+            JString::cast_local(env, pin)?.try_to_string(env)
+        })
+        .ok()
+    }
+
     pub(super) fn smoke_requested(&self) -> bool {
         attach(|env| {
             let intent = env

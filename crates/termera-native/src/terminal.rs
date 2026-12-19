@@ -118,6 +118,11 @@ impl Terminals {
         ))
     }
 
+    pub(super) fn connector(&self, source: Arc<dyn Connector>) -> impl Connector + use<> {
+        self.engine
+            .connector_with_limits(source, self.limits.subscribe())
+    }
+
     pub(super) fn set_scrollback(&self, lines: u16) {
         self.limits.send_replace(Limits {
             scrollback_lines: usize::from(lines),

@@ -1,6 +1,6 @@
 # Native shell
 
-P10 implements the Connections, Workspace, Activity and Settings surfaces in Slint. The shell uses the scoped Rust application service and SQLite settings. The desktop terminal build connects real sessions. The shell-only build disables live terminal actions. Android integration belongs to P24D. [P10 / #7](https://github.com/sagehou/termera/issues/7) · [Interaction specification](PRODUCT_UX.md)
+P10 implements the Connections, Workspace, Activity and Settings surfaces in Slint. The shell uses the scoped Rust application service and SQLite settings. The desktop terminal build connects real sessions. The shell-only build disables live terminal actions. The Android terminal build uses password SSH and the shared Ghostty renderer. [P10 / #7](https://github.com/sagehou/termera/issues/7) · [Interaction specification](PRODUCT_UX.md)
 
 ## Run
 
@@ -14,7 +14,7 @@ Each pane attaches by owner and session ID. Closing a view detaches it. Use Acti
 
 On Linux install the Fontconfig and D-Bus development packages. Termera opens its database under the platform's application data directory. Set `TERMERA_DATA_DIR` to use an alternate directory. The Android shell uses the application's internal directory and reads the ordered `LocaleList`. Set the interface language in Settings or select **System default**. About and legal shows the copyright, warranty and redistribution notice and the full GPLv3 license.
 
-Build the Android ARM64 debug APK with `bash scripts/android/build-debug-apk.sh` from the repository root. The build uses Cargo APK 0.10.0, JDK 17, Android API 35, NDK r30 and Build Tools 36.0.0. Slint's prebuilt Skia 0.157 binaries use the r30 C++ runtime. The script packages the NativeActivity subclass alongside the Slint library and signs the APK under Cargo's target directory. [Native shell workflow](../.github/workflows/native-shell.yml) · [Slint Android build requirements](https://github.com/slint-ui/slint/issues/14824)
+Build the Android ARM64 debug APK with `bash scripts/android/build-debug-apk.sh` from the repository root. The build uses Cargo APK 0.10.0, JDK 17, Android API 35, NDK r30 and Build Tools 36.0.0. Slint's prebuilt Skia 0.157 binaries use the r30 C++ runtime. The Linux build also needs patchelf. The default `terminal` build installs the pinned Ghostty library under Cargo's target directory, checks the Internet permission, shared library dependency and SONAME, includes the Ghostty license in assets and signs the APK. Set `TERMERA_ANDROID_FEATURES=shell` for a UI-only build. [Native shell workflow](../.github/workflows/native-shell.yml) · [Slint Android build requirements](https://github.com/slint-ui/slint/issues/14824)
 
 ## Components
 
@@ -71,13 +71,13 @@ The tests cover nested split placement, compact view, detachment and reattachmen
 
 The preview smoke checks UTF-8, the byte limit, cancelling an active read, and saving a copy after a name conflict. It also checks successful original saves and verifies that a stale snapshot or hard-linked file keeps the draft available. The native-shell workflow runs the window on Windows, Intel macOS and Linux, checks compilation for Apple Silicon, and verifies the Android ARM64 APK and entry point.
 
-The Android Files workflow runs an x86_64 emulator on GitHub Actions. The test opens the system picker, cancels a selection, then grants the app a disposable document tree. It exercises directory navigation, pagination, UTF-8 preview and rejection of access outside that tree. [Android Files workflow](../.github/workflows/android-files.yml)
+The Android Files workflow runs an x86_64 emulator on GitHub Actions. The test uses two disposable SSH servers behind adb reverse to exercise cancellation, a checked first login, Unicode echo, transport loss, a new login with no replay, and rejection of a changed host key. It then opens the system picker, cancels a selection, then grants the app a disposable document tree. It exercises directory navigation, pagination, UTF-8 preview and rejection of access outside that tree. [Android Files workflow](../.github/workflows/android-files.yml)
 
 The shell uses Slint 1.19.1 and the platform backends validated in P04. The `shell-tests` feature adds the matching Slint test backend for accessibility probes. Android uses `jni` 0.22.4, also used by the P04 Android backend. [Slint platform proof](https://github.com/sagehou/termera/pull/30) · [GPLv3 dependency review](https://github.com/sagehou/termera/pull/28)
 
 ### P24 approved settings and compact workspace
 
-The approved [design baseline](https://github.com/sagehou/termera/issues/94) keeps the desktop Settings entry at the lower left and returns to the prior page when leaving Settings. Language, fallback language, high-contrast appearance and legal/license are grouped in a dedicated page. The phone workspace keeps one compact header, an explicit tab/pane chooser and one terminal key bank rather than a permanently visible set of desktop controls. Narrow-view and software-rendered integration evidence is distinct from an Android ARM64 physical-device run. Android live SSH and a production model configuration UI are not included.
+The approved [design baseline](https://github.com/sagehou/termera/issues/94) keeps the desktop Settings entry at the lower left and returns to the prior page when leaving Settings. Language, fallback language, high-contrast appearance and legal/license are grouped in a dedicated page. The phone workspace keeps one compact header, an explicit tab/pane chooser and one terminal key bank rather than a permanently visible set of desktop controls. Narrow-view and software-rendered integration evidence is distinct from an Android ARM64 physical-device run. Physical Android SSH acceptance and a production model configuration UI remain pending.
 
 ### Desktop AI chat
 

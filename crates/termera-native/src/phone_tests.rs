@@ -121,3 +121,88 @@ fn phone_reserves_only_one_key_row_in_a_keyboard_sized_viewport() {
     assert_eq!(window.get_captured_pane(), -1);
     control(&window, "Capture");
 }
+
+#[test]
+fn phone_ssh_review_survives_keyboard_resize_and_requires_a_password() {
+    let window = phone();
+    let mut text = window.get_text();
+    text.ssh_login_account = "Account".into();
+    text.ssh_login_password = "Password".into();
+    text.ssh_trust_connect = "Trust and connect".into();
+    text.cancel = "Cancel".into();
+    window.set_text(text);
+    let pin = "SHA256:ABCDEFGHIJKLMNOPQRSTUVWXYZabcde1234567890123";
+    window.set_captured_pane(1);
+    window.invoke_open_ssh_login(
+        7,
+        "Lab".into(),
+        "[::1]:2222".into(),
+        "test".into(),
+        pin.into(),
+        true,
+        false,
+    );
+    assert_eq!(window.get_captured_pane(), -1);
+    let count = Rc::new(Cell::new(0));
+    let recorded = count.clone();
+    window.on_ssh_login_connect(move |index, account, _, key| {
+        assert_eq!(index, 7);
+        assert_eq!(account, "test");
+        assert_eq!(key, pin);
+        recorded.set(recorded.get() + 1);
+    });
+    control(&window, "Trust and connect").invoke_accessible_default_action();
+    assert_eq!(count.get(), 0);
+    window.set_ssh_login_password("test-only".into());
+    for (width, height) in [(320., 240.), (700., 320.), (390., 780.)] {
+        window.window().set_size(LogicalSize::new(width, height));
+        assert_eq!(control(&window, "Password").size().height, 48.);
+        assert_eq!(control(&window, "Account").size().height, 48.);
+        assert_eq!(control(&window, "Cancel").size().height, 48.);
+        assert_eq!(window.get_ssh_login_fingerprint(), pin);
+        assert!(!window.get_ssh_login_saved());
+    }
+    control(&window, "Trust and connect").invoke_accessible_default_action();
+    assert_eq!(count.get(), 1);
+    window.invoke_open_ssh_login(
+        8,
+        "Other".into(),
+        "other".into(),
+        "".into(),
+        "".into(),
+        false,
+        false,
+    );
+    assert!(window.get_ssh_login_password().is_empty());
+}
+
+#[cfg(feature = "terminal")]
+#[test]
+fn login_is_bound_to_the_completed_probe_and_trust_decision() {
+    use super::{ConnectionId, ConnectionProfile, ConnectionTarget, Error, SshPrompt};
+    use tokio_util::sync::CancellationToken;
+
+    let mut prompt = SshPrompt {
+        profile: ConnectionProfile::new(
+            ConnectionId::new(1).unwrap(),
+            "SSH".into(),
+            ConnectionTarget::Ssh {
+                host: "localhost".into(),
+                port: std::num::NonZeroU16::new(22).unwrap(),
+                username: None,
+            },
+            None,
+        )
+        .unwrap(),
+        stop: CancellationToken::new(),
+        offered: None,
+    };
+    let pin = termera_protocols::ssh::format_fingerprint([7; 32]);
+    assert_eq!(prompt.reviewed_key(&pin, true), Err(Error::Conflict));
+    prompt.offered = Some(([7; 32], true));
+    assert_eq!(prompt.reviewed_key(&pin, false), Err(Error::Conflict));
+    assert_eq!(prompt.reviewed_key("different", true), Err(Error::Conflict));
+    assert_eq!(prompt.reviewed_key(&pin, true), Ok([7; 32]));
+    prompt.stop.cancel();
+    assert_eq!(prompt.reviewed_key(&pin, true), Err(Error::Conflict));
+}

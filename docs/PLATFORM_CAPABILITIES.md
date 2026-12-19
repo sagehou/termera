@@ -102,6 +102,7 @@ P15 adds the rooted desktop adapter and SFTP v3 transfer support. Local no-overw
 - Native libraries must be packaged or built reproducibly; do not assume distribution-independent ABI compatibility.
 
 ### Android
+- The default debug APK connects direct SSH with one-attempt passwords and Ghostty VT. Physical keyboard, power, network handoff and scoped remote transfer acceptance remain open under #83.
 - Treat Android as a mobile client, not a desktop with a smaller screen.
 - Use scoped storage/Storage Access Framework and Android permission models.
 - Define background session behavior, foreground service requirements, battery restrictions, keyboard/IME, USB serial permissions, and reconnect behavior.

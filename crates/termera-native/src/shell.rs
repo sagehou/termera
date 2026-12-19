@@ -28,10 +28,7 @@ use crate::domain::{CapabilityFuture, SessionProvider, SessionStart};
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 use crate::connector::TerminalConnector;
-#[cfg(all(
-    feature = "terminal",
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
+#[cfg(feature = "terminal")]
 use crate::domain::HostKeyStore;
 #[cfg(feature = "terminal")]
 use crate::terminal::{Terminals, visible_text};
@@ -77,10 +74,7 @@ use termera_terminal::{
     TerminalInput,
     ghostty::{MouseButton, MouseButtonEvent},
 };
-#[cfg(all(
-    feature = "terminal",
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
+#[cfg(feature = "terminal")]
 use tokio_util::sync::CancellationToken;
 
 #[cfg(all(
@@ -100,25 +94,28 @@ slint::include_modules!();
 #[path = "phone_tests.rs"]
 mod phone_tests;
 
-/// Android has no PTY or SSH adapter in this shell yet, so it advertises no
-/// terminal capability instead of opening a preview session that cannot reach
-/// a real host.
-#[cfg(all(feature = "terminal", target_os = "android"))]
-struct UnsupportedConnector;
+#[cfg(feature = "terminal")]
+struct SshPrompt {
+    profile: ConnectionProfile,
+    stop: CancellationToken,
+    offered: Option<(crate::domain::SshFingerprint, bool)>,
+}
 
-#[cfg(all(feature = "terminal", target_os = "android"))]
-impl termera_session::Connector for UnsupportedConnector {
-    fn capabilities(&self, _: &ConnectionTarget) -> &[Capability] {
-        &[]
-    }
-
-    fn connect<'a>(
-        &'a self,
-        _: crate::domain::Session,
-        _: &'a ConnectionProfile,
-        _: termera_session::ConnectMode,
-    ) -> crate::domain::CapabilityFuture<'a, Box<dyn termera_session::Transport>> {
-        Box::pin(async { Err(Error::Unsupported) })
+#[cfg(feature = "terminal")]
+impl SshPrompt {
+    fn reviewed_key(
+        &self,
+        fingerprint: &str,
+        unknown: bool,
+    ) -> Result<crate::domain::SshFingerprint, Error> {
+        let (key, first_use) = self.offered.ok_or(Error::Conflict)?;
+        if self.stop.is_cancelled()
+            || unknown != first_use
+            || termera_protocols::ssh::format_fingerprint(key) != fingerprint
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(key)
     }
 }
 
@@ -210,11 +207,8 @@ struct Shell {
     files: android_files::Browser,
     #[cfg(feature = "terminal")]
     terminals: Terminals,
-    #[cfg(all(
-        feature = "terminal",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    ))]
-    ssh_prompt: Option<(ConnectionProfile, CancellationToken)>,
+    #[cfg(feature = "terminal")]
+    ssh_prompt: Option<SshPrompt>,
     #[cfg(all(
         feature = "terminal",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
@@ -909,10 +903,7 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
         state.borrow().report(window, Error::Unsupported);
         return;
     }
-    #[cfg(all(
-        feature = "terminal",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    ))]
+    #[cfg(feature = "terminal")]
     let profile = state
         .borrow()
         .profiles
@@ -921,18 +912,12 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
         .map(|item| item.profile.clone());
     // An SSH terminal needs a verified host key and a credential before the
     // session can start; both are collected explicitly instead of guessing.
-    #[cfg(all(
-        feature = "terminal",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    ))]
+    #[cfg(feature = "terminal")]
     let Some(profile) = profile else {
         state.borrow().report(window, Error::NotFound);
         return;
     };
-    #[cfg(all(
-        feature = "terminal",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    ))]
+    #[cfg(feature = "terminal")]
     if matches!(profile.target(), ConnectionTarget::Ssh { .. }) {
         if let Err(error) = ask_ssh(window, state, profile) {
             state.borrow().report(window, error);
@@ -942,10 +927,7 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
     open_session(window, state, id, capability);
 }
 
-#[cfg(all(
-    feature = "terminal",
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
+#[cfg(feature = "terminal")]
 fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Result<(), Error> {
     let ConnectionTarget::Ssh {
         host,
@@ -964,8 +946,12 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
             .iter()
             .position(|item| item.profile == profile)
             .ok_or(Error::NotFound)?;
-        if let Some((_, old)) = shell.ssh_prompt.replace((profile.clone(), stop.clone())) {
-            old.cancel();
+        if let Some(old) = shell.ssh_prompt.replace(SshPrompt {
+            profile: profile.clone(),
+            stop: stop.clone(),
+            offered: None,
+        }) {
+            old.stop.cancel();
         }
         (
             shell.store.clone(),
@@ -981,13 +967,13 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
         username.as_deref().unwrap_or_default().into(),
         "".into(),
         false,
-        profile.credential().is_some(),
+        !cfg!(target_os = "android") && profile.credential().is_some(),
     );
     let weak = window.as_weak();
     let gui = state.clone();
     let probe = stop.clone();
     let task = runtime.spawn(async move {
-        use termera_protocols::ssh::{format_fingerprint, inspect_host_key};
+        use termera_protocols::ssh::inspect_host_key;
 
         let saved = store
             .trusted_host_key(Shell::request(owner), &endpoint)
@@ -996,7 +982,7 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
         if saved.is_some_and(|pin| pin != offered) {
             return Err(Error::SshHostKeyChanged);
         }
-        Ok((format_fingerprint(offered), saved.is_none()))
+        Ok((offered, saved.is_none()))
     });
     slint::spawn_local(async move {
         let result = task.await.unwrap_or(Err(Error::Internal));
@@ -1006,8 +992,13 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
         }
         match result {
             Ok((pin, unknown)) => {
+                if let Some(prompt) = gui.borrow_mut().ssh_prompt.as_mut() {
+                    prompt.offered = Some((pin, unknown));
+                }
                 window.set_ssh_login_unknown(unknown);
-                window.set_ssh_login_fingerprint(pin.into());
+                window.set_ssh_login_fingerprint(
+                    termera_protocols::ssh::format_fingerprint(pin).into(),
+                );
             }
             Err(error) => {
                 window.invoke_ssh_login_cancel();
@@ -1019,10 +1010,7 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
     Ok(())
 }
 
-#[cfg(all(
-    feature = "terminal",
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
+#[cfg(feature = "terminal")]
 fn connect_ssh(
     window: &ShellWindow,
     state: &Gui,
@@ -1032,8 +1020,11 @@ fn connect_ssh(
     fingerprint: &str,
 ) -> Result<(), Error> {
     let mut shell = state.borrow_mut();
-    let (profile, stop) = shell.ssh_prompt.as_ref().ok_or(Error::Cancelled)?;
-    if stop.is_cancelled()
+    let prompt = shell.ssh_prompt.as_ref().ok_or(Error::Cancelled)?;
+    let profile = &prompt.profile;
+    let unknown = window.get_ssh_login_unknown();
+    let _key = prompt.reviewed_key(fingerprint, unknown)?;
+    if !window.get_ssh_login_open()
         || window.get_busy()
         || index < 0
         || shell.profiles.get(index as usize).map(|item| &item.profile) != Some(profile)
@@ -1042,6 +1033,24 @@ fn connect_ssh(
     }
     let owner = shell.owner;
     let id = profile.id();
+    #[cfg(target_os = "android")]
+    let source = {
+        use termera_protocols::ssh::{PasswordTerminal, PromptPin};
+        let pin = if unknown {
+            PromptPin::TrustNew(_key)
+        } else {
+            PromptPin::Saved(_key)
+        };
+        Arc::new(PasswordTerminal::new(
+            owner,
+            profile,
+            shell.store.clone(),
+            account,
+            secret,
+            pin,
+        )?)
+    };
+    #[cfg(not(target_os = "android"))]
     let source = crate::ssh_terminal(
         owner,
         profile,
@@ -1050,7 +1059,7 @@ fn connect_ssh(
         secret,
         fingerprint,
     )?;
-    let connector = shell.terminals.engine().connector(source);
+    let connector = shell.terminals.connector(source);
     let started = shell.terminals.manager().start_with_connector(
         Arc::new(connector),
         Shell::request(owner),
@@ -1315,6 +1324,9 @@ fn create(window: &ShellWindow, state: &Gui, draft: ConnectionDraft) {
     }
     let editing_id = window.get_editing_id();
     let profile = connection_target(&draft).and_then(|target| {
+        if cfg!(target_os = "android") && !matches!(target, ConnectionTarget::Ssh { .. }) {
+            return Err(Error::Unsupported);
+        }
         let id = if editing_id >= 0 {
             state
                 .borrow()
@@ -1983,10 +1995,7 @@ fn bind(window: &ShellWindow, state: &Gui) {
                                  account,
                                  password,
                                  pin| {
-        #[cfg(all(
-            feature = "terminal",
-            any(target_os = "linux", target_os = "macos", target_os = "windows")
-        ))]
+        #[cfg(feature = "terminal")]
         if let Err(error) = connect_ssh(
             &window,
             _state,
@@ -1998,19 +2007,16 @@ fn bind(window: &ShellWindow, state: &Gui) {
             window.invoke_ssh_login_cancel();
             _state.borrow().report(&window, error);
         }
-        #[cfg(not(all(
-            feature = "terminal",
-            any(target_os = "linux", target_os = "macos", target_os = "windows")
-        )))]
+        #[cfg(not(feature = "terminal"))]
         {
             let _ = (index, account, password, pin);
             window.set_ssh_login_open(false);
         }
     });
     bind!(on_ssh_login_cancel, |window, _state| {
-        #[cfg(all(feature = "terminal", not(target_os = "android")))]
-        if let Some((_, stop)) = _state.borrow_mut().ssh_prompt.take() {
-            stop.cancel();
+        #[cfg(feature = "terminal")]
+        if let Some(prompt) = _state.borrow_mut().ssh_prompt.take() {
+            prompt.stop.cancel();
         }
         window.set_ssh_login_open(false);
         window.set_ssh_login_password("".into());
@@ -2545,8 +2551,10 @@ fn launch(
         )?
     };
     #[cfg(all(feature = "terminal", target_os = "android"))]
-    let (terminals, sessions) =
-        Terminals::new(runtime.handle().clone(), Arc::new(UnsupportedConnector))?;
+    let (terminals, sessions) = Terminals::new(
+        runtime.handle().clone(),
+        Arc::new(termera_protocols::ssh::PasswordTerminal::default()),
+    )?;
     #[cfg(not(feature = "terminal"))]
     let sessions: Arc<dyn SessionProvider> = Arc::new(PreviewSessions {
         enabled: mode != RunMode::Normal && !cfg!(target_os = "android"),
@@ -2597,6 +2605,7 @@ fn launch(
     ));
     window.set_files_system_picker(cfg!(target_os = "android"));
     window.set_touch_platform(cfg!(target_os = "android"));
+    window.set_terminal_settings_enabled(cfg!(feature = "terminal"));
     window
         .set_desktop_terminal_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
     window.set_license(include_str!("../../../LICENSE").into());
@@ -2624,10 +2633,7 @@ fn launch(
         files: android_files::Browser::new(&activity, runtime.handle().clone())?,
         #[cfg(feature = "terminal")]
         terminals,
-        #[cfg(all(
-            feature = "terminal",
-            any(target_os = "linux", target_os = "macos", target_os = "windows")
-        ))]
+        #[cfg(feature = "terminal")]
         ssh_prompt: None,
         #[cfg(all(
             feature = "terminal",
@@ -2691,9 +2697,8 @@ fn launch(
     state.borrow().files.shutdown();
     #[cfg(feature = "terminal")]
     {
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        if let Some((_, stop)) = state.borrow_mut().ssh_prompt.take() {
-            stop.cancel();
+        if let Some(prompt) = state.borrow_mut().ssh_prompt.take() {
+            prompt.stop.cancel();
         }
         let manager = state.borrow().terminals.manager().clone();
         let shutdown = runtime.block_on(manager.shutdown());

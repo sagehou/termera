@@ -31,3 +31,7 @@ The integration tests use disposable loopback SSH servers. They cover authentica
 ## Windows terminal login
 
 The [native shell](NATIVE_SHELL.md) inspects the host key before requesting authentication. First contact requires explicit fingerprint confirmation. A changed pin blocks authentication. Files and terminals share owner-scoped trust. A typed secret belongs to one connector and one profile snapshot. Its temporary reference never replaces the saved SQLite credential. Changing the saved target drops its credential reference. Supply a fresh secret for a different account. Cancelling a prompt discards the attempt. Reconnect requires a fresh login.
+
+## Android password prompt
+
+The terminal APK probes the SSH endpoint before enabling login. Verify the full SHA256 fingerprint with the operator. The prompt binds the offered key and first-use decision to an immutable profile snapshot. A replacement prompt cancels the previous probe. A changed pin stops login before sending credentials. The password connector rechecks first-use keys and saves only the approved fingerprint. It consumes the password once and declines automatic resume. A new attempt requires fresh input. Terminal history limits are sampled when the SSH transport starts.

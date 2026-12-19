@@ -67,6 +67,8 @@ class NoticeTests(unittest.TestCase):
         self.assertIn("cargo build --release --locked -p termera-native --features terminal", windows)
         android = package.notice("android-arm64", "0.1.0", COMMIT, ["termera-native.apk"])
         self.assertIn("debug-signed", android)
+        self.assertIn("SSH password login", android)
+        self.assertIn("Ghostty VT", android)
 
     def test_the_notice_lists_the_packaged_files(self):
         notice = package.notice("linux-x64", "0.1.0", COMMIT, ["termera"])

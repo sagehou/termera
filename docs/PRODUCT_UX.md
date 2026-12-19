@@ -6,7 +6,7 @@ These are design requirements. Apply the [release scope](PLATFORM_CAPABILITIES.m
 
 - Windows leads with keyboard-driven panes, visible focus, shortcut conflict handling and stable scaling across monitors.
 - Web starts with authenticated connections and server-owned activity. Keep account administration separate from resource actions. After reload distinguish a live session, an expired login and a stopped server session.
-- Android opens one active target with a thumb-accessible session switcher and modifier bar. Keep composition visible above the keyboard. Surface reconnect, transfer progress and permission recovery without requiring a second pane.
+- Android opens one active target with a thumb-accessible session switcher and modifier bar. Keep composition visible above the keyboard. The SSH prompt scrolls when the keyboard limits its height. First use requires explicit fingerprint confirmation and each connection requires a new password. Surface reconnect, transfer progress and permission recovery without requiring a second pane.
 
 ## Navigation
 

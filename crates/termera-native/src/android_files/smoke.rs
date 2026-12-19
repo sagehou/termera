@@ -30,6 +30,8 @@ pub(crate) fn start(window: &ShellWindow, state: &Gui) -> Result<(), slint::Even
 }
 
 async fn run(window: &ShellWindow, state: &Gui) -> Result<(), &'static str> {
+    #[cfg(feature = "terminal")]
+    ssh(window, state).await?;
     let mut finished = state.borrow().files.finished.subscribe();
     window.set_page(super::super::WINDOW_FILES);
     smoke_log("cancel-picker");
@@ -176,4 +178,121 @@ async fn applied(finished: &mut watch::Receiver<u64>) -> Result<(), &'static str
 
 fn check(condition: bool, message: &'static str) -> Result<(), &'static str> {
     if condition { Ok(()) } else { Err(message) }
+}
+
+// Only present in the emulator APK. Both servers listen on host loopback
+// behind adb reverse. Verify the first public key out of band before login.
+#[cfg(feature = "terminal")]
+async fn ssh(window: &ShellWindow, state: &Gui) -> Result<(), &'static str> {
+    use super::super::ConnectionDraft;
+    use crate::terminal::visible_text;
+
+    let pin = state
+        .borrow()
+        .files
+        .platform
+        .smoke_pin()
+        .ok_or("missing fixture pin")?;
+    check(
+        state.borrow().profiles.is_empty(),
+        "expected a fresh emulator",
+    )?;
+    window.invoke_create_connection(ConnectionDraft {
+        name: "Android fixture".into(),
+        address: "127.0.0.1:38222".into(),
+        username: "fixture".into(),
+        ..Default::default()
+    });
+    wait_for("save profile", || !window.get_busy()).await?;
+    check(state.borrow().profiles.len() == 1, "profile not saved")?;
+    window.invoke_connection_requested(0, 0);
+    window.set_ssh_login_password("cancelled".into());
+    window.invoke_ssh_login_cancel();
+    check(
+        !window.get_ssh_login_open()
+            && window.get_ssh_login_password().is_empty()
+            && state.borrow().ssh_prompt.is_none(),
+        "cancel retained login",
+    )?;
+
+    let retry = || {
+        window
+            .get_panes()
+            .iter()
+            .any(|pane| pane.active && pane.retryable)
+    };
+    let contains = |marker: &str| {
+        window.get_panes().iter().any(|pane| {
+            pane.active
+                && pane
+                    .terminal_frames
+                    .iter()
+                    .any(|frame| visible_text(&frame).contains(marker))
+        })
+    };
+    window.invoke_connection_requested(0, 0);
+    for (first, marker) in [(true, "中A"), (false, "新B")] {
+        wait_for("host probe", || {
+            !window.get_ssh_login_fingerprint().is_empty() || !window.get_ssh_login_open()
+        })
+        .await?;
+        check(
+            window.get_ssh_login_open()
+                && window.get_ssh_login_fingerprint().as_str() == pin
+                && window.get_ssh_login_unknown() == first
+                && !window.get_ssh_login_saved()
+                && window.get_ssh_login_password().is_empty(),
+            "unexpected host or reused login",
+        )?;
+        window.set_ssh_login_password("disposable-fixture-password".into());
+        window.invoke_ssh_login_connect(
+            0,
+            window.get_ssh_login_account(),
+            window.get_ssh_login_password(),
+            window.get_ssh_login_fingerprint(),
+        );
+        check(
+            !window.get_ssh_login_open() && window.get_ssh_login_password().is_empty(),
+            "submitted password not cleared",
+        )?;
+        wait_for("live SSH viewport", || {
+            window.get_panes().iter().any(|pane| {
+                pane.active && pane.state_label.is_empty() && pane.terminal_frames.row_count() > 0
+            })
+        })
+        .await?;
+        window.invoke_terminal_committed(window.get_active_pane_id(), marker.into());
+        wait_for("SSH echo", || contains(marker)).await?;
+        check(
+            first || !contains("中A"),
+            "previous input leaked into fresh session",
+        )?;
+        smoke_log(if first { "ssh-cut" } else { "ssh-rotate" });
+        wait_for("disconnect state", retry).await?;
+        window.invoke_terminal_session_action(window.get_active_pane_id(), true);
+    }
+    wait_for("reject changed key", || !window.get_ssh_login_open()).await?;
+    check(
+        window.get_status() == state.borrow().message("shell-ssh-fingerprint-changed")
+            && state.borrow().ssh_prompt.is_none(),
+        "changed key was not rejected",
+    )?;
+    smoke_log("ssh-pass");
+    Ok(())
+}
+
+#[cfg(feature = "terminal")]
+async fn wait_for(message: &'static str, ready: impl Fn() -> bool) -> Result<(), &'static str> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !ready() {
+        if std::time::Instant::now() >= deadline {
+            return Err(message);
+        }
+        let (elapsed, next) = oneshot::channel();
+        slint::Timer::single_shot(Duration::from_millis(50), move || {
+            let _ = elapsed.send(());
+        });
+        next.await.map_err(|_| "timer stopped")?;
+    }
+    Ok(())
 }
