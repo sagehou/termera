@@ -30,7 +30,10 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     Screen, Viewport,
-    ghostty::{Error as VtError, Key, KeyInput, Limits, MouseButtonEvent, SearchMatch, Snapshot},
+    ghostty::{
+        ColorDefaults, Error as VtError, Key, KeyInput, Limits, MouseButtonEvent, SearchMatch,
+        Snapshot,
+    },
     zmodem::{self, Kind, ZmodemFile, ZmodemSink, ZmodemStatus},
 };
 
@@ -237,9 +240,21 @@ impl TerminalRuntime {
         source: Arc<dyn Connector>,
         limits: watch::Receiver<Limits>,
     ) -> impl Connector + use<> {
+        self.connector_with_display(source, limits, None)
+    }
+
+    /// The palette subscription belongs to this connector, never to a
+    /// shared runtime or the lifetime of an individual view.
+    pub fn connector_with_display(
+        &self,
+        source: Arc<dyn Connector>,
+        limits: watch::Receiver<Limits>,
+        colors: Option<watch::Receiver<ColorDefaults>>,
+    ) -> impl Connector + use<> {
         TerminalConnector {
             source,
             limits,
+            colors,
             register: self.register.clone(),
         }
     }
@@ -417,6 +432,7 @@ impl Drop for TerminalRuntime {
 }
 
 struct TerminalConnector {
+    colors: Option<watch::Receiver<ColorDefaults>>,
     limits: watch::Receiver<Limits>,
     source: Arc<dyn Connector>,
     register: mpsc::Sender<Registration>,
@@ -445,6 +461,7 @@ impl Connector for TerminalConnector {
             self.register
                 .try_send(Registration {
                     limits: *self.limits.borrow(),
+                    colors: self.colors.clone(),
                     session,
                     ready,
                     source,
@@ -465,6 +482,7 @@ impl Connector for TerminalConnector {
 }
 
 struct Registration {
+    colors: Option<watch::Receiver<ColorDefaults>>,
     limits: Limits,
     session: Session,
     ready: oneshot::Sender<Result<(), Error>>,
@@ -505,6 +523,7 @@ fn register(
 ) {
     let Registration {
         limits,
+        mut colors,
         session,
         ready,
         source,
@@ -517,6 +536,12 @@ fn register(
     let (input, commands) = mpsc::channel(INPUT_CAPACITY);
     let (zmodem, zmodem_handle) = zmodem::Transfer::new();
     let opened = Screen::new(80, 24, limits)
+        .and_then(|mut screen| {
+            if let Some(rx) = &mut colors {
+                screen.set_colors(*rx.borrow_and_update())?;
+            }
+            Ok(screen)
+        })
         .map_err(|_| Error::Unavailable)
         .and_then(|screen| {
             let (frames, active) = admit(sessions, session, input, zmodem_handle)?;
@@ -536,7 +561,16 @@ fn register(
                         _ = runtime_stop.cancelled() => {},
                     }
                 };
-                let _ = drive(screen, frames, source, manager, commands, zmodem, shutdown).await;
+                let _ = drive(
+                    screen,
+                    (frames, colors),
+                    source,
+                    manager,
+                    commands,
+                    zmodem,
+                    shutdown,
+                )
+                .await;
             });
         }
         Err(error) => {
@@ -585,13 +619,14 @@ fn admit(
 
 async fn drive(
     mut screen: Screen,
-    frames: Frames,
+    display: (Frames, Option<watch::Receiver<ColorDefaults>>),
     source: TerminalTransport,
     manager: DuplexStream,
     mut commands: mpsc::Receiver<Command>,
     mut zmodem: zmodem::Transfer,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
+    let (frames, mut colors) = display;
     let (mut output, mut input) = tokio::io::split(source.io);
     let resize_pty = source.resize_pty;
     let (mut manager_input, mut manager_output) = tokio::io::split(manager);
@@ -612,6 +647,16 @@ async fn drive(
             let capacity = writes.capacity();
             let accept_input = capacity > 1;
             tokio::select! {
+                change = async {
+                    let Some(rx) = &mut colors else { return pending().await };
+                    rx.changed().await.ok().map(|()| *rx.borrow_and_update())
+                } => {
+                    if let Some(palette) = change {
+                        screen.set_colors(palette).map_err(io::Error::other)?;
+                    } else {
+                        colors = None;
+                    }
+                }
                 read = output.read(&mut output_bytes), if capacity > 0 => {
                     let size = read?;
                     if size == 0 {

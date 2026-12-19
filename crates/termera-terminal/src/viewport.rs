@@ -6,7 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::ghostty::{Cell, Error, Frame, InlineImage, Limits, SearchMatch, State, Terminal};
+use crate::ghostty::{
+    Cell, ColorDefaults, Error, Frame, InlineImage, Limits, SearchMatch, State, Terminal,
+};
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -118,6 +120,12 @@ impl Screen {
         result
     }
 
+    pub fn set_colors(&mut self, colors: ColorDefaults) -> Result<(), Error> {
+        self.previous.clear();
+        self.dirty = true;
+        self.terminal.set_colors(colors)
+    }
+
     pub fn cell_size(&self) -> [u32; 2] {
         self.cell_size
     }
@@ -220,6 +228,34 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recolors_idle_rows_without_touching_truecolor_or_replaying_input() {
+        let now = Instant::now();
+        let mut screen = Screen::new(24, 4, Limits::default()).unwrap();
+        screen
+            .ingest(b"a\x1b[31mb\x1b[38;2;7;8;9mc\x1b[0;7md", now)
+            .unwrap();
+        let original = screen.viewport(now).unwrap().unwrap();
+        for value in [33, 200] {
+            let colors = ColorDefaults {
+                foreground: [value, 1, 2],
+                background: [3, 4, value],
+                cursor: [255; 3],
+                ansi: [[5, value, 6]; 16],
+            };
+            screen.set_colors(colors).unwrap();
+            let updated = screen.viewport(now).unwrap().unwrap();
+            assert_eq!(updated.state, original.state);
+            let row = &updated.rows[0];
+            assert_eq!(row.glyphs[0].color, colors.foreground);
+            assert_eq!(row.glyphs[1].color, colors.ansi[1]);
+            assert_eq!(row.glyphs[2].color, [7, 8, 9]);
+            assert_eq!(row.glyphs[3].color, colors.background);
+            assert_eq!(row.backgrounds[0].color, colors.foreground);
+            assert!(screen.viewport(now).unwrap().is_none());
+        }
+    }
 
     #[test]
     fn incremental_rows_match_independent_full_frames_across_terminal_transitions() {

@@ -492,6 +492,7 @@ web-cursor-underline = Underline
 web-terminal-font = Terminal font size
 web-terminal-scrollback = Scrollback lines
 web-terminal-cursor-blink = Blink terminal cursor
+native-display-reset = Reset font size, history and cursor
 web-terminal-reset = Reset terminal settings
 web-settings-files-note = Files transfer one at a time per operator, up to 4 MiB per file. Downloads use your browser's settings.
 web-settings-session = Account and session

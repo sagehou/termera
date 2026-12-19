@@ -17,7 +17,9 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use termera_i18n::{
     FluentArgs, Translations, language_label, resolve_language, supported_languages,
 };
-use termera_settings::{AppearanceSettings, SettingsDocument, UiTheme};
+use termera_settings::{
+    AppearanceSettings, BuiltinTerminalTheme, Rgb, SettingsDocument, TerminalTheme, UiTheme,
+};
 use termera_storage::{SqliteStore, TerminalPreferences};
 
 #[cfg(not(feature = "terminal"))]
@@ -392,7 +394,8 @@ impl Shell {
             terminal_history: message("native-history-new"),
             cursor_shape: message("web-terminal-cursor-style"),
             cursor_blink: message("web-terminal-cursor-blink"),
-            terminal_reset: message("web-terminal-reset"),
+            terminal_reset: message("native-display-reset"),
+            terminal_palette: message("web-terminal-palette"),
             trusted_hosts: message("native-trust-title"),
             trust_empty: message("native-trust-empty"),
             trust_remove: message("native-trust-remove"),
@@ -490,6 +493,7 @@ impl Shell {
         window.set_selected_fallback(fallback_index(&self.text));
         window.set_language_labels(model(choices));
         window.set_selected_language(language_index);
+        self.render_palette(window);
         self.render_display(window);
         let mut group_labels = vec![message("shell-all-groups")];
         let mut groups: Vec<String> = self
@@ -670,6 +674,43 @@ impl Shell {
                     })
                 }),
         )
+    }
+
+    fn render_palette(&self, window: &ShellWindow) {
+        let theme = self.settings.appearance().terminal_theme();
+        let mut labels = vec![
+            self.message("shell-theme-dark"),
+            self.message("shell-theme-light"),
+            self.message("shell-theme-high-contrast"),
+        ];
+        let index = match theme {
+            TerminalTheme::Builtin(id) => BuiltinTerminalTheme::ALL
+                .iter()
+                .position(|item| item == id)
+                .expect("known palette"),
+            TerminalTheme::Custom(custom) => {
+                let mut args = FluentArgs::new();
+                args.set("name", custom.name());
+                labels.push(
+                    self.text
+                        .message("settings-terminal-theme-custom", Some(&args))
+                        .expect("embedded translations")
+                        .into(),
+                );
+                3
+            }
+        };
+        window.set_palette_options(model(labels));
+        window.set_palette_index(index as i32);
+        let palette = theme.palette();
+        let color = |c: Rgb| slint::Color::from_rgb_u8(c.red(), c.green(), c.blue());
+        window.invoke_apply_terminal_colors(
+            color(palette.background()),
+            color(palette.foreground()),
+            color(palette.cursor()),
+        );
+        #[cfg(feature = "terminal")]
+        self.terminals.set_palette(theme);
     }
 
     fn render_display(&self, window: &ShellWindow) {
@@ -1659,6 +1700,27 @@ fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::Jo
     save_preferences(window, state, updated, "shell-theme-save-error")
 }
 
+fn save_palette(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::JoinHandle<()>> {
+    if window.get_busy() {
+        return None;
+    }
+    let theme = *BuiltinTerminalTheme::ALL.get(usize_index(index))?;
+    let settings = state.borrow().settings.clone();
+    let appearance = AppearanceSettings::new(
+        settings.appearance().theme(),
+        TerminalTheme::Builtin(theme),
+        settings.appearance().background().clone(),
+    )
+    .ok()?;
+    let updated = SettingsDocument::new(
+        appearance,
+        settings.keybindings().clone(),
+        settings.locale_fallback().to_owned(),
+    )
+    .ok()?;
+    save_preferences(window, state, updated, "shell-theme-save-error")
+}
+
 fn save_display(
     window: &ShellWindow,
     state: &Gui,
@@ -2440,6 +2502,9 @@ fn bind(window: &ShellWindow, state: &Gui) {
     bind!(on_theme_selected, |window, state, index| {
         let _ = save_theme(&window, state, index);
     });
+    bind!(on_palette_selected, |window, state, index| {
+        let _ = save_palette(&window, state, index);
+    });
     bind!(on_terminal_preferences, |window, state, font, history| {
         let mut fonts = TerminalPreferences::FONTS;
         if let (Some(font_px), Some(&history_lines)) = (
@@ -3057,6 +3122,21 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
     assert_eq!(window.get_grid_height(), 18);
     assert_eq!(window.get_cursor_index(), 0);
     assert!(!window.get_cursor_blink());
+    let original_ui = state.borrow().settings.appearance().theme();
+    save_palette(window, state, 1)
+        .ok_or("unable to save terminal palette")?
+        .await;
+    assert_eq!(window.get_palette_index(), 1);
+    let light = store.settings(Shell::request(owner)).await?;
+    assert_eq!(
+        light.appearance().terminal_theme(),
+        &TerminalTheme::Builtin(BuiltinTerminalTheme::TermeraLight)
+    );
+    assert_eq!(light.appearance().theme(), original_ui);
+    save_palette(window, state, 0)
+        .ok_or("unable to restore terminal palette")?
+        .await;
+    assert_eq!(window.get_palette_index(), 0);
     let terminal_theme = state
         .borrow()
         .settings
@@ -5338,6 +5418,7 @@ mod tests {
             fallback_language: "Fallback language for missing translations".into(),
             theme: "Interface theme".into(),
             terminal_settings: "Terminal settings".into(),
+            terminal_palette: "Terminal palette".into(),
             terminal_font: "Font size".into(),
             terminal_history: "New session history".into(),
             cursor_shape: "Cursor shape".into(),
@@ -5383,6 +5464,7 @@ mod tests {
         window.set_desktop_terminal_enabled(true);
         control("Terminal settings").invoke_accessible_default_action();
         assert_eq!(window.get_settings_section(), 3);
+        control("Terminal palette");
         control("Font size");
         control("New session history");
         control("Cursor shape");

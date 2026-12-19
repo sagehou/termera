@@ -13,9 +13,10 @@ use std::{
 use slint::ComponentHandle;
 use slint::{Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
+use termera_settings::{Rgb, TerminalTheme};
 #[cfg(not(target_os = "android"))]
 use termera_terminal::Screen;
-use termera_terminal::ghostty::{ImageLayer, Limits};
+use termera_terminal::ghostty::{ColorDefaults, ImageLayer, Limits};
 use termera_terminal::{TerminalRuntime, Viewport, ViewportRow};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -79,7 +80,19 @@ impl Connector for FixtureConnector {
     }
 }
 
+fn color_defaults(theme: &TerminalTheme) -> ColorDefaults {
+    let palette = theme.palette();
+    let rgb = |c: Rgb| [c.red(), c.green(), c.blue()];
+    ColorDefaults {
+        foreground: rgb(palette.foreground()),
+        background: rgb(palette.background()),
+        cursor: rgb(palette.cursor()),
+        ansi: palette.ansi().map(rgb),
+    }
+}
+
 pub(super) struct Terminals {
+    colors: watch::Sender<ColorDefaults>,
     engine: Rc<TerminalRuntime>,
     manager: Arc<SessionManager>,
     runtime: Handle,
@@ -100,7 +113,8 @@ impl Terminals {
     ) -> std::io::Result<(Self, Arc<SessionManager>)> {
         let engine = Rc::new(TerminalRuntime::new()?);
         let (limits, receiver) = watch::channel(Limits::default());
-        let connector = engine.connector_with_limits(source, receiver);
+        let (colors, palette) = watch::channel(color_defaults(&TerminalTheme::default()));
+        let connector = engine.connector_with_display(source, receiver, Some(palette));
         let manager = Arc::new(SessionManager::new(
             runtime.clone(),
             Arc::new(connector),
@@ -112,6 +126,7 @@ impl Terminals {
                 manager: manager.clone(),
                 runtime,
                 limits,
+                colors,
                 views: RefCell::new(BTreeMap::new()),
             },
             manager,
@@ -119,8 +134,22 @@ impl Terminals {
     }
 
     pub(super) fn connector(&self, source: Arc<dyn Connector>) -> impl Connector + use<> {
-        self.engine
-            .connector_with_limits(source, self.limits.subscribe())
+        self.engine.connector_with_display(
+            source,
+            self.limits.subscribe(),
+            Some(self.colors.subscribe()),
+        )
+    }
+
+    pub(super) fn set_palette(&self, theme: &TerminalTheme) {
+        let defaults = color_defaults(theme);
+        self.colors.send_if_modified(|current| {
+            if *current == defaults {
+                return false;
+            }
+            *current = defaults;
+            true
+        });
     }
 
     pub(super) fn set_scrollback(&self, lines: u16) {

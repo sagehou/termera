@@ -139,6 +139,22 @@ GhosttyResult termera_vt_new(uint16_t cols, uint16_t rows, size_t bytes, size_t 
     return wrap(terminal, bytes, lines, out);
 }
 
+static GhosttyColorRgb rgb(const uint8_t *p) {
+    return (GhosttyColorRgb){ .r = p[0], .g = p[1], .b = p[2] };
+}
+
+// Change only defaults. Leave OSC overrides and extended palette entries intact.
+GhosttyResult termera_vt_colors(Vt *vt, const uint8_t *colors) {
+    GhosttyColorRgb palette[256];
+    GhosttyColorRgb foreground = rgb(colors), background = rgb(colors + 3), cursor = rgb(colors + 6);
+    TRY(ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, &palette));
+    for (size_t i = 0; i < 16; ++i) palette[i] = rgb(colors + 9 + i * 3);
+    TRY(ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, &palette));
+    TRY(ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &foreground));
+    TRY(ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &background));
+    return ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor);
+}
+
 GhosttyResult termera_vt_write(Vt *vt, const uint8_t *bytes, size_t len, Reply *sink) {
     GhosttyTerminal term = vt->terminal;
     // VT effects are synchronous. The caller owns the buffer for this call.

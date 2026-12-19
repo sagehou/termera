@@ -62,6 +62,14 @@ fn status(code: i32) -> Result<(), Error> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ColorDefaults {
+    pub foreground: [u8; 3],
+    pub background: [u8; 3],
+    pub cursor: [u8; 3],
+    pub ansi: [[u8; 3]; 16],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
     pub scrollback_bytes: usize,
     pub scrollback_lines: usize,
@@ -288,6 +296,17 @@ impl Terminal {
     }
 
     /// Resize the grid and collect any in-band size report for the PTY.
+    pub(super) fn set_colors(&mut self, colors: ColorDefaults) -> Result<(), Error> {
+        let mut bytes = [[0u8; 3]; 19];
+        bytes[..3].copy_from_slice(&[colors.foreground, colors.background, colors.cursor]);
+        bytes[3..].copy_from_slice(&colors.ansi);
+        // SAFETY: The exclusive terminal and exactly 19 RGB triples remain
+        // live throughout the synchronous call. Ghostty copies the values.
+        status(unsafe {
+            ffi::termera_vt_colors(self.handle.as_ptr(), bytes.as_flattened().as_ptr())
+        })
+    }
+
     pub fn resize(
         &mut self,
         cols: u16,

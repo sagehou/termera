@@ -472,6 +472,7 @@ web-cursor-underline = 底線
 web-terminal-font = 終端機字型大小
 web-terminal-scrollback = 捲動歷程行數
 web-terminal-cursor-blink = 終端機游標閃爍
+native-display-reset = 重設字級、回捲與游標
 web-terminal-reset = 恢復預設終端機設定
 web-settings-files-note = 每位操作員一次傳輸一個檔案，每個檔案最多 4 MiB。下載依瀏覽器設定處理。
 web-settings-session = 帳號與工作階段

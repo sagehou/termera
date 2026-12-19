@@ -468,6 +468,7 @@ web-cursor-underline = 下划线
 web-terminal-font = 终端字号
 web-terminal-scrollback = 回滚历史行数
 web-terminal-cursor-blink = 终端光标闪烁
+native-display-reset = 重置字号、回滚和光标
 web-terminal-reset = 恢复默认终端设置
 web-settings-files-note = 每位操作员一次传输一个文件，每个文件最多 4 MiB。下载遵循浏览器设置。
 web-settings-session = 账号与会话

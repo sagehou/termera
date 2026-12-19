@@ -48,6 +48,7 @@ unsafe extern "C" {
         out: *mut *mut c_void,
     ) -> i32;
     pub fn termera_vt_free(vt: *mut c_void);
+    pub fn termera_vt_colors(vt: *mut c_void, colors: *const u8) -> i32;
     pub fn termera_vt_write(vt: *mut c_void, bytes: *const u8, len: usize, sink: *mut Reply)
     -> i32;
     pub fn termera_vt_resize(

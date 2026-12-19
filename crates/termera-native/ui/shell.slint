@@ -42,6 +42,7 @@ export struct ShellStrings {
     cursor-shape: string,
     cursor-blink: string,
     terminal-reset: string,
+    terminal-palette: string,
     trusted-hosts: string,
     trust-empty: string,
     trust-review: string,
@@ -496,6 +497,14 @@ export component ShellWindow inherits Window {
     in property <[string]> theme-labels;
     in property <[string]> font-options;
     in property <[string]> history-options;
+    in property <[string]> palette-options;
+    in-out property <int> palette-index;
+    callback palette-selected(int);
+    public function apply-terminal-colors(bg: color, fg: color, caret: color) {
+        Theme.terminal = bg;
+        Theme.terminal-foreground = fg;
+        Theme.terminal-cursor = caret;
+    }
     in property <[string]> cursor-options;
     in-out property <int> cursor-index: 0;
     in-out property <bool> cursor-blink: false;
@@ -2736,7 +2745,7 @@ export component ShellWindow inherits Window {
                                             width: min(self.preferred-width, parent.width - 36px - root.grid-width * 1px);
                                             height: parent.height;
                                             text: "$ Termera 0123456789";
-                                            color: #ede9db;
+                                            color: Theme.terminal-foreground;
                                             font-size: root.font-pixels * 1px;
                                             font-family: root.terminal-font-family;
                                             overflow: elide;
@@ -2751,6 +2760,14 @@ export component ShellWindow inherits Window {
                                             shape: root.cursor-index;
                                             blink: root.cursor-blink && root.page == 3;
                                         }
+                                    }
+                                    SettingComboRow {
+                                        label: root.text.terminal-palette;
+                                        model: root.palette-options;
+                                        current-index <=> root.palette-index;
+                                        compact: root.compact || settings-scroll.visible-width < 520px;
+                                        enabled: !root.busy && !root.commands-open;
+                                        selected(index) => { root.palette-selected(index); }
                                     }
                                     SettingComboRow {
                                         label: root.text.terminal-font;

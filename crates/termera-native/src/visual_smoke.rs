@@ -137,7 +137,7 @@ fn snapshot(
         let width = pixels.width() as usize;
         let height = pixels.height() as usize;
         let desktop = window.get_desktop_tools();
-        let rgb = if desktop { [29, 30, 28] } else { [8, 14, 19] };
+        let rgb = [29, 30, 28];
         let terminal_pixels = if desktop {
             // Sample the center of the active terminal, not an adjacent panel
             // that happens to share the workspace theme's graphite palette.

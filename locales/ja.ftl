@@ -464,6 +464,7 @@ web-cursor-underline = 下線
 web-terminal-font = ターミナルのフォントサイズ
 web-terminal-scrollback = スクロールバックの行数
 web-terminal-cursor-blink = カーソルを点滅する
+native-display-reset = 文字サイズ、履歴、カーソルをリセット
 web-terminal-reset = ターミナルの設定をリセット
 web-settings-files-note = ファイル転送は利用者ごとに同時に 1 件で、上限は 1 ファイルあたり 4 MiB です。ダウンロードにはブラウザーの設定が適用されます。
 web-settings-session = アカウントとセッション

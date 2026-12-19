@@ -246,8 +246,8 @@ impl TerminalPalette {
     fn dark() -> Self {
         Self {
             foreground: Rgb::new(0xe6, 0xe9, 0xef),
-            background: Rgb::new(0x10, 0x14, 0x1c),
-            cursor: Rgb::new(0x6e, 0xe7, 0xb7),
+            background: Rgb::new(0x1d, 0x1e, 0x1c),
+            cursor: Rgb::new(0xde, 0xcb, 0xa0),
             ansi: [
                 Rgb::new(0x1b, 0x21, 0x30),
                 Rgb::new(0xf8, 0x71, 0x71),
