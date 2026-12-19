@@ -73,14 +73,15 @@ impl Selection {
         }
     }
 
+    pub(super) fn remap(&mut self, position: impl Fn(usize) -> Option<usize>) {
+        self.rows = self.rows().filter_map(&position).collect();
+        self.cursor = self.cursor.and_then(&position);
+        self.anchor = self.anchor.and_then(position);
+    }
+
     pub(super) fn discard_prefix(&mut self, count: usize) {
         if count > 0 {
-            self.rows = self
-                .rows()
-                .filter_map(|row| row.checked_sub(count))
-                .collect();
-            self.cursor = self.cursor.and_then(|row| row.checked_sub(count));
-            self.anchor = self.anchor.and_then(|row| row.checked_sub(count));
+            self.remap(|row| row.checked_sub(count));
         }
     }
 }

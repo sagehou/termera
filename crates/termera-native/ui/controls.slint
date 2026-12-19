@@ -20,6 +20,7 @@ export component AppIcon inherits Rectangle {
         stroke-width: 1.6px;
         commands: root.name == "connections" ? "M 4 4 H 20 V 10 H 4 Z M 4 14 H 20 V 20 H 4 Z M 7 7 H 8 M 7 17 H 8 M 12 7 H 17 M 12 17 H 17" :
             root.name == "workspace" ? "M 4 4 H 20 V 20 H 4 Z M 11 4 V 20" :
+            root.name == "document" ? "M 5 3 H 14 L 19 8 V 21 H 5 Z M 14 3 V 8 H 19 M 8 12 H 16 M 8 16 H 14" :
             root.name == "files" ? "M 3 6 H 9 L 11 8 H 21 V 19 H 3 Z" :
             root.name == "transfer" ? "M 3 8 H 20 L 15 3 M 21 16 H 4 L 9 21" :
             root.name == "spark" ? "M 12 2 Q 12 12 2 12 Q 12 12 12 22 Q 12 12 22 12 Q 12 12 12 2 Z" :
@@ -27,6 +28,7 @@ export component AppIcon inherits Rectangle {
             root.name == "activity" ? "M 3 12 H 7 L 9 6 L 13 18 L 16 12 H 21" :
             root.name == "appearance" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 Z M 12 3 V 21 M 16 5 V 19" :
             root.name == "about" ? "M 12 3 A 9 9 0 1 1 12 21 A 9 9 0 1 1 12 3 Z M 12 7 V 9 M 12 11 V 17" :
+            root.name == "shield" ? "M 12 2 L 21 6 V 11 Q 21 18 12 22 Q 3 18 3 11 V 6 Z M 8 12 L 11 15 L 16 9" :
             root.name == "settings" ? "M 4 6 H 20 M 4 12 H 20 M 4 18 H 20 M 8 3 V 9 M 16 9 V 15 M 10 15 V 21" :
             root.name == "commands" ? "M 7 4 L 4 7 L 7 10 M 17 14 L 20 17 L 17 20 M 14 4 H 20 V 10 M 10 20 H 4 V 14 M 9 15 L 15 9" :
             root.name == "terminal" ? "M 5 6 L 10 11 L 5 16 M 12 17 H 20" :
@@ -41,6 +43,8 @@ export component AppIcon inherits Rectangle {
             root.name == "desktop" ? "M 4 4 H 20 V 16 H 4 Z M 8 20 H 16 M 12 16 V 20" :
             root.name == "search" ? "M 10 4 A 6 6 0 1 0 10 16 A 6 6 0 1 0 10 4 M 14.5 14.5 L 20 20" :
             root.name == "chevron-right" ? "M 9 5 L 16 12 L 9 19" :
+            root.name == "sort-up" ? "M 3 7 H 11 M 3 12 H 9 M 3 17 H 7 M 17 20 V 4 M 13 8 L 17 4 L 21 8" :
+            root.name == "sort-down" ? "M 3 7 H 11 M 3 12 H 9 M 3 17 H 7 M 17 4 V 20 M 13 16 L 17 20 L 21 16" :
             root.name == "up" ? "M 12 19 V 5 M 5 12 L 12 5 L 19 12" :
             root.name == "preview" ? "M 2 12 C 5 6 19 6 22 12 C 19 18 5 18 2 12 Z M 12 9 A 3 3 0 1 0 12 15 A 3 3 0 1 0 12 9" :
             root.name == "folder-open" ? "M 3 7 H 10 L 12 9 H 21 L 18 19 H 5 Z" :
@@ -92,7 +96,7 @@ export component AppButton inherits Rectangle {
     horizontal-stretch: root.fill ? 1 : 0;
     vertical-stretch: 0;
     background: transparent;
-    opacity: root.enabled ? 1 : 0.45;
+    opacity: root.enabled || root.primary || Theme.high-contrast ? 1 : 0.8;
     accessible-role: button;
     accessible-label: root.accessible-name;
     accessible-enabled: root.enabled;
@@ -158,14 +162,14 @@ export component AppButton inherits Rectangle {
                 height: Theme.icon-small;
                 y: (parent.height - self.height) / 2;
                 name: root.icon;
-                icon-color: root.primary ? Theme.accent-foreground :
+                icon-color: !root.enabled ? Theme.subtle : root.primary ? Theme.accent-foreground :
                     (root.selected || scope.has-focus) ? Theme.accent :
                     root.danger ? Theme.danger : Theme.subtle;
             }
         }
         if !root.text.is-empty: Text {
             text: root.text;
-            color: root.primary ? Theme.accent-foreground :
+            color: !root.enabled ? Theme.subtle : root.primary ? Theme.accent-foreground :
                 root.danger ? Theme.danger :
                 (root.selected || scope.has-focus) ? Theme.accent :
                 root.session-tab ? Theme.subtle : Theme.foreground;

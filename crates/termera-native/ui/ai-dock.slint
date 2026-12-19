@@ -1,15 +1,165 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { ComboBox, ScrollView, TextEdit } from "std-widgets.slint";
+import { ComboBox, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
 import { AppButton, AppIcon } from "controls.slint";
 import { Theme } from "tokens.slint";
 
 export struct AiTab { index: int, title: string, target: string }
-export struct AiLine { user: bool, body: string }
+export struct AiLine { user: bool, body: string, before: string, command: string, after: string }
 export struct AiStrings {
+    rebind: string, reset-chat: string, confirm-rebind: string,
+    attach: string, detach: string, review: string, share: string,
+    stage: string, draft: string, copy: string, discard: string,
     title: string, new-chat: string, close-chat: string, confirm: string,
     cancel: string, close: string, jump: string, user: string, history: string,
+    gateway: string, address: string, names: string, apply: string,
+    applied: string, invalid: string, locked: string,
+    protocol: string, local: string, key: string, save: string, load: string,
+    forget: string, remove: string, using-vault: string, removed: string,
+    unavailable: string, missing: string, working: string,
     privacy: string, prompt: string, send: string, stop: string, model: string,
+}
+
+export component GatewayEditor inherits VerticalLayout {
+    in property <AiStrings> labels;
+    in property <int> active-mode;
+    in property <string> endpoint;
+    in property <string> names;
+    in property <int> revision;
+    in property <bool> busy;
+    in property <bool> locked;
+    in property <bool> blocked;
+    in-out property <int> status;
+    callback configure(string, string);
+    callback request(int, int, string, string, string);
+
+    private property <bool> confirming: false;
+    private property <bool> editable: !root.locked && !root.blocked && !root.busy;
+    private property <bool> remote: protocol.current-index > 0;
+    private property <bool> ready: root.editable && !root.confirming
+        && !address.text.is-empty && !models.text.is-empty && (!root.remote || !secret.text.is-empty);
+
+    function reset-form() {
+        protocol.current-index = root.active-mode;
+        address.text = root.endpoint;
+        models.text = root.names;
+        secret.text = "";
+        root.confirming = false;
+    }
+    init => { root.reset-form(); }
+    changed revision => { root.reset-form(); }
+    function invalidate-key() {
+        secret.text = "";
+        root.status = 0;
+        root.confirming = false;
+    }
+    vertical-stretch: 0;
+    spacing: 8px;
+    Text {
+        text: root.labels.gateway;
+        font-size: Theme.heading-size;
+        font-weight: 650;
+        color: Theme.foreground;
+    }
+    Text { text: root.labels.protocol; color: Theme.subtle; }
+    protocol := ComboBox {
+        model: [root.labels.local, "OpenAI · HTTPS", "Anthropic · HTTPS"];
+        accessible-label: root.labels.protocol;
+        enabled: root.editable && !root.confirming;
+        min-height: 34px;
+        selected => {
+            root.invalidate-key();
+            address.text = self.current-index == root.active-mode ? root.endpoint : "";
+            models.text = self.current-index == root.active-mode ? root.names : "";
+        }
+    }
+    Text { text: root.labels.address; color: Theme.subtle; }
+    address := LineEdit {
+        placeholder-text: root.remote ? "https://…/v1" : "http://127.0.0.1:11434/v1";
+        accessible-label: root.labels.address;
+        read-only: root.locked;
+        enabled: !root.blocked && !root.confirming;
+        min-height: 36px;
+        edited(_) => { root.invalidate-key(); }
+    }
+    Text { text: root.labels.names; color: Theme.subtle; }
+    models := LineEdit {
+        accessible-label: root.labels.names;
+        read-only: root.locked;
+        enabled: !root.blocked && !root.confirming;
+        min-height: 36px;
+        edited(_) => { root.invalidate-key(); }
+    }
+    if root.remote: Text { text: root.labels.key; color: Theme.subtle; }
+    secret := LineEdit {
+        visible: root.remote;
+        input-type: InputType.password;
+        accessible-label: root.labels.key;
+        enabled: root.editable && !root.confirming && root.remote;
+        min-height: 36px;
+        edited(_) => { root.status = 0; }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        AppButton {
+            text: root.labels.apply;
+            primary: true;
+            enabled: root.ready;
+            clicked => {
+                if root.remote {
+                    root.request(0, protocol.current-index, address.text, models.text, secret.text);
+                    secret.text = "";
+                } else {
+                    root.configure(address.text, models.text);
+                }
+            }
+        }
+        if root.remote: AppButton {
+            text: root.labels.save;
+            enabled: root.ready;
+            clicked => {
+                root.request(1, protocol.current-index, address.text, models.text, secret.text);
+                secret.text = "";
+            }
+        }
+    }
+    Rule {}
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        AppButton {
+            text: root.confirming ? root.labels.cancel : root.labels.load;
+            enabled: root.editable;
+            clicked => {
+                secret.text = "";
+                if root.confirming { root.confirming = false; }
+                else { root.request(2, 0, "", "", ""); }
+            }
+        }
+        AppButton {
+            text: root.confirming ? root.labels.remove : root.labels.forget;
+            enabled: root.editable;
+            clicked => {
+                secret.text = "";
+                if root.confirming {
+                    root.confirming = false;
+                    root.request(3, 0, "", "", "");
+                } else {
+                    root.status = 0;
+                    root.confirming = true;
+                }
+            }
+        }
+    }
+    if root.locked || root.busy || root.status != 0: Text {
+        text: root.busy ? root.labels.working : root.locked ? root.labels.locked :
+            root.status == 3 ? root.labels.removed : root.status == 2 ? root.labels.using-vault :
+            root.status == 1 ? root.labels.applied : root.status == -3 ? root.labels.missing :
+            root.status == -2 ? root.labels.unavailable : root.labels.invalid;
+        wrap: word-wrap;
+        color: root.status < 0 ? Theme.danger : Theme.subtle;
+    }
 }
 
 component Rule inherits Rectangle {
@@ -91,12 +241,21 @@ export component AiDock inherits Rectangle {
     in property <int> active;
     in property <int> model-index;
     in property <bool> waiting;
+    in property <bool> gateway-busy;
     in property <bool> can-new;
     in property <bool> live;
     in property <bool> mismatch;
+    in property <bool> draft-open;
+    callback stage(int, string);
     in property <string> target;
     in property <string> notice;
     in-out property <string> draft;
+    in-out property <string> excerpt;
+    in property <bool> reviewing;
+    callback capture();
+    callback detach();
+    callback trim(string);
+    callback share(string);
     private property <bool> history: false;
     private property <int> closing: -1;
     private property <int> start-index: max(0, root.active - 1);
@@ -106,6 +265,13 @@ export component AiDock inherits Rectangle {
     callback close(int);
     callback choose(int);
     callback jump();
+    in property <string> destination;
+    in property <string> rebind-token;
+    private property <string> reviewed-target;
+    private property <bool> rebinding: !root.reviewed-target.is-empty && root.reviewed-target == root.rebind-token;
+    changed rebind-token => { root.reviewed-target = ""; }
+    callback rebind(string);
+    callback configure();
     callback send();
     callback stop();
     callback edit(string);
@@ -212,10 +378,42 @@ export component AiDock inherits Rectangle {
                     clicked => { root.jump(); }
                 }
             }
-            if root.mismatch: AppButton {
-                text: root.labels.jump;
-                ghost: true;
-                clicked => { root.jump(); }
+            if root.mismatch || !root.rebind-token.is-empty: VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-bottom: 6px;
+                spacing: 6px;
+                if root.rebinding: Text {
+                    text: root.labels.reset-chat + " " + root.destination;
+                    wrap: word-wrap;
+                    color: Theme.warning;
+                    font-size: Theme.font-body;
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    if root.mismatch || root.rebinding: AppButton {
+                        text: root.rebinding ? root.labels.cancel : root.labels.jump;
+                        ghost: true;
+                        clicked => {
+                            if root.rebinding { root.reviewed-target = ""; }
+                            else { root.jump(); }
+                        }
+                    }
+                    if !root.rebind-token.is-empty: AppButton {
+                        text: root.rebinding ? root.labels.confirm-rebind : root.labels.rebind;
+                        danger: root.rebinding;
+                        enabled: root.closing < 0;
+                        clicked => {
+                            if root.rebinding {
+                                root.rebind(root.reviewed-target);
+                                root.reviewed-target = "";
+                            } else {
+                                root.reviewed-target = root.rebind-token;
+                            }
+                        }
+                    }
+                }
             }
             Rule {}
             transcript := ScrollView {
@@ -225,10 +423,10 @@ export component AiDock inherits Rectangle {
                     padding: 12px;
                     alignment: start;
                     spacing: 13px;
-                    for line in root.lines: VerticalLayout {
+                    for line[index] in root.lines: VerticalLayout {
                         spacing: 5px;
                         Text { text: line.user ? root.labels.user : "Termera AI"; font-weight: 600; font-size: Theme.font-body-small; color: Theme.subtle; }
-                        Rectangle {
+                        if line.command.is-empty: Rectangle {
                             background: line.user ? Theme.accent-muted : transparent;
                             border-color: line.user ? Theme.line : transparent;
                             border-width: 1px;
@@ -244,8 +442,59 @@ export component AiDock inherits Rectangle {
                                 }
                             }
                         }
+                        if !line.command.is-empty: VerticalLayout {
+                            spacing: 8px;
+                            if !line.before.is-empty: Text {
+                                text: line.before;
+                                min-width: 0px;
+                                wrap: word-wrap;
+                                font-size: Theme.font-body;
+                                color: Theme.foreground;
+                            }
+                            Rectangle {
+                                background: Theme.canvas;
+                                border-radius: Theme.small-radius;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                HorizontalLayout {
+                                    padding: 10px;
+                                    spacing: 8px;
+                                    AppIcon { width: 16px; height: 16px; name: "terminal"; icon-color: Theme.accent; }
+                                    Text {
+                                        text: line.command;
+                                        min-width: 0px;
+                                        horizontal-stretch: 1;
+                                        wrap: char-wrap;
+                                        font-family: "monospace";
+                                        font-size: Theme.font-body;
+                                        color: Theme.foreground;
+                                    }
+                                }
+                            }
+                            if !line.after.is-empty: Text {
+                                text: line.after;
+                                min-width: 0px;
+                                wrap: word-wrap;
+                                font-size: Theme.font-body;
+                                color: Theme.foreground;
+                            }
+                        }
+                        if !line.command.is-empty && root.live && !root.mismatch && !root.draft-open: HorizontalLayout {
+                            alignment: start;
+                            AppButton {
+                                text: root.labels.stage;
+                                icon: "terminal";
+                                enabled: !root.waiting && root.closing < 0;
+                                clicked => { root.stage(index, line.body); }
+                            }
+                        }
                     }
                 }
+            }
+            if root.models.length == 0 && root.live: AppButton {
+                text: root.labels.gateway;
+                icon: "settings";
+                clicked => { root.configure(); }
             }
             if !root.notice.is-empty: VerticalLayout {
                 padding: 10px;
@@ -261,23 +510,63 @@ export component AiDock inherits Rectangle {
             VerticalLayout {
                 padding: 10px;
                 spacing: 6px;
+                if root.reviewing: VerticalLayout {
+                    spacing: 4px;
+                    HorizontalLayout {
+                        Text {
+                            text: root.labels.review;
+                            color: Theme.accent;
+                            font-size: Theme.font-body;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                            min-width: 0px;
+                            horizontal-stretch: 1;
+                        }
+                        AppButton {
+                            icon: "close";
+                            accessible-name: root.labels.detach;
+                            ghost: true;
+                            clicked => { root.detach(); }
+                        }
+                    }
+                    TextEdit {
+                        text <=> root.excerpt;
+                        accessible-label: root.labels.review;
+                        height: 96px;
+                        min-width: 0px;
+                        enabled: root.live && !root.mismatch && !root.waiting;
+                        edited(value) => { root.trim(value); }
+                    }
+                }
                 TextEdit {
                     height: 66px;
                     min-width: 0px;
                     placeholder-text: root.labels.prompt;
                     accessible-label: root.labels.prompt;
                     text <=> root.draft;
-                    enabled: root.active >= 0 && !root.waiting;
+                    enabled: !root.rebinding && root.active >= 0 && root.models.length > 0 && !root.waiting && !root.gateway-busy;
                     edited(value) => { root.edit(value); }
                 }
                 HorizontalLayout {
                     spacing: 6px;
+                    if root.live && !root.reviewing && root.models.length > 0: AppButton {
+                        accessible-name: root.labels.attach;
+                        icon: "terminal";
+                        ghost: true;
+                        enabled: !root.mismatch && !root.waiting && !root.gateway-busy && root.closing < 0;
+                        clicked => { root.capture(); }
+                    }
                     Text { min-width: 0px; horizontal-stretch: 1; text: root.labels.privacy; font-size: 10px; wrap: word-wrap; color: Theme.subtle; vertical-alignment: center; }
                     AppButton {
-                        text: root.waiting ? root.labels.stop : root.labels.send;
-                        enabled: root.closing < 0 && (root.waiting || (root.live && root.models.length > 0 && !root.draft.is-empty));
+                        text: root.waiting ? root.labels.stop : root.reviewing ? root.labels.share : root.labels.send;
+                        enabled: !root.rebinding && !root.gateway-busy && root.closing < 0 && (root.waiting || (root.live && root.models.length > 0 && !root.draft.is-empty
+                            && (!root.reviewing || (!root.mismatch && !root.excerpt.is-empty))));
                         primary: self.enabled && !root.waiting;
-                        clicked => { if root.waiting { root.stop(); } else { root.send(); } }
+                        clicked => {
+                            if root.waiting { root.stop(); }
+                            else if root.reviewing { root.share(root.excerpt); }
+                            else { root.send(); }
+                        }
                     }
                 }
             }

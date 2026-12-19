@@ -2,17 +2,18 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
   import { call } from './workstation';
-  import { ApiError } from './workspace-client';
-  import { ask, available, bindTarget, closeChat, openChat, type Binding, type Request, type Target } from './assistant-client';
+  import { ApiError, MAX_INPUT_BYTES } from './workspace-client';
+  import { ask, available, bindTarget, closeChat, openChat, shellDraft, type Binding, type Request, type Target } from './assistant-client';
 
-  let { token, account, instance, targets, activeSessionId, msg, onExpired }: {
+  let { token, account, instance, targets, activeSessionId, msg, onExpired, onJump, canDraft, onDraft }: {
     token: string; account: string; instance: string; targets: Target[]; activeSessionId: string | null;
-    msg: (key: string) => string; onExpired: () => void;
+    msg: (key: string) => string; onExpired: () => void; onJump: (id: string) => void;
+    canDraft: boolean; onDraft: (id: string, line: string) => void;
   } = $props();
 
-  type Turn = { question: string; answer: string; notice: string };
+  type Turn = { suggestion?: string | null; question: string; answer: string; notice: string };
   type Chat = {
-    id: string; binding: Binding; model: string; draft: string; turns: Turn[];
+    id: string; binding: Binding; model: string; models: string[]; draft: string; turns: Turn[];
     controller: AbortController | null; expired: boolean;
   };
 
@@ -136,7 +137,10 @@
     try {
       turn.notice = await ask(request, chat.binding, chat.id, question, controller.signal, answer => {
         if (live(chat) && !controller.signal.aborted) turn.answer = answer;
-      });
+      }, chat.models.length > 1 ? chat.model : undefined);
+      if (!turn.notice && live(chat) && !controller.signal.aborted) {
+        turn.suggestion = shellDraft(turn.answer, MAX_INPUT_BYTES);
+      }
     } catch (error) {
       if (disposed || !chats.includes(chat)) return;
       turn.notice = controller.signal.aborted ? 'web-ai-stopped' : errorKey(error);
@@ -211,20 +215,47 @@
   {:else}
     {@const chat = selected}
     <div class="chat-panel" id={'assistant-panel-' + chat.id} role="tabpanel" aria-labelledby={'assistant-tab-' + chat.id}>
-    <div class="model" title={chat.model}>{chat.model}</div>
+    <div class="bar">
+      {#if chat.models.length > 1}
+        <label class="model-label" for="chat-model">{msg('native-ai-model')}</label>
+        <select id={"chat-model-" + chat.id} name="model" class="model" title={chat.model}
+          aria-label={msg('native-ai-model')}
+          disabled={!live(chat) || !!chat.controller} bind:value={chat.model}>
+          {#each chat.models as name}
+            <option value={name}>{name}</option>
+          {/each}
+        </select>
+      {:else}
+        <div class="model" title={chat.model}>{chat.model}</div>
+      {/if}
+      <button class="binding" type="button" disabled={!live(chat)}
+        title={msg('web-ai-jump')} aria-label={msg('web-ai-jump') + ' · ' + label(chat.binding)}
+        onclick={() => { if (live(chat)) onJump(chat.binding.id); }}>
+        <bdi>›_ {label(chat.binding)}</bdi>
+      </button>
+    </div>
     {#key chat.id}
       <div class="log" bind:this={log} role="log" aria-label={label(chat.binding)}>
         {#if !chat.turns.length}<p>{msg('web-ai-privacy')}</p>{/if}
         {#each chat.turns as turn}
           <div class="question" aria-label={msg('web-ai-you')}>{turn.question}</div>
           {#if turn.answer}<div class="answer" dir="auto">{turn.answer}</div>{/if}
+          {#if turn.suggestion && live(chat)}
+            <button class="suggestion" type="button" disabled={!canDraft || chat.binding.id !== activeSessionId}
+              title={!canDraft || chat.binding.id !== activeSessionId ? msg('web-ai-draft-help') : undefined}
+              onclick={() => {
+                if (turn.suggestion && live(chat) && canDraft && chat.binding.id === activeSessionId)
+                  onDraft(chat.binding.id, turn.suggestion);
+              }}>{msg('web-ai-draft')}</button>
+          {/if}
           {#if turn.notice}<p role="status">{msg(turn.notice)}</p>{/if}
         {/each}
         {#if chat.controller && !chat.turns.at(-1)?.answer}<p role="status">{msg('web-ai-waiting')}</p>{/if}
       </div>
       {#if !live(chat)}<p class="ended" role="status">{msg('web-ai-unavailable')}</p>{/if}
       <form onsubmit={e => { e.preventDefault(); void send(chat); }}>
-        <textarea bind:this={input} aria-label={msg('web-ai-prompt')} placeholder={msg('web-ai-prompt')} rows="2"
+        <textarea bind:this={input} id={"chat-prompt-" + chat.id} name="prompt"
+          aria-label={msg('web-ai-prompt')} placeholder={msg('web-ai-prompt')} rows="2"
           disabled={!live(chat)} maxlength="8192" autocomplete="off" spellcheck="false" bind:value={chat.draft}
           onkeydown={e => {
             if (!e.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(chat); }
@@ -266,15 +297,21 @@
   .picker { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:10px 4px; }
   label { font-weight:600; }
   p, .model { font-size:.8rem; color:var(--subtle); margin:0; overflow-wrap:anywhere; }
-  .model { padding:0 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; }
+  .model-label { font-size:.75rem; color:var(--subtle); }
+  select.model { color:var(--text); padding-inline:.375rem; border:1px solid var(--line); }
+  select.model + .binding { max-inline-size:42%; }
+  .binding { color:var(--accent); min-width:0; max-inline-size:65%; display:flex; }
+  .binding bdi { white-space:nowrap; overflow:clip; text-overflow:ellipsis; }
+  .model { padding:0 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0; }
   .log { flex:1; min-height:48px; overflow:auto; padding:4px; overflow-wrap:anywhere; }
   .question, .answer { white-space:pre-wrap; margin-bottom:14px; }
   .question { width:fit-content; max-width:93%; margin-left:auto; background:var(--surface); padding:8px 12px; border-radius:14px; }
+  .suggestion { margin-block:-.4rem .75rem; color:var(--accent); font-size:.8rem; }
   .ended, [role="alert"] { color:var(--danger); }
   form { align-items:flex-end; border-radius:16px; padding:6px; background:var(--surface); }
   form:focus-within { box-shadow:inset 0 0 0 1px var(--accent); }
   textarea { background:transparent; flex:1; min-width:0; resize:none; padding:6px; }
   textarea::placeholder { color:var(--subtle); opacity:1; }
   textarea:focus-visible { outline:none; }
-  @media (pointer:coarse) { button, select { min-height:44px; } button { min-width:44px; } textarea { font-size:16px; } }
+  @media (pointer:coarse) { button, select { min-height:48px; } select.model { font-size:1rem; } button { min-width:44px; } textarea { font-size:16px; } }
 </style>

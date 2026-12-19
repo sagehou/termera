@@ -275,6 +275,15 @@ impl<'a> Service<'a> {
         request: RequestContext<'_>,
         input: NewAssistantRun<'_>,
     ) -> Result<AssistantRun, ErrorResponse> {
+        self.start_with_model(request, input, None).await
+    }
+
+    pub(crate) async fn start_with_model(
+        &self,
+        request: RequestContext<'_>,
+        input: NewAssistantRun<'_>,
+        model: Option<&str>,
+    ) -> Result<AssistantRun, ErrorResponse> {
         request.check()?;
         let conversation = parse_conversation(input.conversation)?;
         let run = self.assistant()?.start_scoped_run(
@@ -286,6 +295,7 @@ impl<'a> Service<'a> {
                 text: input.text.to_owned(),
             },
             self.binding,
+            model,
         )?;
         Ok(AssistantRun {
             run: run.to_string(),

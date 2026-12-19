@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+    sync::Arc,
+};
 
 #[cfg(not(target_os = "android"))]
 use std::{
@@ -13,10 +18,11 @@ use std::{
 use slint::ComponentHandle;
 use slint::{Color, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
-use termera_terminal::ghostty::ImageLayer;
+use termera_settings::{Rgb, TerminalTheme};
 #[cfg(not(target_os = "android"))]
-use termera_terminal::{Screen, ghostty::Limits};
-use termera_terminal::{TerminalRuntime, Viewport};
+use termera_terminal::Screen;
+use termera_terminal::ghostty::{ColorDefaults, ImageLayer, Limits};
+use termera_terminal::{TerminalRuntime, Viewport, ViewportRow};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     runtime::Handle,
@@ -79,10 +85,23 @@ impl Connector for FixtureConnector {
     }
 }
 
+fn color_defaults(theme: &TerminalTheme) -> ColorDefaults {
+    let palette = theme.palette();
+    let rgb = |c: Rgb| [c.red(), c.green(), c.blue()];
+    ColorDefaults {
+        foreground: rgb(palette.foreground()),
+        background: rgb(palette.background()),
+        cursor: rgb(palette.cursor()),
+        ansi: palette.ansi().map(rgb),
+    }
+}
+
 pub(super) struct Terminals {
+    colors: watch::Sender<ColorDefaults>,
     engine: Rc<TerminalRuntime>,
     manager: Arc<SessionManager>,
     runtime: Handle,
+    limits: watch::Sender<Limits>,
     views: RefCell<BTreeMap<SessionId, TerminalView>>,
 }
 
@@ -98,7 +117,9 @@ impl Terminals {
         source: Arc<dyn Connector>,
     ) -> std::io::Result<(Self, Arc<SessionManager>)> {
         let engine = Rc::new(TerminalRuntime::new()?);
-        let connector = engine.connector(source);
+        let (limits, receiver) = watch::channel(Limits::default());
+        let (colors, palette) = watch::channel(color_defaults(&TerminalTheme::default()));
+        let connector = engine.connector_with_display(source, receiver, Some(palette));
         let manager = Arc::new(SessionManager::new(
             runtime.clone(),
             Arc::new(connector),
@@ -109,10 +130,38 @@ impl Terminals {
                 engine,
                 manager: manager.clone(),
                 runtime,
+                limits,
+                colors,
                 views: RefCell::new(BTreeMap::new()),
             },
             manager,
         ))
+    }
+
+    pub(super) fn connector(&self, source: Arc<dyn Connector>) -> impl Connector + use<> {
+        self.engine.connector_with_display(
+            source,
+            self.limits.subscribe(),
+            Some(self.colors.subscribe()),
+        )
+    }
+
+    pub(super) fn set_palette(&self, theme: &TerminalTheme) {
+        let defaults = color_defaults(theme);
+        self.colors.send_if_modified(|current| {
+            if *current == defaults {
+                return false;
+            }
+            *current = defaults;
+            true
+        });
+    }
+
+    pub(super) fn set_scrollback(&self, lines: u16) {
+        self.limits.send_replace(Limits {
+            scrollback_lines: usize::from(lines),
+            ..Limits::default()
+        });
     }
 
     pub(super) fn manager(&self) -> &Arc<SessionManager> {
@@ -176,15 +225,15 @@ impl Terminals {
             else {
                 return;
             };
+            let mut previous = None;
             loop {
                 let viewport = source.borrow_and_update().clone();
                 if let Some(viewport) = viewport {
-                    if target.row_count() == 0 {
-                        target.push(frame(&viewport));
+                    present(&target, previous.as_deref(), &viewport);
+                    if previous.is_none() {
                         shown.send_replace(true);
-                    } else {
-                        target.set_row_data(0, frame(&viewport));
                     }
+                    previous = Some(viewport);
                 }
                 if source.changed().await.is_err() {
                     return;
@@ -214,6 +263,85 @@ fn terminal_color([r, g, b]: [u8; 3]) -> Color {
     Color::from_rgb_u8(r, g, b)
 }
 
+fn render_row(row: &ViewportRow) -> TerminalRow {
+    TerminalRow {
+        backgrounds: model(row.backgrounds.iter().map(|run| TerminalBackground {
+            column: i32::from(run.column),
+            columns: i32::from(run.width),
+            color: terminal_color(run.color),
+        })),
+        glyphs: model(row.glyphs.iter().map(|glyph| TerminalGlyph {
+            column: i32::from(glyph.column),
+            columns: i32::from(glyph.width),
+            content: glyph.text.as_str().into(),
+            color: terminal_color(glyph.color),
+            bold: glyph.bold,
+        })),
+    }
+}
+
+// The previous viewport belongs to this subscription. Compare actual rows,
+// since watch can coalesce any number of intermediate frames while we draw.
+fn present(target: &VecModel<TerminalFrame>, previous: Option<&Viewport>, next: &Viewport) {
+    let Some(mut current) = target.row_data(0) else {
+        target.push(frame(next));
+        return;
+    };
+    let Some(old) = previous.filter(|old| {
+        old.state.cols == next.state.cols
+            && old.rows.len() == next.rows.len()
+            && old.images.is_empty()
+            && next.images.is_empty()
+    }) else {
+        target.set_row_data(0, frame(next));
+        return;
+    };
+    // Cache old positions only for a scroll or multi-row edit. Collect
+    // replacements before mutating the model so both directions are safe.
+    let mut changes = old
+        .rows
+        .iter()
+        .zip(&next.rows)
+        .enumerate()
+        .filter(|(_, (before, after))| !Arc::ptr_eq(before, after) && before != after)
+        .map(|(index, (_, after))| (index, after));
+    if let Some((first, row)) = changes.next() {
+        if let Some(second) = changes.next() {
+            let positions: HashMap<_, _> = old
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(i, previous)| (Arc::as_ptr(previous), i))
+                .collect();
+            let updates: Vec<_> = [(first, row), second]
+                .into_iter()
+                .chain(changes)
+                .map(|(index, after)| {
+                    let rendered = positions
+                        .get(&Arc::as_ptr(after))
+                        .and_then(|&i| current.rows.row_data(i))
+                        .unwrap_or_else(|| render_row(after));
+                    (index, rendered)
+                })
+                .collect();
+            for (index, rendered) in updates {
+                current.rows.set_row_data(index, rendered);
+            }
+        } else {
+            current.rows.set_row_data(first, render_row(row));
+        }
+    }
+    if old.state.cursor_x != next.state.cursor_x
+        || old.state.cursor_y != next.state.cursor_y
+        || old.state.cursor_visible() != next.state.cursor_visible()
+    {
+        current.cursor_row = i32::from(next.state.cursor_y);
+        current.cursor_column = i32::from(next.state.cursor_x);
+        current.cursor_visible = next.state.cursor_visible();
+        target.set_row_data(0, current);
+    }
+}
+
 fn frame(viewport: &Viewport) -> TerminalFrame {
     let mut below_background = Vec::new();
     let mut below_text = Vec::new();
@@ -241,20 +369,7 @@ fn frame(viewport: &Viewport) -> TerminalFrame {
     }
     TerminalFrame {
         columns: i32::from(viewport.state.cols),
-        rows: model(viewport.rows.iter().map(|row| TerminalRow {
-            backgrounds: model(row.backgrounds.iter().map(|run| TerminalBackground {
-                column: i32::from(run.column),
-                columns: i32::from(run.width),
-                color: terminal_color(run.color),
-            })),
-            glyphs: model(row.glyphs.iter().map(|glyph| TerminalGlyph {
-                column: i32::from(glyph.column),
-                columns: i32::from(glyph.width),
-                content: glyph.text.as_str().into(),
-                color: terminal_color(glyph.color),
-                bold: glyph.bold,
-            })),
-        })),
+        rows: model(viewport.rows.iter().map(|row| render_row(row))),
         cursor_row: i32::from(viewport.state.cursor_y),
         cursor_column: i32::from(viewport.state.cursor_x),
         cursor_visible: viewport.state.cursor_visible(),
@@ -430,6 +545,8 @@ fn fixture_frame() -> Result<TerminalFrame, Box<dyn StdError>> {
 
 #[cfg(not(target_os = "android"))]
 pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
+    #[cfg(feature = "shell-tests")]
+    check_prompt_updates()?;
     let window = TerminalProofWindow::new()?;
     window.set_frame(fixture_frame()?);
     window.show()?;
@@ -478,9 +595,129 @@ pub fn run_terminal_smoke() -> Result<(), Box<dyn StdError>> {
     }
 }
 
+// Keep parsing, transport, GPU and window startup out of the row-model sample.
+// Only the deterministic reuse count is a gate. CI timings are diagnostic.
+#[cfg(all(feature = "shell-tests", not(target_os = "android")))]
+fn check_prompt_updates() -> Result<(), Box<dyn StdError>> {
+    const FRAMES: usize = 64;
+    let now = Instant::now();
+    let line = "a".repeat(100);
+    let content = (0..40)
+        .map(|i| format!("{i:02} {line}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    for (workload, input, offset) in [("prompt", "\r> ", 0), ("scroll", "\r\n40", 1)] {
+        let mut screen = Screen::new(120, 40, Limits::default())?;
+        screen.ingest(content.as_bytes(), now)?;
+        let first = screen.viewport(now)?.ok_or("missing initial viewport")?;
+        screen.ingest(input.as_bytes(), now)?;
+        let second = screen.viewport(now)?.ok_or("missing updated viewport")?;
+        let target = VecModel::default();
+        present(&target, None, &first);
+        let previous: Vec<_> = target
+            .row_data(0)
+            .unwrap()
+            .rows
+            .iter()
+            .map(|row| row.glyphs)
+            .collect();
+        present(&target, Some(&first), &second);
+        let updated = target.row_data(0).unwrap();
+        let reused = updated
+            .rows
+            .iter()
+            .zip(previous.into_iter().skip(offset))
+            .filter(|(row, old)| row.glyphs == *old)
+            .count();
+        assert_eq!(reused, 39);
+        assert_eq!(visible_text(&updated), visible_text(&frame(&second)));
+        for incremental in [false, true] {
+            let start = Instant::now();
+            for i in 0..FRAMES {
+                let (previous, next) = if i % 2 == 0 {
+                    (&second, &first)
+                } else {
+                    (&first, &second)
+                };
+                present(&target, incremental.then_some(previous), next);
+            }
+            println!(
+                "Slint {workload} 120x40 incremental={incremental} frames={FRAMES} reused_rows={} total_us={}",
+                if incremental { reused } else { 0 },
+                start.elapsed().as_micros()
+            );
+            assert_eq!(
+                visible_text(&target.row_data(0).unwrap()),
+                visible_text(&frame(&second))
+            );
+        }
+    }
+    Ok(())
+}
+
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrolling_preserves_slint_models_in_both_directions() {
+        let mut screen = Screen::new(40, 4, Limits::default()).unwrap();
+        let now = Instant::now();
+        screen
+            .ingest("aa\r\nbb\r\ncc界\r\ndd".as_bytes(), now)
+            .unwrap();
+        let before = screen.viewport(now).unwrap().unwrap();
+        let target = VecModel::default();
+        present(&target, None, &before);
+        let rows = target.row_data(0).unwrap().rows;
+        let kept = rows.row_data(2).unwrap().glyphs;
+        screen.ingest(b"\r\nee", now).unwrap();
+        let after = screen.viewport(now).unwrap().unwrap();
+        present(&target, Some(&before), &after);
+        assert!(kept == rows.row_data(1).unwrap().glyphs);
+        assert_eq!(
+            visible_text(&target.row_data(0).unwrap()),
+            "bb\ncc界\ndd\nee"
+        );
+        present(&target, Some(&after), &before);
+        assert!(kept == rows.row_data(2).unwrap().glyphs);
+        assert_eq!(
+            visible_text(&target.row_data(0).unwrap()),
+            "aa\nbb\ncc界\ndd"
+        );
+    }
+
+    #[test]
+    fn sparse_updates_keep_unchanged_rows_and_rebuild_on_resize() {
+        let now = Instant::now();
+        let mut screen = Screen::new(80, 24, Limits::default()).unwrap();
+        screen.ingest("界\r\nabc".as_bytes(), now).unwrap();
+        let first = screen.viewport(now).unwrap().unwrap();
+        let target = VecModel::default();
+        present(&target, None, &first);
+        let initial = target.row_data(0).unwrap();
+        let kept = initial.rows.row_data(0).unwrap().glyphs;
+        let changed = initial.rows.row_data(1).unwrap().glyphs;
+        screen.ingest(b"\r\x1b[31mabc", now).unwrap();
+        let second = screen.viewport(now).unwrap().unwrap();
+        present(&target, Some(&first), &second);
+        let styled = target.row_data(0).unwrap();
+        assert!(kept == styled.rows.row_data(0).unwrap().glyphs);
+        assert!(changed != styled.rows.row_data(1).unwrap().glyphs);
+        assert_eq!(visible_text(&styled), "界\nabc");
+        screen.ingest(b"\x1b[?25l\x1b[4;8H", now).unwrap();
+        let third = screen.viewport(now).unwrap().unwrap();
+        present(&target, Some(&second), &third);
+        let moved = target.row_data(0).unwrap();
+        assert_eq!((moved.cursor_column, moved.cursor_row), (7, 3));
+        assert!(!moved.cursor_visible);
+        screen.resize(100, 30, 9, 18).unwrap();
+        let resized = screen.viewport(now).unwrap().unwrap();
+        present(&target, Some(&third), &resized);
+        let last = target.row_data(0).unwrap();
+        assert_eq!((last.columns, last.rows.row_count()), (100, 30));
+        assert_eq!(visible_text(&last), visible_text(&frame(&resized)));
+    }
 
     #[test]
     fn slint_rows_preserve_wide_cells_and_the_owned_cursor() {

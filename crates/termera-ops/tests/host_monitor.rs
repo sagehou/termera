@@ -74,7 +74,37 @@ fn linux_samples_are_bounded_and_rate_limited() {
     assert_eq!(entries[0].action(), "monitor.started");
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[test]
+fn windows_reads_only_on_demand_and_releases_the_last_watch() {
+    let monitor = Monitor::new(
+        MonitorConfig::new()
+            .with_interface_limit(2)
+            .with_interval(Duration::from_secs(1)),
+    )
+    .unwrap();
+    assert!(monitor.platform().supports_host_metrics());
+    let watch = monitor.watch(owner(1)).unwrap();
+    let initial = watch.sample().unwrap();
+    assert!(initial.snapshot.notes.contains(&MonitorNote::SummaryOnly));
+    assert!(initial.snapshot.cpu.overall_percent.is_none());
+    assert!(initial.snapshot.memory.total_bytes > 0);
+    assert!(initial.snapshot.interfaces.len() <= 2);
+    assert!(!watch.sample().unwrap().fresh);
+    std::thread::sleep(Duration::from_millis(1050));
+    let next = watch.sample().unwrap();
+    assert!(next.fresh);
+    assert!((0.0..=100.0).contains(&next.snapshot.cpu.overall_percent.unwrap()));
+    assert_eq!(
+        next.snapshot.memory.total_bytes,
+        next.snapshot.memory.used_bytes + next.snapshot.memory.available_bytes
+    );
+    assert!(monitor.latest(owner(2)).is_none());
+    drop(watch);
+    assert!(monitor.is_idle() && monitor.latest(owner(1)).is_none());
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 #[test]
 fn unsupported_platforms_report_unsupported() {
     let monitor = Monitor::new(MonitorConfig::default()).unwrap();

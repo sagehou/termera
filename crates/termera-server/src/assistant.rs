@@ -23,7 +23,9 @@ use termera_ai::{
     Cancellation, ContextItem, ContextPolicy, Conversation, ConversationId, DispatchLimits,
     PromptId, PromptLibrary, PromptTemplate, SecretText, Skill, SkillRegistry,
     mcp::McpClient,
-    provider::{HttpTransport, ModelTransport, Provider, ProviderProfile, TokenUsage},
+    provider::{
+        FinishReason, HttpTransport, ModelTransport, Provider, ProviderProfile, TokenUsage,
+    },
     tools::{
         ApprovalDecision, ApprovalPolicy, ApprovalRequest, Approvals, Approver, ScopeGrant,
         ToolDefinition, ToolExecutor, ToolPlan, ToolRegistry, valid_tool_name,
@@ -73,7 +75,8 @@ impl Default for AssistantConfig {
 }
 
 struct ProviderEntry {
-    profile: ProviderProfile,
+    // A selection may change the model ID, never the credential or URL.
+    profiles: Vec<ProviderProfile>,
     credential: SecretText,
     transport: Arc<dyn ModelTransport>,
 }
@@ -364,7 +367,28 @@ impl Assistant {
         credential: SecretText,
         transport: Arc<dyn ModelTransport>,
     ) -> Result<(), Error> {
-        if !valid_tool_name(alias) {
+        self.register_models(owner, alias, vec![profile], credential, transport)
+    }
+
+    pub(crate) fn register_models(
+        &self,
+        owner: Owner,
+        alias: &str,
+        profiles: Vec<ProviderProfile>,
+        credential: SecretText,
+        transport: Arc<dyn ModelTransport>,
+    ) -> Result<(), Error> {
+        if !valid_tool_name(alias) || !(1..=16).contains(&profiles.len()) {
+            return Err(Error::InvalidInput);
+        }
+        let base = &profiles[0];
+        if profiles.iter().enumerate().any(|(index, profile)| {
+            profile.kind() != base.kind()
+                || profile.request_url() != base.request_url()
+                || profiles[..index]
+                    .iter()
+                    .any(|other| other.model() == profile.model())
+        }) {
             return Err(Error::InvalidInput);
         }
         let mut providers = lock(&self.providers);
@@ -375,7 +399,7 @@ impl Assistant {
         let _ = providers.insert(
             (owner, alias.to_owned()),
             ProviderEntry {
-                profile,
+                profiles,
                 credential,
                 transport,
             },
@@ -408,13 +432,20 @@ impl Assistant {
         &self,
         owner: Owner,
         session: ChatSession,
-    ) -> Result<(ConversationId, String), Error> {
+    ) -> Result<(ConversationId, Vec<String>), Error> {
         let providers = lock(&self.providers);
         let provider = providers
             .get(&(owner, "default".to_owned()))
             .ok_or(Error::Unsupported)?;
         let id = self.new_chat(owner, Some(session))?;
-        Ok((id, provider.profile.model().to_owned()))
+        Ok((
+            id,
+            provider
+                .profiles
+                .iter()
+                .map(|p| p.model().to_owned())
+                .collect(),
+        ))
     }
 
     // Remove the bound context before cancelling. A finishing task only writes
@@ -645,7 +676,7 @@ impl Assistant {
 
     /// Start one bounded agent run and return its identifier.
     pub fn start_run(&self, owner: Owner, request: RunRequest) -> Result<u64, Error> {
-        self.start_scoped_run(owner, request, None)
+        self.start_scoped_run(owner, request, None, None)
     }
 
     pub(crate) fn start_scoped_run(
@@ -653,7 +684,11 @@ impl Assistant {
         owner: Owner,
         request: RunRequest,
         session: Option<ChatSession>,
+        model: Option<&str>,
     ) -> Result<u64, Error> {
+        if model.is_some() && session.is_none() {
+            return Err(Error::InvalidInput);
+        }
         if session.is_some() && (request.provider != "default" || request.skill.is_some()) {
             return Err(Error::InvalidInput);
         }
@@ -674,8 +709,24 @@ impl Assistant {
             let entry = providers
                 .get(&(owner, request.provider.clone()))
                 .ok_or(Error::NotFound)?;
+            let selected = match model {
+                Some(id) => entry
+                    .profiles
+                    .iter()
+                    .find(|p| p.model() == id)
+                    .ok_or(Error::InvalidInput)?,
+                None => &entry.profiles[0],
+            };
+            if session.is_some()
+                && (request.text.trim().is_empty()
+                    || request.text.chars().count() > 8192
+                    || termera_ai::contains_secret(&request.text)
+                    || request.text.contains(entry.credential.expose()))
+            {
+                return Err(Error::InvalidInput);
+            }
             (
-                entry.profile.clone(),
+                selected.clone(),
                 SecretText::new(entry.credential.expose())?,
                 entry.transport.clone(),
             )
@@ -703,6 +754,7 @@ impl Assistant {
         } else {
             self.registry(owner)
         };
+        let guard_key = SecretText::new(credential.expose())?;
         let agent = Agent::new(
             owner,
             Provider::new(profile, credential, transport),
@@ -712,7 +764,11 @@ impl Assistant {
                 grants,
                 approvals: self.approvals.clone(),
                 audit: self.audit.clone(),
-                limits: self.limits,
+                limits: if session.is_some() {
+                    self.limits.with_max_steps(1)?
+                } else {
+                    self.limits
+                },
                 dispatch: self.dispatch,
                 skill,
             },
@@ -732,10 +788,11 @@ impl Assistant {
             if runs.keys().filter(|(key, _)| *key == owner).count() >= MAX_RUNS_PER_OWNER {
                 return Err(Error::ResourceExhausted);
             }
-            conversation.context.push_user(&request.text)?;
+            let mut turn = conversation.context.clone();
+            turn.push_user(&request.text)?;
             let _ = active.insert((owner, request.conversation), run_id);
             let _ = runs.insert((owner, run_id), shared.clone());
-            conversation.context.clone()
+            turn
         };
         self.audit.record(
             owner,
@@ -759,6 +816,9 @@ impl Assistant {
             let mut sink = AssistantSink {
                 run: shared.clone(),
                 tool_calls: 0,
+                guard_key,
+                line: String::new(),
+                blocked: false,
             };
             let approver = ChannelApprover {
                 owner,
@@ -768,8 +828,25 @@ impl Assistant {
             let mut conversation = conversation;
             let result = agent
                 .run(&mut conversation, &scope, &approver, &mut sink)
-                .await;
-            if let Ok(mut stored) = conversations.lock()
+                .await
+                .and_then(|run| {
+                    scope.check()?;
+                    if sink.blocked
+                        || run.text().contains(sink.guard_key.expose())
+                        || (session.is_some()
+                            && (run.finish() != FinishReason::Stop
+                                || run.tool_calls() != 0
+                                || termera_ai::contains_secret(run.text())))
+                    {
+                        return Err(Error::Unavailable);
+                    }
+                    Ok(run)
+                });
+            // Failed or stopped bound turns must not silently become part of a retry.
+            if !sink.blocked
+                && !sink.line.contains(sink.guard_key.expose())
+                && (session.is_none() || (result.is_ok() && !scope.cancellation().is_cancelled()))
+                && let Ok(mut stored) = conversations.lock()
                 && let Some(slot) = stored.get_mut(&(owner, conversation_id))
             {
                 slot.context = conversation;
@@ -932,12 +1009,39 @@ impl Assistant {
 struct AssistantSink {
     run: Arc<RunShared>,
     tool_calls: u16,
+    guard_key: SecretText,
+    line: String,
+    blocked: bool,
+}
+
+impl AssistantSink {
+    // A credential cannot contain a newline. Hold incomplete lines so that a
+    // fragmented credential never reaches an event snapshot in pieces.
+    fn text(&mut self, delta: &str) {
+        if self.blocked {
+            return;
+        }
+        for part in delta.split_inclusive('\n') {
+            self.line.push_str(part);
+            if part.ends_with('\n') {
+                if self.line.contains(self.guard_key.expose())
+                    || (self.run.session.is_some() && termera_ai::contains_secret(&self.line))
+                {
+                    self.blocked = true;
+                    self.run.cancel();
+                    return;
+                }
+                self.run
+                    .push(AssistantEventKind::Text(std::mem::take(&mut self.line)));
+            }
+        }
+    }
 }
 
 impl AgentSink for AssistantSink {
     fn event(&mut self, event: &AgentEvent) {
         match event {
-            AgentEvent::TextDelta(text) => self.run.push(AssistantEventKind::Text(text.clone())),
+            AgentEvent::TextDelta(text) => self.text(text),
             AgentEvent::Usage(usage) => self.run.push(AssistantEventKind::Usage(*usage)),
             AgentEvent::ToolFinished(_) => {
                 self.tool_calls = self.tool_calls.saturating_add(1);
@@ -945,6 +1049,27 @@ impl AgentSink for AssistantSink {
             _ => {}
         }
     }
+}
+
+#[test]
+fn fragmented_provider_credentials_never_enter_the_event_queue() {
+    let run = Arc::new(RunShared::new(None, ConversationId::new(1).unwrap()));
+    let mut sink = AssistantSink {
+        run: run.clone(),
+        guard_key: SecretText::new("fixture-key").unwrap(),
+        tool_calls: 0,
+        blocked: false,
+        line: String::new(),
+    };
+    sink.text("first\nfixt");
+    assert_eq!(run.snapshot(0).events().len(), 1);
+    sink.text("ure-key\nmore\n");
+    assert!(sink.blocked);
+    let events = run.snapshot(0);
+    assert_eq!(events.events().len(), 1);
+    assert!(
+        matches!(events.events()[0].kind(), AssistantEventKind::Text(text) if text == "first\n")
+    );
 }
 
 struct ChannelApprover {

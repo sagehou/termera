@@ -173,6 +173,19 @@ pub(super) async fn run(window: &ShellWindow, gui: &Gui) -> Result<(), Box<dyn s
     assert!(bottom_rows.contains(&last_name));
     assert!(!bottom_rows.contains(&first_name));
 
+    window.invoke_files_filter(0, "NO MATCH".into(), 0);
+    assert_eq!(window.get_files_left_rows().row_count(), 0);
+    assert_eq!(window.get_files_left_selected(), -1);
+    assert!(!window.get_files_left_copy_available());
+    window.invoke_files_filter(0, "ENTRY-09".into(), 2);
+    assert_eq!(window.get_files_left_rows().row_count(), 100);
+    assert_eq!(
+        window.get_files_left_rows().row_data(0).unwrap().name,
+        "large-entry-0999"
+    );
+    window.window().take_snapshot()?;
+    assert!(instantiated_rows(window).len() <= MAX_MATERIALIZED_ROWS);
+
     // Leaving and re-entering the directory starts a new bounded reader rather
     // than carrying the fully loaded model.
     window.invoke_files_up(0);

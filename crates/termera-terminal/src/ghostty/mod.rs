@@ -62,6 +62,14 @@ fn status(code: i32) -> Result<(), Error> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ColorDefaults {
+    pub foreground: [u8; 3],
+    pub background: [u8; 3],
+    pub cursor: [u8; 3],
+    pub ansi: [[u8; 3]; 16],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
     pub scrollback_bytes: usize,
     pub scrollback_lines: usize,
@@ -139,6 +147,17 @@ impl Cell {
             .map(|&cp| char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER))
     }
 
+    pub(crate) fn has_text(&self) -> bool {
+        self.count != 0
+    }
+
+    pub(crate) fn text_matches(&self, text: &str) -> bool {
+        if self.count == 1 && self.codepoints[0] < 128 {
+            return text.as_bytes() == [self.codepoints[0] as u8];
+        }
+        self.text().eq(text.chars())
+    }
+
     pub fn truncated(&self) -> bool {
         self.truncated != 0
     }
@@ -150,6 +169,8 @@ impl Cell {
         self.background_explicit != 0
     }
 }
+
+pub(crate) type RenderedRows<T> = (State, Vec<([u64; 2], T)>);
 
 pub struct Frame {
     state: State,
@@ -286,6 +307,17 @@ impl Terminal {
     }
 
     /// Resize the grid and collect any in-band size report for the PTY.
+    pub(super) fn set_colors(&mut self, colors: ColorDefaults) -> Result<(), Error> {
+        let mut bytes = [[0u8; 3]; 19];
+        bytes[..3].copy_from_slice(&[colors.foreground, colors.background, colors.cursor]);
+        bytes[3..].copy_from_slice(&colors.ansi);
+        // SAFETY: The exclusive terminal and exactly 19 RGB triples remain
+        // live throughout the synchronous call. Ghostty copies the values.
+        status(unsafe {
+            ffi::termera_vt_colors(self.handle.as_ptr(), bytes.as_flattened().as_ptr())
+        })
+    }
+
     pub fn resize(
         &mut self,
         cols: u16,
@@ -340,6 +372,52 @@ impl Terminal {
         status(unsafe {
             ffi::termera_vt_frame(self.handle.as_ptr(), cells.as_mut_ptr(), cells.len())
         })?;
+        self.viewport_cursor(&mut state)?;
+        Ok(Frame { state, cells })
+    }
+
+    /// Decode only rows missing from the immediately previous render state.
+    /// The opaque identity is scoped to this terminal and both words matter.
+    pub(crate) fn render_rows<T>(
+        &mut self,
+        mut reuse: impl FnMut([u64; 2]) -> Option<T>,
+        mut decode: impl FnMut(&[Cell], Option<T>) -> T,
+    ) -> Result<RenderedRows<T>, Error> {
+        let mut state = self.state()?;
+        check_dimensions(state.cols, state.rows, 1, 1)?;
+        let mut full = true;
+        // SAFETY: The handle and its iterator are exclusive for the whole loop.
+        status(unsafe { ffi::termera_vt_begin_rows(self.handle.as_ptr(), &mut full) })?;
+        let mut cells = Vec::new();
+        let mut rows = Vec::with_capacity(usize::from(state.rows));
+        for _ in 0..state.rows {
+            let mut id = [0; 2];
+            let mut dirty = true;
+            // SAFETY: C writes two u64 words and one bool, and rejects a missing row.
+            status(unsafe {
+                ffi::termera_vt_next_row(self.handle.as_ptr(), id.as_mut_ptr(), &mut dirty)
+            })?;
+            let cached = if id == [0; 2] { None } else { reuse(id) };
+            if !full
+                && !dirty
+                && let Some(row) = cached
+            {
+                rows.push((id, row));
+                continue;
+            }
+            cells.resize(usize::from(state.cols), Cell::default());
+            // SAFETY: The bridge checks capacity and fills all fields consumed by
+            // Cell accessors. Only the first count codepoints are meaningful.
+            status(unsafe {
+                ffi::termera_vt_copy_row(self.handle.as_ptr(), cells.as_mut_ptr(), cells.len())
+            })?;
+            rows.push((id, decode(&cells, cached)));
+        }
+        self.viewport_cursor(&mut state)?;
+        Ok((state, rows))
+    }
+
+    fn viewport_cursor(&mut self, state: &mut State) -> Result<(), Error> {
         let mut viewport_cursor = false;
         // SAFETY: The render state is current and the pointers refer to writable scalars.
         status(unsafe {
@@ -351,7 +429,7 @@ impl Terminal {
             )
         })?;
         state.cursor_visible &= u8::from(viewport_cursor);
-        Ok(Frame { state, cells })
+        Ok(())
     }
 
     pub fn scroll(&mut self, delta: i32, prompts: bool) -> Result<(), Error> {

@@ -30,15 +30,16 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     Screen, Viewport,
-    ghostty::{Error as VtError, Key, KeyInput, Limits, MouseButtonEvent, SearchMatch, Snapshot},
+    ghostty::{
+        ColorDefaults, Error as VtError, Key, KeyInput, Limits, MouseButtonEvent, SearchMatch,
+        Snapshot,
+    },
     zmodem::{self, Kind, ZmodemFile, ZmodemSink, ZmodemStatus},
 };
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const ABORT_WRITE_GRACE: Duration = Duration::from_millis(100);
-const CELL_WIDTH: u32 = 9;
-const CELL_HEIGHT: u32 = 18;
 
 type Frames = watch::Sender<Option<Arc<Viewport>>>;
 type Sessions = Arc<Mutex<BTreeMap<(Owner, SessionId), Entry>>>;
@@ -63,6 +64,11 @@ pub enum TerminalInput {
     Resize {
         columns: u16,
         rows: u16,
+    },
+    ResizeGrid {
+        columns: u16,
+        rows: u16,
+        cell: [u16; 2],
     },
     Scroll {
         delta: i32,
@@ -224,8 +230,31 @@ impl TerminalRuntime {
     }
 
     pub fn connector(&self, source: Arc<dyn Connector>) -> impl Connector + use<> {
+        self.connector_with_limits(source, watch::channel(Limits::default()).1)
+    }
+
+    /// Snapshot these bounds when admitting each transport. Existing screens
+    /// keep their history and never have to replay the terminal stream.
+    pub fn connector_with_limits(
+        &self,
+        source: Arc<dyn Connector>,
+        limits: watch::Receiver<Limits>,
+    ) -> impl Connector + use<> {
+        self.connector_with_display(source, limits, None)
+    }
+
+    /// The palette subscription belongs to this connector, never to a
+    /// shared runtime or the lifetime of an individual view.
+    pub fn connector_with_display(
+        &self,
+        source: Arc<dyn Connector>,
+        limits: watch::Receiver<Limits>,
+        colors: Option<watch::Receiver<ColorDefaults>>,
+    ) -> impl Connector + use<> {
         TerminalConnector {
             source,
+            limits,
+            colors,
             register: self.register.clone(),
         }
     }
@@ -403,6 +432,8 @@ impl Drop for TerminalRuntime {
 }
 
 struct TerminalConnector {
+    colors: Option<watch::Receiver<ColorDefaults>>,
+    limits: watch::Receiver<Limits>,
     source: Arc<dyn Connector>,
     register: mpsc::Sender<Registration>,
 }
@@ -429,6 +460,8 @@ impl Connector for TerminalConnector {
             let release = stop.clone().drop_guard();
             self.register
                 .try_send(Registration {
+                    limits: *self.limits.borrow(),
+                    colors: self.colors.clone(),
                     session,
                     ready,
                     source,
@@ -449,6 +482,8 @@ impl Connector for TerminalConnector {
 }
 
 struct Registration {
+    colors: Option<watch::Receiver<ColorDefaults>>,
+    limits: Limits,
     session: Session,
     ready: oneshot::Sender<Result<(), Error>>,
     source: TerminalTransport,
@@ -487,6 +522,8 @@ fn register(
     runtime_stop: &CancellationToken,
 ) {
     let Registration {
+        limits,
+        mut colors,
         session,
         ready,
         source,
@@ -498,7 +535,13 @@ fn register(
     }
     let (input, commands) = mpsc::channel(INPUT_CAPACITY);
     let (zmodem, zmodem_handle) = zmodem::Transfer::new();
-    let opened = Screen::new(80, 24, Limits::default())
+    let opened = Screen::new(80, 24, limits)
+        .and_then(|mut screen| {
+            if let Some(rx) = &mut colors {
+                screen.set_colors(*rx.borrow_and_update())?;
+            }
+            Ok(screen)
+        })
         .map_err(|_| Error::Unavailable)
         .and_then(|screen| {
             let (frames, active) = admit(sessions, session, input, zmodem_handle)?;
@@ -518,7 +561,16 @@ fn register(
                         _ = runtime_stop.cancelled() => {},
                     }
                 };
-                let _ = drive(screen, frames, source, manager, commands, zmodem, shutdown).await;
+                let _ = drive(
+                    screen,
+                    (frames, colors),
+                    source,
+                    manager,
+                    commands,
+                    zmodem,
+                    shutdown,
+                )
+                .await;
             });
         }
         Err(error) => {
@@ -567,13 +619,14 @@ fn admit(
 
 async fn drive(
     mut screen: Screen,
-    frames: Frames,
+    display: (Frames, Option<watch::Receiver<ColorDefaults>>),
     source: TerminalTransport,
     manager: DuplexStream,
     mut commands: mpsc::Receiver<Command>,
     mut zmodem: zmodem::Transfer,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
+    let (frames, mut colors) = display;
     let (mut output, mut input) = tokio::io::split(source.io);
     let resize_pty = source.resize_pty;
     let (mut manager_input, mut manager_output) = tokio::io::split(manager);
@@ -594,6 +647,16 @@ async fn drive(
             let capacity = writes.capacity();
             let accept_input = capacity > 1;
             tokio::select! {
+                change = async {
+                    let Some(rx) = &mut colors else { return pending().await };
+                    rx.changed().await.ok().map(|()| *rx.borrow_and_update())
+                } => {
+                    if let Some(palette) = change {
+                        screen.set_colors(palette).map_err(io::Error::other)?;
+                    } else {
+                        colors = None;
+                    }
+                }
                 read = output.read(&mut output_bytes), if capacity > 0 => {
                     let size = read?;
                     if size == 0 {
@@ -755,38 +818,48 @@ fn prepare_input(
     if command.outcome.is_closed() {
         return Ok(None);
     }
+    let [width, height] = match &command.event {
+        TerminalInput::ResizeGrid { cell, .. } => cell.map(u32::from),
+        _ => screen.cell_size(),
+    };
     let size = match &command.event {
-        TerminalInput::Resize { columns, rows } if can_resize => {
+        TerminalInput::Resize { columns, rows }
+        | TerminalInput::ResizeGrid { columns, rows, .. }
+            if can_resize =>
+        {
             let current = screen
-                .engine()
+                .input_engine()
                 .state()
                 .map_err(|_| io::ErrorKind::InvalidData)?;
-            ((current.cols, current.rows) != (*columns, *rows)).then_some(PtySize {
+            let changed = (current.cols, current.rows) != (*columns, *rows)
+                || screen.cell_size() != [width, height];
+            changed.then_some(PtySize {
                 columns: *columns,
                 rows: *rows,
-                width_px: u32::from(*columns) * CELL_WIDTH,
-                height_px: u32::from(*rows) * CELL_HEIGHT,
+                width_px: u32::from(*columns) * width,
+                height_px: u32::from(*rows) * height,
             })
         }
         _ => None,
     };
     let bytes = match command.event {
-        TerminalInput::Key(key) => screen.engine().key(key),
+        TerminalInput::Key(key) => screen.input_engine().key(key),
         TerminalInput::ModifiedKey { key, control, alt } => {
-            screen.engine().encode_key(key, control, alt)
+            screen.input_engine().encode_key(key, control, alt)
         }
         TerminalInput::Commit(text) => Ok(text.into_bytes()),
-        TerminalInput::Paste(text) => screen.engine().paste(&text),
-        TerminalInput::Focus(active) => screen.engine().focus(active),
+        TerminalInput::Paste(text) => screen.input_engine().paste(&text),
+        TerminalInput::Focus(active) => screen.input_engine().focus(active),
         TerminalInput::Interrupt => Ok(vec![3]),
         TerminalInput::MousePress { x, y } => {
-            screen.engine().mouse_press(x, y, CELL_WIDTH, CELL_HEIGHT)
+            screen.input_engine().mouse_press(x, y, width, height)
         }
         TerminalInput::MouseButton(event) => {
-            screen.engine().mouse_button(event, CELL_WIDTH, CELL_HEIGHT)
+            screen.input_engine().mouse_button(event, width, height)
         }
-        TerminalInput::Resize { columns, rows } => {
-            screen.resize(columns, rows, CELL_WIDTH, CELL_HEIGHT)
+        TerminalInput::Resize { columns, rows }
+        | TerminalInput::ResizeGrid { columns, rows, .. } => {
+            screen.resize(columns, rows, width, height)
         }
         TerminalInput::Scroll { delta, prompts } => {
             screen.scroll(delta, prompts).map(|()| Vec::new())

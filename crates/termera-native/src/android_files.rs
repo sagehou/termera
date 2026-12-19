@@ -4,6 +4,10 @@
 mod model;
 #[path = "android_files/platform.rs"]
 mod platform;
+#[path = "android_files/remote.rs"]
+mod remote;
+#[cfg(feature = "terminal")]
+pub(super) use remote::open as open_remote;
 #[cfg(feature = "android-files-smoke")]
 #[path = "android_files/smoke.rs"]
 mod smoke;
@@ -12,6 +16,7 @@ use std::{collections::HashSet, future::Future, sync::Arc};
 
 use slint::ComponentHandle;
 use tokio::runtime::Handle;
+use tokio_util::sync::CancellationToken;
 
 use crate::domain::Error;
 
@@ -30,7 +35,9 @@ pub(super) struct Browser {
     runtime: Handle,
     folder: Option<Folder>,
     selected: Option<usize>,
-    busy: bool,
+    pub(super) busy: bool,
+    remote: Option<remote::Mount>,
+    operation: Option<CancellationToken>,
     notice: Option<&'static str>,
     #[cfg(feature = "android-files-smoke")]
     finished: tokio::sync::watch::Sender<u64>,
@@ -80,6 +87,8 @@ impl Browser {
             folder: None,
             selected: None,
             busy: false,
+            remote: None,
+            operation: None,
             notice: None,
             #[cfg(feature = "android-files-smoke")]
             finished: tokio::sync::watch::channel(0).0,
@@ -89,7 +98,16 @@ impl Browser {
     }
 
     pub(super) fn shutdown(&self) {
+        if let Some(stop) = &self.operation {
+            stop.cancel();
+        }
         self.platform.shutdown();
+    }
+
+    fn forget_tree(&mut self, window: &ShellWindow) {
+        self.folder = None;
+        self.selected = None;
+        close_preview(window);
     }
 
     fn select(&mut self, window: &ShellWindow, index: i32) {
@@ -100,6 +118,7 @@ impl Browser {
             .ok()
             .filter(|index| self.document(*index).is_some());
         self.render_selection(window);
+        remote::selection(window, self);
     }
 
     fn document(&self, index: usize) -> Option<&Document> {
@@ -123,6 +142,9 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     window.set_files_open_folder(shell.message("files-open-folder"));
     window.set_files_change_folder(shell.message("files-change-folder"));
     window.set_file_strings(FileStrings {
+        left_pane: shell.message("files-selected-folder"),
+        right_pane: "SFTP".into(),
+        cancel: shell.message("files-cancel-copy"),
         path: shell.message("files-folder-path"),
         entries: shell.message("files-entries"),
         directory: shell.message("files-directory"),
@@ -141,7 +163,7 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
         content: shell.message("files-preview-content"),
         ..Default::default()
     });
-    window.set_files_mounted(browser.folder.is_some());
+    window.set_files_mounted(browser.folder.is_some() || browser.remote.is_some());
     window.set_files_local_mounted(browser.folder.is_some());
     window.set_files_busy(browser.busy);
     window.set_files_notice(
@@ -149,7 +171,15 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
             .notice
             .map_or_else(Default::default, |key| shell.message(key)),
     );
-    window.set_files_notice_error(browser.notice.is_some());
+    window.set_files_notice_error(browser.notice.is_some_and(|notice| {
+        !matches!(
+            notice,
+            "files-copy-complete"
+                | "files-copy-cancelled"
+                | "files-remote-connect-cancelled"
+                | "files-preview-saved-refresh"
+        )
+    }));
 
     if let Some(folder) = &browser.folder {
         let mut path = shell.message("files-selected-folder").to_string();
@@ -183,6 +213,7 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
         window.set_files_left_up(false);
     }
     browser.render_selection(window);
+    remote::render(window, shell);
 }
 
 fn run<T, Work>(
@@ -216,14 +247,15 @@ fn run<T, Work>(
         let mut shell = state.borrow_mut();
         let browser = &mut shell.files;
         browser.busy = false;
+        browser.operation = None;
+        window.set_files_copying(false);
+        window.set_files_cancel_requested(false);
         match result {
             Ok(result) => done(&window, browser, result),
-            Err(Error::Cancelled) => {}
+            Err(Error::Cancelled) => browser.notice = scope.cancel_notice(),
             Err(error) => {
                 if scope.invalidates_tree(error) {
-                    browser.folder = None;
-                    browser.selected = None;
-                    close_preview(&window);
+                    browser.forget_tree(&window);
                 }
                 browser.notice = Some(error_message(error));
             }
@@ -236,6 +268,8 @@ fn run<T, Work>(
     {
         let mut shell = gui.borrow_mut();
         shell.files.busy = false;
+        shell.files.operation = None;
+        window.set_files_copying(false);
         shell.files.notice = Some("shell-failed");
         render(window, &shell);
     }
@@ -244,6 +278,13 @@ fn run<T, Work>(
 fn error_message(error: Error) -> &'static str {
     match error {
         Error::PermissionDenied => "shell-permission-denied",
+        Error::Conflict => "files-destination-exists",
+        Error::AuthenticationFailed => "files-remote-auth-failed",
+        Error::SshHostKeyChanged => "files-remote-host-mismatch",
+        Error::SshHostUnknown => "files-remote-host-unknown",
+        Error::Unsupported => "files-operation-unsupported",
+        Error::SourceChanged => "files-transfer-source-changed",
+        Error::InvalidInput => "files-entry-invalid-name",
         Error::NotFound => "files-not-found",
         Error::DeadlineExceeded => "files-timed-out",
         Error::ResourceExhausted => "shell-resource-limit",
@@ -375,28 +416,54 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
         }}
     }
 
+    bind!(on_files_remote_disconnect, |window, state| {
+        let mut shell = state.borrow_mut();
+        if !shell.files.busy && !window.get_files_preview_open() {
+            shell.files.remote = None;
+            shell.files.notice = None;
+            window.set_files_active_side(0);
+            render(&window, &shell);
+        }
+    });
+    bind!(on_files_copy, |window, state, side| {
+        remote::copy(&window, state, side);
+    });
+    bind!(on_files_cancel, |window, state| {
+        if let Some(stop) = &state.borrow().files.operation {
+            window.set_files_cancel_requested(true);
+            stop.cancel();
+        }
+    });
     bind!(on_files_pick_folder, |window, state| {
         pick(&window, state);
     });
     bind!(on_files_select, |window, state, side, row| {
         if side == 0 {
             state.borrow_mut().files.select(&window, row);
+        } else if side == 1 {
+            remote::select(&window, state, row);
         }
     });
     bind!(
         on_files_change_selection,
         |window, state, side, row, action| {
+            let row = if action == FileSelectionAction::Clear {
+                -1
+            } else {
+                row
+            };
             if side == 0 {
-                let row = if action == FileSelectionAction::Clear {
-                    -1
-                } else {
-                    row
-                };
                 state.borrow_mut().files.select(&window, row);
+            } else if side == 1 {
+                remote::select(&window, state, row);
             }
         }
     );
     bind!(on_files_navigate, |window, state, side, row| {
+        if side == 1 {
+            remote::browse(&window, state, remote::Action::Enter(row));
+            return;
+        }
         if side != 0 {
             return;
         }
@@ -426,6 +493,10 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
         browse(&window, state, location, Browse::Navigate);
     });
     bind!(on_files_up, |window, state, side| {
+        if side == 1 {
+            remote::browse(&window, state, remote::Action::Up);
+            return;
+        }
         if side != 0 {
             return;
         }
@@ -442,6 +513,10 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
         }
     });
     bind!(on_files_refresh, |window, state, side| {
+        if side == 1 {
+            remote::browse(&window, state, remote::Action::Refresh);
+            return;
+        }
         if side != 0 {
             return;
         }
@@ -456,6 +531,10 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
         }
     });
     bind!(on_files_more, |window, state, side| {
+        if side == 1 {
+            remote::browse(&window, state, remote::Action::More);
+            return;
+        }
         if side != 0 {
             return;
         }
@@ -472,6 +551,8 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
     bind!(on_files_preview_request, |window, state, side| {
         if side == 0 {
             preview(&window, state);
+        } else if side == 1 {
+            remote::preview(&window, state);
         }
     });
     bind!(on_files_preview_close, |window, _state| {

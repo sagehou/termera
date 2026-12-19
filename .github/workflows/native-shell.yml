@@ -8,6 +8,7 @@ on:
       - 'Cargo.lock'
       - 'LICENSE'
       - 'crates/termera-native/**'
+      - 'crates/termera-terminal/**'
       - 'crates/termera-i18n/**'
       - 'locales/**'
       - 'scripts/android/**'
@@ -18,6 +19,7 @@ on:
       - 'Cargo.lock'
       - 'LICENSE'
       - 'crates/termera-native/**'
+      - 'crates/termera-terminal/**'
       - 'crates/termera-i18n/**'
       - 'locales/**'
       - 'scripts/android/**'
@@ -72,6 +74,8 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             echo "$ghostty_prefix/bin" >> "$GITHUB_PATH"
           fi
+      - name: Compare sparse and scrolling Ghostty viewport updates
+        run: cargo test --locked -p termera-terminal --lib --features ghostty sample_viewport_updates -- --ignored --nocapture
       - run: cargo clippy --locked -p termera-native --features shell-tests --all-targets -- -D warnings
       - run: cargo test --locked -p termera-native --features shell-tests
       # The terminal feature carries the platform PTY adapter, so it must
@@ -121,7 +125,7 @@ jobs:
       - name: Install shell build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev
+          sudo apt-get install -y libfontconfig1-dev patchelf
           rustup target add aarch64-linux-android
       - name: Set up the pinned Android SDK and NDK
         run: |

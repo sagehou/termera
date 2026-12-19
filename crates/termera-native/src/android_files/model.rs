@@ -11,10 +11,21 @@ pub(super) const MAX_PREVIEW: usize = MAX_READ_BYTES as usize;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum ReadScope {
     Picker,
+    Remote,
+    Connect,
+    Transfer,
     Current,
 }
 
 impl ReadScope {
+    pub(super) fn cancel_notice(self) -> Option<&'static str> {
+        match self {
+            Self::Transfer => Some("files-copy-cancelled"),
+            Self::Connect => Some("files-remote-connect-cancelled"),
+            Self::Remote | Self::Picker | Self::Current => None,
+        }
+    }
+
     pub(super) fn invalidates_tree(self, error: Error) -> bool {
         self == Self::Current && error == Error::PermissionDenied
     }
@@ -134,6 +145,22 @@ mod tests {
         assert!(directory.directory && !file.directory);
         assert_eq!(directory.size, None);
         assert_eq!(file.size, Some(15));
+    }
+
+    #[test]
+    fn remote_denials_do_not_discard_local_access_and_cancelling_reads_is_quiet() {
+        for scope in [ReadScope::Remote, ReadScope::Connect, ReadScope::Transfer] {
+            assert!(!scope.invalidates_tree(Error::PermissionDenied));
+        }
+        assert_eq!(ReadScope::Remote.cancel_notice(), None);
+        assert_eq!(
+            ReadScope::Connect.cancel_notice(),
+            Some("files-remote-connect-cancelled")
+        );
+        assert_eq!(
+            ReadScope::Transfer.cancel_notice(),
+            Some("files-copy-cancelled")
+        );
     }
 
     #[test]

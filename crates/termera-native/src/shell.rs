@@ -17,8 +17,10 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use termera_i18n::{
     FluentArgs, Translations, language_label, resolve_language, supported_languages,
 };
-use termera_settings::{AppearanceSettings, SettingsDocument, UiTheme};
-use termera_storage::SqliteStore;
+use termera_settings::{
+    AppearanceSettings, BuiltinTerminalTheme, Rgb, SettingsDocument, TerminalTheme, UiTheme,
+};
+use termera_storage::{SqliteStore, TerminalPreferences};
 
 #[cfg(not(feature = "terminal"))]
 use crate::domain::{CapabilityFuture, SessionProvider, SessionStart};
@@ -28,10 +30,7 @@ use crate::domain::{CapabilityFuture, SessionProvider, SessionStart};
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 use crate::connector::TerminalConnector;
-#[cfg(all(
-    feature = "terminal",
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
+#[cfg(feature = "terminal")]
 use crate::domain::HostKeyStore;
 #[cfg(feature = "terminal")]
 use crate::terminal::{Terminals, visible_text};
@@ -77,10 +76,7 @@ use termera_terminal::{
     TerminalInput,
     ghostty::{MouseButton, MouseButtonEvent},
 };
-#[cfg(all(
-    feature = "terminal",
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
+#[cfg(feature = "terminal")]
 use tokio_util::sync::CancellationToken;
 
 #[cfg(all(
@@ -95,30 +91,44 @@ mod visual_smoke;
 #[path = "ai_dock.rs"]
 mod ai_dock;
 
+#[cfg(all(windows, feature = "terminal"))]
+#[path = "monitor.rs"]
+mod monitor;
+
+#[cfg(feature = "terminal")]
+#[path = "trust.rs"]
+mod trust;
+
 slint::include_modules!();
 #[cfg(all(test, feature = "shell-tests", not(target_os = "android")))]
 #[path = "phone_tests.rs"]
 mod phone_tests;
 
-/// Android has no PTY or SSH adapter in this shell yet, so it advertises no
-/// terminal capability instead of opening a preview session that cannot reach
-/// a real host.
-#[cfg(all(feature = "terminal", target_os = "android"))]
-struct UnsupportedConnector;
+#[cfg(feature = "terminal")]
+struct SshPrompt {
+    retry: Option<(u32, SessionId)>,
+    #[cfg(target_os = "android")]
+    files: bool,
+    profile: ConnectionProfile,
+    stop: CancellationToken,
+    offered: Option<(crate::domain::SshFingerprint, bool)>,
+}
 
-#[cfg(all(feature = "terminal", target_os = "android"))]
-impl termera_session::Connector for UnsupportedConnector {
-    fn capabilities(&self, _: &ConnectionTarget) -> &[Capability] {
-        &[]
-    }
-
-    fn connect<'a>(
-        &'a self,
-        _: crate::domain::Session,
-        _: &'a ConnectionProfile,
-        _: termera_session::ConnectMode,
-    ) -> crate::domain::CapabilityFuture<'a, Box<dyn termera_session::Transport>> {
-        Box::pin(async { Err(Error::Unsupported) })
+#[cfg(feature = "terminal")]
+impl SshPrompt {
+    fn reviewed_key(
+        &self,
+        fingerprint: &str,
+        unknown: bool,
+    ) -> Result<crate::domain::SshFingerprint, Error> {
+        let (key, first_use) = self.offered.ok_or(Error::Conflict)?;
+        if self.stop.is_cancelled()
+            || unknown != first_use
+            || termera_protocols::ssh::format_fingerprint(key) != fingerprint
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(key)
     }
 }
 
@@ -192,6 +202,7 @@ struct Shell {
     store: Arc<SqliteStore>,
     owner: Owner,
     settings: SettingsDocument,
+    display: TerminalPreferences,
     preferred_languages: Box<dyn Fn() -> Vec<String>>,
     preference: LocalePreference,
     text: Translations,
@@ -209,11 +220,8 @@ struct Shell {
     files: android_files::Browser,
     #[cfg(feature = "terminal")]
     terminals: Terminals,
-    #[cfg(all(
-        feature = "terminal",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    ))]
-    ssh_prompt: Option<(ConnectionProfile, CancellationToken)>,
+    #[cfg(feature = "terminal")]
+    ssh_prompt: Option<SshPrompt>,
     #[cfg(all(
         feature = "terminal",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
@@ -320,13 +328,43 @@ impl Shell {
             cancel: message("shell-cancel"),
             close: message("native-ai-hide"),
             jump: message("native-ai-jump"),
+            stage: message("web-ai-draft"),
+            draft: message("native-command-draft"),
+            copy: message("native-command-copy"),
+            discard: message("files-preview-discard"),
             user: message("web-ai-you"),
             history: message("native-ai-history"),
-            privacy: message("web-ai-privacy"),
+            rebind: message("native-ai-rebind"),
+            reset_chat: message("native-ai-reset-chat"),
+            confirm_rebind: message("native-ai-confirm-rebind"),
+            attach: message("native-ai-attach"),
+            detach: message("native-ai-detach"),
+            review: message("native-ai-review"),
+            share: message("native-ai-share"),
+            privacy: message("native-ai-privacy"),
             prompt: message("web-ai-prompt"),
             send: message("terminal-send"),
             stop: message("web-ai-stop"),
             model: message("native-ai-model"),
+            gateway: message("native-ai-gateway"),
+            address: message("native-ai-address"),
+            names: message("native-ai-names"),
+            apply: message("native-ai-apply"),
+            applied: message("native-ai-applied"),
+            invalid: message("native-ai-invalid"),
+            locked: message("native-ai-locked"),
+            protocol: message("native-ai-protocol"),
+            local: message("native-ai-local"),
+            key: message("native-ai-key"),
+            save: message("native-ai-save"),
+            load: message("native-ai-load"),
+            forget: message("native-ai-forget"),
+            remove: message("native-ai-remove"),
+            using_vault: message("native-ai-using-vault"),
+            removed: message("native-ai-removed"),
+            unavailable: message("native-ai-unavailable"),
+            missing: message("native-ai-missing"),
+            working: message("native-ai-working"),
         });
         window.set_text(ShellStrings {
             commands: message("shell-commands"),
@@ -370,11 +408,33 @@ impl Shell {
             general: message("shell-general"),
             appearance: message("shell-appearance"),
             theme: message("shell-theme"),
+            terminal_settings: message("web-settings-terminal"),
+            terminal_font: message("web-terminal-font"),
+            terminal_history: message("native-history-new"),
+            cursor_shape: message("web-terminal-cursor-style"),
+            cursor_blink: message("web-terminal-cursor-blink"),
+            terminal_reset: message("native-display-reset"),
+            terminal_palette: message("web-terminal-palette"),
+            diagnostics: message("native-diagnostics"),
+            copy_diagnostics: message("native-copy-diagnostics"),
+            trusted_hosts: message("native-trust-title"),
+            trust_empty: message("native-trust-empty"),
+            trust_remove: message("native-trust-remove"),
+            trust_review: message("native-trust-review"),
+            trust_conflict: message("native-trust-conflict"),
+            trust_failed: message("shell-failed"),
+            trust_refresh: message("files-refresh"),
             no_connections: message("shell-no-connections"),
             no_matching_connections: message("workspace-no-matches"),
             clear_connection_filters: message("workspace-clear-search"),
             back_to_connections: message("workspace-back-connections"),
             session_actions: message("workspace-session-actions"),
+            monitor_start: message("native-monitor-start"),
+            monitor_stop: message("native-monitor-stop"),
+            monitor_memory: message("native-monitor-memory"),
+            monitor_network: message("native-monitor-network"),
+            monitor_denied: message("shell-permission-denied"),
+            monitor_unavailable: message("native-monitor-unavailable"),
             transfer_title: message("web-transfer-title"),
             transfer_empty: message("web-transfer-empty"),
             ai_title: message("native-ai-title"),
@@ -454,6 +514,8 @@ impl Shell {
         window.set_selected_fallback(fallback_index(&self.text));
         window.set_language_labels(model(choices));
         window.set_selected_language(language_index);
+        self.render_palette(window);
+        self.render_display(window);
         let mut group_labels = vec![message("shell-all-groups")];
         let mut groups: Vec<String> = self
             .profiles
@@ -464,6 +526,11 @@ impl Shell {
         groups.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
         group_labels.extend(groups.into_iter().map(Into::into));
         window.set_group_labels(model(group_labels));
+        window.set_cursor_options(model([
+            message("web-cursor-underline"),
+            message("web-cursor-bar"),
+            message("web-cursor-block"),
+        ]));
         window.set_theme_labels(model([
             message("shell-theme-system"),
             message("shell-theme-light"),
@@ -617,12 +684,68 @@ impl Shell {
                             .any(|(session, _)| session.connection_id == item.profile.id()),
                         terminal: item.capabilities.contains(&Capability::Terminal),
                         files: window.get_files_supported()
-                            && !window.get_files_system_picker()
+                            && (!window.get_files_system_picker()
+                                || (cfg!(feature = "terminal")
+                                    && matches!(
+                                        item.profile.target(),
+                                        ConnectionTarget::Ssh { .. }
+                                    )))
                             && item.profile.target().supports_files(),
                         desktop: item.capabilities.contains(&Capability::RemoteDesktop),
                     })
                 }),
         )
+    }
+
+    fn render_palette(&self, window: &ShellWindow) {
+        let theme = self.settings.appearance().terminal_theme();
+        let mut labels = vec![
+            self.message("shell-theme-dark"),
+            self.message("shell-theme-light"),
+            self.message("shell-theme-high-contrast"),
+        ];
+        let index = match theme {
+            TerminalTheme::Builtin(id) => BuiltinTerminalTheme::ALL
+                .iter()
+                .position(|item| item == id)
+                .expect("known palette"),
+            TerminalTheme::Custom(custom) => {
+                let mut args = FluentArgs::new();
+                args.set("name", custom.name());
+                labels.push(
+                    self.text
+                        .message("settings-terminal-theme-custom", Some(&args))
+                        .expect("embedded translations")
+                        .into(),
+                );
+                3
+            }
+        };
+        window.set_palette_options(model(labels));
+        window.set_palette_index(index as i32);
+        let palette = theme.palette();
+        let color = |c: Rgb| slint::Color::from_rgb_u8(c.red(), c.green(), c.blue());
+        window.invoke_apply_terminal_colors(
+            color(palette.background()),
+            color(palette.foreground()),
+            color(palette.cursor()),
+        );
+        #[cfg(feature = "terminal")]
+        self.terminals.set_palette(theme);
+    }
+
+    fn render_display(&self, window: &ShellWindow) {
+        window.set_font_pixels(i32::from(self.display.font_px));
+        window.set_font_index(i32::from(
+            self.display.font_px - *TerminalPreferences::FONTS.start(),
+        ));
+        let index = TerminalPreferences::HISTORY
+            .iter()
+            .position(|lines| *lines == self.display.history_lines)
+            .unwrap_or(1);
+        window.set_history_index(index as i32);
+        window.set_cursor_index(i32::from(self.display.cursor_shape));
+        window.set_cursor_blink(self.display.cursor_blink);
     }
 
     fn render_workspace(&self, window: &ShellWindow) {
@@ -761,7 +884,12 @@ impl Shell {
         })
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[cfg(any(
+        feature = "terminal",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    ))]
     fn active_connection(&self) -> Option<ConnectionId> {
         let session = self.workspace.pane_layout(true).first()?.pane.session;
         self.workspace
@@ -874,20 +1002,29 @@ fn with_action(
 }
 
 fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capability) {
+    start_in(window, state, id, capability, None);
+}
+
+fn start_in(
+    window: &ShellWindow,
+    state: &Gui,
+    id: ConnectionId,
+    capability: Capability,
+    retry: Option<(u32, SessionId)>,
+) {
     if window.get_busy() {
         return;
     }
-    if capability == Capability::FileTransfer {
+    if capability == Capability::FileTransfer
+        && !cfg!(all(target_os = "android", feature = "terminal"))
+    {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         files_view::select_remote(window, state, id);
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         state.borrow().report(window, Error::Unsupported);
         return;
     }
-    #[cfg(all(
-        feature = "terminal",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    ))]
+    #[cfg(feature = "terminal")]
     let profile = state
         .borrow()
         .profiles
@@ -896,32 +1033,33 @@ fn start(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capabi
         .map(|item| item.profile.clone());
     // An SSH terminal needs a verified host key and a credential before the
     // session can start; both are collected explicitly instead of guessing.
-    #[cfg(all(
-        feature = "terminal",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    ))]
+    #[cfg(feature = "terminal")]
     let Some(profile) = profile else {
         state.borrow().report(window, Error::NotFound);
         return;
     };
-    #[cfg(all(
-        feature = "terminal",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    ))]
+    #[cfg(feature = "terminal")]
     if matches!(profile.target(), ConnectionTarget::Ssh { .. }) {
-        if let Err(error) = ask_ssh(window, state, profile) {
+        if let Err(error) = ask_ssh(window, state, profile, capability, retry) {
             state.borrow().report(window, error);
         }
         return;
     }
-    open_session(window, state, id, capability);
+    open_session(window, state, id, capability, retry);
 }
 
-#[cfg(all(
-    feature = "terminal",
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
-fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Result<(), Error> {
+#[cfg(feature = "terminal")]
+fn ask_ssh(
+    window: &ShellWindow,
+    state: &Gui,
+    profile: ConnectionProfile,
+    capability: Capability,
+    retry: Option<(u32, SessionId)>,
+) -> Result<(), Error> {
+    let files = capability == Capability::FileTransfer;
+    if files && (window.get_files_busy() || window.get_files_preview_open()) {
+        return Err(Error::Conflict);
+    }
     let ConnectionTarget::Ssh {
         host,
         port,
@@ -939,8 +1077,15 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
             .iter()
             .position(|item| item.profile == profile)
             .ok_or(Error::NotFound)?;
-        if let Some((_, old)) = shell.ssh_prompt.replace((profile.clone(), stop.clone())) {
-            old.cancel();
+        if let Some(old) = shell.ssh_prompt.replace(SshPrompt {
+            retry,
+            #[cfg(target_os = "android")]
+            files,
+            profile: profile.clone(),
+            stop: stop.clone(),
+            offered: None,
+        }) {
+            old.stop.cancel();
         }
         (
             shell.store.clone(),
@@ -951,18 +1096,22 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
     };
     window.invoke_open_ssh_login(
         index,
-        profile.name().into(),
+        if files {
+            format!("SFTP · {}", profile.name()).into()
+        } else {
+            profile.name().into()
+        },
         ssh_address(endpoint.host(), *port).into(),
         username.as_deref().unwrap_or_default().into(),
         "".into(),
         false,
-        profile.credential().is_some(),
+        !cfg!(target_os = "android") && profile.credential().is_some(),
     );
     let weak = window.as_weak();
     let gui = state.clone();
     let probe = stop.clone();
     let task = runtime.spawn(async move {
-        use termera_protocols::ssh::{format_fingerprint, inspect_host_key};
+        use termera_protocols::ssh::inspect_host_key;
 
         let saved = store
             .trusted_host_key(Shell::request(owner), &endpoint)
@@ -971,7 +1120,7 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
         if saved.is_some_and(|pin| pin != offered) {
             return Err(Error::SshHostKeyChanged);
         }
-        Ok((format_fingerprint(offered), saved.is_none()))
+        Ok((offered, saved.is_none()))
     });
     slint::spawn_local(async move {
         let result = task.await.unwrap_or(Err(Error::Internal));
@@ -981,8 +1130,13 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
         }
         match result {
             Ok((pin, unknown)) => {
+                if let Some(prompt) = gui.borrow_mut().ssh_prompt.as_mut() {
+                    prompt.offered = Some((pin, unknown));
+                }
                 window.set_ssh_login_unknown(unknown);
-                window.set_ssh_login_fingerprint(pin.into());
+                window.set_ssh_login_fingerprint(
+                    termera_protocols::ssh::format_fingerprint(pin).into(),
+                );
             }
             Err(error) => {
                 window.invoke_ssh_login_cancel();
@@ -994,10 +1148,7 @@ fn ask_ssh(window: &ShellWindow, state: &Gui, profile: ConnectionProfile) -> Res
     Ok(())
 }
 
-#[cfg(all(
-    feature = "terminal",
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
+#[cfg(feature = "terminal")]
 fn connect_ssh(
     window: &ShellWindow,
     state: &Gui,
@@ -1007,8 +1158,12 @@ fn connect_ssh(
     fingerprint: &str,
 ) -> Result<(), Error> {
     let mut shell = state.borrow_mut();
-    let (profile, stop) = shell.ssh_prompt.as_ref().ok_or(Error::Cancelled)?;
-    if stop.is_cancelled()
+    let prompt = shell.ssh_prompt.as_ref().ok_or(Error::Cancelled)?;
+    let profile = &prompt.profile;
+    let retry = prompt.retry;
+    let unknown = window.get_ssh_login_unknown();
+    let reviewed = prompt.reviewed_key(fingerprint, unknown)?;
+    if !window.get_ssh_login_open()
         || window.get_busy()
         || index < 0
         || shell.profiles.get(index as usize).map(|item| &item.profile) != Some(profile)
@@ -1017,15 +1172,54 @@ fn connect_ssh(
     }
     let owner = shell.owner;
     let id = profile.id();
-    let source = crate::ssh_terminal(
-        owner,
-        profile,
-        shell.store.clone(),
-        account,
-        secret,
-        fingerprint,
-    )?;
-    let connector = shell.terminals.engine().connector(source);
+    #[cfg(target_os = "android")]
+    let source = {
+        use termera_protocols::ssh::{PasswordTerminal, PromptPin};
+        let pin = if unknown {
+            PromptPin::TrustNew(reviewed)
+        } else {
+            PromptPin::Saved(reviewed)
+        };
+        let login =
+            PasswordTerminal::new(owner, profile, shell.store.clone(), account, secret, pin)?;
+        if prompt.files {
+            if shell.files.busy || window.get_files_preview_open() {
+                return Err(Error::Conflict);
+            }
+            let label = format!(
+                "{} · {}@{}",
+                profile.name(),
+                account.trim(),
+                window.get_ssh_login_endpoint()
+            );
+            shell.ssh_prompt = None;
+            drop(shell);
+            window.set_ssh_login_open(false);
+            window.set_ssh_login_password("".into());
+            window.set_page(WINDOW_FILES);
+            android_files::open_remote(window, state, login, label);
+            return Ok(());
+        }
+        Arc::new(login)
+    };
+    #[cfg(not(target_os = "android"))]
+    let source = {
+        let ConnectionTarget::Ssh { host, port, .. } = profile.target() else {
+            return Err(Error::Unsupported);
+        };
+        let keys: Arc<dyn HostKeyStore> = if unknown {
+            shell.store.clone()
+        } else {
+            termera_protocols::ssh::reviewed_host_keys(
+                shell.store.clone(),
+                owner,
+                crate::domain::SshEndpoint::new(host, *port)?,
+                reviewed,
+            )
+        };
+        crate::ssh_terminal(owner, profile, keys, account, secret, fingerprint)?
+    };
+    let connector = shell.terminals.connector(source);
     let started = shell.terminals.manager().start_with_connector(
         Arc::new(connector),
         Shell::request(owner),
@@ -1042,11 +1236,7 @@ fn connect_ssh(
     shell.ssh_prompt = None;
     window.set_ssh_login_open(false);
     window.set_ssh_login_password("".into());
-    let split = shell.split.take();
-    if let Err(error) = shell.workspace.open_session(session, split) {
-        shell.terminals.close(owner, session.id);
-        return Err(error);
-    }
+    attach_started(&mut shell, session, retry)?;
     if !shell.recent.contains(&id) {
         shell.recent.insert(0, id);
     }
@@ -1072,7 +1262,31 @@ fn connect_ssh(
     Ok(())
 }
 
-fn open_session(window: &ShellWindow, state: &Gui, id: ConnectionId, capability: Capability) {
+fn attach_started(
+    shell: &mut Shell,
+    session: Session,
+    retry: Option<(u32, SessionId)>,
+) -> Result<(), Error> {
+    let result = match retry {
+        Some(target) => shell.workspace.replace_terminal(target, session),
+        None => shell.workspace.open_session(session, shell.split),
+    };
+    #[cfg(feature = "terminal")]
+    if result.is_err() {
+        shell.terminals.close(shell.owner, session.id);
+    }
+    result?;
+    shell.split = None;
+    Ok(())
+}
+
+fn open_session(
+    window: &ShellWindow,
+    state: &Gui,
+    id: ConnectionId,
+    capability: Capability,
+    retry: Option<(u32, SessionId)>,
+) {
     let (app, store, owner) = {
         let state = state.borrow();
         (state.app.clone(), state.store.clone(), state.owner)
@@ -1104,13 +1318,7 @@ fn open_session(window: &ShellWindow, state: &Gui, id: ConnectionId, capability:
         let opened = result.as_ref().ok().map(|session| session.id);
         with_action(&window, &gui, |state| {
             let session = result?;
-            let attached = state.workspace.open_session(session, state.split);
-            #[cfg(feature = "terminal")]
-            if attached.is_err() {
-                state.terminals.close(state.owner, session.id);
-            }
-            attached?;
-            state.split = None;
+            attach_started(state, session, retry)?;
             if !state.recent.contains(&id) {
                 state.recent.insert(0, id);
             }
@@ -1148,6 +1356,13 @@ fn observe_terminal_session(window: &ShellWindow, state: &Gui, id: SessionId) {
             let (Some(window), Some(state)) = (weak_window.upgrade(), weak_state.upgrade()) else {
                 return;
             };
+            #[cfg(not(target_os = "android"))]
+            if matches!(
+                terminal_state,
+                SessionState::Failed(_) | SessionState::Closed
+            ) {
+                state.borrow_mut().ai.disconnected(id);
+            }
             state.borrow().render_workspace(&window);
             drop(state);
             drop(window);
@@ -1290,6 +1505,9 @@ fn create(window: &ShellWindow, state: &Gui, draft: ConnectionDraft) {
     }
     let editing_id = window.get_editing_id();
     let profile = connection_target(&draft).and_then(|target| {
+        if cfg!(target_os = "android") && !matches!(target, ConnectionTarget::Ssh { .. }) {
+            return Err(Error::Unsupported);
+        }
         let id = if editing_id >= 0 {
             state
                 .borrow()
@@ -1456,6 +1674,26 @@ fn windows_interface_font(language: &str) -> &'static str {
     }
 }
 
+// Produce diagnostics from an allowlist. No profile, terminal, file, model or
+// environment values are part of the report.
+fn diagnostic_report(locale: &str, scale: f32) -> SharedString {
+    let language = supported_languages()
+        .find(|tag| *tag == locale)
+        .unwrap_or("en");
+    #[cfg(feature = "terminal")]
+    let engine = termera_terminal::ghostty::VERSION;
+    #[cfg(not(feature = "terminal"))]
+    let engine = "off";
+    format!(
+        "Termera {}\n{} · {}\nSlint · {:.0}%\nlibghostty-vt · {engine}\nLocale · {language}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        scale.clamp(0.5, 8.0) * 100.0,
+    )
+    .into()
+}
+
 fn theme_index(theme: UiTheme) -> i32 {
     match theme {
         UiTheme::System => 0,
@@ -1501,6 +1739,67 @@ fn save_theme(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::Jo
     )
     .ok()?;
     save_preferences(window, state, updated, "shell-theme-save-error")
+}
+
+fn save_palette(window: &ShellWindow, state: &Gui, index: i32) -> Option<slint::JoinHandle<()>> {
+    if window.get_busy() {
+        return None;
+    }
+    let theme = *BuiltinTerminalTheme::ALL.get(usize_index(index))?;
+    let settings = state.borrow().settings.clone();
+    let appearance = AppearanceSettings::new(
+        settings.appearance().theme(),
+        TerminalTheme::Builtin(theme),
+        settings.appearance().background().clone(),
+    )
+    .ok()?;
+    let updated = SettingsDocument::new(
+        appearance,
+        settings.keybindings().clone(),
+        settings.locale_fallback().to_owned(),
+    )
+    .ok()?;
+    save_preferences(window, state, updated, "shell-theme-save-error")
+}
+
+fn save_display(
+    window: &ShellWindow,
+    state: &Gui,
+    display: TerminalPreferences,
+) -> Option<slint::JoinHandle<()>> {
+    if window.get_busy() {
+        return None;
+    }
+    let (store, owner) = {
+        let shell = state.borrow();
+        (shell.store.clone(), shell.owner)
+    };
+    let weak = window.as_weak();
+    let gui = state.clone();
+    window.set_busy(true);
+    let task = slint::spawn_local(async move {
+        let result = store
+            .save_terminal_preferences(Shell::request(owner), display)
+            .await;
+        let Some(window) = weak.upgrade() else { return };
+        let mut shell = gui.borrow_mut();
+        if result.is_ok() {
+            shell.display = display;
+            #[cfg(feature = "terminal")]
+            shell.terminals.set_scrollback(display.history_lines);
+            window.set_status(SharedString::default());
+        } else {
+            window.set_status(shell.message("native-display-error"));
+        }
+        shell.render_display(&window);
+        window.set_busy(false);
+    });
+    if task.is_err() {
+        window.set_busy(false);
+        state.borrow().render_display(window);
+        window.set_status(state.borrow().message("native-display-error"));
+    }
+    task.ok()
 }
 
 fn fallback_index(text: &Translations) -> i32 {
@@ -1742,7 +2041,9 @@ fn send_terminal_input(window: &ShellWindow, state: &Gui, pane_id: i32, event: T
                     && (pane.active
                         || matches!(
                             &event,
-                            TerminalInput::Focus(false) | TerminalInput::Resize { .. }
+                            TerminalInput::Focus(false)
+                                | TerminalInput::Resize { .. }
+                                | TerminalInput::ResizeGrid { .. }
                         ))
             })
         else {
@@ -1850,7 +2151,7 @@ fn http_hyperlink(text: &str) -> Option<url::Url> {
 
 #[cfg(feature = "terminal")]
 fn check_hyperlink(window: &ShellWindow, state: &Gui, pane_id: i32, column: i32, row: i32) {
-    if !window.get_terminal_links_enabled()
+    if !window.get_desktop_terminal_enabled()
         || window.get_page() != WINDOW_WORKSPACE
         || window.get_active_pane_id() != pane_id
     {
@@ -1907,6 +2208,10 @@ fn bind(window: &ShellWindow, state: &Gui) {
     files_view::bind(window, state);
     #[cfg(not(target_os = "android"))]
     ai_dock::bind(window, state);
+    #[cfg(feature = "terminal")]
+    trust::bind(window, state);
+    #[cfg(all(windows, feature = "terminal"))]
+    monitor::bind(window, state);
     #[cfg(target_os = "android")]
     android_files::bind(window, state);
 
@@ -1916,10 +2221,7 @@ fn bind(window: &ShellWindow, state: &Gui) {
                                  account,
                                  password,
                                  pin| {
-        #[cfg(all(
-            feature = "terminal",
-            any(target_os = "linux", target_os = "macos", target_os = "windows")
-        ))]
+        #[cfg(feature = "terminal")]
         if let Err(error) = connect_ssh(
             &window,
             _state,
@@ -1931,19 +2233,16 @@ fn bind(window: &ShellWindow, state: &Gui) {
             window.invoke_ssh_login_cancel();
             _state.borrow().report(&window, error);
         }
-        #[cfg(not(all(
-            feature = "terminal",
-            any(target_os = "linux", target_os = "macos", target_os = "windows")
-        )))]
+        #[cfg(not(feature = "terminal"))]
         {
             let _ = (index, account, password, pin);
             window.set_ssh_login_open(false);
         }
     });
     bind!(on_ssh_login_cancel, |window, _state| {
-        #[cfg(all(feature = "terminal", not(target_os = "android")))]
-        if let Some((_, stop)) = _state.borrow_mut().ssh_prompt.take() {
-            stop.cancel();
+        #[cfg(feature = "terminal")]
+        if let Some(prompt) = _state.borrow_mut().ssh_prompt.take() {
+            prompt.stop.cancel();
         }
         window.set_ssh_login_open(false);
         window.set_ssh_login_password("".into());
@@ -2218,6 +2517,18 @@ fn bind(window: &ShellWindow, state: &Gui) {
                 return;
             }
         }
+        #[cfg(all(target_os = "android", feature = "terminal"))]
+        if window.get_page() == WINDOW_WORKSPACE
+            && window.get_files_remote_peer().is_empty()
+            && !window.get_files_busy()
+            && !window.get_files_preview_open()
+        {
+            let id = state.borrow().active_connection();
+            if let Some(id) = id {
+                start(&window, state, id, Capability::FileTransfer);
+                return;
+            }
+        }
         window.set_page(WINDOW_FILES);
     });
     bind!(on_files_dock_open_full, |window, _state| {
@@ -2229,8 +2540,35 @@ fn bind(window: &ShellWindow, state: &Gui) {
     bind!(on_fallback_selected, |window, state, index| {
         let _ = save_fallback(&window, state, index);
     });
+    bind!(on_read_diagnostics, |window, state| {
+        window.set_diagnostic_report(diagnostic_report(
+            state.borrow().text.language(),
+            window.window().scale_factor(),
+        ));
+    });
     bind!(on_theme_selected, |window, state, index| {
         let _ = save_theme(&window, state, index);
+    });
+    bind!(on_palette_selected, |window, state, index| {
+        let _ = save_palette(&window, state, index);
+    });
+    bind!(on_terminal_preferences, |window, state, font, history| {
+        let mut fonts = TerminalPreferences::FONTS;
+        if let (Some(font_px), Some(&history_lines)) = (
+            fonts.nth(usize_index(font)),
+            TerminalPreferences::HISTORY.get(usize_index(history)),
+        ) {
+            let prefs = TerminalPreferences {
+                font_px,
+                history_lines,
+                cursor_shape: u8::try_from(window.get_cursor_index()).unwrap_or(u8::MAX),
+                cursor_blink: window.get_cursor_blink(),
+            };
+            let _ = save_display(&window, state, prefs);
+        }
+    });
+    bind!(on_terminal_reset, |window, state| {
+        let _ = save_display(&window, state, TerminalPreferences::default());
     });
     bind!(on_filter_commands, |window, state, query| {
         state.borrow_mut().filter_commands(&window, query.as_str());
@@ -2295,7 +2633,18 @@ fn bind(window: &ShellWindow, state: &Gui) {
             };
             let Some(session) = session else { return };
             if retry {
-                start(&window, state, session.connection_id, session.capability);
+                if matches!(
+                    state.borrow().session_state(&session),
+                    SessionState::Closed | SessionState::Failed(_)
+                ) {
+                    start_in(
+                        &window,
+                        state,
+                        session.connection_id,
+                        session.capability,
+                        Some((pane as u32, session.id)),
+                    );
+                }
             } else {
                 with_action(&window, state, |shell| {
                     shell.workspace.end_session(session.id)?;
@@ -2397,7 +2746,14 @@ fn bind(window: &ShellWindow, state: &Gui) {
                     &window,
                     state,
                     pane,
-                    TerminalInput::Resize { columns, rows },
+                    TerminalInput::ResizeGrid {
+                        columns,
+                        rows,
+                        cell: [
+                            window.get_grid_width() as u16,
+                            window.get_grid_height() as u16,
+                        ],
+                    },
                 );
             }
         });
@@ -2455,8 +2811,10 @@ fn launch(
         )?
     };
     #[cfg(all(feature = "terminal", target_os = "android"))]
-    let (terminals, sessions) =
-        Terminals::new(runtime.handle().clone(), Arc::new(UnsupportedConnector))?;
+    let (terminals, sessions) = Terminals::new(
+        runtime.handle().clone(),
+        Arc::new(termera_protocols::ssh::PasswordTerminal::default()),
+    )?;
     #[cfg(not(feature = "terminal"))]
     let sessions: Arc<dyn SessionProvider> = Arc::new(PreviewSessions {
         enabled: mode != RunMode::Normal && !cfg!(target_os = "android"),
@@ -2468,6 +2826,9 @@ fn launch(
         Shell::request(owner),
         native_settings_default(cfg!(target_os = "windows"))?,
     ))?;
+    let display = runtime.block_on(store.terminal_preferences(Shell::request(owner)))?;
+    #[cfg(feature = "terminal")]
+    terminals.set_scrollback(display.history_lines);
     let environment = languages();
     let mut text = Translations::new_with_fallback(
         &initial,
@@ -2496,9 +2857,17 @@ fn launch(
         target_os = "macos",
         target_os = "windows"
     )));
+    window.set_font_options(model(
+        TerminalPreferences::FONTS.map(|px| format!("{px} px").into()),
+    ));
+    window.set_history_options(model(
+        TerminalPreferences::HISTORY.map(|lines| lines.to_string().into()),
+    ));
     window.set_files_system_picker(cfg!(target_os = "android"));
     window.set_touch_platform(cfg!(target_os = "android"));
-    window.set_terminal_links_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
+    window.set_terminal_settings_enabled(cfg!(feature = "terminal"));
+    window
+        .set_desktop_terminal_enabled(cfg!(all(feature = "terminal", not(target_os = "android"))));
     window.set_license(include_str!("../../../LICENSE").into());
     window.invoke_apply_theme(theme_index(initial_settings.appearance().theme()));
     let mut shell = Shell {
@@ -2506,6 +2875,7 @@ fn launch(
         store: store.clone(),
         owner,
         settings: initial_settings,
+        display,
         text,
         profiles,
         recent,
@@ -2518,15 +2888,16 @@ fn launch(
         confirmation: None,
         commands: Vec::new(),
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        files: files_view::Browser::new(runtime.handle().clone(), store.clone()),
+        files: files_view::Browser::new(
+            runtime.handle().clone(),
+            store.clone(),
+            runtime.block_on(store.transfer_preferences(Shell::request(owner)))?,
+        ),
         #[cfg(target_os = "android")]
         files: android_files::Browser::new(&activity, runtime.handle().clone())?,
         #[cfg(feature = "terminal")]
         terminals,
-        #[cfg(all(
-            feature = "terminal",
-            any(target_os = "linux", target_os = "macos", target_os = "windows")
-        ))]
+        #[cfg(feature = "terminal")]
         ssh_prompt: None,
         #[cfg(all(
             feature = "terminal",
@@ -2586,17 +2957,20 @@ fn launch(
     };
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     state.borrow_mut().files.shutdown();
+    #[cfg(all(windows, feature = "terminal"))]
+    window.invoke_monitor_change(false);
     #[cfg(target_os = "android")]
     state.borrow().files.shutdown();
     #[cfg(feature = "terminal")]
     {
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        if let Some((_, stop)) = state.borrow_mut().ssh_prompt.take() {
-            stop.cancel();
+        if let Some(prompt) = state.borrow_mut().ssh_prompt.take() {
+            prompt.stop.cancel();
         }
         let manager = state.borrow().terminals.manager().clone();
         let shutdown = runtime.block_on(manager.shutdown());
         result?;
+        #[cfg(target_os = "android")]
+        runtime.shutdown_timeout(Duration::from_millis(250));
         shutdown?;
         Ok(())
     }
@@ -2775,6 +3149,45 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
         app.locale_preference(Shell::request(owner)).await?.tag(),
         None
     );
+    let large = TerminalPreferences {
+        font_px: 18,
+        history_lines: 1500,
+        cursor_shape: 1,
+        cursor_blink: true,
+    };
+    save_display(window, state, large)
+        .ok_or("unable to save terminal preferences")?
+        .await;
+    assert_eq!(window.get_grid_width(), 11);
+    assert_eq!(window.get_grid_height(), 22);
+    assert_eq!(window.get_cursor_index(), 1);
+    assert!(window.get_cursor_blink());
+    assert_eq!(
+        store.terminal_preferences(Shell::request(owner)).await?,
+        large
+    );
+    save_display(window, state, TerminalPreferences::default())
+        .ok_or("unable to restore terminal preferences")?
+        .await;
+    assert_eq!(window.get_grid_width(), 9);
+    assert_eq!(window.get_grid_height(), 18);
+    assert_eq!(window.get_cursor_index(), 0);
+    assert!(!window.get_cursor_blink());
+    let original_ui = state.borrow().settings.appearance().theme();
+    save_palette(window, state, 1)
+        .ok_or("unable to save terminal palette")?
+        .await;
+    assert_eq!(window.get_palette_index(), 1);
+    let light = store.settings(Shell::request(owner)).await?;
+    assert_eq!(
+        light.appearance().terminal_theme(),
+        &TerminalTheme::Builtin(BuiltinTerminalTheme::TermeraLight)
+    );
+    assert_eq!(light.appearance().theme(), original_ui);
+    save_palette(window, state, 0)
+        .ok_or("unable to restore terminal palette")?
+        .await;
+    assert_eq!(window.get_palette_index(), 0);
     let terminal_theme = state
         .borrow()
         .settings
@@ -2834,6 +3247,8 @@ async fn check_window(window: &ShellWindow, state: &Gui) -> Result<(), Box<dyn S
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))]
     files_view::smoke(window, state).await?;
+    #[cfg(all(windows, feature = "terminal"))]
+    monitor::smoke(window).await?;
     let frame = window.window().take_snapshot()?;
     assert!(frame.width() > 0 && frame.height() > 0);
     eprintln!(
@@ -3842,6 +4257,7 @@ mod tests {
                 .expect("file control")
         };
         control("Right pane").invoke_accessible_default_action();
+        assert_eq!(control("remote.txt").size().height, 48.);
         let requested = Rc::new(std::cell::Cell::new(None));
         let recorded = requested.clone();
         window.on_files_entry_request(move |side, action| recorded.set(Some((side, action))));
@@ -4648,6 +5064,16 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_allow_only_embedded_languages_and_fixed_build_fields() {
+        let report = diagnostic_report("en\nuser@private.example", 1.5);
+        assert_eq!(report.lines().count(), 5);
+        assert!(report.ends_with("Locale · en"));
+        assert!(!report.contains("private"));
+        assert!(report.contains("150%"));
+        assert!(diagnostic_report("zh-Hans", 1.).ends_with("Locale · zh-Hans"));
+    }
+
+    #[test]
     fn native_theme_choices_preserve_the_system_light_dark_contract() {
         assert_eq!(theme_index(UiTheme::System), 0);
         assert_eq!(theme_index(UiTheme::Light), 1);
@@ -4846,15 +5272,25 @@ mod tests {
         });
         window.set_file_strings(FileStrings {
             entries: "Folder entries".into(),
+            filter: "Filter loaded names".into(),
+            ascending: "Name ascending".into(),
+            clear_filter: "Clear search".into(),
             cancel: "Cancel copy".into(),
             ..Default::default()
         });
         window.set_files_local_mounted(true);
         window.set_files_mounted(true);
-        window.set_files_left_rows(model([FileRow {
-            name: "dock-fixture.txt".into(),
-            ..Default::default()
-        }]));
+        window.set_files_selection_text(FilesSelectionStrings {
+            multi_select: "Multi-select".into(),
+            select_all: "Select all".into(),
+            clear: "Clear selection".into(),
+        });
+        window.set_files_left_rows(model(
+            ["dock-fixture.txt", "README.txt", "测试文件.txt"].map(|name| FileRow {
+                name: name.into(),
+                ..Default::default()
+            }),
+        ));
         window.set_tab_labels(model(["Production".into()]));
         window.set_active_tab(0);
         window.set_page(WINDOW_WORKSPACE);
@@ -4893,12 +5329,33 @@ mod tests {
             position.x > 950. && position.y < 450. && position.y + size.height < 900.,
             "file row outside the dock viewport: {position:?} {size:?}",
         );
-        assert!(size.height >= 12.);
+        assert_eq!(size.height, 34.);
+        let third = ElementHandle::find_by_accessible_label(&window, "测试文件.txt")
+            .next()
+            .expect("third row in the desktop dock");
+        assert_eq!(third.absolute_position().y, position.y + 2. * size.height);
+        assert!(third.absolute_position().y + third.size().height < 900.);
         let selected = Rc::new(std::cell::Cell::new(None));
         let selected_by_pointer = selected.clone();
         window.on_files_select(move |side, row| selected_by_pointer.set(Some((side, row))));
         visible_file.mock_single_click(slint::platform::PointerEventButton::Left);
         assert_eq!(selected.get(), Some((0, 0)));
+        let multi = ElementHandle::find_by_accessible_label(&window, "Multi-select")
+            .next()
+            .expect("desktop multi-select");
+        assert!(multi.size().width >= 80. && multi.size().height >= 32.);
+        multi.mock_single_click(slint::platform::PointerEventButton::Left);
+        assert_eq!(multi.accessible_checked(), Some(true));
+        let filtered = Rc::new(RefCell::new(None));
+        let recorded = filtered.clone();
+        window.on_files_filter(move |side, query, order| {
+            recorded.replace(Some((side, query.to_string(), order)));
+        });
+        window.set_files_left_query("fixture".into());
+        click("Name ascending");
+        assert_eq!(filtered.take(), Some((0, "fixture".to_owned(), 1)));
+        click("Clear search");
+        assert_eq!(filtered.take(), Some((0, String::new(), 0)));
         window.set_files_copying(true);
         click("Transfers");
         assert!(!window.get_files_dock_open() && window.get_transfer_dock_open());
@@ -5021,6 +5478,17 @@ mod tests {
             language: "Language".into(),
             fallback_language: "Fallback language for missing translations".into(),
             theme: "Interface theme".into(),
+            terminal_settings: "Terminal settings".into(),
+            terminal_palette: "Terminal palette".into(),
+            diagnostics: "Diagnostics".into(),
+            copy_diagnostics: "Copy diagnostics".into(),
+            terminal_font: "Font size".into(),
+            terminal_history: "New session history".into(),
+            cursor_shape: "Cursor shape".into(),
+            cursor_blink: "Blink cursor".into(),
+            trusted_hosts: "SSH host keys".into(),
+            trust_remove: "Forget key".into(),
+            cancel: "Cancel review".into(),
             legal: "About and legal".into(),
             license_text: "License".into(),
             ..Default::default()
@@ -5056,6 +5524,103 @@ mod tests {
         control("Interface theme");
         window.invoke_apply_theme(3);
         assert_eq!(window.get_selected_theme(), 3);
+        window.set_desktop_terminal_enabled(true);
+        control("Terminal settings").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 3);
+        control("Terminal palette");
+        control("Font size");
+        control("New session history");
+        control("Cursor shape");
+        let settings_changed = Rc::new(std::cell::Cell::new(false));
+        let recorded = settings_changed.clone();
+        window.on_terminal_preferences(move |_, _| recorded.set(true));
+        control("Blink cursor").invoke_accessible_default_action();
+        assert!(settings_changed.get() && window.get_cursor_blink());
+        let requested = Rc::new(RefCell::new(None));
+        let recorded = requested.clone();
+        window.on_trust_request(move |index, host, pin| {
+            recorded.replace(Some((index, host, pin)));
+        });
+        window.set_files_supported(true);
+        window.set_transfer_settings_title("Files and transfers".into());
+        window.set_conflict_label("Name conflicts".into());
+        window.set_retry_policy_label("Retry behaviour".into());
+        let weak = window.as_weak();
+        window.on_read_diagnostics(move || {
+            weak.unwrap()
+                .set_diagnostic_report(diagnostic_report("en", 1.0))
+        });
+        control("Diagnostics").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 7);
+        assert!(window.get_diagnostic_report().contains("Termera"));
+        control("Copy diagnostics");
+        control("Files and transfers").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 6);
+        control("Name conflicts");
+        control("Retry behaviour");
+        control("SSH host keys").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 5);
+        assert_eq!(requested.take(), Some((-1, "".into(), "".into())));
+        window.set_trust_rows(model([super::TrustedRow {
+            endpoint: "[::1]:2222".into(),
+            fingerprint: "SHA256:fixture".into(),
+        }]));
+        slint::platform::update_timers_and_animations();
+        control("SSH host keys · [::1]:2222").invoke_accessible_default_action();
+        control("Cancel review").invoke_accessible_default_action();
+        assert!(requested.borrow().is_none());
+        control("SSH host keys · [::1]:2222").invoke_accessible_default_action();
+        control("Forget key").invoke_accessible_default_action();
+        assert_eq!(
+            requested.take(),
+            Some((0, "[::1]:2222".into(), "SHA256:fixture".into()))
+        );
+        window.set_ai_supported(true);
+        window.set_ai_labels(AiStrings {
+            gateway: "Gateway and models".into(),
+            apply: "Apply until exit".into(),
+            address: "Local URL".into(),
+            load: "Load saved gateway".into(),
+            forget: "Forget saved gateway".into(),
+            remove: "Confirm removal".into(),
+            cancel: "Cancel removal".into(),
+            local: "Local HTTP".into(),
+            names: "Model IDs".into(),
+            ..Default::default()
+        });
+        window.set_ai_endpoint("http://127.0.0.1:11434/v1".into());
+        window.set_ai_model_names("local".into());
+        control("Gateway and models").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 4);
+        let configured = Rc::new(RefCell::new(None));
+        let recorded = configured.clone();
+        window.on_ai_configure(move |endpoint, models| {
+            recorded.replace(Some((endpoint, models)));
+        });
+        control("Apply until exit").invoke_accessible_default_action();
+        assert_eq!(
+            configured.take(),
+            Some((window.get_ai_endpoint(), window.get_ai_model_names()))
+        );
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let recorded = requests.clone();
+        window.on_gateway_request(move |action, mode, address, models, key| {
+            assert_eq!(mode, 0);
+            assert!(address.is_empty() && models.is_empty() && key.is_empty());
+            recorded.borrow_mut().push(action);
+        });
+        control("Load saved gateway").invoke_accessible_default_action();
+        control("Forget saved gateway").invoke_accessible_default_action();
+        control("Cancel removal").invoke_accessible_default_action();
+        assert_eq!(*requests.borrow(), [2]);
+        control("Forget saved gateway").invoke_accessible_default_action();
+        control("Confirm removal").invoke_accessible_default_action();
+        assert_eq!(*requests.borrow(), [2, 3]);
+        window.set_ai_config_locked(true);
+        control("Load saved gateway").invoke_accessible_default_action();
+        assert_eq!(*requests.borrow(), [2, 3]);
+        control("Apply until exit").invoke_accessible_default_action();
+        assert!(configured.borrow().is_none());
         control("About and legal").invoke_accessible_default_action();
         assert_eq!(window.get_settings_section(), 2);
         control("License");

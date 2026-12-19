@@ -6,7 +6,7 @@ These are design requirements. Apply the [release scope](PLATFORM_CAPABILITIES.m
 
 - Windows leads with keyboard-driven panes, visible focus, shortcut conflict handling and stable scaling across monitors.
 - Web starts with authenticated connections and server-owned activity. Keep account administration separate from resource actions. After reload distinguish a live session, an expired login and a stopped server session.
-- Android opens one active target with a thumb-accessible session switcher and modifier bar. Keep composition visible above the keyboard. Surface reconnect, transfer progress and permission recovery without requiring a second pane.
+- Android opens one active target with a thumb-accessible session switcher and modifier bar. Keep composition visible above the keyboard. The SSH prompt scrolls when the keyboard limits its height. First use requires explicit fingerprint confirmation and each connection requires a new password. Surface reconnect, transfer progress and permission recovery without requiring a second pane.
 
 ## Navigation
 
@@ -18,6 +18,10 @@ These are design requirements. Apply the [release scope](PLATFORM_CAPABILITIES.m
 | Settings | Manage credential references, language, shortcuts, providers and tool permissions. |
 
 The **Commands** button is available from every destination. Search results distinguish actions, saved profiles and running sessions. Each result shows its target. Choosing a profile opens its available capabilities. Choosing a running session focuses an attached pane or reattaches a detached session. Resource actions operate on the focused pane and name the target when an action affects anything outside it.
+
+In the Web dock a model change applies to the selected chat on the next Send. The terminal, other chats and unsent drafts stay in place.
+
+The [desktop AI panel](NATIVE_SHELL.md#desktop-ai-chat) keeps its SSH target when the active tab changes. A complete single-line shell suggestion has a separate command card. Insertion requires the bound terminal and leaves the command in an editable draft. Users can preview, edit, discard or send a bounded excerpt of the active terminal once. Gateway settings offer temporary use, explicit storage, loading and confirmed removal. A pending turn, retained message or draft locks gateway changes.
 
 Connection groups organize profiles. A profile describes the target and offers the capabilities that its providers report. A workspace pane can show a live session or a saved resource such as a file path, query draft or AI conversation. Activity lists live and recently completed work by owner and target.
 

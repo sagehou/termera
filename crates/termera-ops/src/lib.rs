@@ -12,9 +12,9 @@
 //!   a preview is not an execution, and a plan runs at most once after the
 //!   operator confirms it.
 //!
-//! The crate uses only the standard library and `termera-domain`; it does not
+//! The Windows sampler uses windows-sys for local host counters. This crate does not
 //! depend on Slint, Svelte, or a terminal engine.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod audit;
 mod bounded;

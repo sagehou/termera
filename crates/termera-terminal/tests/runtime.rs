@@ -13,7 +13,7 @@ use termera_domain::{
 use termera_session::{ConnectMode, Connector, SessionManager, SessionPolicy, Transport};
 use termera_terminal::{
     TerminalInput, TerminalRuntime, Viewport,
-    ghostty::{Key, MouseButton, MouseButtonEvent, SearchMatch, Terminal},
+    ghostty::{ColorDefaults, Key, Limits, MouseButton, MouseButtonEvent, SearchMatch, Terminal},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
@@ -61,13 +61,21 @@ struct TerminalFixture {
 
 impl TerminalFixture {
     async fn start() -> Self {
+        Self::with_colors(None).await
+    }
+
+    async fn with_colors(colors: Option<watch::Receiver<ColorDefaults>>) -> Self {
         let owner = Owner {
             tenant_id: TenantId::new(1).unwrap(),
             user_id: UserId::new(1).unwrap(),
         };
         let runtime = TerminalRuntime::new().unwrap();
         let (peer, stream) = duplex(1024);
-        let connector = runtime.connector(Arc::new(Fixture(Mutex::new(Some(stream)))));
+        let connector = runtime.connector_with_display(
+            Arc::new(Fixture(Mutex::new(Some(stream)))),
+            watch::channel(Limits::default()).1,
+            colors,
+        );
         let manager = SessionManager::new(
             Handle::current(),
             Arc::new(connector),
@@ -129,6 +137,37 @@ async fn latest(view: &mut watch::Receiver<Option<Arc<Viewport>>>, prefix: &str)
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn palette_changes_refresh_an_idle_session_and_never_write_to_its_peer() {
+    let initial = ColorDefaults {
+        foreground: [100, 150, 200],
+        background: [1, 2, 3],
+        cursor: [255; 3],
+        ansi: [[0; 3]; 16],
+    };
+    let (tx, rx) = watch::channel(initial);
+    let mut fixture = TerminalFixture::with_colors(Some(rx)).await;
+    let mut view = fixture.runtime.attach(fixture.owner, fixture.id).unwrap();
+    fixture.peer.write_all(b"idle").await.unwrap();
+    let before = latest(&mut view, "idle").await;
+    assert_eq!(before.rows[0].glyphs[0].color, initial.foreground);
+
+    tx.send_modify(|colors| colors.foreground = [10, 20, 30]);
+    timeout(LIMIT, view.changed()).await.unwrap().unwrap();
+    let after = latest(&mut view, "idle").await;
+    assert_eq!(after.rows[0].glyphs[0].color, [10, 20, 30]);
+    assert_eq!(before.state, after.state);
+
+    drop(tx);
+    fixture.peer.write_all(b"\x1b[6n").await.unwrap();
+    let mut reply = [0; 6];
+    timeout(LIMIT, fixture.peer.read_exact(&mut reply))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&reply, b"\x1b[1;5R");
 }
 
 #[tokio::test]
@@ -263,6 +302,34 @@ async fn detached_view_rejoins_the_live_parser_and_its_protocol_replies() {
         .unwrap()
         .unwrap();
     assert_eq!(geometry, b"\x1b[48;30;100;540;900t");
+    runtime
+        .input(
+            owner,
+            id,
+            TerminalInput::ResizeGrid {
+                columns: 100,
+                rows: 30,
+                cell: [12, 24],
+            },
+        )
+        .await
+        .unwrap();
+    let mut geometry = vec![0; b"\x1b[48;30;100;720;1200t".len()];
+    timeout(LIMIT, peer.read_exact(&mut geometry))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(geometry, b"\x1b[48;30;100;720;1200t");
+    runtime
+        .input(owner, id, TerminalInput::MousePress { x: 18.0, y: 20.0 })
+        .await
+        .unwrap();
+    let mut mouse = [0; 9];
+    timeout(LIMIT, peer.read_exact(&mut mouse))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&mouse, b"\x1b[<0;2;1M");
     peer.write_all(b"\x1b[H\x1b]8;;https://example.invalid/docs\x1b\\link\x1b]8;;\x1b\\")
         .await
         .unwrap();

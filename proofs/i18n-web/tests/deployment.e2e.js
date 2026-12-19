@@ -172,6 +172,40 @@ async function login(page) {
   await expect(page.getByRole('navigation', {name:'Workspace navigation'}).getByRole('button', {name:'Settings',exact:true})).toBeVisible();
 }
 
+test('production AI dock sends one explicit turn to the chosen service model', async ({page,request}) => {
+  await login(page);
+  await button(page,'Open terminal · Fixture SSH').click();
+  await expect(page.locator('#terminal-input')).toBeEnabled({timeout:12000});
+  await button(page.getByRole('navigation',{name:'Workspace tools'}),'AI workspace').click();
+  const dock = page.getByRole('complementary',{name:'AI workspace',exact:true});
+  const opening = page.waitForResponse(response => response.url().endsWith('/assistant/conversations'));
+  await button(dock,'New chat').click();
+  const opened = await opening;
+  const info = await opened.json();
+  expect(Object.keys(info).sort()).toEqual(['id','model','models']);
+  expect(info.models).toEqual(['fixture-first','fixture-second']);
+  const start = opened.url().replace(/conversations$/, 'runs');
+  for (const token of [other, coworker]) {
+    const denied = await request.post(start,{headers:auth(token),data:{conversation:info.id,text:'foreign'}});
+    expect(denied.status()).toBe(404);
+  }
+  const rejected = await request.post(start,{headers:auth(owner),
+    data:{conversation:info.id,text:'unknown model',model:'not-registered'}});
+  expect(rejected.status()).toBe(400);
+  const picker = dock.getByRole('combobox',{name:'AI model'});
+  await expect(picker).toHaveValue('fixture-first');
+  await picker.selectOption('fixture-second');
+  await dock.getByRole('textbox').fill('Review the fixture');
+  await button(dock,'Send').click();
+  await expect(dock.getByRole('log')).toContainText('Fixture complete');
+  await expect(page.locator('#terminal-input')).toHaveValue('');
+  await button(dock,'Close panel').click();
+  await page.getByLabel('Session actions', {exact:true}).click();
+  await button(page,'End session').click();
+  await button(page.getByRole('dialog', {name:'End session'}),'End session').click();
+  await expect(page.getByText('No active terminal session.', {exact:true})).toBeVisible();
+});
+
 test('personal profiles inherit an approved owner destination and cannot change trust', async ({page,request}) => {
   const save = {action:'save', name:'Personal', source:fixture};
   const edit = (token, data) => request.post('/api/v1/profiles', {headers:auth(token),data});
@@ -234,6 +268,17 @@ test('OpenSSH SFTP operations enforce owner, bounds, interruption and integrity'
     if (upload) await expect(button(page,'Download')).toBeEnabled();
     else expect((await readFile(await (await download).path())).equals(buffer)).toBe(true);
   }
+  // A duplicate remains on the server until the client chooses a new name.
+  const second = Buffer.from('second copy');
+  await page.locator('input[type=file]').setInputFiles({name:'data.bin',mimeType:'application/octet-stream',buffer:second});
+  await button(page,'Keep both').click();
+  await expect(page.getByText('data (2).bin',{exact:true})).toBeVisible();
+  const folder = join(process.env.TERMERA_FIXTURE_ROOT,'renamed');
+  expect((await readFile(join(folder,'data.bin'))).equals(buffer)).toBe(true);
+  expect((await readFile(join(folder,'data (2).bin'))).equals(second)).toBe(true);
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('li').filter({hasText:'data (2).bin'}).getByRole('button',{name:'Delete'}).click();
+  await expect(page.getByText('data (2).bin',{exact:true})).toHaveCount(0);
   // Preview is a separate read with a smaller cap, including for direct API callers.
   const preview = (token, name) => request.post('/api/v1/files/' + fixture + '/' + fixture, {
     headers: auth(token), data: Buffer.from(JSON.stringify({action:'preview', path:['renamed',name]}) + '\n'),
@@ -255,6 +300,29 @@ test('OpenSSH SFTP operations enforce owner, bounds, interruption and integrity'
   expect(await shown.textContent()).toBe(content.toString());
   await button(page, 'Close preview').click();
   await expect(view).toBeFocused();
+
+  const file = join(folder, 'preview.txt');
+  const input = page.getByRole('textbox', {name:'File content'});
+  await view.click();
+  await button(page,'Edit').click();
+  await input.fill('配置 v2');
+  page.once('dialog', dialog => dialog.accept());
+  await button(page,'Save original').click();
+  await expect(page.getByText('File saved.', {exact:true})).toBeVisible();
+  expect(await readFile(file, 'utf8')).toBe('配置 v2');
+  await view.click();
+  await button(page,'Edit').click();
+  await input.fill('配置 v3');
+  // Same size, different bytes. The edited original must remain intact.
+  await writeFile(file, '配置 v4');
+  page.once('dialog', dialog => dialog.accept());
+  await button(page,'Save original').click();
+  await expect(page.getByText(/The original changed/)).toBeVisible();
+  page.once('dialog', dialog => dialog.accept('safe-copy.txt'));
+  await button(page,'Save copy').click();
+  await expect(page.getByText('Copy saved.', {exact:true})).toBeVisible();
+  expect(await readFile(file, 'utf8')).toBe('配置 v4');
+  expect(await readFile(join(folder, 'safe-copy.txt'), 'utf8')).toBe('配置 v3');
 });
 
 test('a paused SFTP upload remains attached to A while using a second profile, then returns to its folder', async ({page, request}) => {
@@ -310,11 +378,19 @@ test('a paused SFTP upload remains attached to A while using a second profile, t
       await button(page,'Settings').click();
       await page.getByLabel('Terminal font size').selectOption('17');
       await page.getByLabel('Scrollback lines').selectOption('750');
+      await page.getByLabel('Terminal palette').selectOption('paper');
+      await page.getByLabel('Cursor shape').selectOption('bar');
+      await expect(page.locator('.type-sample')).toHaveCSS('background-color','rgb(247, 247, 242)');
       await page.reload();
       await login(page);
       await button(page,'Settings').click();
       await expect(page.getByLabel('Terminal font size')).toHaveValue('17');
       await expect(page.getByLabel('Scrollback lines')).toHaveValue('750');
+      await expect(page.getByLabel('Terminal palette')).toHaveValue('paper');
+      await expect(page.getByLabel('Cursor shape')).toHaveValue('bar');
+      await button(page, 'Reset terminal settings').click();
+      await expect(page.getByLabel('Terminal palette')).toHaveValue('graphite');
+      await expect(page.getByLabel('Cursor shape')).toHaveValue('block');
     } finally {
       await unlink(control('pause')).catch(()=>{});
       await unlink(control('started')).catch(()=>{});

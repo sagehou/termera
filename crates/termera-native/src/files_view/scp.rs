@@ -104,6 +104,7 @@ pub(super) fn enqueue(
         async move {
             let remote = login.open_scp(owner, keys, shutdown, stop).await?;
             Ok(CopyJob {
+                ticket: 0,
                 route: CopyRoute::Scp(Box::new(Transfer {
                     upload,
                     local: local_files,
@@ -118,10 +119,9 @@ pub(super) fn enqueue(
         |_, files, copy| {
             files.remote.profile = None;
             if files.active_copy.is_none() {
-                files.failed_copy = None;
                 files.notice = None;
             }
-            files.pending_copies.push_back(copy);
+            files.queue(copy);
         },
     );
 }

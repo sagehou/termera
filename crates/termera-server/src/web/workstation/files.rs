@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use termera_core::domain::{
-    CapabilityFuture, Error, Owner, RequestContext, Store,
+    CapabilityFuture, ConnectionTarget, Error, Owner, RequestContext, Store,
     files::{FileKind, FileName, FilePath, FileProvider, FileReader, MAX_READ_BYTES},
 };
 use termera_protocols::ssh::{SftpFiles, SshOptions};
@@ -87,13 +87,6 @@ async fn transfer(
     let context = RequestContext::new(owner, Instant::now() + BUDGET, &cancelled);
     let work = async {
         let profile = service.store.connection(context, profile.parse()?).await?;
-        let files = SftpFiles::new(
-            service.ssh.clone(),
-            owner,
-            profile,
-            SshOptions::default(),
-            &stop,
-        )?;
         let bytes = to_bytes(request.into_body(), LIMIT + 4096)
             .await
             .map_err(|_| Error::ResourceExhausted)?;
@@ -102,7 +95,16 @@ async fn transfer(
             .take(4096)
             .position(|b| *b == b'\n')
             .ok_or(Error::InvalidInput)?;
-        let op = serde_json::from_slice(&bytes[..end]).map_err(|_| Error::InvalidInput)?;
+        let op: Operation =
+            serde_json::from_slice(&bytes[..end]).map_err(|_| Error::InvalidInput)?;
+        op.check_target(profile.target())?;
+        let files = SftpFiles::new(
+            service.ssh.clone(),
+            owner,
+            profile,
+            SshOptions::default(),
+            &stop,
+        )?;
         execute(&files, context, &stop, op, bytes.slice(end + 1..)).await
     };
     let result = tokio::select! {
@@ -127,6 +129,70 @@ struct Operation {
     path: Vec<String>,
     destination: Option<Vec<String>>,
     digest: Option<String>,
+    endpoint: Option<Endpoint>,
+    original_size: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Endpoint {
+    host: String,
+    port: u16,
+    username: Option<String>,
+}
+
+impl Operation {
+    // Personal profiles can be reassigned in another browser. The endpoint
+    // is a precondition only. Never construct a connection from its fields.
+    fn check_target(&self, target: &ConnectionTarget) -> Result<(), Error> {
+        let editing = matches!(self.action.as_str(), "replace" | "save_copy");
+        if (self.action == "replace") != self.original_size.is_some()
+            || (editing && (self.endpoint.is_none() || self.destination.is_some()))
+        {
+            return Err(Error::InvalidInput);
+        }
+        if let Some(expected) = &self.endpoint {
+            match target {
+                ConnectionTarget::Ssh {
+                    host,
+                    port,
+                    username,
+                } if *host == expected.host
+                    && port.get() == expected.port
+                    && *username == expected.username => {}
+                _ => return Err(Error::SourceChanged),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn plain_text(bytes: &[u8]) -> Result<(), Error> {
+    if bytes.len() > MAX_READ_BYTES as usize {
+        return Err(Error::ResourceExhausted);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidInput)?;
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err(Error::InvalidInput);
+    }
+    Ok(())
+}
+
+fn edit_parts<'a>(
+    data: &'a [u8],
+    size: usize,
+    hash: Option<&str>,
+) -> Result<(&'a [u8], &'a [u8]), Error> {
+    let (original, draft) = data.split_at_checked(size).ok_or(Error::InvalidInput)?;
+    plain_text(original)?;
+    plain_text(draft)?;
+    if hash != Some(digest(draft).as_str()) {
+        return Err(Error::SourceChanged);
+    }
+    Ok((original, draft))
 }
 
 fn path(parts: Vec<String>) -> Result<FilePath, Error> {
@@ -184,7 +250,7 @@ async fn execute(
     if data.len() > LIMIT {
         return Err(Error::ResourceExhausted);
     }
-    if op.action != "upload" && !data.is_empty() {
+    if !matches!(op.action.as_str(), "upload" | "replace" | "save_copy") && !data.is_empty() {
         return Err(Error::InvalidInput);
     }
     match op.action.as_str() {
@@ -221,7 +287,21 @@ async fn execute(
         }
         "remove" => files.remove_file(request, &target).await?,
         "rmdir" => files.remove_directory(request, &target).await?,
-        "upload" => {
+        "replace" => {
+            let (original, draft) = edit_parts(
+                &data,
+                op.original_size.ok_or(Error::InvalidInput)?,
+                op.digest.as_deref(),
+            )?;
+            files
+                .replace_small_file(request, &target, original, draft, stop)
+                .await?;
+            return Ok(Json(json!({"digest":op.digest})).into_response());
+        }
+        "upload" | "save_copy" => {
+            if op.action == "save_copy" {
+                plain_text(&data)?;
+            }
             let hash = digest(&data);
             if op.digest.as_ref() != Some(&hash) {
                 return Err(Error::SourceChanged);
@@ -273,6 +353,58 @@ async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editor_binds_to_the_approved_account_and_requires_an_original_for_replacement() {
+        let target = ConnectionTarget::Ssh {
+            host: "example.test".into(),
+            port: std::num::NonZeroU16::new(22).unwrap(),
+            username: Some("first".into()),
+        };
+        let mut op: Operation = serde_json::from_value(json!({
+            "action":"replace", "path":["note"], "original_size":0,
+            "endpoint":{"host":"example.test","port":22,"username":"first"}
+        }))
+        .unwrap();
+        assert_eq!(op.check_target(&target), Ok(()));
+        op.endpoint.as_mut().unwrap().username = Some("second".into());
+        assert_eq!(op.check_target(&target), Err(Error::SourceChanged));
+        op.endpoint = None;
+        assert_eq!(op.check_target(&target), Err(Error::InvalidInput));
+        op.action = "save_copy".into();
+        op.original_size = None;
+        assert_eq!(op.check_target(&target), Err(Error::InvalidInput));
+    }
+
+    #[test]
+    fn bounded_edits_check_both_utf8_payloads_and_the_new_digest() {
+        let before = "配置\r\n".as_bytes();
+        let after = b"v2\t";
+        let data = [before, after].concat();
+        assert_eq!(
+            edit_parts(&data, before.len(), Some(&digest(after))),
+            Ok((before, after.as_slice()))
+        );
+        assert_eq!(
+            edit_parts(&data, before.len(), None),
+            Err(Error::SourceChanged)
+        );
+        assert_eq!(
+            edit_parts(&data, usize::MAX, None),
+            Err(Error::InvalidInput)
+        );
+        assert_eq!(edit_parts(&data, 1, None), Err(Error::InvalidInput));
+        assert_eq!(edit_parts(b"x\0", 1, None), Err(Error::InvalidInput));
+        let cap = vec![b'x'; MAX_READ_BYTES as usize];
+        assert_eq!(plain_text(&cap), Ok(()));
+        assert_eq!(
+            plain_text(&[cap, vec![b'x']].concat()),
+            Err(Error::ResourceExhausted)
+        );
+        assert_eq!(
+            edit_parts(b"", 0, Some(&digest(b""))),
+            Ok((&[][..], &[][..]))
+        );
+    }
     #[test]
     fn only_relative_components_are_accepted() {
         for invalid in ["", "..", ".", "a/b", "a\\b", "C:", "a\0b", "a\nb"] {

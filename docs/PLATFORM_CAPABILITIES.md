@@ -61,7 +61,7 @@ The following design inventory includes compatibility and future options. Full a
 | Global shortcuts / tray | Full target | Full target | Partial target, desktop-environment support | N/A | Unavailable |
 | Updates | Full target, signed installer | Full target, signed and notarized package | Partial target, distribution packaging | Partial target, store or system-managed package installation | Partial target, server image upgrade |
 
-P18 introduces the first host-operations increment. Host monitoring and firewalld/UFW command adapters are implemented and tested on Linux; macOS, Windows, and Android return `unsupported` until their native adapters land, and the Web client has no local host access. Packet capture remains a later increment with the documented privilege boundaries. [Host operations](OPERATIONS.md)
+P18 introduces the first host-operations increment. Host monitoring and firewalld/UFW command adapters are implemented and tested on Linux; Windows has a CPU, physical memory and network overview in Activity, macOS and Android have no host sampler, and the Web client has no local host access. Packet capture remains a later increment with the documented privilege boundaries. [Host operations](OPERATIONS.md)
 
 P20 introduces the first AI increment. Provider streaming, the tool policy, the agent loop, Skills, prompts and the MCP client and server are platform-neutral Rust and are hosted-tested on Linux, Windows and macOS. An Android deployment is bounded by app process lifetime, and a Web deployment terminates MCP in the server rather than the browser. The server entry, v1 contract and Web routes for conversations, runs, approvals and Skills are implemented; the native and Web views, and the host-side executors, are not yet implemented. [AI integration](AI.md)
 
@@ -102,6 +102,7 @@ P15 adds the rooted desktop adapter and SFTP v3 transfer support. Local no-overw
 - Native libraries must be packaged or built reproducibly; do not assume distribution-independent ABI compatibility.
 
 ### Android
+- The default debug APK connects direct SSH with one-attempt passwords and Ghostty VT. Physical keyboard, power, network handoff and scoped remote transfer acceptance remain open under #83.
 - Treat Android as a mobile client, not a desktop with a smaller screen.
 - Use scoped storage/Storage Access Framework and Android permission models.
 - Define background session behavior, foreground service requirements, battery restrictions, keyboard/IME, USB serial permissions, and reconnect behavior.

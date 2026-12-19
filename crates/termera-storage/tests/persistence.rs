@@ -381,3 +381,50 @@ async fn remote_file_targets_survive_a_reopen_without_losing_fields() {
         0
     );
 }
+
+#[tokio::test]
+async fn reviewed_pins_are_owner_scoped_and_removal_fails_after_rotation() {
+    use termera_domain::{HostKeyStore, SshEndpoint};
+    let store = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    let endpoint = |port| SshEndpoint::new("Demo.Example", NonZeroU16::new(port).unwrap()).unwrap();
+    for (tenant, user, port, key) in [(1, 1, 2222, 3), (1, 2, 22, 4), (2, 1, 22, 5), (1, 1, 22, 6)]
+    {
+        store
+            .set_trusted_host_key(
+                request(tenant, user),
+                &endpoint(port),
+                None,
+                Some([key; 32]),
+            )
+            .await
+            .unwrap();
+    }
+    let snapshot = store.trusted_hosts(request(1, 1)).await.unwrap();
+    assert_eq!(
+        snapshot,
+        [(endpoint(22), [6; 32]), (endpoint(2222), [3; 32])]
+    );
+    let (host, pin) = &snapshot[0];
+    store
+        .set_trusted_host_key(request(1, 1), host, Some(*pin), Some([7; 32]))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .set_trusted_host_key(request(1, 1), host, Some(*pin), None)
+            .await,
+        Err(Error::Conflict)
+    );
+    store
+        .set_trusted_host_key(request(1, 1), &snapshot[1].0, Some(snapshot[1].1), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.trusted_hosts(request(1, 1)).await.unwrap(),
+        [(endpoint(22), [7; 32])]
+    );
+    assert_eq!(
+        store.trusted_hosts(request(1, 2)).await.unwrap(),
+        [(endpoint(22), [4; 32])]
+    );
+}

@@ -21,5 +21,16 @@ async fn main() {
     #[cfg(not(target_os = "linux"))]
     let server = server::Server::start(None, None).await;
     println!("{} {}", server.address, format_fingerprint(server.pin));
+    if std::env::var_os("TERMERA_FIXTURE_CUT").is_some() {
+        let cut = tokio::task::spawn_blocking(|| {
+            let mut command = String::new();
+            std::io::stdin().read_line(&mut command).is_ok() && command.trim() == "cut"
+        })
+        .await
+        .unwrap();
+        if cut {
+            server.cut_network().await;
+        }
+    }
     std::future::pending::<()>().await;
 }

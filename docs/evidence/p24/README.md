@@ -2,6 +2,49 @@
 
 [Milestone](https://github.com/sagehou/termera/milestone/1) · [Delivery tracker #79](https://github.com/sagehou/termera/issues/79) · [Execution order](../../EXECUTION_ORDER.md) · [Scope](../../PLATFORM_CAPABILITIES.md) · [Acceptance](../../QUALITY.md) · [Release](../../RELEASE.md)
 
+## Hosted resource measurements
+
+[Windows job](https://github.com/sagehou/termera/actions/runs/50493348317/job/155805223741) · [Raw CSV and JSON](https://github.com/sagehou/termera/actions/runs/50493348317/artifacts/17313165536)
+
+On Windows Server 2025 at 96 dpi, the same worker alternated fresh portable launches of Termera 2d3bafd and Motty v0.4.93. Each launch settled for five seconds before six process-tree samples at one-second intervals. The table gives medians of five launch medians. The clients opened at their own default sizes, with empty profiles and no SSH connection.
+
+| Client | Client pixels | Private bytes | Working set bytes | Idle CPU cores |
+|---|---|---:|---:|---:|
+| Termera | 1120 × 740 | 10,440,704 | 37,150,720 | 0 |
+| Motty | 1024 × 720 | 105,635,840 | 104,955,904 | 0 |
+
+The sampling interval did not resolve an idle CPU difference. The GPU comparison is unavailable because the host returned no Termera GPU samples. Matched device, startup latency, active SSH, scrolling, file transfer, power and long-run measurements remain open.
+
+### Viewport diagnostics
+
+At 2d3bafd each hosted debug run compared five alternating pairs of 64 frames at 120 × 40. These are median elapsed microseconds for all 64 VT updates, excluding Slint and transport. In each pair the final frames matched.
+
+| Host | Prompt full | Prompt incremental | Scroll full | Scroll incremental |
+|---|---:|---:|---:|---:|
+| [Windows](https://github.com/sagehou/termera/actions/runs/50493348306/job/155800673587) | 42,621 | 2,010 | 39,260 | 34,557 |
+| [Linux](https://github.com/sagehou/termera/actions/runs/50493348306/job/155800673568) | 47,078 | 2,946 | 47,714 | 49,616 |
+| [Intel macOS](https://github.com/sagehou/termera/actions/runs/50493348306/job/155800673615) | 113,635 | 5,325 | 148,063 | 126,114 |
+
+The Linux scrolling median increased and the sample ranges overlap. The follow-up in 26064ee checks all displayed cell data before reusing a moved row, and measures Slint model reuse separately. The earlier figures exclude that change.
+
+At 1d408e5 the [Linux terminal job](https://github.com/sagehou/termera/actions/runs/50497842517/job/155814335677) passed 78 native tests and Xvfb. The 64-frame scroll diagnostic reused 39 of 40 Slint rows and took 1,989 µs compared with 45,578 µs for a full rebuild. This measures the model update alone. It excludes transport, VT decoding, painting and presentation.
+
+## Windows monitoring checks
+
+At 3cc39fc the [Windows operations tests](https://github.com/sagehou/termera/actions/runs/50494764545/job/155804996277) passed. The Windows operations test samples real local counters and verifies caching and watch release. The terminal build's smoke path requests two readings in Activity, leaves the page and checks that the monitor and its values are cleared. Synthetic tests cover counter reset, interface churn, overflow of the history window and CPU baselines. Installed Windows acceptance and permission-denial evidence remain outstanding.
+
+## Workspace and mobile checks
+
+At 1d408e5 [all four native jobs](https://github.com/sagehou/termera/actions/runs/50497842519), the [SSH and SAF emulator](https://github.com/sagehou/termera/actions/runs/50497842461), [Windows visual run](https://github.com/sagehou/termera/actions/runs/50497842454) and [three test packages](https://github.com/sagehou/termera/actions/runs/50497842456) passed. The [screenshot archive](https://github.com/sagehou/termera/actions/runs/50497842454/artifacts/17314243307) includes desktop transfer conflict review, the two transfer preferences and real Windows activity counters. A visual check of the simplified Chinese views at 100% confirms the controls are visible. Later gateway, excerpt and Web registry changes require separate checks.
+
+The [Windows visual check at 3cc39fc](https://github.com/sagehou/termera/actions/runs/50494764594/job/155805053953) passed with [32 captures](https://github.com/sagehou/termera/actions/runs/50494764594/artifacts/17313253708). The [same revision on Linux](https://github.com/sagehou/termera/actions/runs/50494764664/job/155804996081) passed the VT palette change tests, including the idle peer and truecolour checks, 76 native tests and Xvfb. Later changes to the queue, diagnostics and scrolling require their own runs.
+
+At a935f76 the [terminal runtime](https://github.com/sagehou/termera/actions/runs/50494148289/job/155803111268) passed 76 native tests and both Xvfb probes, including session-bound AI drafts, trust review and keyboard resize. At f1869dd the [emulator](https://github.com/sagehou/termera/actions/runs/50493729320/job/155801832791) passed the expanded recovery and SAF/SFTP checks. Windows capture requests include the interrupted job, transfer settings and local Activity pages at both scales and in both languages.
+
+## Android candidate checks
+
+At `afec45f` the [x86_64 emulator](https://github.com/sagehou/termera/actions/runs/50491806551/job/155795863271) passed SSH cancellation, Chinese VT output, reconnect with a fresh prompt, changed-key rejection and scoped local Files. The [ARM64 build](https://github.com/sagehou/termera/actions/runs/50491806592/job/155795863445) packaged a debug APK. At `789c2b6` the [emulator with OpenSSH](https://github.com/sagehou/termera/actions/runs/50492662037/job/155798530496) also verified download cancellation and retry, duplicate upload rejection, byte identity in both directions and no residual staging files in the fixture directory. The [ARM64 APK](https://github.com/sagehou/termera/actions/runs/50492662008/job/155798530232) built on the same revision. Physical IME, power, network handoff and device recovery remain open.
+
 ## Baseline and reconciliation
 
 On 2026-12-14 the default branch was [6f0fac8](https://github.com/sagehou/termera/commit/6f0fac8a3787c54c32d336d28bd7af136ed7b74f). This is a source and hosted evidence review. No installed Windows, physical Android or complete Docker workstation run was performed for this audit.
@@ -93,3 +136,21 @@ Record exact revisions and results on #82. This covers a hosted fixture. Indepen
 The [8e99ccf deployment](https://github.com/sagehou/termera/actions/runs/49247078927/job/151507582226) passed both initial Chromium cases including interactive VT over WSS and reattachment. Later runs add file, permission, selection and restart scenarios. Use the `web-acceptance` artifact for the image ID and successful workflow revision.
 
 At [c39bd9a](https://github.com/sagehou/termera/actions/runs/49247754166/job/151509857501) the expanded deployment suite passed on Ubuntu 24.04. Both interrupted SFTP directions retried with matching bytes. The same-tenant administrator revoked a live stream. Chromium recovered the live session after reload, then required a new connection across container restart. The alternate tenant's incorrect pin was rejected.
+
+## Workspace follow-up on #98
+
+[Draft #100](https://github.com/sagehou/termera/pull/100) tracks #81, #82, #86 and #94. The [Web proof](https://github.com/sagehou/termera/actions/runs/50479559865) and [OpenSSH deployment](https://github.com/sagehou/termera/actions/runs/50479559867) passed at 8527025. This covers searchable SSH instances, assistant navigation with scripted responses, panel sizing and duplicate uploads. The editor was added later and requires separate checks.
+
+The [Windows visual workflow](../../../.github/workflows/windows-visual.yml) also asks for a real local conflict beside live disposable SSH and the Terminal settings view in English and Simplified Chinese at both scales. Confirm the proposed name and that cancelling does not create the copy. The [terminal smoke](../../QUALITY.md) checks sparse model reuse separately from framebuffer output. Hosted runs do not establish installed-device acceptance or a performance comparison.
+
+At 1607d3c the [Web deployment](https://github.com/sagehou/termera/actions/runs/50480752418) and [terminal checks](https://github.com/sagehou/termera/actions/runs/50480752428) passed. The [Windows capture](https://github.com/sagehou/termera/actions/runs/50480752485) failed when the conflict fixture added a directory ahead of README.txt. The follow-up checks the list origin independently of enumeration order, then verifies that the folder and both files fit inside that list.
+
+At c61bc03, the [Windows capture](https://github.com/sagehou/termera/actions/runs/50483274649) produced 32 screenshots. Review of the files and gateway images found a collapsed multi-select segment and unreadable disabled primary text. The follow-up checks the actual segment hit area, pointer toggle and bright glyph pixels inside the disabled action. Both scales use the same dark theme. The startup sample recorded 10,539,008 median private bytes and 37,185,536 median working-set bytes across six readings with no GPU counter. This sample covers the packaged visual harness at clean startup on a hosted runner.
+
+The [Linux terminal smoke](https://github.com/sagehou/termera/actions/runs/50483274621/job/155769788857) passed at c61bc03, including 68 native tests and the 1,000-entry file list. The [Web deployment](https://github.com/sagehou/termera/actions/runs/50483274636/job/155769788708) passed its 16 browser interaction cases and eight deployment cases.
+
+## Android terminal candidate · #83
+
+The [emulator workflow](../../../.github/workflows/android-files.yml) builds a separate x86_64 smoke APK with terminal support. It drives the Slint callbacks against disposable password SSH endpoints, cuts the first transport, checks a fresh connection and changes the endpoint key. The script verifies Unicode echo in the rendered model. This does not exercise physical IME composition. ARM64 packaging, hosted emulator results and installed-device acceptance must be recorded separately. Physical network handoff, battery restrictions, rotation, picker writes and SFTP transfer recovery remain open.
+
+The SFTP check uses a separate endpoint backed by OpenSSH's SFTP server, an app-scoped picker grant and two binary fixtures larger than a single read. The host verifies both outputs and checks for leftover server files. Device-only checks include revocation during writes, cloud providers, process death and retry after interrupted publication.

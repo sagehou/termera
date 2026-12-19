@@ -35,14 +35,12 @@ export global Theme {
     out property <color> warning-muted: dark ? #3a3222 : #f4ead2;
     out property <color> scrim: #05090dcc;
 
-    // Stable built-in terminal defaults until the terminal palette editor is
-    // connected. These are intentionally not conditional on `dark` above.
-    out property <color> terminal: #080e13;
-    out property <color> terminal-foreground: #e8eff4;
-    out property <color> terminal-cursor: #70d7c0;
-    // Desktop workbench defaults. Explicit cell/ANSI colours still come from the PTY.
-    out property <color> workspace-terminal: high-contrast ? #000000 : #1d1e1c;
-    out property <color> workspace-cursor: high-contrast ? #ffff00 : #decba0;
+    // Sourced from the same palette as the VT engine, independent of the UI.
+    in-out property <color> terminal: #1d1e1c;
+    in-out property <color> terminal-foreground: #e6e9ef;
+    in-out property <color> terminal-cursor: #decba0;
+    out property <color> workspace-terminal: terminal;
+    out property <color> workspace-cursor: terminal-cursor;
     out property <color> workspace-tabs: dark && !high-contrast ? #272723 : panel;
     out property <color> workspace-status: dark && !high-contrast ? #22231f : panel;
     out property <color> session-live: high-contrast ? accent : dark ? #a6b892 : #406731;

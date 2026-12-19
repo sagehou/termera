@@ -11,7 +11,7 @@ mod tunnel;
 mod x11;
 
 pub use auth::{Authentication, Challenge, ChallengeResponder, Prompt};
-pub use password::{PasswordTerminal, PromptPin};
+pub use password::{PasswordTerminal, PromptPin, reviewed_host_keys};
 pub use scp::{ScpFile, ScpFiles};
 pub use sftp::{SftpFile, SftpFiles, SftpUpload};
 pub use tunnel::{Tunnel, TunnelMode};
@@ -574,7 +574,7 @@ impl SshConnection {
         let channel = self.shell_channel(stop).await?;
         Ok(SshChannel {
             stream: channel.into_stream(),
-            _connection: self,
+            _connection: Arc::new(self),
         })
     }
 
@@ -623,6 +623,10 @@ impl SshConnection {
 
     /// The file provider owns SFTP framing and transfer policy.
     pub async fn open_sftp(self, stop: &CancellationToken) -> Result<SshChannel, Error> {
+        Arc::new(self).sftp_channel(stop).await
+    }
+
+    async fn sftp_channel(self: Arc<Self>, stop: &CancellationToken) -> Result<SshChannel, Error> {
         let channel = bounded(stop, CHANNEL_TIMEOUT, async {
             let mut channel = self
                 .link()
@@ -659,7 +663,7 @@ async fn request_reply(channel: &mut Channel<client::Msg>) -> Result<(), Error> 
 /// The channel keeps its SSH route open until the application releases it.
 pub struct SshChannel {
     stream: ChannelStream<client::Msg>,
-    _connection: SshConnection,
+    _connection: Arc<SshConnection>,
 }
 
 impl AsyncRead for SshChannel {

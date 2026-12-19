@@ -48,6 +48,7 @@ unsafe extern "C" {
         out: *mut *mut c_void,
     ) -> i32;
     pub fn termera_vt_free(vt: *mut c_void);
+    pub fn termera_vt_colors(vt: *mut c_void, colors: *const u8) -> i32;
     pub fn termera_vt_write(vt: *mut c_void, bytes: *const u8, len: usize, sink: *mut Reply)
     -> i32;
     pub fn termera_vt_resize(
@@ -60,6 +61,9 @@ unsafe extern "C" {
     ) -> i32;
     pub fn termera_vt_state(vt: *mut c_void, state: *mut State) -> i32;
     pub fn termera_vt_dec_mode(vt: *mut c_void, mode: u16, enabled: *mut bool) -> i32;
+    pub fn termera_vt_begin_rows(vt: *mut c_void, full: *mut bool) -> i32;
+    pub fn termera_vt_next_row(vt: *mut c_void, id: *mut u64, dirty: *mut bool) -> i32;
+    pub fn termera_vt_copy_row(vt: *mut c_void, output: *mut Cell, cols: usize) -> i32;
     pub fn termera_vt_frame(vt: *mut c_void, output: *mut Cell, capacity: usize) -> i32;
     pub fn termera_vt_viewport_cursor(
         vt: *mut c_void,

@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-import { AiDock, AiTab, AiLine, AiStrings } from "ai-dock.slint";
+import { GatewayEditor, AiDock, AiTab, AiLine, AiStrings } from "ai-dock.slint";
 export { AiTab, AiLine, AiStrings } from "ai-dock.slint";
 import { Theme } from "tokens.slint";
 import { AppButton, AppIcon, ConnectionCard, EmptyState, NavItem, SettingComboRow } from "controls.slint";
-import { TerminalFrame, TerminalPaneInput, TerminalViewport } from "terminal.slint";
+import { TerminalFrame, TerminalPaneInput, TerminalViewport, TerminalCursor } from "terminal.slint";
 
 export { TerminalBackground, TerminalFrame, TerminalGlyph, TerminalInputProbe, TerminalPicture, TerminalProofWindow, TerminalRow } from "terminal.slint";
 import { FileRow, FileSelectionAction, FileStrings, FilesEntryForm, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesRemoteForm, FilesRemoteStrings, FileWorkspace } from "files.slint";
 import { FilesPreview, FilesPreviewStrings } from "files-preview.slint";
 export { FileRow, FileSelectionAction, FileStrings, FilesEntryStrings, FilesScpStrings, FilesSelectionStrings, FilesRemoteStrings } from "files.slint";
 export { FilesPreviewStrings } from "files-preview.slint";
+
+export struct TransferRow {
+    ticket: int,
+    path: string,
+    review: bool,
+    action: string,
+}
 
 export struct ShellStrings {
     commands: string,
@@ -36,11 +43,33 @@ export struct ShellStrings {
     general: string,
     appearance: string,
     theme: string,
+    terminal-settings: string,
+    terminal-font: string,
+    terminal-history: string,
+    cursor-shape: string,
+    cursor-blink: string,
+    terminal-reset: string,
+    terminal-palette: string,
+    diagnostics: string,
+    copy-diagnostics: string,
+    trusted-hosts: string,
+    trust-empty: string,
+    trust-review: string,
+    trust-remove: string,
+    trust-conflict: string,
+    trust-failed: string,
+    trust-refresh: string,
     no-connections: string,
     no-matching-connections: string,
     clear-connection-filters: string,
     back-to-connections: string,
     session-actions: string,
+    monitor-start: string,
+    monitor-stop: string,
+    monitor-memory: string,
+    monitor-network: string,
+    monitor-denied: string,
+    monitor-unavailable: string,
     transfer-title: string,
     transfer-empty: string,
     ai-title: string,
@@ -159,6 +188,8 @@ export struct SessionTabInfo {
     live: bool,
     state-label: string,
 }
+
+export struct TrustedRow { endpoint: string, fingerprint: string }
 
 export struct PaneRow {
     id: int,
@@ -367,7 +398,65 @@ component ConnectionField inherits VerticalLayout {
     }
 }
 
+component HistoryPlot inherits Rectangle {
+    in property <[float]> trace;
+    in property <string> label;
+    in property <string> value;
+    in property <color> tint;
+    accessible-role: groupbox;
+    accessible-label: root.label + " · " + root.value;
+    height: 124px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.label;
+                color: Theme.foreground;
+                font-weight: 600;
+                font-size: Theme.font-body;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+            Text {
+                text: root.value;
+                color: root.tint;
+                font-size: Theme.font-body;
+                font-weight: 600;
+            }
+        }
+        Rectangle {
+            background: Theme.surface;
+            vertical-stretch: 1;
+            clip: true;
+            for sample[index] in root.trace: Rectangle {
+                x: (60 - root.trace.length + index) * parent.width / 60;
+                width: max(1px, parent.width / 60 - 1px);
+                height: sample < 0 ? 0px : max(1px, sample * parent.height);
+                y: parent.height - self.height;
+                background: root.tint;
+            }
+        }
+    }
+}
+
 export component ShellWindow inherits Window {
+    in property <bool> monitor-supported;
+    in-out property <bool> monitor-open;
+    in-out property <int> monitor-error;
+    in-out property <string> cpu-value;
+    in-out property <string> memory-value;
+    in property <string> network-value;
+    in property <[float]> cpu-trace;
+    in property <[float]> memory-trace;
+    in property <[float]> network-trace;
+    callback monitor-change(bool);
     title: "Termera";
     icon: @image-url("termera-icon.svg");
     in property <string> interface-font-family;
@@ -395,6 +484,17 @@ export component ShellWindow inherits Window {
     out property <bool> desktop-settings: root.page == 3 && !root.compact;
     private property <int> return-page: 0;
     out property <int> settings-section: 0;
+    in-out property <[TrustedRow]> trust-rows;
+    in-out property <bool> trust-busy;
+    in property <int> trust-error;
+    private property <bool> trust-expanded;
+    private property <int> review-index: -1;
+    callback trust-request(int, string, string);
+    function refresh-trust() {
+        root.review-index = -1;
+        root.trust-request(-1, "", "");
+    }
+    changed settings-section => { root.review-index = -1; }
     in property <[string]> command-labels;
     in property <[string]> group-labels;
     in-out property <int> selected-group: 0;
@@ -404,13 +504,34 @@ export component ShellWindow inherits Window {
     in-out property <int> selected-language;
     in-out property <int> selected-theme: 0;
     in property <[string]> theme-labels;
+    in property <[string]> font-options;
+    in property <[string]> history-options;
+    in property <[string]> palette-options;
+    in-out property <int> palette-index;
+    callback palette-selected(int);
+    public function apply-terminal-colors(bg: color, fg: color, caret: color) {
+        Theme.terminal = bg;
+        Theme.terminal-foreground = fg;
+        Theme.terminal-cursor = caret;
+    }
+    in property <[string]> cursor-options;
+    in-out property <int> cursor-index: 0;
+    in-out property <bool> cursor-blink: false;
+    in-out property <int> font-index: 3;
+    in-out property <int> history-index: 1;
+    in property <int> font-pixels: 14;
+    out property <int> grid-width: ceil(root.font-pixels * 0.6);
+    out property <int> grid-height: root.font-pixels + 4;
+    callback terminal-preferences(int, int);
+    callback terminal-reset();
     in-out property <int> active-tab: -1;
     in-out property <int> active-pane: -1;
     in-out property <int> active-pane-id: -1;
     in-out property <int> captured-pane: -1;
     in-out property <int> terminal-search-revision;
     in property <int> terminal-pane-count;
-    in property <bool> terminal-links-enabled;
+    in property <bool> desktop-terminal-enabled;
+    in property <bool> terminal-settings-enabled: root.desktop-terminal-enabled;
     in property <bool> touch-platform: false;
     in property <bool> files-supported;
     in property <bool> files-system-picker: false;
@@ -442,6 +563,19 @@ export component ShellWindow inherits Window {
     in property <string> files-change-folder;
     in property <string> files-folder-path;
     in property <string> files-copy-label;
+    in-out property <string> diagnostic-report;
+    private property <bool> diagnostics-expanded;
+    callback read-diagnostics();
+    in property <string> transfer-settings-title;
+    in property <string> conflict-label;
+    in property <string> retry-policy-label;
+    in property <[string]> conflict-options;
+    in property <[string]> retry-options;
+    in-out property <int> conflict-index;
+    in-out property <int> retry-index;
+    callback transfer-preferences(int, int);
+    in-out property <[TransferRow]> transfer-rows;
+    callback transfer-action(int, bool);
     in property <string> files-queue-label;
     in property <string> files-clear-queue-label;
     in property <string> files-retry-label;
@@ -462,6 +596,10 @@ export component ShellWindow inherits Window {
     in property <bool> files-copying;
     in property <bool> files-cancel-requested;
     in property <float> files-progress;
+    in-out property <string> files-left-query;
+    in-out property <string> files-right-query;
+    in property <int> files-left-order;
+    in property <int> files-right-order;
     in property <[FileRow]> files-left-rows;
     in property <[FileRow]> files-right-rows;
     in property <string> files-left-path;
@@ -485,7 +623,7 @@ export component ShellWindow inherits Window {
     private property <int> files-focus-request: 0;
     private property <int> files-unmounted-focus: 0;
     private property <int> files-preview-focus: 0;
-    private property <int> files-active-side: 0;
+    in-out property <int> files-active-side: 0;
     private property <int> files-remote-clear-revision: 0;
     private property <string> files-preview-original-content;
     private property <bool> files-has-remote: !root.files-remote-peer.is-empty;
@@ -500,7 +638,7 @@ export component ShellWindow inherits Window {
     private property <bool> name-checked: false;
     private property <bool> address-checked: false;
     private property <int> address-focus: 0;
-    private property <[string]> form-protocols: root.shell-labels.length > 0 ?
+    private property <[string]> form-protocols: root.touch-platform ? ["SSH"] : root.shell-labels.length > 0 ?
         ["SSH", "FTP", "WebDAV", "S3", "LOCAL"] : ["SSH", "FTP", "WebDAV", "S3"];
     in-out property <int> terminal-link-revision;
     in-out property <string> terminal-link;
@@ -545,15 +683,39 @@ export component ShellWindow inherits Window {
     in property <bool> ai-live;
     in property <bool> ai-mismatch;
     in property <bool> ai-can-new;
+    in property <string> ai-endpoint;
+    in property <string> ai-model-names;
+    in property <bool> ai-config-locked;
+    in-out property <int> ai-config-status;
+    in property <int> gateway-mode;
+    in-out property <int> gateway-revision;
+    in property <bool> gateway-busy;
+    callback gateway-request(int, int, string, string, string);
+    callback ai-configure(string, string);
     callback ai-toggle();
     callback ai-new();
     callback ai-select(int);
     callback ai-close(int);
     callback ai-choose(int);
     callback ai-stop();
+    in property <bool> ai-reviewing;
+    in-out property <string> ai-excerpt;
+    callback ai-capture();
+    callback ai-trim(string);
+    callback ai-share(string);
+    callback ai-detach();
     callback ai-send();
     callback ai-edit(string);
     callback ai-jump();
+    in property <string> ai-destination;
+    in property <string> ai-rebind-token;
+    callback ai-rebind(string);
+    callback ai-stage(int, string);
+    in-out property <string> command-draft;
+    in property <bool> command-draft-open;
+    callback command-edit(int, string);
+    callback command-copy(int);
+    callback command-discard(int);
     in-out property <bool> files-dock-open: false;
     in-out property <bool> transfer-dock-open: false;
     out property <bool> desktop-tools: root.width >= 1000px && !root.touch-platform
@@ -662,6 +824,7 @@ export component ShellWindow inherits Window {
     callback files-remote-cancel();
     callback files-remote-disconnect();
     callback files-select(int, int);
+    callback files-filter(int, string, int);
     callback files-change-selection(int, int, FileSelectionAction);
     callback files-navigate(int, int);
     callback files-refresh(int);
@@ -696,6 +859,10 @@ export component ShellWindow inherits Window {
         }
     }
     changed page => {
+        if root.page != 2 && root.monitor-open { root.monitor-change(false); }
+        root.trust-expanded = false;
+        root.diagnostics-expanded = false;
+        root.review-index = -1;
         root.phone-actions-open = false;
         root.captured-pane = -1;
         root.terminal-search-revision += 1;
@@ -783,6 +950,7 @@ export component ShellWindow inherits Window {
         if root.page != 3 {
             root.return-page = root.page;
             root.settings-section = 0;
+            root.ai-config-status = 0;
             root.legal-open = false;
             root.page = 3;
         }
@@ -836,6 +1004,8 @@ export component ShellWindow inherits Window {
     }
 
     public function open-ssh-login(source-index: int, title: string, endpoint: string, account: string, fingerprint: string, unknown: bool, saved: bool) {
+        root.captured-pane = -1;
+        root.phone-actions-open = false;
         root.ssh-login-index = source-index;
         root.ssh-login-title = title;
         root.ssh-login-endpoint = endpoint;
@@ -925,6 +1095,13 @@ export component ShellWindow inherits Window {
 
     keyboard := FocusScope {
         key-pressed(event) => {
+            if root.ssh-login-open {
+                if event.text == Key.Escape {
+                    root.ssh-login-cancel();
+                    return accept;
+                }
+                return reject;
+            }
             if root.host-shortcut && event.modifiers.control && !event.modifiers.shift && !event.modifiers.alt
                 && (event.text == "k" || event.text == "K") {
                 root.host-search-revision += 1;
@@ -1168,6 +1345,41 @@ export component ShellWindow inherits Window {
                         enabled: !root.commands-open;
                         clicked => { root.settings-section = 1; }
                     }
+                    if root.desktop-settings && root.terminal-settings-enabled: NavItem {
+                        text: root.text.terminal-settings;
+                        icon: "terminal";
+                        selected: root.settings-section == 3;
+                        enabled: !root.commands-open;
+                        clicked => { root.settings-section = 3; }
+                    }
+                    if root.desktop-settings && root.files-supported && !root.files-system-picker: NavItem {
+                        text: root.transfer-settings-title;
+                        icon: "transfer";
+                        selected: root.settings-section == 6;
+                        enabled: !root.commands-open;
+                        clicked => { root.settings-section = 6; }
+                    }
+                    if root.desktop-settings && root.ai-supported: NavItem {
+                        text: root.ai-labels.gateway;
+                        icon: "spark";
+                        selected: root.settings-section == 4;
+                        enabled: !root.commands-open;
+                        clicked => { root.settings-section = 4; root.ai-config-status = 0; }
+                    }
+                    if root.desktop-settings && root.terminal-settings-enabled: NavItem {
+                        text: root.text.trusted-hosts;
+                        icon: "shield";
+                        selected: root.settings-section == 5;
+                        enabled: !root.commands-open;
+                        clicked => { root.settings-section = 5; root.refresh-trust(); }
+                    }
+                    if root.desktop-settings: NavItem {
+                        text: root.text.diagnostics;
+                        icon: "activity";
+                        selected: root.settings-section == 7;
+                        enabled: !root.commands-open;
+                        clicked => { root.read-diagnostics(); root.settings-section = 7; }
+                    }
                     if root.desktop-settings: NavItem {
                         text: root.text.legal;
                         icon: "about";
@@ -1187,6 +1399,12 @@ export component ShellWindow inherits Window {
                             root.editing = false;
                             root.editing-id = -1;
                         }
+                    }
+                    if root.browse-hosts && root.shell-labels.length > 0: NavItem {
+                        text: root.text.local-shell;
+                        icon: "terminal";
+                        enabled: !root.busy && !root.commands-open;
+                        clicked => { root.new-profile(4); }
                     }
                     if root.desktop-tools: Rectangle {
                         height: 1px; border-radius: 0.5px; background: Theme.line;
@@ -1389,21 +1607,6 @@ export component ShellWindow inherits Window {
                                             if root.filtering-connections { root.clear-host-filters(); }
                                             else { root.new-profile(0); }
                                         }
-                                    }
-                                    if root.first-launch && root.shell-labels.length > 0: AppButton {
-                                        icon: "terminal";
-                                        text: root.text.local-shell;
-                                        enabled: !root.busy && !root.commands-open;
-                                        clicked => { root.new-profile(4); }
-                                    }
-                                }
-                                HorizontalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        text: root.text.search-commands;
-                                        icon: "commands"; ghost: true;
-                                        enabled: !root.commands-open;
-                                        clicked => { root.show-commands(); }
                                     }
                                 }
                             }
@@ -1712,7 +1915,10 @@ export component ShellWindow inherits Window {
                                         color: Theme.subtle;
                                         font-size: 12px;
                                     }
-                                    if root.compact: ComboBox {
+                                    if root.compact && root.touch-platform: Label {
+                                        text: "SSH";
+                                    }
+                                    if root.compact && !root.touch-platform: ComboBox {
                                         model: root.form-protocols;
                                         height: Theme.touch-height;
                                         current-index <=> root.form-protocol;
@@ -2202,22 +2408,31 @@ export component ShellWindow inherits Window {
                                         // glyphs never touch the frame; the grid
                                         // subtracts the same inset.
                                         property <length> inset: root.desktop-tools && self.width >= 480px ? 32px : 12px;
-                                        property <int> fit-columns: min(400, max(1, floor((self.visible-width - self.inset) / 9px)));
-                                        property <int> fit-rows: min(200, max(1, floor((self.visible-height - self.inset) / 18px)));
-                                        changed fit-columns => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
-                                        changed fit-rows => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
+                                        property <int> fit-columns: min(400, max(1, floor((self.visible-width - self.inset) / (root.grid-width * 1px))));
+                                        property <int> fit-rows: min(200, max(1, floor((self.visible-height - self.inset) / (root.grid-height * 1px))));
+                                        // Coalesce simultaneous row and column changes, including at a capped grid.
+                                        property <{ columns: int, rows: int, font: int }> geometry: {
+                                            columns: self.fit-columns, rows: self.fit-rows, font: root.font-pixels
+                                        };
+                                        changed geometry => { root.terminal-resize(item.id, self.fit-columns, self.fit-rows); }
                                         // The scroll content equals the grid plus the
                                         // inset, so a short line does not leave the
                                         // viewport narrower than the pane.
-                                        content-width: max(self.visible-width, terminal-frame.columns * 9px + self.inset);
-                                        content-height: max(self.visible-height, terminal-frame.rows.length * 18px + self.inset);
+                                        content-width: max(self.visible-width, terminal-frame.columns * (root.grid-width * 1px) + self.inset);
+                                        content-height: max(self.visible-height, terminal-frame.rows.length * (root.grid-height * 1px) + self.inset);
                                         TerminalViewport {
                                             x: view.inset / 2;
                                             y: view.inset / 2;
                                             desktop: root.desktop-tools;
                                             terminal-font-family: root.terminal-font-family;
-                                            width: max(view.visible-width - view.inset, terminal-frame.columns * 9px);
-                                            height: max(view.visible-height - view.inset, terminal-frame.rows.length * 18px);
+                                            cell-width: root.grid-width * 1px;
+                                            cell-height: root.grid-height * 1px;
+                                            glyph-size: root.font-pixels * 1px;
+                                            cursor-shape: root.cursor-index;
+                                            cursor-blink: root.cursor-blink && item.active && root.captured-pane == item.id
+                                                && !root.commands-open && !root.ssh-login-open && root.page == 1;
+                                            width: max(view.visible-width - view.inset, terminal-frame.columns * (root.grid-width * 1px));
+                                            height: max(view.visible-height - view.inset, terminal-frame.rows.length * (root.grid-height * 1px));
                                             frame: terminal-frame;
                                             TouchArea {
                                                 width: parent.width;
@@ -2232,10 +2447,10 @@ export component ShellWindow inherits Window {
                                                             root.terminal-pointer(item.id, self.mouse-x / 1px, self.mouse-y / 1px, button, event.kind == PointerEventKind.down,
                                                                 event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
                                                         }
-                                                    } else if root.terminal-links-enabled && root.captured-pane != item.id
+                                                    } else if root.desktop-terminal-enabled && root.captured-pane != item.id
                                                         && event.kind == PointerEventKind.up && event.button == PointerEventButton.left
                                                         && (event.modifiers.control || event.modifiers.meta) {
-                                                        root.terminal-link-requested(item.id, floor(self.mouse-x / 9px), floor(self.mouse-y / 18px));
+                                                        root.terminal-link-requested(item.id, floor(self.mouse-x / (root.grid-width * 1px)), floor(self.mouse-y / (root.grid-height * 1px)));
                                                     }
                                                 }
                                                 scroll-event(event) => {
@@ -2263,6 +2478,37 @@ export component ShellWindow inherits Window {
                                             text: root.text.cancel;
                                             enabled: !root.commands-open;
                                             clicked => { root.terminal-link = ""; }
+                                        }
+                                    }
+                                    if item.active && item.state-label.is-empty && root.command-draft-open && root.desktop-tools: Rectangle {
+                                        height: 46px;
+                                        background: Theme.panel;
+                                        HorizontalLayout {
+                                            padding: 6px;
+                                            spacing: 4px;
+                                            LineEdit {
+                                                min-width: 0px;
+                                                horizontal-stretch: 1;
+                                                text <=> root.command-draft;
+                                                placeholder-text: root.ai-labels.draft;
+                                                accessible-label: root.ai-labels.draft;
+                                                enabled: !root.commands-open;
+                                                edited(value) => { root.command-edit(item.id, value); }
+                                            }
+                                            AppButton {
+                                                icon: "copy";
+                                                text: parent.width >= 480px ? root.ai-labels.copy : "";
+                                                accessible-name: root.ai-labels.copy;
+                                                enabled: !root.commands-open && !root.command-draft.is-empty;
+                                                clicked => { root.command-copy(item.id); }
+                                            }
+                                            AppButton {
+                                                icon: "close";
+                                                ghost: true;
+                                                accessible-name: root.ai-labels.discard;
+                                                enabled: !root.commands-open;
+                                                clicked => { root.command-discard(item.id); }
+                                            }
                                         }
                                     }
                                     if item.terminal-frames.length > 0: TerminalPaneInput {
@@ -2342,9 +2588,51 @@ export component ShellWindow inherits Window {
                     }
                     if root.page == 2: VerticalLayout {
                         spacing: 12px;
-                        if root.sessions.length == 0: EmptyState {
+                        if root.monitor-supported && root.confirming < 0: HorizontalLayout {
+                            alignment: start;
+                            AppButton {
+                                icon: "activity";
+                                text: root.monitor-open ? root.text.monitor-stop : root.text.monitor-start;
+                                selected: root.monitor-open;
+                                compact: root.compact;
+                                enabled: !root.commands-open;
+                                clicked => { root.monitor-change(!root.monitor-open); }
+                            }
+                        }
+                        if root.monitor-open: ScrollView {
+                            vertical-stretch: 1;
+                            min-height: 0px;
+                            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                            VerticalLayout {
+                                alignment: start;
+                                spacing: Theme.gap;
+                                if root.monitor-error != 0: Label {
+                                    color: Theme.danger;
+                                    text: root.monitor-error == 1 ? root.text.monitor-denied : root.text.monitor-unavailable;
+                                }
+                                if root.monitor-error == 0: HistoryPlot {
+                                    label: "CPU";
+                                    trace: root.cpu-trace;
+                                    value: root.cpu-value;
+                                    tint: Theme.accent;
+                                }
+                                if root.monitor-error == 0: HistoryPlot {
+                                    label: root.text.monitor-memory;
+                                    trace: root.memory-trace;
+                                    value: root.memory-value;
+                                    tint: Theme.info;
+                                }
+                                if root.monitor-error == 0: HistoryPlot {
+                                    label: root.text.monitor-network;
+                                    trace: root.network-trace;
+                                    value: root.network-value;
+                                    tint: Theme.session-live;
+                                }
+                            }
+                        }
+                        if !root.monitor-open && root.sessions.length == 0: EmptyState {
                             width: 100%;
-                            height: 100%;
+                            vertical-stretch: 1;
                             message: root.text.no-activity;
                             action-label: root.text.open-connection;
                             icon: "activity";
@@ -2376,7 +2664,7 @@ export component ShellWindow inherits Window {
                                 }
                             }
                         }
-                        if root.sessions.length > 0: ListView {
+                        if !root.monitor-open && root.sessions.length > 0: ListView {
                             for item[index] in root.sessions: Rectangle {
                                 background: Theme.panel;
                                 border-color: Theme.line;
@@ -2489,12 +2777,273 @@ export component ShellWindow inherits Window {
                                         root.theme-selected(index);
                                     }
                                 }
+                                if root.terminal-settings-enabled && (root.compact || root.settings-section == 3): VerticalLayout {
+                                    spacing: Theme.space-5;
+                                    vertical-stretch: 0;
+                                    Label {
+                                        text: root.text.terminal-settings;
+                                        font-size: Theme.heading-size;
+                                        font-weight: 650;
+                                    }
+                                    Rectangle {
+                                        height: 84px;
+                                        border-radius: Theme.radius;
+                                        background: Theme.workspace-terminal;
+                                        clip: true;
+                                        sample := Text {
+                                            x: 16px;
+                                            width: min(self.preferred-width, parent.width - 36px - root.grid-width * 1px);
+                                            height: parent.height;
+                                            text: "$ Termera 0123456789";
+                                            color: Theme.terminal-foreground;
+                                            font-size: root.font-pixels * 1px;
+                                            font-family: root.terminal-font-family;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                        }
+                                        TerminalCursor {
+                                            x: sample.x + sample.width + 2px;
+                                            y: (parent.height + self.cell-height) / 2 - self.height;
+                                            cell-width: root.grid-width * 1px;
+                                            cell-height: root.grid-height * 1px;
+                                            desktop: true;
+                                            shape: root.cursor-index;
+                                            blink: root.cursor-blink && root.page == 3;
+                                        }
+                                    }
+                                    SettingComboRow {
+                                        label: root.text.terminal-palette;
+                                        model: root.palette-options;
+                                        current-index <=> root.palette-index;
+                                        compact: root.compact || settings-scroll.visible-width < 520px;
+                                        enabled: !root.busy && !root.commands-open;
+                                        selected(index) => { root.palette-selected(index); }
+                                    }
+                                    SettingComboRow {
+                                        label: root.text.terminal-font;
+                                        model: root.font-options;
+                                        current-index <=> root.font-index;
+                                        compact: root.compact || settings-scroll.visible-width < 520px;
+                                        enabled: !root.busy && !root.commands-open;
+                                        selected(index) => { root.terminal-preferences(index, root.history-index); }
+                                    }
+                                    SettingComboRow {
+                                        label: root.text.terminal-history;
+                                        model: root.history-options;
+                                        current-index <=> root.history-index;
+                                        compact: root.compact || settings-scroll.visible-width < 520px;
+                                        enabled: !root.busy && !root.commands-open;
+                                        selected(index) => { root.terminal-preferences(root.font-index, index); }
+                                    }
+                                    SettingComboRow {
+                                        label: root.text.cursor-shape;
+                                        model: root.cursor-options;
+                                        current-index <=> root.cursor-index;
+                                        compact: root.compact || settings-scroll.visible-width < 520px;
+                                        enabled: !root.busy && !root.commands-open;
+                                        selected(index) => { root.terminal-preferences(root.font-index, root.history-index); }
+                                    }
+                                    CheckBox {
+                                        text: root.text.cursor-blink;
+                                        accessible-label: root.text.cursor-blink;
+                                        checked <=> root.cursor-blink;
+                                        enabled: !root.busy && !root.commands-open;
+                                        min-height: root.touch-platform ? Theme.touch-height : Theme.pointer-target;
+                                        toggled => { root.terminal-preferences(root.font-index, root.history-index); }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        AppButton {
+                                            text: root.text.terminal-reset;
+                                            enabled: !root.busy && !root.commands-open && (root.font-index != 3 || root.history-index != 1 || root.cursor-index != 0 || root.cursor-blink);
+                                            clicked => { root.terminal-reset(); }
+                                        }
+                                    }
+                                }
+                                if root.files-supported && !root.files-system-picker && (root.compact || root.settings-section == 6): VerticalLayout {
+                                    spacing: Theme.space-5;
+                                    vertical-stretch: 0;
+                                    Label {
+                                        text: root.transfer-settings-title;
+                                        font-size: Theme.heading-size;
+                                        font-weight: 650;
+                                    }
+                                    SettingComboRow {
+                                        label: root.conflict-label;
+                                        model: root.conflict-options;
+                                        current-index <=> root.conflict-index;
+                                        compact: root.compact || settings-scroll.visible-width < 520px;
+                                        enabled: !root.busy && !root.commands-open;
+                                        selected(index) => { root.transfer-preferences(index, root.retry-index); }
+                                    }
+                                    SettingComboRow {
+                                        label: root.retry-policy-label;
+                                        model: root.retry-options;
+                                        current-index <=> root.retry-index;
+                                        compact: root.compact || settings-scroll.visible-width < 520px;
+                                        enabled: !root.busy && !root.commands-open;
+                                        selected(index) => { root.transfer-preferences(root.conflict-index, index); }
+                                    }
+                                }
+                                if root.compact && root.terminal-settings-enabled: AppButton {
+                                    text: root.text.trusted-hosts;
+                                    icon: "shield";
+                                    compact: true;
+                                    selected: root.trust-expanded;
+                                    enabled: !root.commands-open;
+                                    clicked => {
+                                        root.trust-expanded = !root.trust-expanded;
+                                        if root.trust-expanded { root.refresh-trust(); }
+                                    }
+                                }
+                                if root.terminal-settings-enabled && (root.compact ? root.trust-expanded : root.settings-section == 5): VerticalLayout {
+                                    spacing: Theme.small-gap;
+                                    HorizontalLayout {
+                                        spacing: Theme.small-gap;
+                                        if !root.compact: Label {
+                                            text: root.text.trusted-hosts;
+                                            font-size: Theme.heading-size;
+                                            font-weight: 650;
+                                            horizontal-stretch: 1;
+                                        }
+                                        AppButton {
+                                            icon: "refresh";
+                                            text: root.text.trust-refresh;
+                                            compact: root.compact;
+                                            enabled: !root.commands-open && !root.trust-busy;
+                                            clicked => { root.refresh-trust(); }
+                                        }
+                                    }
+                                    if root.trust-error != 0: Label {
+                                        text: root.trust-error == 1 ? root.text.trust-conflict : root.text.trust-failed;
+                                        color: Theme.danger;
+                                    }
+                                    if !root.trust-busy && root.trust-error == 0 && root.trust-rows.length == 0: Label {
+                                        text: root.text.trust-empty;
+                                        color: Theme.subtle;
+                                    }
+                                    if root.review-index >= 0 && root.review-index < root.trust-rows.length: VerticalLayout {
+                                        spacing: Theme.small-gap;
+                                        Text {
+                                            text: root.trust-rows[root.review-index].endpoint;
+                                            color: Theme.foreground;
+                                            font-weight: 650;
+                                            wrap: word-wrap;
+                                        }
+                                        Text {
+                                            text: root.trust-rows[root.review-index].fingerprint;
+                                            color: Theme.foreground;
+                                            font-family: "monospace";
+                                            wrap: word-wrap;
+                                        }
+                                        Text { text: root.text.trust-review; color: Theme.subtle; wrap: word-wrap; }
+                                        HorizontalLayout {
+                                            alignment: start;
+                                            spacing: Theme.small-gap;
+                                            AppButton {
+                                                text: root.text.cancel;
+                                                compact: root.compact;
+                                                enabled: !root.commands-open;
+                                                clicked => { root.review-index = -1; }
+                                            }
+                                            AppButton {
+                                                text: root.text.trust-remove;
+                                                danger: true;
+                                                compact: root.compact;
+                                                enabled: !root.commands-open && !root.trust-busy;
+                                                clicked => {
+                                                    let index = root.review-index;
+                                                    let pin = root.trust-rows[index];
+                                                    root.review-index = -1;
+                                                    root.trust-request(index, pin.endpoint, pin.fingerprint);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if root.trust-rows.length > 0 && root.review-index < 0: ListView {
+                                        height: min(max(180px, settings-scroll.height - 82px), root.trust-rows.length * 78px);
+                                        for pin[index] in root.trust-rows: Rectangle {
+                                            height: 78px;
+                                            border-radius: Theme.radius;
+                                            background: Theme.surface;
+                                            HorizontalLayout {
+                                                padding: 8px;
+                                                spacing: 8px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    Text { min-width: 0px; text: pin.endpoint; color: Theme.foreground; font-weight: 600; overflow: elide; }
+                                                    Text { min-width: 0px; text: pin.fingerprint; color: Theme.subtle; font-family: "monospace"; font-size: Theme.font-caption; overflow: elide; }
+                                                }
+                                                AppButton {
+                                                    icon: "chevron-right";
+                                                    accessible-name: root.text.trusted-hosts + " · " + pin.endpoint;
+                                                    ghost: true;
+                                                    compact: root.compact;
+                                                    enabled: !root.commands-open;
+                                                    clicked => { root.review-index = index; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.compact: AppButton {
+                                    text: root.text.diagnostics;
+                                    compact: true;
+                                    ghost: true;
+                                    selected: root.diagnostics-expanded;
+                                    enabled: !root.commands-open;
+                                    clicked => {
+                                        root.read-diagnostics();
+                                        root.diagnostics-expanded = !root.diagnostics-expanded;
+                                    }
+                                }
+                                if root.compact ? root.diagnostics-expanded : root.settings-section == 7: VerticalLayout {
+                                    spacing: Theme.gap;
+                                    vertical-stretch: 0;
+                                    if !root.compact: Label {
+                                        text: root.text.diagnostics;
+                                        font-size: Theme.heading-size;
+                                        font-weight: 650;
+                                    }
+                                    Text {
+                                        text: root.diagnostic-report;
+                                        color: Theme.foreground;
+                                        font-family: "monospace";
+                                        font-size: Theme.font-body;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        AppButton {
+                                            icon: "copy";
+                                            text: root.text.copy-diagnostics;
+                                            compact: root.compact;
+                                            enabled: !root.commands-open && !root.diagnostic-report.is-empty;
+                                            clicked => { root.copy-text(root.diagnostic-report); }
+                                        }
+                                    }
+                                }
                                 if root.compact: AppButton {
                                     text: root.text.legal;
                                     ghost: true;
                                     compact: true;
                                     enabled: !root.commands-open;
                                     clicked => { root.legal-open = !root.legal-open; }
+                                }
+                                if root.desktop-settings && root.ai-supported && root.settings-section == 4: GatewayEditor {
+                                    labels: root.ai-labels;
+                                    active-mode: root.gateway-mode;
+                                    endpoint: root.ai-endpoint;
+                                    names: root.ai-model-names;
+                                    busy: root.gateway-busy;
+                                    locked: root.ai-config-locked;
+                                    blocked: root.commands-open;
+                                    revision: root.gateway-revision;
+                                    status <=> root.ai-config-status;
+                                    configure(url, names) => { root.ai-configure(url, names); }
+                                    request(action, mode, url, names, key) => {
+                                        root.gateway-request(action, mode, url, names, key);
+                                    }
                                 }
                                 if root.desktop-settings && root.settings-section == 2: Label {
                                     text: root.text.legal;
@@ -2558,10 +3107,19 @@ export component ShellWindow inherits Window {
                         models: root.ai-models;
                         model-index: root.ai-model;
                         waiting: root.ai-waiting;
+                        gateway-busy: root.gateway-busy;
                         live: root.ai-live;
                         mismatch: root.ai-mismatch;
+                        draft-open: root.command-draft-open;
+                        stage(index, body) => { root.ai-stage(index, body); }
                         can-new: root.ai-can-new;
                         draft <=> root.ai-draft;
+                        reviewing: root.ai-reviewing;
+                        excerpt <=> root.ai-excerpt;
+                        capture => { root.ai-capture(); }
+                        trim(value) => { root.ai-trim(value); }
+                        detach => { root.ai-detach(); }
+                        share(value) => { root.ai-share(value); }
                         notice: root.ai-notice;
                         toggle => { root.ai-toggle(); }
                         create => { root.ai-new(); }
@@ -2572,6 +3130,10 @@ export component ShellWindow inherits Window {
                         send => { root.ai-send(); }
                         stop => { root.ai-stop(); }
                         jump => { root.ai-jump(); }
+                        destination: root.ai-destination;
+                        rebind-token: root.ai-rebind-token;
+                        rebind(token) => { root.ai-rebind(token); }
+                        configure => { root.open-settings(); root.settings-section = 4; }
                     }
                     if root.files-surface || (root.desktop-tools && root.transfer-dock-open): Rectangle {
                         horizontal-stretch: root.desktop-tools ? 0 : 1;
@@ -2629,6 +3191,8 @@ export component ShellWindow inherits Window {
                                 padding: Theme.space-3;
                                 if root.files-copying: Text {
                                     text: root.files-copy-label;
+                                    max-height: 56px;
+                                    overflow: elide;
                                     color: Theme.foreground;
                                     font-size: Theme.font-body;
                                     wrap: word-wrap;
@@ -2665,6 +3229,8 @@ export component ShellWindow inherits Window {
                                 }
                                 if root.files-notice-has-actions || root.files-notice-error: Text {
                                     text: root.files-notice;
+                                    max-height: 80px;
+                                    overflow: elide;
                                     color: root.files-notice-error ? Theme.danger : Theme.subtle;
                                     wrap: word-wrap;
                                 }
@@ -2679,11 +3245,49 @@ export component ShellWindow inherits Window {
                                     enabled: root.files-notice-interactive;
                                     clicked => { root.trigger-files-discard-partial(); }
                                 }
-                                if !root.files-copying && root.files-queue-label.is-empty && !root.files-notice-has-actions && !root.files-notice-error: Text {
-                                    text: root.text.transfer-empty;
-                                    color: Theme.subtle;
-                                    wrap: word-wrap;
-                                    font-size: Theme.font-body;
+                                if root.transfer-rows.length > 0: ListView {
+                                    min-height: 52px;
+                                    preferred-height: min(312px, 52px * root.transfer-rows.length);
+                                    vertical-stretch: 1;
+                                    for job in root.transfer-rows: Rectangle {
+                                        height: 52px;
+                                        background: job.review ? Theme.warning-muted : Theme.panel;
+                                        border-radius: Theme.radius;
+                                        HorizontalLayout {
+                                            spacing: Theme.space-3;
+                                            padding: Theme.space-3;
+                                            Text {
+                                                text: job.path;
+                                                color: Theme.foreground;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                font-size: Theme.font-body;
+                                                min-width: 0px;
+                                                overflow: elide;
+                                            }
+                                            AppButton {
+                                                text: job.action;
+                                                accessible-name: job.action + " " + job.path;
+                                                enabled: root.files-notice-interactive;
+                                                clicked => { root.transfer-action(job.ticket, job.review); }
+                                            }
+                                        }
+                                    }
+                                }
+                                if !root.files-copying && root.transfer-rows.length == 0 && root.files-queue-label.is-empty && !root.files-notice-has-actions && !root.files-notice-error: VerticalLayout {
+                                    spacing: Theme.space-3;
+                                    Text {
+                                        text: root.text.transfer-empty;
+                                        color: Theme.subtle;
+                                        wrap: word-wrap;
+                                        font-size: Theme.font-body;
+                                    }
+                                    AppButton {
+                                        text: root.text.open-files;
+                                        icon: "files";
+                                        enabled: !root.commands-open;
+                                        clicked => { root.open-files-tool(); }
+                                    }
                                 }
                             }
                             if root.files-surface && root.files-supported: VerticalLayout {
@@ -2756,19 +3360,19 @@ export component ShellWindow inherits Window {
                                 }
                             }
                             if root.files-show-folder-action || root.files-show-choose-remote || root.files-has-remote: ScrollView {
-                                height: Theme.touch-height;
+                                height: root.desktop-tools ? Theme.pointer-target : Theme.touch-height;
                                 HorizontalLayout {
                                     spacing: Theme.small-gap;
                                     alignment: start;
                                     if root.files-show-folder-action: Button {
                                         text: root.files-local-mounted ? root.files-change-folder : root.files-open-folder;
-                                        min-height: Theme.touch-height;
+                                        min-height: root.desktop-tools ? Theme.pointer-target : Theme.touch-height;
                                         enabled: !root.files-busy && !root.commands-open;
                                         clicked => { root.open-local-folder-form(); }
                                     }
                                     if root.files-show-choose-remote: Button {
                                         text: root.files-remote-text.choose;
-                                        min-height: Theme.touch-height;
+                                        min-height: root.desktop-tools ? Theme.pointer-target : Theme.touch-height;
                                         enabled: !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
                                         clicked => {
                                             root.files-dock-open = false;
@@ -2777,7 +3381,7 @@ export component ShellWindow inherits Window {
                                     }
                                     if root.files-has-remote: Button {
                                         text: root.files-remote-text.disconnect;
-                                        min-height: Theme.touch-height;
+                                        min-height: root.desktop-tools ? Theme.pointer-target : Theme.touch-height;
                                         enabled: !root.files-busy && !root.files-remote-connecting && !root.files-entry-open && !root.files-preview-open && !root.commands-open;
                                         clicked => { root.files-remote-disconnect(); }
                                     }
@@ -2896,7 +3500,7 @@ export component ShellWindow inherits Window {
                                 root.files-entry-cancel();
                             }
                         }
-                        if !root.files-notice.is-empty || root.files-notice-has-actions: Rectangle {
+                        if !root.desktop-tools && (!root.files-notice.is-empty || root.files-notice-has-actions): Rectangle {
                             background: Theme.panel;
                             border-color: (root.files-notice-error || (root.files-notice.is-empty && root.files-notice-has-actions))
                                 ? Theme.danger : Theme.line;
@@ -3000,7 +3604,13 @@ export component ShellWindow inherits Window {
                                 HorizontalLayout {
                                     alignment: start;
 
-                                    Button {
+                                    if root.files-system-picker && root.files-copying: Button {
+                                        text: root.file-strings.cancel;
+                                        min-height: Theme.touch-height;
+                                        enabled: !root.files-cancel-requested;
+                                        clicked => { root.files-cancel(); }
+                                    }
+                                    if !root.files-system-picker || !root.files-copying: Button {
                                         text: root.files-open-folder;
                                         primary: true;
                                         min-height: root.narrow-files ? Theme.touch-height : 36px;
@@ -3032,7 +3642,8 @@ export component ShellWindow inherits Window {
                                 visible: !root.files-preview-open;
                                 active-side <=> root.files-active-side;
                                 compact: root.narrow-files;
-                                single-pane: root.files-system-picker;
+                                pointer-dock: root.desktop-tools;
+                                single-pane: root.files-system-picker && !root.files-has-remote;
                                 read-only: root.files-system-picker;
                                 left-can-modify: root.files-left-can-modify;
                                 right-can-modify: root.files-right-can-modify;
@@ -3043,6 +3654,11 @@ export component ShellWindow inherits Window {
                                 remote-strings: root.files-remote-text;
                                 left-mounted: root.files-local-mounted;
                                 remote-connected: root.files-has-remote;
+                                left-query <=> root.files-left-query;
+                                right-query <=> root.files-right-query;
+                                left-order: root.files-left-order;
+                                right-order: root.files-right-order;
+                                filter-files(side, value, order) => { root.files-filter(side, value, order); }
                                 left-rows: root.files-left-rows;
                                 right-rows: root.files-right-rows;
                                 left-path: root.files-left-path;
@@ -3110,6 +3726,40 @@ export component ShellWindow inherits Window {
                                 close-preview => { root.files-preview-close(); }
                             }
                         }
+                        if root.desktop-tools && (!root.files-notice.is-empty || root.files-notice-has-actions): Rectangle {
+                            background: Theme.canvas;
+                            border-color: Theme.line;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding: Theme.gap;
+                                spacing: Theme.small-gap;
+                                if !root.files-notice.is-empty: Text {
+                                    text: root.files-notice;
+                                    min-width: 0px;
+                                    color: root.files-notice-error && !root.files-notice-has-actions ? Theme.danger : Theme.foreground;
+                                    wrap: word-wrap;
+                                    overflow: elide;
+                                    max-height: 72px;
+                                }
+                                if root.files-notice-has-actions: HorizontalLayout {
+                                    spacing: Theme.small-gap;
+                                    if root.files-discard-partial-available: AppButton {
+                                        text: root.files-discard-partial-label;
+                                        enabled: root.files-notice-interactive;
+                                        clicked => { root.trigger-files-discard-partial(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    if root.files-retry-available: AppButton {
+                                        text: root.files-retry-label;
+                                        primary: true;
+                                        enabled: root.files-notice-interactive;
+                                        clicked => { root.trigger-files-retry(); }
+                                    }
+                                }
+                            }
+                        }
                             }
                         }
                     }
@@ -3171,132 +3821,139 @@ export component ShellWindow inherits Window {
                 x: (parent.width - self.width) / 2;
                 y: max(Theme.gap, (parent.height - self.height) / 2);
                 width: min(parent.width - Theme.gap * 2, 420px);
-                height: min(parent.height - Theme.gap * 2, login-layout.preferred-height + 2px);
+                height: min(parent.height - Theme.gap * 2, login-layout.preferred-height + login-actions.height + Theme.gap + 2px);
                 background: Theme.panel;
                 border-color: Theme.line;
                 border-width: 1px;
                 border-radius: Theme.radius;
                 clip: true;
 
-                login-scope := FocusScope {
-                    key-pressed(event) => {
-                        if event.text == Key.Escape {
-                            root.ssh-login-cancel();
-                            return accept;
+                login-scroll := ScrollView {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: login-actions.y - self.y;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                    content-width: self.visible-width;
+                    content-height: login-layout.preferred-height;
+                    login-layout := VerticalLayout {
+                        width: login-scroll.visible-width;
+                        height: self.preferred-height;
+                        padding: Theme.gap;
+                        spacing: Theme.small-gap;
+
+                        Text {
+                            text: root.ssh-login-title;
+                            color: Theme.foreground;
+                            font-size: 15px;
+                            font-weight: 650;
+                            overflow: elide;
+                            wrap: no-wrap;
                         }
-                        return reject;
+
+                        if !root.ssh-login-endpoint.is-empty: Text {
+                            text: root.ssh-login-endpoint;
+                            color: Theme.faint;
+                            font-family: "monospace";
+                            font-size: Theme.font-caption;
+                            wrap: word-wrap;
+                        }
+
+                        Text {
+                            accessible-role: none;
+                            accessible-label: "";
+                            text: root.text.ssh-login-account;
+                            color: Theme.subtle;
+                            font-size: Theme.font-caption;
+                        }
+                        login-account := LineEdit {
+                            min-width: 0px;
+                            height: root.touch-platform ? Theme.touch-height : 34px;
+                            accessible-label: root.text.ssh-login-account;
+                            text <=> root.ssh-login-account;
+                            accepted => { login-password.focus(); }
+                        }
+
+                        Text {
+                            accessible-role: none;
+                            accessible-label: "";
+                            text: root.text.ssh-login-password;
+                            color: Theme.subtle;
+                            font-size: Theme.font-caption;
+                        }
+                        login-password := LineEdit {
+                            min-width: 0px;
+                            height: root.touch-platform ? Theme.touch-height : 34px;
+                            accessible-label: root.text.ssh-login-password;
+                            input-type: InputType.password;
+                            text <=> root.ssh-login-password;
+                            accepted => {
+                                if !root.ssh-login-unknown && !root.ssh-login-account.is-empty && !root.ssh-login-fingerprint.is-empty && !root.ssh-login-password.is-empty && !root.busy {
+                                    root.ssh-login-connect(root.ssh-login-index, root.ssh-login-account, root.ssh-login-password, root.ssh-login-fingerprint);
+                                }
+                            }
+                        }
+
+                        if root.ssh-login-fingerprint.is-empty: Text {
+                            text: root.text.connecting;
+                            color: Theme.subtle;
+                        }
+                        if root.ssh-login-unknown || !root.ssh-login-fingerprint.is-empty: Rectangle {
+                            background: Theme.surface;
+                            border-color: root.ssh-login-unknown ? Theme.danger : Theme.line;
+                            border-width: 1px;
+                            border-radius: Theme.small-radius;
+                            VerticalLayout {
+                                padding: Theme.small-gap;
+                                spacing: 4px;
+                                Text {
+                                    text: root.ssh-login-unknown ? root.text.ssh-login-unknown-title : root.text.ssh-fingerprint;
+                                    color: root.ssh-login-unknown ? Theme.danger : Theme.subtle;
+                                    font-size: Theme.font-caption;
+                                    font-weight: 650;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    accessible-label: root.ssh-login-fingerprint;
+                                    text: root.ssh-login-fingerprint;
+                                    color: Theme.foreground;
+                                    font-family: "monospace";
+                                    font-size: root.touch-platform ? 13px : 11px;
+                                    letter-spacing: 0.4px;
+                                    wrap: word-wrap;
+                                }
+                                if root.ssh-login-unknown: Text {
+                                    text: root.text.ssh-fingerprint-info;
+                                    color: Theme.faint;
+                                    font-size: Theme.font-caption;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
                     }
                 }
 
-                login-layout := VerticalLayout {
-                    padding: Theme.gap;
-                    spacing: Theme.small-gap;
-
-                    Text {
-                        text: root.ssh-login-title;
-                        color: Theme.foreground;
-                        font-size: 15px;
-                        font-weight: 650;
-                        overflow: elide;
-                        wrap: no-wrap;
+                login-actions := HorizontalLayout {
+                    x: Theme.gap + 1px;
+                    width: parent.width - 2 * self.x;
+                    height: root.compact || root.touch-platform ? Theme.touch-height : Theme.pointer-target;
+                    y: parent.height - self.height - Theme.gap - 1px;
+                    alignment: end;
+                    spacing: 8px;
+                    login-cancel := AppButton {
+                        text: root.text.cancel;
+                        ghost: true;
+                        compact: root.compact || root.touch-platform;
+                        clicked => { root.ssh-login-cancel(); }
                     }
-
-                    if !root.ssh-login-endpoint.is-empty: Text {
-                        text: root.ssh-login-endpoint;
-                        color: Theme.faint;
-                        font-family: "monospace";
-                        font-size: Theme.font-caption;
-                        overflow: elide;
-                        wrap: no-wrap;
-                    }
-
-                    Text {
-                        text: root.text.ssh-login-account;
-                        color: Theme.subtle;
-                        font-size: Theme.font-caption;
-                    }
-                    LineEdit {
-                        min-width: 0px;
-                        height: 34px;
-                        text <=> root.ssh-login-account;
-                    }
-
-                    Text {
-                        text: root.text.ssh-login-password;
-                        color: Theme.subtle;
-                        font-size: Theme.font-caption;
-                    }
-                    login-password := LineEdit {
-                        min-width: 0px;
-                        height: 34px;
-                        input-type: InputType.password;
-                        text <=> root.ssh-login-password;
-                        accepted => {
-                            if !root.ssh-login-unknown && !root.ssh-login-fingerprint.is-empty && !root.ssh-login-password.is-empty && !root.busy {
-                                root.ssh-login-connect(root.ssh-login-index, root.ssh-login-account, root.ssh-login-password, root.ssh-login-fingerprint);
-                            }
-                        }
-                    }
-
-                    if root.ssh-login-fingerprint.is-empty: Text {
-                        text: root.text.connecting;
-                        color: Theme.subtle;
-                    }
-                    if root.ssh-login-unknown || !root.ssh-login-fingerprint.is-empty: Rectangle {
-                        background: Theme.surface;
-                        border-color: root.ssh-login-unknown ? Theme.danger : Theme.line;
-                        border-width: 1px;
-                        border-radius: Theme.small-radius;
-                        VerticalLayout {
-                            padding: Theme.small-gap;
-                            spacing: 4px;
-                            Text {
-                                text: root.ssh-login-unknown ? root.text.ssh-login-unknown-title : root.text.ssh-fingerprint;
-                                color: root.ssh-login-unknown ? Theme.danger : Theme.subtle;
-                                font-size: Theme.font-caption;
-                                font-weight: 650;
-                                wrap: word-wrap;
-                            }
-                            if !root.ssh-login-fingerprint.is-empty: Text {
-                                text: root.text.ssh-fingerprint-observed;
-                                color: Theme.faint;
-                                font-size: Theme.font-caption;
-                            }
-                            if !root.ssh-login-fingerprint.is-empty: Text {
-                                text: root.ssh-login-fingerprint;
-                                color: Theme.foreground;
-                                font-family: "monospace";
-                                font-size: 11px;
-                                letter-spacing: 0.4px;
-                                wrap: word-wrap;
-                            }
-                            Text {
-                                text: root.text.ssh-fingerprint-info;
-                                color: Theme.faint;
-                                font-size: Theme.font-caption;
-                                wrap: word-wrap;
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        alignment: end;
-                        spacing: 8px;
-                        AppButton {
-                            text: root.text.cancel;
-                            ghost: true;
-                            compact: root.compact;
-                            clicked => { root.ssh-login-cancel(); }
-                        }
-                        AppButton {
-                            text: root.ssh-login-unknown ? root.text.ssh-trust-connect : root.text.ssh-login-connect;
-                            primary: true;
-                            compact: root.compact;
-                            enabled: !root.busy && !root.ssh-login-account.is-empty && !root.ssh-login-fingerprint.is-empty
-                                && (!root.ssh-login-password.is-empty || root.ssh-login-saved);
-                            clicked => {
-                                root.ssh-login-connect(root.ssh-login-index, root.ssh-login-account, root.ssh-login-password, root.ssh-login-fingerprint);
-                            }
+                    login-confirm := AppButton {
+                        text: root.ssh-login-unknown ? root.text.ssh-trust-connect : root.text.ssh-login-connect;
+                        primary: true;
+                        compact: root.compact || root.touch-platform;
+                        enabled: !root.busy && !root.ssh-login-account.is-empty && !root.ssh-login-fingerprint.is-empty
+                            && (!root.ssh-login-password.is-empty || root.ssh-login-saved);
+                        clicked => {
+                            root.ssh-login-connect(root.ssh-login-index, root.ssh-login-account, root.ssh-login-password, root.ssh-login-fingerprint);
                         }
                     }
                 }
@@ -3440,6 +4097,7 @@ export component ShellWindow inherits Window {
         }
 
         commands-button := AppButton {
+            visible: !root.ssh-login-open;
             x: parent.width - (root.compact ? 52px : root.desktop-tools ? 48px : 38px);
             y: root.compact ? 0px : root.desktop-tools ? root.frame-inset + 5px :
                 (root.page == 1 && root.tab-labels.length > 0 ? 1px : 6px);

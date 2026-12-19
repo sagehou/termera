@@ -7,3 +7,6 @@ publish.workspace = true
 
 [dependencies]
 termera-domain.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_System_SystemInformation", "Win32_System_Threading"] }

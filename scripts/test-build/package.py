@@ -89,7 +89,7 @@ PLATFORMS = {
         label="Android ARM64",
         suffix=".zip",
         build="bash scripts/android/build-debug-apk.sh aarch64-linux-android",
-        features="the shell's Files and preview surfaces; `TERMERA_ANDROID_FEATURES` defaults to `shell`",
+        features="SSH password login, Ghostty VT, scoped Files, SFTP transfers up to 4 MiB and text preview (`terminal`)",
         requires="Android 8.0 (API 26) or later on an ARM64 device",
         signature="debug-signed with the throwaway CI debug keystore, not a release keystore",
     ),

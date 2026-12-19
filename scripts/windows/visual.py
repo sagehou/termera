@@ -18,13 +18,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zipfile import ZipFile
 
+from evidence import comparison, summarize
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "test-build"))
 import package
 
 RELEASE = ROOT / "target" / "release"
 VIEWS = ("01-clean", "02-ssh", "03-ssh-local-files", "04-ssh-transfers", "05-settings",
-         "06-ssh-ai-workbench")
+         "06-ssh-ai-workbench", "07-ssh-conflict", "08-settings-terminal",
+         "09-transfer-review", "10-settings-transfers", "11-monitor")
 
 
 class VisualAiHandler(BaseHTTPRequestHandler):
@@ -53,13 +56,21 @@ class VisualAiHandler(BaseHTTPRequestHandler):
                 raise ValueError("expected a text-only prompt")
             matches = [
                 (token, reply) for token, reply in (
-                    ("VERIFY-CHAT-A", "这是独立的生产会话。当前只收到你输入的问题，未读取终端输出。 CHAT-A-ONLY"),
+                    ("VERIFY-CHAT-A", "可先检查当前目录。 CHAT-A-ONLY\n```sh\nprintf DRAFT-ONLY\n```"),
                     ("VERIFY-CHAT-B", "预发会话是独立连接。 CHAT-B-ONLY"),
                 ) if token in prompt
             ]
             if len(matches) != 1:
                 raise ValueError("expected one fixture prompt")
-            _, reply = matches[0]
+            marker, reply = matches[0]
+            transcript = json.dumps(messages)
+            if "atlas-prod" in transcript or "atlas-staging" in transcript or "SSH session B" in transcript:
+                raise ValueError("unexpected terminal content")
+            if marker == "VERIFY-CHAT-A":
+                if transcript.count("SSH session A") != 1 or "UNTRUSTED CONTENT" not in transcript:
+                    raise ValueError("expected one explicitly reviewed excerpt")
+            elif "SSH session A" in transcript or "UNTRUSTED CONTENT" in transcript:
+                raise ValueError("excerpt leaked to another chat")
         except (KeyError, StopIteration, TypeError, ValueError, OSError):
             self.send_error(400, "Invalid visual fixture payload")
             return
@@ -97,8 +108,8 @@ def capture_ssh_and_ai(exe, server, views, ai_port):
                 env = dict(os.environ, SLINT_BACKEND="winit-software",
                            SLINT_SCALE_FACTOR=str(percent / 100),
                            TERMERA_VISUAL_LOOPBACK=endpoint, TERMERA_SCREENSHOT_DIR=str(folder),
-                           TERMERA_AI_ENDPOINT=f"http://127.0.0.1:{ai_port}/v1",
-                           TERMERA_AI_MODELS="fixture-local")
+                           TERMERA_VISUAL_AI_PORT=str(ai_port),
+                           TERMERA_AI_ENDPOINT="", TERMERA_AI_MODELS="")
                 subprocess.run([exe, "--visual-smoke"], env=env, timeout=90, check=True)
                 for view in VIEWS:
                     for lang in ("zh", "en"):
@@ -113,7 +124,7 @@ def capture_ssh_and_ai(exe, server, views, ai_port):
             fixture.terminate()
 
 
-def probe_packaged_startup(archive, exe_digest):
+def probe_packaged_startup(archive, exe_digest, views):
     """Launch what users unzip, not a special screenshot or smoke entry point."""
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     window_callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -135,7 +146,7 @@ def probe_packaged_startup(archive, exe_digest):
         profile = Path(directory) / "Clean profile"
         env = dict(os.environ, TERMERA_DATA_DIR=str(profile))
         for variable in ("SLINT_BACKEND", "SLINT_SCALE_FACTOR", "TERMERA_VISUAL_LOOPBACK",
-                         "TERMERA_SCREENSHOT_DIR", "TERMERA_AI_ENDPOINT", "TERMERA_AI_MODELS"):
+                         "TERMERA_SCREENSHOT_DIR", "TERMERA_VISUAL_AI_PORT", "TERMERA_AI_ENDPOINT", "TERMERA_AI_MODELS"):
             env.pop(variable, None)
         log = Path(directory) / "desktop-startup.log"
         with log.open("w+b") as output:
@@ -164,6 +175,17 @@ def probe_packaged_startup(archive, exe_digest):
                     if not user32.EnumWindows(inspect, 0):
                         raise ctypes.WinError(ctypes.get_last_error())
                     if windows and (profile / "config.sqlite3").is_file():
+                        # Short diagnostic on the actual packaged EXE. The sampler
+                        # runs outside the app process tree and receives no secrets.
+                        time.sleep(5)
+                        sample = views / "startup-tree.csv"
+                        subprocess.run([
+                            "pwsh", "-NoProfile", "-NonInteractive", "-File",
+                            str(ROOT / "scripts" / "benchmarks" / "sample_windows.ps1"),
+                            "-RootProcessId", str(process.pid), "-Samples", "6",
+                            "-IntervalSeconds", "1", "-Output", str(sample),
+                        ], check=True, timeout=45)
+                        print("Hosted startup process tree", json.dumps(summarize(sample, 6)))
                         # WM_CLOSE must pass through the application's normal UI event loop.
                         if not user32.PostMessageW(windows[0], 0x0010, 0, 0):
                             raise ctypes.WinError(ctypes.get_last_error())
@@ -201,7 +223,8 @@ def main():
     )
     package.verify(archive, checksum)
     exe_digest = package.digest(exe)
-    probe_packaged_startup(archive, exe_digest)
+    (views / "review.html").write_text(comparison(sha), encoding="utf-8")
+    probe_packaged_startup(archive, exe_digest, views)
     fonts_dir = Path(os.environ["WINDIR"]) / "Fonts"
     cjk_fonts = ", ".join(
         name for name in ("msyh.ttc", "simsun.ttc", "simhei.ttf", "Deng.ttf")
@@ -210,6 +233,7 @@ def main():
     (views / "manifest.txt").write_text(
         f"commit={sha}\nexe_sha256={exe_digest}\narchive_sha256={package.digest(archive)}\n"
         "Packaged EXE additionally opened and closed its visible Windows window with no test flag and a clean disk profile.\n"
+        "startup-tree.csv covers six hosted samples after a five-second delay. No reference run or warm-idle verdict.\n"
         "Windows x64; Slint winit software client area; 1440x900 logical at 100% and 150% app scale.\n"
         "Clean in-memory profile, then two separate pinned loopback SSH tabs with a disposable echo server.\n"
         "The native AI dock used a disposable loopback text-only SSE model with two distinct chats.\n"

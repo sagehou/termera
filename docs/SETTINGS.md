@@ -44,7 +44,19 @@ Configuration archive version 2 adds an optional `settings` object to the profil
 
 ## Clients
 
-The native Settings surface lists the manifest's languages instead of a hardcoded English and Simplified Chinese pair. The Web proof generates the same list from `locales/catalog.json`. A theme editor, background image picker, shortcut recorder and live palette preview are presentation work for the native and Web views; the model, validation, persistence, migration and synchronization are complete and tested.
+Native **Diagnostics** shows the application version, OS and architecture, UI scale, terminal engine version and the active supported language. Copy diagnostics sends exactly that preview to the clipboard. It excludes paths, hostnames, account names, transcripts, credentials and identifiers.
+
+Desktop **Files and transfers** stores name conflict and retry preferences per local owner outside portable archives. The default is to ask and verify resumable partials. Automatic numbering applies to names already loaded in the target pane at admission. An unforeseen collision still asks. Restart from zero discards a checkpoint only when the user explicitly retries. Changing the setting alone never starts a transfer or discards bytes. Neither option grants access to any directory.
+
+In native terminal builds open **Settings → SSH host keys**. Select an endpoint to review its full SHA256 fingerprint. Cancel keeps the key. Forget key removes only that owner’s reviewed host and port if the saved fingerprint still matches. Refresh reads the current list from local storage, including keys for deleted profiles. Removing a pin leaves live sessions and open SFTP mounts alone. Verify any new key independently before reconnecting.
+
+In desktop and Android builds, Terminal palette changes the preview and running terminal sessions independently of the interface theme. The default dark preset uses the approved graphite background and sand cursor. Light and high contrast use the existing built-in palettes. Defaults for text, background, cursor and the first sixteen ANSI entries are sent to Ghostty through a per-connector watch. An idle screen repaints without resending terminal output or sending input to the PTY. The selection uses the portable settings document, including any imported custom palette. Selecting a preset replaces the current palette in that document.
+
+Desktop and Android builds with a terminal provide a Terminal section with a live preview, cursor shape (underline, bar or block), optional blink, font size (11–22 px, default 14) and history for new transports (300, 500, 1500 or 5000 lines, default 500). The byte cap of 1 MiB still applies. Font changes reflow visible panes on return to the workspace. A steady underline is the default. Blinking runs only in the preview or while an active pane captures input with a visible cursor. Reset restores all four defaults. These preferences are stored separately per local owner, excluded from portable archives and sync, and independent of the browser preferences.
+
+[Gateway and models](NATIVE_SHELL.md#desktop-ai-chat) supports local OpenAI-compatible HTTP on 127.0.0.1 or authenticated HTTPS for OpenAI and Anthropic on desktop. Both startup environment values and manual edits require the whole model list to validate. Duplicate IDs, invalid entries and lists over 16 are rejected. The optional OS credential store holds one HTTPS gateway per owner. Settings sync and SQLite exclude this entry. A fresh start uses the local environment until the user explicitly loads or applies a gateway.
+
+The native Settings surface lists the manifest's languages instead of a hardcoded English and Simplified Chinese pair. The Web proof generates the same list from `locales/catalog.json`. The Web terminal previews three presets and three cursor shapes. A custom theme editor, background image picker and shortcut recorder remain presentation work; the model, validation, persistence, migration and synchronization are complete and tested.
 
 ## Update channel requirements
 

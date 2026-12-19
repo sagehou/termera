@@ -668,7 +668,14 @@ impl Login {
         stop: &CancellationToken,
     ) -> Result<(SshProvider, ConnectionProfile), Error> {
         let endpoint = self.endpoint.as_ref().ok_or(Error::Unsupported)?;
-        verify_host(keys.as_ref(), request, endpoint, self.supplied_pin, stop).await?;
+        let verified =
+            verify_host(keys.as_ref(), request, endpoint, self.supplied_pin, stop).await?;
+        let keys = termera_protocols::ssh::reviewed_host_keys(
+            keys,
+            request.owner(),
+            endpoint.clone(),
+            verified,
+        );
         let reference = self
             .profile
             .credential()
@@ -699,10 +706,10 @@ async fn verify_host(
     endpoint: &SshEndpoint,
     supplied: Option<SshFingerprint>,
     stop: &CancellationToken,
-) -> Result<(), Error> {
+) -> Result<SshFingerprint, Error> {
     if let Some(saved) = keys.trusted_host_key(request, endpoint).await? {
         return if supplied.is_none_or(|pin| pin == saved) {
-            Ok(())
+            Ok(saved)
         } else {
             Err(Error::SshHostKeyChanged)
         };
@@ -719,10 +726,10 @@ async fn verify_host(
         Err(Error::Conflict)
             if keys.trusted_host_key(request, endpoint).await? == Some(expected) =>
         {
-            Ok(())
+            Ok(expected)
         }
         Err(Error::Conflict) => Err(Error::SshHostKeyChanged),
-        result => result,
+        result => result.map(|()| expected),
     }
 }
 
@@ -796,7 +803,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             verify_host(&store, request(owner(1)), &endpoint, None, &stop).await,
-            Ok(())
+            Ok(pin)
         );
         assert_eq!(
             verify_host(&store, request(owner(1)), &endpoint, Some([2; 32]), &stop).await,
@@ -812,6 +819,46 @@ mod tests {
         assert_eq!(
             verify_host(&store, request(owner(2)), &endpoint, None, &stop).await,
             Err(Error::SshHostUnknown)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reviewed_desktop_login_cannot_restore_a_forgotten_key() {
+        let store = Arc::new(SqliteStore::open(":memory:", Handle::current()).unwrap());
+        let endpoint = SshEndpoint::new("host.test", NonZeroU16::new(22).unwrap()).unwrap();
+        let request =
+            || RequestContext::new(owner(1), Instant::now() + Duration::from_secs(3), &|| false);
+        let pin = [3; 32];
+        store
+            .set_trusted_host_key(request(), &endpoint, None, Some(pin))
+            .await
+            .unwrap();
+        let reviewed = termera_protocols::ssh::reviewed_host_keys(
+            store.clone(),
+            owner(1),
+            endpoint.clone(),
+            pin,
+        );
+        let stop = CancellationToken::new();
+        store
+            .set_trusted_host_key(request(), &endpoint, Some(pin), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            verify_host(reviewed.as_ref(), request(), &endpoint, Some(pin), &stop).await,
+            Err(Error::SshHostUnknown)
+        );
+        assert_eq!(
+            store.trusted_host_key(request(), &endpoint).await.unwrap(),
+            None
+        );
+        store
+            .set_trusted_host_key(request(), &endpoint, None, Some([4; 32]))
+            .await
+            .unwrap();
+        assert_eq!(
+            reviewed.trusted_host_key(request(), &endpoint).await,
+            Err(Error::SshHostKeyChanged)
         );
     }
 

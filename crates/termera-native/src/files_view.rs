@@ -8,6 +8,8 @@ mod entry;
 #[cfg(feature = "shell-tests")]
 #[path = "files_view/large_smoke.rs"]
 mod large_smoke;
+#[path = "files_view/listing.rs"]
+mod listing;
 #[path = "files_view/preview.rs"]
 mod preview;
 #[cfg(feature = "shell-tests")]
@@ -33,13 +35,15 @@ use slint::{ComponentHandle, SharedString};
 use termera_files::{LocalFiles, LocalTransfer};
 use termera_i18n::FluentArgs;
 use termera_protocols::ssh::SftpUpload;
+use termera_storage::TransferPreferences;
 use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::domain::{
     ConnectionId, ConnectionTarget, Error, HostKeyStore, Owner, RequestContext,
     files::{
-        DirectoryPage, DirectoryReader, FileEntry, FileKind, FilePath, FileProvider, FileReader,
+        DirectoryPage, DirectoryReader, FileEntry, FileKind, FileName, FilePath, FileProvider,
+        FileReader,
     },
 };
 
@@ -61,10 +65,15 @@ pub(super) struct Browser {
     root: Option<(PathBuf, Arc<LocalFiles>)>,
     remote: remote::State,
     panes: [Pane; 2],
+    // Only the UI thread holds Slint values. Refresh these on directory or
+    // locale updates and reuse localized strings while typing a filter.
+    row_cache: [std::cell::RefCell<Vec<FileRow>>; 2],
     busy: bool,
     active_copy: Option<ActiveCopy>,
     pending_copies: VecDeque<CopyJob>,
-    failed_copy: Option<(CopyJob, Error)>,
+    interrupted: VecDeque<(CopyJob, Error)>,
+    next_ticket: i32,
+    preferences: TransferPreferences,
     entry_change: Option<entry::Pending>,
     preview: Option<preview::Preview>,
     notice: Option<Notice>,
@@ -131,6 +140,7 @@ impl FileSource {
 }
 
 struct CopyJob {
+    ticket: i32,
     route: CopyRoute,
     source: FilePath,
     destination: FilePath,
@@ -153,6 +163,44 @@ enum StagedTransfer {
 }
 
 impl CopyJob {
+    // Only pane transfers have a separate destination name. Keep the original
+    // providers and parent, even when either pane has navigated elsewhere.
+    fn alternate_destination(&self) -> Option<FilePath> {
+        if !matches!(self.route, CopyRoute::Panes { .. }) {
+            return None;
+        }
+        let (_, _, parent) = self.destination_pane()?;
+        let name = self.destination.components().last()?.as_os_str().to_str()?;
+        Some(parent.join(sibling_name(name)?))
+    }
+
+    fn attached_to(&self, files: &Browser) -> bool {
+        let CopyRoute::Panes {
+            from,
+            to,
+            target_pane,
+        } = &self.route
+        else {
+            return false;
+        };
+        files
+            .source_at(*target_pane)
+            .is_some_and(|current| current.same_as(to))
+            && files
+                .source_at(1 - *target_pane)
+                .is_some_and(|current| current.same_as(from))
+    }
+
+    fn can_retry(&self, files: &Browser) -> bool {
+        match &self.route {
+            CopyRoute::Scp(transfer) => files
+                .root
+                .as_ref()
+                .is_some_and(|(_, root)| Arc::ptr_eq(root, &transfer.local)),
+            CopyRoute::Panes { .. } => self.attached_to(files),
+        }
+    }
+
     /// The remote provider a pane job touches, so a disconnecting mount can
     /// cancel or discard exactly its own transfers.
     fn remote(&self) -> Option<&Arc<RemoteProvider>> {
@@ -286,14 +334,16 @@ struct ActiveCopy {
 #[derive(Default)]
 struct Pane {
     path: FilePath,
-    entries: Vec<FileEntry>,
+    entries: listing::Listing,
     reader: Option<Box<dyn DirectoryReader>>,
     selection: Selection,
 }
 
 impl Pane {
     fn selected_entries(&self) -> impl Iterator<Item = &FileEntry> {
-        self.selection.rows().map(|row| &self.entries[row])
+        self.selection
+            .rows()
+            .map(|row| self.entries.get(row).expect("selected file"))
     }
 
     fn distinct_selection(&self) -> impl Iterator<Item = &FileEntry> {
@@ -304,17 +354,24 @@ impl Pane {
 }
 
 impl Browser {
-    pub(super) fn new(runtime: Handle, keys: Arc<dyn HostKeyStore>) -> Self {
+    pub(super) fn new(
+        runtime: Handle,
+        keys: Arc<dyn HostKeyStore>,
+        preferences: TransferPreferences,
+    ) -> Self {
         Self {
             runtime,
             shutdown: CancellationToken::new(),
             root: None,
             remote: remote::State::new(keys),
             panes: Default::default(),
+            row_cache: Default::default(),
             busy: false,
             active_copy: None,
             pending_copies: VecDeque::new(),
-            failed_copy: None,
+            interrupted: VecDeque::new(),
+            next_ticket: 1,
+            preferences,
             entry_change: None,
             preview: None,
             notice: None,
@@ -347,9 +404,14 @@ impl Browser {
             .collect()
     }
 
+    #[cfg(all(feature = "shell-tests", feature = "terminal"))]
+    pub(super) fn file_updates(&self) -> watch::Receiver<u64> {
+        self.finished.subscribe()
+    }
+
     pub(super) fn shutdown(&mut self) {
         self.pending_copies.clear();
-        self.failed_copy = None;
+        self.interrupted.clear();
         if let Some(copy) = &self.active_copy {
             copy.cancel.cancel();
         }
@@ -366,13 +428,7 @@ impl Browser {
         self.remote.mounted = None;
         self.panes[1] = Pane::default();
         self.pending_copies.retain(|copy| copy.remote().is_none());
-        if self
-            .failed_copy
-            .as_ref()
-            .is_some_and(|(copy, _)| copy.remote().is_some())
-        {
-            self.failed_copy = None;
-        }
+        self.interrupted.retain(|(copy, _)| copy.remote().is_none());
         if let Some(copy) = &self.active_copy
             && copy.remote
         {
@@ -430,6 +486,7 @@ impl Browser {
             return None;
         }
         Some(from.distinct_selection().map(move |entry| CopyJob {
+            ticket: 0,
             route: CopyRoute::Panes {
                 from: source.clone(),
                 to: destination.clone(),
@@ -442,12 +499,64 @@ impl Browser {
         }))
     }
 
+    fn queue(&mut self, mut job: CopyJob) {
+        debug_assert!(self.queue_has_space());
+        // Give every admission (including retries) a fresh identity. A stale
+        // button can never remove the next row when the worker advances.
+        job.ticket = self.next_ticket;
+        self.next_ticket = self.next_ticket.checked_add(1).unwrap_or(1);
+        self.pending_copies.push_back(job);
+    }
+
     fn copy_slots(&self) -> usize {
-        MAX_PENDING_COPIES + usize::from(self.active_copy.is_none()) - self.pending_copies.len()
+        // Each interrupted job keeps its slot, including its staging file.
+        MAX_PENDING_COPIES + usize::from(self.active_copy.is_none())
+            - self.pending_copies.len()
+            - self.interrupted.len()
     }
 
     fn queue_has_space(&self) -> bool {
         self.copy_slots() > 0
+    }
+}
+
+// Plan from the complete loaded page set, not the filtered view. There is
+// no probing, automatic retry or overwrite if the provider reports a race.
+fn plan_siblings(target: &Pane, jobs: &mut [CopyJob]) {
+    let existing: HashSet<_> = target
+        .entries
+        .loaded
+        .iter()
+        .map(|entry| entry.name.as_os_str())
+        .collect();
+    let mut reserved: HashSet<_> = jobs
+        .iter()
+        .filter_map(|job| {
+            job.destination
+                .components()
+                .last()
+                .map(|name| name.as_os_str().to_owned())
+        })
+        .collect();
+    for job in jobs {
+        let Some(name) = job.destination.components().last() else {
+            continue;
+        };
+        if !existing.contains(name.as_os_str()) {
+            continue;
+        }
+        let mut candidate = name.clone();
+        for _ in 0..128 {
+            let Some(next) = candidate.as_os_str().to_str().and_then(sibling_name) else {
+                break;
+            };
+            if !existing.contains(next.as_os_str()) && reserved.insert(next.as_os_str().to_owned())
+            {
+                job.destination = target.path.join(next);
+                break;
+            }
+            candidate = next;
+        }
     }
 }
 
@@ -471,8 +580,44 @@ fn visible_label(value: &str) -> SharedString {
         .into()
 }
 
+fn sibling_name(name: &str) -> Option<FileName> {
+    let (stem, extension) = match name.rfind('.') {
+        Some(index) if index > 0 => name.split_at(index),
+        _ => (name, ""),
+    };
+    let numbered = stem
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .and_then(|(base, number)| Some((base, number.parse::<u32>().ok()?.checked_add(1)?)));
+    let (stem, number) = numbered.unwrap_or((stem, 2));
+    let suffix = format!(" ({number}){extension}");
+    let limit = 255_usize.checked_sub(suffix.len())?;
+    let stem = &stem[..stem.floor_char_boundary(limit)];
+    if stem.is_empty() {
+        return None;
+    }
+    FileName::new(format!("{stem}{suffix}")).ok()
+}
+
+#[test]
+fn sibling_names_are_bounded_and_do_not_replace_the_extension() {
+    for (input, expected) in [
+        ("archive.tar.gz", "archive.tar (2).gz"),
+        (".env", ".env (2)"),
+        ("配置 (2).txt", "配置 (3).txt"),
+        ("LICENSE", "LICENSE (2)"),
+    ] {
+        assert_eq!(sibling_name(input).unwrap().as_os_str(), expected);
+    }
+    let long = sibling_name(&format!("{}.txt", "界".repeat(83))).unwrap();
+    assert!(long.as_os_str().len() <= 255);
+    assert!(long.as_os_str().to_str().unwrap().ends_with(" (2).txt"));
+    assert!(sibling_name(&format!("x.{}", "a".repeat(253))).is_none());
+}
+
 pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     let files = &shell.files;
+    render_preferences(window, shell);
     window.set_files_title(shell.message("files-title"));
     window.set_files_unmounted(shell.message("files-unmounted"));
     window.set_files_open_folder(shell.message("files-open-folder"));
@@ -483,6 +628,11 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
         right_pane: shell.message("files-right"),
         path: shell.message("files-folder-path"),
         entries: shell.message("files-entries"),
+        filter: shell.message("files-filter-loaded"),
+        no_matches: shell.message("web-file-none"),
+        clear_filter: shell.message("workspace-clear-search"),
+        ascending: shell.message("web-name-asc"),
+        descending: shell.message("web-name-desc"),
         directory: shell.message("files-directory"),
         file: shell.message("files-file"),
         empty_directory: shell.message("files-empty"),
@@ -578,8 +728,8 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     entry::render(window, shell);
     preview::render(window, shell);
     render_transfers(window, shell);
-    let mut rows = files.panes.iter().map(|pane| {
-        model(pane.entries.iter().map(|entry| {
+    for (side, pane) in files.panes.iter().enumerate() {
+        let rows = pane.entries.loaded.iter().map(|entry| {
             let detail = match entry.kind {
                 FileKind::Directory => SharedString::default(),
                 FileKind::Symlink => shell.message("files-link"),
@@ -599,10 +749,10 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
                 detail,
                 directory: entry.kind == FileKind::Directory,
             }
-        }))
-    });
-    window.set_files_left_rows(rows.next().expect("left pane"));
-    window.set_files_right_rows(rows.next().expect("right pane"));
+        });
+        files.row_cache[side].replace(rows.collect());
+        render_listing(window, files, side);
+    }
     let [left, right] = &files.panes;
     let local_path = |pane: &Pane| {
         files
@@ -628,6 +778,21 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     window.set_files_left_up(!left.path.components().is_empty());
     window.set_files_right_up(!right.path.components().is_empty());
     render_selection(window, shell);
+}
+
+fn render_listing(window: &ShellWindow, files: &Browser, side: usize) {
+    let listing = &files.panes[side].entries;
+    let cache = files.row_cache[side].borrow();
+    let rows = model(listing.visible.iter().map(|&index| cache[index].clone()));
+    if side == 0 {
+        window.set_files_left_query(listing.query.as_str().into());
+        window.set_files_left_order(listing.order);
+        window.set_files_left_rows(rows);
+    } else {
+        window.set_files_right_query(listing.query.as_str().into());
+        window.set_files_right_order(listing.order);
+        window.set_files_right_rows(rows);
+    }
 }
 
 fn render_selection(window: &ShellWindow, shell: &Shell) {
@@ -660,6 +825,61 @@ fn render_selection(window: &ShellWindow, shell: &Shell) {
     preview::render_availability(window, files);
 }
 
+fn render_preferences(window: &ShellWindow, shell: &Shell) {
+    window.set_transfer_settings_title(shell.message("native-transfer-settings"));
+    window.set_conflict_label(shell.message("native-transfer-conflict"));
+    window.set_conflict_options(model([
+        shell.message("native-transfer-ask"),
+        shell.message("native-transfer-number"),
+    ]));
+    window.set_retry_policy_label(shell.message("native-transfer-retry"));
+    window.set_retry_options(model([
+        shell.message("native-transfer-resume"),
+        shell.message("native-transfer-restart"),
+    ]));
+    window.set_conflict_index(i32::from(shell.files.preferences.keep_both));
+    window.set_retry_index(i32::from(shell.files.preferences.restart));
+}
+
+fn save_preferences(
+    window: &ShellWindow,
+    gui: &Gui,
+    prefs: TransferPreferences,
+) -> Option<slint::JoinHandle<()>> {
+    if window.get_busy() {
+        return None;
+    }
+    let (store, owner) = {
+        let shell = gui.borrow();
+        (shell.store.clone(), shell.owner)
+    };
+    window.set_busy(true);
+    let weak = window.as_weak();
+    let state = gui.clone();
+    let task = slint::spawn_local(async move {
+        let result = store
+            .save_transfer_preferences(Shell::request(owner), prefs)
+            .await;
+        let Some(window) = weak.upgrade() else { return };
+        let mut shell = state.borrow_mut();
+        if result.is_ok() {
+            shell.files.preferences = prefs;
+            window.set_status(SharedString::default());
+        } else {
+            window.set_status(shell.message("native-transfer-save-error"));
+        }
+        render_preferences(&window, &shell);
+        render_transfers(&window, &shell);
+        window.set_busy(false);
+    });
+    if task.is_err() {
+        window.set_busy(false);
+        render_preferences(window, &gui.borrow());
+        window.set_status(gui.borrow().message("native-transfer-save-error"));
+    }
+    task.ok()
+}
+
 fn render_transfers(window: &ShellWindow, shell: &Shell) {
     let files = &shell.files;
     let translate = |key, args: &FluentArgs<'_>| {
@@ -688,19 +908,50 @@ fn render_transfers(window: &ShellWindow, shell: &Shell) {
     });
     window.set_files_clear_queue_label(shell.message("files-clear-queue"));
     let failed = files
-        .failed_copy
-        .as_ref()
+        .interrupted
+        .front()
         .filter(|_| files.preview.is_none());
+    let row = |copy: &CopyJob, review: bool| {
+        let path = resolve_path(Path::new(""), &copy.destination);
+        super::TransferRow {
+            ticket: copy.ticket,
+            path: visible_label(&path.to_string_lossy()),
+            review,
+            action: shell.message(if review {
+                "native-transfer-review"
+            } else {
+                "native-transfer-remove"
+            }),
+        }
+    };
+    window.set_transfer_rows(model(
+        files
+            .interrupted
+            .iter()
+            .map(|(copy, _)| row(copy, true))
+            .chain(files.pending_copies.iter().map(|copy| row(copy, false))),
+    ));
+    let alternate = failed
+        .filter(|(_, error)| *error == Error::Conflict)
+        .and_then(|(copy, _)| copy.alternate_destination());
     let has_partial = failed.is_some_and(|(copy, _)| copy.offset() > 0);
-    window.set_files_retry_label(shell.message(if has_partial {
+    window.set_files_retry_label(shell.message(if alternate.is_some() {
+        "web-file-both"
+    } else if has_partial && files.preferences.restart {
+        "native-transfer-restart"
+    } else if has_partial {
         "files-resume-transfer"
     } else {
         "files-retry-copy"
     }));
-    window.set_files_discard_partial_label(shell.message("files-discard-partial"));
+    window.set_files_discard_partial_label(shell.message(if !has_partial {
+        "shell-cancel"
+    } else {
+        "files-discard-partial"
+    }));
     let retry_visible = files.notice.is_none() && files.entry_change.is_none() && failed.is_some();
-    window.set_files_retry_available(retry_visible && files.queue_has_space());
-    window.set_files_discard_partial_available(retry_visible && has_partial);
+    window.set_files_retry_available(retry_visible);
+    window.set_files_discard_partial_available(retry_visible);
     let notice = files.notice.or_else(|| {
         failed.map(|(_, error)| {
             if has_partial && *error == Error::Cancelled {
@@ -759,7 +1010,23 @@ fn render_transfers(window: &ShellWindow, shell: &Shell) {
         None => (SharedString::default(), false),
     };
     window.set_files_notice_error(error);
-    window.set_files_notice(message);
+    if let Some((copy, _)) = failed.filter(|_| retry_visible) {
+        let path = resolve_path(
+            Path::new(""),
+            alternate.as_ref().unwrap_or(&copy.destination),
+        );
+        let path = visible_label(&path.to_string_lossy());
+        let count = files.interrupted.len();
+        let prefix = if count > 1 {
+            format!("1/{count} · ")
+        } else {
+            String::new()
+        };
+        let separator = if alternate.is_some() { "→" } else { "·" };
+        window.set_files_notice(format!("{prefix}{message} {separator} {path}").into());
+    } else {
+        window.set_files_notice(message);
+    }
 }
 
 fn retryable_copy_error(error: Error) -> bool {
@@ -845,12 +1112,13 @@ async fn read_pane(
 ) -> Result<Pane, Error> {
     let mut reader = provider.open_directory(request, &path).await?;
     let DirectoryPage { entries, has_more } = reader.next_page(request).await?;
-    Ok(Pane {
+    let mut pane = Pane {
         path,
-        entries,
         reader: has_more.then_some(reader),
-        selection: Selection::default(),
-    })
+        ..Default::default()
+    };
+    pane.entries.append(entries, &mut pane.selection);
+    Ok(pane)
 }
 
 async fn refresh_folder(
@@ -904,6 +1172,9 @@ pub(super) fn mount(window: &ShellWindow, gui: &Gui, path: PathBuf) {
         },
         |window, files, (root, left, right)| {
             files.root = Some(root);
+            // The new local root has a different capability. Do not keep
+            // retry or rename actions against a root no longer in the UI.
+            files.interrupted.clear();
             files.panes[0] = left;
             if let Some(right) = right {
                 files.panes[1] = right;
@@ -1098,11 +1369,7 @@ fn next_page(window: &ShellWindow, gui: &Gui, side: usize) {
                     return;
                 }
             };
-            let discard =
-                (pane.entries.len() + page.entries.len()).saturating_sub(MAX_VISIBLE_ENTRIES);
-            pane.entries.drain(..discard);
-            pane.entries.extend(page.entries);
-            pane.selection.discard_prefix(discard);
+            pane.entries.append(page.entries, &mut pane.selection);
             pane.reader = page.has_more.then_some(reader);
         },
     );
@@ -1119,17 +1386,21 @@ fn enqueue_copy(window: &ShellWindow, gui: &Gui, side: usize) {
         let Some(jobs) = files.copy_jobs(side) else {
             return;
         };
-        let jobs: Vec<_> = jobs.take(available + 1).collect();
+        let mut jobs: Vec<_> = jobs.take(available + 1).collect();
         if jobs.len() > available {
             files.notice = Some(Notice::CopyCapacity(available));
             render_transfers(window, &shell);
             return;
         }
 
-        files.pending_copies.extend(jobs);
+        if files.preferences.keep_both {
+            plan_siblings(&files.panes[1 - side], &mut jobs);
+        }
+        for job in jobs {
+            files.queue(job);
+        }
         if files.active_copy.is_none() {
             files.notice = None;
-            files.failed_copy = None;
         } else {
             if matches!(files.notice, Some(Notice::CopyCapacity(_))) {
                 files.notice = None;
@@ -1233,21 +1504,27 @@ fn start_next_copy(window: &ShellWindow, gui: &Gui) {
                         files.panes[side] = pane;
                     }
                     if files.pending_copies.is_empty()
-                        && files.failed_copy.is_none()
+                        && files.interrupted.is_empty()
                         && files.notice.is_none()
                     {
                         files.notice = Some("files-copy-complete".into());
                     }
                 }
                 Ok((mut copy, Err(error), _)) => {
-                    if copy.offset() == 0 {
+                    if copy.offset() == 0 || error == Error::Conflict {
                         copy.transfer = None;
                     }
-                    files.failed_copy = retryable_copy_error(error).then_some((copy, error));
-                    files.notice = files
-                        .failed_copy
-                        .is_none()
-                        .then(|| error_notice(error).into());
+                    let keep_both = error == Error::Conflict
+                        && copy.attached_to(files)
+                        && copy.alternate_destination().is_some();
+                    if keep_both || retryable_copy_error(error) && copy.can_retry(files) {
+                        files.interrupted.push_back((copy, error));
+                        if matches!(files.notice, Some(Notice::CopyCapacity(_))) {
+                            files.notice = None;
+                        }
+                    } else {
+                        files.notice = Some(error_notice(error).into());
+                    }
                 }
                 Err(_) => files.notice = Some(error_notice(Error::Internal).into()),
             }
@@ -1277,6 +1554,18 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
             });
         }};
     }
+    on!(on_transfer_preferences, |window, gui, conflict, retry| {
+        if matches!(conflict, 0 | 1) && matches!(retry, 0 | 1) {
+            let _ = save_preferences(
+                &window,
+                gui,
+                TransferPreferences {
+                    keep_both: conflict == 1,
+                    restart: retry == 1,
+                },
+            );
+        }
+    });
     on!(on_files_mount, |window, gui, path| {
         mount(&window, gui, PathBuf::from(path.as_str()));
     });
@@ -1344,6 +1633,19 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
             render(&window, &shell);
         }
         navigate(&window, gui, 1, FilePath::default());
+    });
+    on!(on_files_filter, |window, gui, side, query, order| {
+        let Ok(side @ 0..=1) = usize::try_from(side) else {
+            return;
+        };
+        let mut shell = gui.borrow_mut();
+        if !shell.files.browsing_blocked() && (0..=2).contains(&order) {
+            let pane = &mut shell.files.panes[side];
+            pane.entries
+                .filter(query.as_str(), order, &mut pane.selection);
+        }
+        render_listing(&window, &shell.files, side);
+        render_selection(&window, &shell);
     });
     on!(on_files_select, |window, gui, side, row| {
         let (Ok(side @ 0..=1), Ok(row)) = (usize::try_from(side), usize::try_from(row)) else {
@@ -1420,17 +1722,62 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
             enqueue_copy(&window, gui, side);
         }
     });
+    on!(on_transfer_action, |window, gui, ticket, review| {
+        let mut shell = gui.borrow_mut();
+        let files = &mut shell.files;
+        if files.browsing_blocked() {
+            return;
+        }
+        if review {
+            let Some(index) = files
+                .interrupted
+                .iter()
+                .position(|(job, _)| job.ticket == ticket)
+            else {
+                return;
+            };
+            files.interrupted.rotate_left(index);
+            files.notice = None;
+        } else {
+            let Some(index) = files
+                .pending_copies
+                .iter()
+                .position(|job| job.ticket == ticket)
+            else {
+                return;
+            };
+            files.pending_copies.remove(index);
+            if matches!(files.notice, Some(Notice::CopyCapacity(_))) {
+                files.notice = None;
+            }
+        }
+        render_transfers(&window, &shell);
+        render_selection(&window, &shell);
+    });
     on!(on_files_retry, |window, gui| {
         {
             let mut shell = gui.borrow_mut();
             let files = &mut shell.files;
-            if files.browsing_blocked() || !files.queue_has_space() {
+            if files.browsing_blocked() || files.notice.is_some() {
                 return;
             }
-            let Some((copy, _)) = files.failed_copy.take() else {
+            let Some((mut copy, error)) = files.interrupted.pop_front() else {
                 return;
             };
-            files.pending_copies.push_back(copy);
+            if !copy.can_retry(files) {
+                render_transfers(&window, &shell);
+                render_selection(&window, &shell);
+                return;
+            }
+            if error == Error::Conflict {
+                let Some(destination) = copy.alternate_destination() else {
+                    return;
+                };
+                copy.destination = destination;
+            } else if files.preferences.restart {
+                copy.transfer = None;
+            }
+            files.queue(copy);
             files.notice = None;
             render_transfers(&window, &shell);
             render_selection(&window, &shell);
@@ -1440,17 +1787,12 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
     on!(on_files_discard_partial, |window, gui| {
         let mut shell = gui.borrow_mut();
         let files = &mut shell.files;
-        if files.browsing_blocked()
-            || !files
-                .failed_copy
-                .as_ref()
-                .is_some_and(|(copy, _)| copy.offset() > 0)
-        {
+        if files.browsing_blocked() || files.notice.is_some() {
             return;
         }
-        files.failed_copy = None;
-        files.notice = None;
+        files.interrupted.pop_front();
         render_transfers(&window, &shell);
+        render_selection(&window, &shell);
     });
     on!(on_files_clear_queue, |window, gui| {
         let mut shell = gui.borrow_mut();
@@ -1471,7 +1813,9 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
 }
 
 #[cfg(feature = "shell-tests")]
-async fn applied(finished: &mut watch::Receiver<u64>) -> Result<(), Box<dyn std::error::Error>> {
+pub(super) async fn applied(
+    finished: &mut watch::Receiver<u64>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (elapsed, deadline) = tokio::sync::oneshot::channel();
     slint::Timer::single_shot(Duration::from_secs(8), move || {
         let _ = elapsed.send(());
@@ -1582,6 +1926,19 @@ pub(super) async fn smoke(
     for _ in 0..=MAX_PENDING_COPIES {
         window.invoke_files_copy(0);
     }
+    assert_eq!(window.get_transfer_rows().row_count(), MAX_PENDING_COPIES);
+    let row = window.get_transfer_rows().row_data(1).unwrap();
+    assert!(!row.review && row.path.contains("file-1"));
+    window.invoke_transfer_action(row.ticket, true);
+    assert_eq!(window.get_transfer_rows().row_count(), MAX_PENDING_COPIES);
+    window.invoke_transfer_action(row.ticket, false);
+    window.invoke_transfer_action(row.ticket, false);
+    assert_eq!(
+        window.get_transfer_rows().row_count(),
+        MAX_PENDING_COPIES - 1
+    );
+    assert!(window.get_files_left_copy_available());
+    window.invoke_files_copy(0);
     assert_eq!(gui.borrow().files.pending_copies.len(), MAX_PENDING_COPIES);
     assert!(!window.get_files_left_copy_available());
     assert!(!window.get_files_queue_label().is_empty());
@@ -1615,7 +1972,7 @@ pub(super) async fn smoke(
         let mut shell = gui.borrow_mut();
         let files = &mut shell.files;
         let copy = files.copy_jobs(0).unwrap().next().unwrap();
-        files.failed_copy = Some((copy, Error::Cancelled));
+        files.interrupted.push_back((copy, Error::Cancelled));
         files.notice = None;
         render_transfers(window, &shell);
     }
@@ -1663,12 +2020,34 @@ pub(super) async fn smoke(
     assert!(!fixture.path().join("destination/file-4").exists());
     {
         let mut shell = gui.borrow_mut();
-        shell.files.failed_copy = Some((staged, Error::Cancelled));
+        shell
+            .files
+            .interrupted
+            .push_back((staged, Error::Cancelled));
         shell.files.notice = None;
         render_transfers(window, &shell);
     }
     assert!(window.get_files_retry_available());
     assert!(window.get_files_discard_partial_available());
+    save_preferences(
+        window,
+        gui,
+        TransferPreferences {
+            keep_both: false,
+            restart: true,
+        },
+    )
+    .ok_or("unable to select restart")?
+    .await;
+    assert_eq!(
+        window.get_files_retry_label(),
+        gui.borrow().message("native-transfer-restart")
+    );
+    assert_eq!(window.get_retry_index(), 1);
+    // Changing the setting does not discard the existing partial.
+    save_preferences(window, gui, TransferPreferences::default())
+        .ok_or("unable to select resume")?
+        .await;
     assert_eq!(
         window.get_files_retry_label(),
         gui.borrow().message("files-resume-transfer")
@@ -1682,7 +2061,11 @@ pub(super) async fn smoke(
     );
     assert!(!window.get_files_discard_partial_available());
 
+    // Two different conflicts must survive the later success, even if the
+    // dock is closed. Reviewing one cannot discard or retry the other.
     window.invoke_files_select(0, file_row("sample.txt"));
+    window.invoke_files_copy(0);
+    window.invoke_files_select(0, file_row("file-1"));
     window.invoke_files_copy(0);
     window.invoke_files_select(0, file_row("file-3"));
     window.invoke_files_copy(0);
@@ -1690,16 +2073,72 @@ pub(super) async fn smoke(
         applied(&mut finished).await?;
     }
     assert!(fixture.path().join("destination/file-3").is_file());
-    assert_eq!(
-        window.get_files_notice(),
-        gui.borrow().message("files-destination-exists")
-    );
+    assert_eq!(window.get_transfer_rows().row_count(), 2);
+    assert_eq!(gui.borrow().files.copy_slots(), MAX_PENDING_COPIES - 1);
+    let conflict = window.get_transfer_rows().row_data(1).unwrap();
+    assert!(conflict.review && conflict.path.contains("file-1"));
+    window.invoke_files_clear_queue();
+    window.invoke_transfer_action(conflict.ticket, true);
+    assert!(window.get_files_notice().contains("file-1 (2)"));
+    window.invoke_files_discard_partial();
+    window.invoke_transfer_action(conflict.ticket, true);
+    assert!(!fixture.path().join("destination/file-1 (2)").exists());
+    assert_eq!(window.get_transfer_rows().row_count(), 1);
+    assert!(window.get_files_notice().contains("sample (2).txt"));
     assert!(window.get_files_notice_error());
+    assert!(window.get_files_retry_available());
+    assert_eq!(
+        window.get_files_retry_label(),
+        gui.borrow().message("web-file-both")
+    );
+    // A competing creator wins the proposed name after the notice appears.
+    fs::write(fixture.path().join("destination/sample (2).txt"), b"other")?;
+    window.invoke_files_retry();
+    applied(&mut finished).await?;
+    assert!(window.get_files_notice().contains("sample (3).txt"));
+    window.invoke_files_retry();
+    applied(&mut finished).await?;
+    assert_eq!(
+        fs::read(fixture.path().join("destination/sample (2).txt"))?,
+        b"other"
+    );
+    assert_eq!(
+        fs::read(fixture.path().join("destination/sample (3).txt"))?,
+        payload
+    );
     assert!(!window.get_files_retry_available());
     assert_eq!(
         fs::read(fixture.path().join("destination/sample.txt"))?,
         payload
     );
+    assert_eq!(window.get_transfer_rows().row_count(), 0);
+    assert_eq!(gui.borrow().files.copy_slots(), MAX_PENDING_COPIES + 1);
+    let auto = TransferPreferences {
+        keep_both: true,
+        restart: false,
+    };
+    save_preferences(window, gui, auto)
+        .ok_or("unable to select automatic numbering")?
+        .await;
+    assert_eq!(window.get_conflict_index(), 1);
+    // Hidden rows still reserve their names, including a competing creator.
+    window.invoke_files_filter(1, "no such file".into(), 0);
+    assert_eq!(window.get_files_right_rows().row_count(), 0);
+    window.invoke_files_select(0, file_row("sample.txt"));
+    window.invoke_files_copy(0);
+    applied(&mut finished).await?;
+    assert_eq!(
+        fs::read(fixture.path().join("destination/sample (4).txt"))?,
+        payload
+    );
+    assert_eq!(
+        fs::read(fixture.path().join("destination/sample (2).txt"))?,
+        b"other"
+    );
+    assert!(gui.borrow().files.interrupted.is_empty());
+    save_preferences(window, gui, TransferPreferences::default())
+        .ok_or("unable to restore copy settings")?
+        .await;
     entry::smoke(window, fixture.path(), &mut finished).await?;
 
     let profile_id = ConnectionId::new(100)?;

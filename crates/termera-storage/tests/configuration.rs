@@ -352,3 +352,103 @@ async fn legacy_archives_keep_current_settings() {
         1
     );
 }
+
+#[tokio::test]
+async fn native_terminal_preferences_are_bounded_local_and_owner_scoped() {
+    use termera_storage::TerminalPreferences;
+
+    let store = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    let prefs = TerminalPreferences {
+        font_px: 18,
+        history_lines: 1500,
+        cursor_shape: 2,
+        cursor_blink: true,
+    };
+    store
+        .save_terminal_preferences(request(), prefs)
+        .await
+        .unwrap();
+    for invalid in [
+        TerminalPreferences {
+            cursor_shape: 3,
+            ..prefs
+        },
+        TerminalPreferences {
+            font_px: 23,
+            ..prefs
+        },
+        TerminalPreferences {
+            history_lines: 65535,
+            ..prefs
+        },
+    ] {
+        assert_eq!(
+            store.save_terminal_preferences(request(), invalid).await,
+            Err(termera_domain::Error::InvalidInput)
+        );
+    }
+    let mut other = owner();
+    other.user_id = UserId::new(2).unwrap();
+    let context = RequestContext::new(other, Instant::now() + Duration::from_secs(5), &|| false);
+    assert_eq!(
+        store.terminal_preferences(context).await.unwrap(),
+        TerminalPreferences::default()
+    );
+    let archive = store.export_configuration(request()).await.unwrap();
+    let copy = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    copy.import_configuration(request(), archive).await.unwrap();
+    assert_eq!(
+        copy.terminal_preferences(request()).await.unwrap(),
+        TerminalPreferences::default()
+    );
+    assert_eq!(store.terminal_preferences(request()).await.unwrap(), prefs);
+}
+
+#[tokio::test]
+async fn transfer_preferences_survive_reopening_but_never_follow_an_archive() {
+    use termera_storage::TransferPreferences;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.sqlite");
+    let store = SqliteStore::open(&path, Handle::current()).unwrap();
+    let prefs = TransferPreferences {
+        keep_both: true,
+        restart: true,
+    };
+    assert_eq!(
+        store.transfer_preferences(request()).await.unwrap(),
+        TransferPreferences::default()
+    );
+    store
+        .save_transfer_preferences(request(), prefs)
+        .await
+        .unwrap();
+    drop(store);
+    let store = SqliteStore::open(&path, Handle::current()).unwrap();
+    assert_eq!(store.transfer_preferences(request()).await.unwrap(), prefs);
+    let mut other = owner();
+    other.user_id = UserId::new(42).unwrap();
+    let context = RequestContext::new(other, Instant::now() + Duration::from_secs(5), &|| false);
+    assert_eq!(
+        store.transfer_preferences(context).await.unwrap(),
+        TransferPreferences::default()
+    );
+    let copy = SqliteStore::open(":memory:", Handle::current()).unwrap();
+    copy.import_configuration(
+        request(),
+        store.export_configuration(request()).await.unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        copy.transfer_preferences(request()).await.unwrap(),
+        TransferPreferences::default()
+    );
+    store
+        .save_transfer_preferences(request(), TransferPreferences::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.transfer_preferences(request()).await.unwrap(),
+        TransferPreferences::default()
+    );
+}

@@ -14,7 +14,7 @@ use termera_domain::{Error, Owner, RequestContext};
 use tokio::{runtime::Handle, sync::Semaphore};
 
 const APPLICATION_ID: i32 = 0x5445_524d;
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 6;
 const INITIAL_SCHEMA: &str = include_str!("schema_v1.sql");
 const SSH_SCHEMA: &str = include_str!("schema_v2.sql");
 const SETTINGS_SCHEMA: &str = include_str!("schema_v3.sql");
@@ -163,6 +163,21 @@ fn migrate(
         tx.execute_batch(settings_schema).map_err(database_error)?;
         current = 3;
     }
+    if current < 4 {
+        tx.execute_batch(include_str!("schema_v4.sql"))
+            .map_err(database_error)?;
+        current = 4;
+    }
+    if current < 5 {
+        tx.execute_batch(include_str!("schema_v5.sql"))
+            .map_err(database_error)?;
+        current = 5;
+    }
+    if current < 6 {
+        tx.execute_batch(include_str!("schema_v6.sql"))
+            .map_err(database_error)?;
+        current = 6;
+    }
     debug_assert_eq!(current, SCHEMA_VERSION);
     if version < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -244,6 +259,32 @@ mod tests {
     }
 
     #[test]
+    fn v4_display_choices_survive_cursor_migration() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("schema_v4.sql")).unwrap();
+        db.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        db.pragma_update(None, "user_version", 4).unwrap();
+        db.execute(
+            "INSERT INTO terminal_preferences VALUES ('t', 'u', 19, 1500)",
+            [],
+        )
+        .unwrap();
+        migrate(&mut db, INITIAL_SCHEMA, SSH_SCHEMA, SETTINGS_SCHEMA).unwrap();
+        let values: (u8, u16, u8, bool) = db.query_row(
+            "SELECT font_px, history_lines, cursor_shape, cursor_blink FROM terminal_preferences",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap();
+        assert_eq!(values, (19, 1500, 0, false));
+        for invalid in ["cursor_shape = 3", "cursor_blink = 2"] {
+            assert!(
+                db.execute(&format!("UPDATE terminal_preferences SET {invalid}"), [])
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn adds_settings_table_when_upgrading_from_version_two() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(INITIAL_SCHEMA).unwrap();
@@ -257,7 +298,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            3
+            SCHEMA_VERSION
         );
         assert_eq!(
             db.query_row("SELECT locale FROM preferences", [], |row| row
@@ -298,7 +339,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            3
+            SCHEMA_VERSION
         );
         assert_eq!(
             db.query_row("SELECT locale FROM preferences", [], |row| row

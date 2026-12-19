@@ -139,6 +139,22 @@ GhosttyResult termera_vt_new(uint16_t cols, uint16_t rows, size_t bytes, size_t 
     return wrap(terminal, bytes, lines, out);
 }
 
+static GhosttyColorRgb rgb(const uint8_t *p) {
+    return (GhosttyColorRgb){ .r = p[0], .g = p[1], .b = p[2] };
+}
+
+// Change only defaults. Leave OSC overrides and extended palette entries intact.
+GhosttyResult termera_vt_colors(Vt *vt, const uint8_t *colors) {
+    GhosttyColorRgb palette[256];
+    GhosttyColorRgb foreground = rgb(colors), background = rgb(colors + 3), cursor = rgb(colors + 6);
+    TRY(ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, &palette));
+    for (size_t i = 0; i < 16; ++i) palette[i] = rgb(colors + 9 + i * 3);
+    TRY(ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, &palette));
+    TRY(ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &foreground));
+    TRY(ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &background));
+    return ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor);
+}
+
 GhosttyResult termera_vt_write(Vt *vt, const uint8_t *bytes, size_t len, Reply *sink) {
     GhosttyTerminal term = vt->terminal;
     // VT effects are synchronous. The caller owns the buffer for this call.
@@ -224,6 +240,44 @@ static GhosttyResult read_cell(GhosttyRenderStateRowCells curr, const GhosttyRen
     cell->background[1] = background.g;
     cell->background[2] = background.b;
     return GHOSTTY_SUCCESS;
+}
+
+// Screen owns the only incremental reader. Global changes invalidate every
+// cached row. Individual rows can move, so a clean flag alone is insufficient.
+GhosttyResult termera_vt_begin_rows(Vt *vt, bool *full) {
+    TRY(ghostty_render_state_update(vt->render, vt->terminal));
+    GhosttyRenderStateDirty dirty;
+    TRY(ghostty_render_state_get(vt->render, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty));
+    *full = dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL;
+    dirty = GHOSTTY_RENDER_STATE_DIRTY_FALSE;
+    TRY(ghostty_render_state_set(vt->render, GHOSTTY_RENDER_STATE_OPT_DIRTY, &dirty));
+    return ghostty_render_state_get(vt->render, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &vt->rows);
+}
+
+GhosttyResult termera_vt_next_row(Vt *vt, uint64_t id[2], bool *dirty) {
+    if (!ghostty_render_state_row_iterator_next(vt->rows)) return GHOSTTY_INVALID_VALUE;
+    GhosttyRenderStateRowId row_id;
+    TRY(ghostty_render_state_row_get(vt->rows, GHOSTTY_RENDER_STATE_ROW_DATA_ID, &row_id));
+    id[0] = row_id.bits[0];
+    id[1] = row_id.bits[1];
+    TRY(ghostty_render_state_row_get(vt->rows, GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY, dirty));
+    if (*dirty) {
+        bool clean = false;
+        TRY(ghostty_render_state_row_set(vt->rows, GHOSTTY_RENDER_STATE_ROW_OPT_DIRTY, &clean));
+    }
+    return GHOSTTY_SUCCESS;
+}
+
+GhosttyResult termera_vt_copy_row(Vt *vt, VtCell *output, size_t cols) {
+    GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+    TRY(ghostty_render_state_get(vt->render, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors));
+    TRY(ghostty_render_state_row_get(vt->rows, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &vt->cells));
+    size_t x = 0;
+    while (ghostty_render_state_row_cells_next(vt->cells)) {
+        if (x == cols) return GHOSTTY_OUT_OF_SPACE;
+        TRY(read_cell(vt->cells, &colors, &output[x++]));
+    }
+    return x == cols ? GHOSTTY_SUCCESS : GHOSTTY_INVALID_VALUE;
 }
 
 GhosttyResult termera_vt_frame(Vt *vt, VtCell *output, size_t capacity) {

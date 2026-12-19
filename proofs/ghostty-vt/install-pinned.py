@@ -41,7 +41,7 @@ def fetch(cache, base, artifact):
     return path
 
 
-def install(prep, prefix, ndk):
+def install(prep, prefix, ndk, android_arch="aarch64"):
     system, arch = platform.system(), platform.machine().lower()
     if system == "Windows" and (arch in {"amd64", "x86_64"}):
         archive = fetch(prep, GHOSTTY_RELEASE, WINDOWS)
@@ -72,7 +72,7 @@ def install(prep, prefix, ndk):
         ]
         env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(prep / "zig-cache"))
         if ndk is not None:
-            command.append("-Dtarget=aarch64-linux-android")
+            command.append(f"-Dtarget={android_arch}-linux-android")
             env["ANDROID_NDK_HOME"] = str(ndk.resolve(strict=True))
         subprocess.run(command, cwd=prep / "libghostty-vt-1.0.2", env=env, check=True, timeout=720)
         if ndk is not None:
@@ -89,11 +89,12 @@ def install(prep, prefix, ndk):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Install the pinned Ghostty VT proof library")
     parser.add_argument("prefix", type=Path, help="installation prefix for headers and libraries")
-    parser.add_argument("--android-ndk", type=Path, help="cross-build for Android ARM64 with this NDK")
+    parser.add_argument("--android-ndk", type=Path, help="cross-build for Android with this NDK")
+    parser.add_argument("--android-arch", choices=["aarch64", "x86_64"], default="aarch64")
     args = parser.parse_args()
     if args.android_ndk and platform.system() != "Linux":
         parser.error("--android-ndk requires a Linux build host")
     prefix = args.prefix.resolve()
     prep = prefix.with_name(prefix.name + "-sources")
     prep.mkdir(parents=True, exist_ok=True)
-    install(prep, prefix, args.android_ndk)
+    install(prep, prefix, args.android_ndk, args.android_arch)

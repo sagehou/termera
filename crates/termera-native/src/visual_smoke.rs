@@ -103,11 +103,41 @@ fn snapshot(
             return Err(format!("{name}: expected a dark Windows first launch").into());
         }
     }
+    if name.starts_with("05-settings-") {
+        // Read the button interior at the actual scale. A disabled primary
+        // button once painted dark accent text onto a dark panel.
+        let apply = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_ai_labels().apply.as_str(),
+        )
+        .next()
+        .ok_or("missing gateway action")?;
+        let pos = apply.absolute_position();
+        let size = apply.size();
+        let scale = window.window().scale_factor();
+        let bright = pixels
+            .as_slice()
+            .chunks_exact(pixels.width() as usize)
+            .skip(((pos.y + 5.0) * scale) as usize)
+            .take(((size.height - 10.0) * scale) as usize)
+            .flat_map(|row| {
+                row.iter()
+                    .skip(((pos.x + 6.0) * scale) as usize)
+                    .take(((size.width - 12.0) * scale) as usize)
+            })
+            .filter(|p| p.r >= 140 && p.g >= 140 && p.b >= 125)
+            .count();
+        if apply.accessible_enabled() != Some(false) || bright < 12 {
+            return Err(
+                format!("{name}: locked gateway action has {bright} readable pixels").into(),
+            );
+        }
+    }
     if require_terminal {
         let width = pixels.width() as usize;
         let height = pixels.height() as usize;
         let desktop = window.get_desktop_tools();
-        let rgb = if desktop { [29, 30, 28] } else { [8, 14, 19] };
+        let rgb = [29, 30, 28];
         let terminal_pixels = if desktop {
             // Sample the center of the active terminal, not an adjacent panel
             // that happens to share the workspace theme's graphite palette.
@@ -605,18 +635,121 @@ fn verify_workspace_host(window: &ShellWindow, expected: &str) -> Result<(), Box
     Ok(())
 }
 
+async fn open_gateway(window: &ShellWindow) -> Result<(), Box<dyn StdError>> {
+    window.invoke_open_settings();
+    settle().await?;
+    i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+        window,
+        window.get_ai_labels().gateway.as_str(),
+    )
+    .next()
+    .ok_or("missing Gateway settings action")?
+    .invoke_accessible_default_action();
+    settle().await?;
+    if window.get_settings_section() != 4 {
+        return Err("failed to open Gateway settings".into());
+    }
+    Ok(())
+}
+
 async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>> {
+    if let Ok(port) = std::env::var("TERMERA_VISUAL_AI_PORT") {
+        let port = port.parse::<NonZeroU16>()?;
+        open_gateway(window).await?;
+        for mode in [1, 2] {
+            window.invoke_gateway_request(
+                0,
+                mode,
+                "https://fixture.invalid/v1".into(),
+                "one, two".into(),
+                "fixture-value".into(),
+            );
+            settle().await?;
+            if window.get_gateway_mode() != mode
+                || window.get_ai_model_names() != "one, two"
+                || window.get_ai_config_status() != 1
+            {
+                return Err("temporary HTTPS gateway failed".into());
+            }
+            window.invoke_gateway_request(
+                0,
+                mode,
+                "http://127.0.0.1/v1".into(),
+                "three".into(),
+                "fixture-value".into(),
+            );
+            if window.get_ai_config_status() != -1
+                || window.get_ai_endpoint() != "https://fixture.invalid/v1"
+            {
+                return Err("credentialed HTTP changed the active gateway".into());
+            }
+        }
+        window.invoke_ai_configure(
+            format!("http://127.0.0.1:{port}/v1").into(),
+            "fixture-local".into(),
+        );
+        if window.get_ai_config_status() != 1 || window.get_ai_model_names() != "fixture-local" {
+            return Err("local model was not applied".into());
+        }
+        window.set_page(super::WINDOW_WORKSPACE);
+        settle().await?;
+    }
     window.invoke_ai_toggle();
     if window.get_ai_tabs().row_count() != 1 || !window.get_ai_target().contains("atlas-prod") {
         return Err("first native AI chat was not bound to the production SSH tab".into());
     }
     let first = window.get_ai_active();
     window.invoke_ai_edit("请核对生产连接状态 VERIFY-CHAT-A".into());
+    window.invoke_ai_capture();
+    if !window.get_ai_reviewing()
+        || !window
+            .get_ai_excerpt()
+            .contains("atlas-prod / SSH session A")
+    {
+        return Err("missing active SSH excerpt".into());
+    }
+    window.invoke_ai_trim("SSH session A".into());
     window.invoke_ai_send();
+    if window.get_ai_waiting() || !window.get_ai_reviewing() {
+        return Err("ordinary Send accepted an attachment".into());
+    }
+    window.invoke_tab_selected(1);
+    window.invoke_ai_share("SSH session A".into());
+    if window.get_ai_waiting() || !window.get_ai_reviewing() {
+        return Err("terminal selection moved to another session".into());
+    }
+    window.invoke_tab_selected(0);
+    window.invoke_ai_share("SSH session A".into());
+    if window.get_ai_reviewing() || !window.get_ai_excerpt().is_empty() {
+        return Err("one-shot excerpt retained after sending".into());
+    }
     wait_for_ai_reply(window, "CHAT-A-ONLY").await?;
+    let reply = window.get_ai_reply();
+    let original_pane = window.get_active_pane_id();
+    let stage = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+        window,
+        window.get_ai_labels().stage.as_str(),
+    )
+    .next()
+    .ok_or("missing terminal draft action")?;
+    stage.invoke_accessible_default_action();
+    if window.get_command_draft() != "printf DRAFT-ONLY" {
+        return Err("the suggestion did not enter the bound terminal draft".into());
+    }
+    window.set_command_draft("printf EDITED-ONLY".into());
+    window.invoke_command_edit(original_pane, window.get_command_draft());
+    window.invoke_ai_stage(1, reply.clone());
+    if window.get_command_draft() != "printf EDITED-ONLY" {
+        return Err("an existing terminal draft was overwritten".into());
+    }
     window.invoke_ai_edit("先保留这条草稿".into());
     window.invoke_tab_selected(1);
     verify_workspace_host(window, "atlas-staging")?;
+    window.invoke_ai_stage(1, reply);
+    window.invoke_command_discard(original_pane);
+    if !window.get_command_draft().is_empty() {
+        return Err("the production draft reached the staging session".into());
+    }
     if !window.get_ai_target().contains("atlas-prod") {
         return Err("switching the terminal silently rebound the existing AI chat".into());
     }
@@ -643,7 +776,42 @@ async fn verify_visual_ai(window: &ShellWindow) -> Result<(), Box<dyn StdError>>
     {
         return Err("returning to the first AI chat lost its target, draft, or reply".into());
     }
+    if window.get_command_draft() != "printf EDITED-ONLY"
+        || assert_output(window, "DRAFT-ONLY").is_ok()
+        || assert_output(window, "EDITED-ONLY").is_ok()
+    {
+        return Err("draft was lost or sent to the SSH echo fixture".into());
+    }
+    window.invoke_command_discard(original_pane);
+    if !window.get_command_draft().is_empty() {
+        return Err("draft not discarded".into());
+    }
     window.invoke_ai_edit("".into());
+    window.invoke_ai_new();
+    let temporary = window.get_ai_active();
+    window.invoke_ai_capture();
+    window.invoke_ai_edit("temporary draft".into());
+    window.invoke_tab_selected(1);
+    let token = window.get_ai_rebind_token();
+    if token.is_empty() || !window.get_ai_destination().contains("atlas-staging") {
+        return Err("no explicit SSH destination to review".into());
+    }
+    window.invoke_tab_selected(0);
+    window.invoke_ai_rebind(token.clone());
+    if window.get_ai_draft() != "temporary draft" || !window.get_ai_reviewing() {
+        return Err("stale rebind changed the selected conversation".into());
+    }
+    window.invoke_tab_selected(1);
+    window.invoke_ai_rebind(token);
+    if !window.get_ai_target().contains("atlas-staging")
+        || !window.get_ai_draft().is_empty()
+        || window.get_ai_reviewing()
+    {
+        return Err("rebinding retained the former target's context".into());
+    }
+    window.invoke_ai_close(temporary);
+    window.invoke_tab_selected(0);
+    window.invoke_ai_select(first);
     window.invoke_ai_toggle();
     Ok(())
 }
@@ -708,18 +876,16 @@ async fn capture_loopback(
     }
     verify_visual_ai(window).await?;
     let root = tempfile::tempdir()?;
+    std::fs::create_dir(root.path().join("archive"))?;
+    std::fs::write(root.path().join("archive/README.txt"), b"Existing file")?;
     std::fs::write(root.path().join("README.txt"), b"Disposable local file")?;
     std::fs::write(
         root.path().join("测试文件.txt"),
         b"Disposable local CJK filename",
     )?;
+    let mut updates = state.borrow().files.file_updates();
     super::files_view::mount(window, state, root.path().to_path_buf());
-    for _ in 0..50 {
-        if !window.get_files_busy() {
-            break;
-        }
-        settle().await?;
-    }
+    super::files_view::applied(&mut updates).await?;
     if !window
         .get_files_left_rows()
         .iter()
@@ -767,41 +933,197 @@ async fn capture_loopback(
         window.set_files_dock_open(true);
         state.borrow().render(window);
         settle().await?;
-        let file =
-            i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, "README.txt")
-                .next()
-                .ok_or("Files dock did not expose the mounted local file row")?;
-        let position = file.absolute_position();
-        let size = file.size();
-        if position.x < 900.0
-            || position.y < 40.0
-            || position.y >= 450.0
-            || size.height < 12.0
-            || position.y + size.height >= 900.0
-        {
-            return Err("Files dock row is outside the usable desktop viewport".into());
-        }
-        if name == "zh"
-            && i_slint_backend_testing::ElementHandle::find_by_accessible_label(
-                window,
-                "测试文件.txt",
-            )
-            .next()
-            .is_none()
-        {
-            return Err("Files dock did not expose the CJK fixture filename".into());
-        }
         snapshot(window, output, &format!("03-ssh-local-files-{name}"), true)?;
+        // Directory enumeration order differs by filesystem. Keep the first-row
+        // limit, then check every fixture against the actual list and dock.
+        let list = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_file_strings().entries.as_str(),
+        )
+        .next()
+        .ok_or("missing file list")?;
+        let multi = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_files_selection_text().multi_select.as_str(),
+        )
+        .next()
+        .ok_or("missing desktop multi-select")?;
+        if multi.size().width < 80.0 || multi.size().height < 32.0 {
+            return Err(format!("collapsed multi-select: {:?}", multi.size()).into());
+        }
+        let origin = list.absolute_position();
+        let bounds = list.size();
+        if origin.x < 900.0
+            || origin.y < 40.0
+            || origin.y >= 450.0
+            || origin.x + bounds.width > 1405.0
+            || origin.y + bounds.height >= 900.0
+        {
+            return Err(format!("Files dock list outside viewport: {origin:?} {bounds:?}").into());
+        }
+        for filename in ["archive", "README.txt", "测试文件.txt"] {
+            let file =
+                i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, filename)
+                    .next()
+                    .ok_or("missing mounted file row")?;
+            let position = file.absolute_position();
+            let size = file.size();
+            if position.x < origin.x - 1.0
+                || position.y < origin.y - 1.0
+                || size.height < 12.0
+                || size.width < 100.0
+                || position.y + size.height > origin.y + bounds.height + 1.0
+                || position.x + size.width > origin.x + bounds.width + 1.0
+            {
+                return Err(format!(
+                    "File {filename} outside list: {position:?} {size:?} in {origin:?} {bounds:?}"
+                )
+                .into());
+            }
+        }
         window.set_files_dock_open(false);
         window.set_transfer_dock_open(true);
         state.borrow().render(window);
         settle().await?;
         snapshot(window, output, &format!("04-ssh-transfers-{name}"), true)?;
         window.set_transfer_dock_open(false);
-        window.set_page(3);
+        window.set_files_dock_open(true);
+        if name == "zh" {
+            let archive = window
+                .get_files_right_rows()
+                .iter()
+                .position(|row| row.directory && row.name == "archive")
+                .ok_or("missing destination folder")?;
+            window.invoke_files_navigate(1, archive as i32);
+            super::files_view::applied(&mut updates).await?;
+        }
+        let readme = window
+            .get_files_left_rows()
+            .iter()
+            .position(|row| row.name == "README.txt")
+            .ok_or("missing source")?;
+        window.invoke_files_select(0, readme as i32);
+        window.invoke_files_copy(0);
+        super::files_view::applied(&mut updates).await?;
+        if !window.get_files_notice().contains("README (2).txt")
+            || !window.get_files_retry_available()
+            || std::fs::read(root.path().join("archive/README.txt"))? != b"Existing file"
+        {
+            return Err("transfer did not preserve the conflicting file".into());
+        }
+        settle().await?;
+        snapshot(window, output, &format!("07-ssh-conflict-{name}"), true)?;
+        window.set_files_dock_open(false);
+        window.set_transfer_dock_open(true);
         state.borrow().render(window);
         settle().await?;
+        let row = window
+            .get_transfer_rows()
+            .row_data(0)
+            .ok_or("missing interrupted transfer")?;
+        if !row.review || !row.path.contains("README.txt") {
+            return Err("the transfer dock lost its conflict".into());
+        }
+        let review = format!("{} {}", row.action, row.path);
+        let item =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, &review)
+                .next()
+                .ok_or("missing review action")?;
+        if item.size().height < 32.0 || item.absolute_position().y + item.size().height > 900.0 {
+            return Err("interrupted transfer action is clipped".into());
+        }
+        item.invoke_accessible_default_action();
+        settle().await?;
+        snapshot(window, output, &format!("09-transfer-review-{name}"), true)?;
+        window.set_transfer_dock_open(false);
+        window.set_files_dock_open(true);
+        state.borrow().render(window);
+        settle().await?;
+        let action = |label: &str| {
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, label).find(
+                |element| {
+                    let pos = element.absolute_position();
+                    let size = element.size();
+                    pos.x > 900.0
+                        && pos.y > origin.y
+                        && pos.x + size.width <= 1405.0
+                        && pos.y + size.height < 900.0
+                        && size.height >= 32.0
+                        && element.accessible_enabled() == Some(true)
+                },
+            )
+        };
+        action(window.get_files_retry_label().as_str()).ok_or("missing inline Keep both")?;
+        action(window.get_files_discard_partial_label().as_str())
+            .ok_or("missing inline Cancel")?
+            .invoke_accessible_default_action();
+        if window.get_files_retry_available()
+            || root.path().join("archive/README (2).txt").exists()
+            || std::fs::read(root.path().join("archive/README.txt"))? != b"Existing file"
+            || std::fs::read_dir(root.path().join("archive"))?.count() != 1
+        {
+            return Err("cancelling a file conflict started a copy".into());
+        }
+        window.set_files_dock_open(false);
+        open_gateway(window).await?;
+        if !window.get_ai_config_locked() {
+            return Err("gateway still editable with retained messages".into());
+        }
         snapshot(window, output, &format!("05-settings-{name}"), false)?;
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_text().terminal_settings.as_str(),
+        )
+        .next()
+        .ok_or("missing Terminal settings action")?
+        .invoke_accessible_default_action();
+        settle().await?;
+        if window.get_settings_section() != 3 {
+            return Err("failed to open Terminal settings".into());
+        }
+        snapshot(
+            window,
+            output,
+            &format!("08-settings-terminal-{name}"),
+            false,
+        )?;
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_transfer_settings_title().as_str(),
+        )
+        .next()
+        .ok_or("missing transfer settings")?
+        .invoke_accessible_default_action();
+        settle().await?;
+        if window.get_settings_section() != 6 {
+            return Err("failed to open transfer settings".into());
+        }
+        snapshot(
+            window,
+            output,
+            &format!("10-settings-transfers-{name}"),
+            false,
+        )?;
+        #[cfg(windows)]
+        {
+            window.set_page(2);
+            settle().await?;
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+                window,
+                window.get_text().monitor_start.as_str(),
+            )
+            .next()
+            .ok_or("missing activity monitor")?
+            .invoke_accessible_default_action();
+            super::monitor::wait_for_readings(window).await?;
+            settle().await?;
+            snapshot(window, output, &format!("11-monitor-{name}"), false)?;
+            window.set_page(1);
+            settle().await?;
+            if window.get_monitor_open() {
+                return Err("activity sampling did not stop".into());
+            }
+        }
     }
     Ok(())
 }

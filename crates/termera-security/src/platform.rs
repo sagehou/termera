@@ -8,7 +8,13 @@ use zeroize::Zeroize;
 
 use crate::{SecretBytes, SecretStore, account};
 
-pub struct OsVault(Arc<CredentialStore>);
+const PROFILE_SERVICE: &str = "com.sagehou.termera";
+const GATEWAY_SERVICE: &str = "com.sagehou.termera.ai";
+
+pub struct OsVault {
+    store: Arc<CredentialStore>,
+    service: &'static str,
+}
 
 impl OsVault {
     /// Open the current user's native credential store.
@@ -21,12 +27,24 @@ impl OsVault {
         let store = apple_native_keyring_store::keychain::Store::new();
         #[cfg(target_os = "windows")]
         let store = windows_native_keyring_store::Store::new();
-        Ok(Self(store.map_err(keyring_error)?))
+        Ok(Self {
+            store: store.map_err(keyring_error)?,
+            service: PROFILE_SERVICE,
+        })
+    }
+
+    /// Model credentials live outside the account namespace used by SSH,
+    /// file and database profiles, even if their numeric references coincide.
+    pub fn model_gateway() -> Result<Self, Error> {
+        Ok(Self {
+            service: GATEWAY_SERVICE,
+            ..Self::open()?
+        })
     }
 
     fn entry(&self, owner: Owner, reference: SecretRef) -> Result<Entry, Error> {
-        self.0
-            .build("com.sagehou.termera", &account(owner, reference), None)
+        self.store
+            .build(self.service, &account(owner, reference), None)
             .map_err(keyring_error)
     }
 }
@@ -67,4 +85,10 @@ fn keyring_error(error: keyring_core::Error) -> Error {
         }
         _ => Error::Unavailable,
     }
+}
+
+#[test]
+fn gateway_credentials_do_not_reuse_existing_profile_targets() {
+    assert_eq!(PROFILE_SERVICE, "com.sagehou.termera");
+    assert_ne!(GATEWAY_SERVICE, PROFILE_SERVICE);
 }

@@ -4,6 +4,14 @@
 
 The crate depends on `termera-domain` for `Owner`, identifiers and stable errors, and on Tokio, reqwest with rustls, `serde_json` and `webpki-roots`. It does not depend on Slint, Svelte, a terminal engine, or a database driver. Executors for terminal, database, file and host tools are supplied by the clients that own those capabilities.
 
+## Desktop gateway
+
+[Desktop chat](NATIVE_SHELL.md#desktop-ai-chat) uses the streaming provider below. The desktop adapter buffers a whole turn before displaying it. A failed, cancelled, incomplete or tool-bearing reply cannot enter history. It checks the active key in both directions as well as common sensitive patterns. This cannot detect every encoding or unrelated secret.
+
+A user may explicitly save a single HTTPS configuration in Windows Credential Manager, macOS Keychain or Linux Secret Service. The adapter uses the separate com.sagehou.termera.ai service and one account per tenant and user. Each record binds the credential to the protocol, validated endpoint and complete model list. Only a fresh key can be applied with an edited destination. No fallback file is written when the service is unavailable. Access runs on a blocking worker with editing and sending disabled. The desktop chat has no tool executor or implicit terminal context. Web and Android do not consume desktop credentials.
+
+An explicit terminal excerpt uses ContextItem::terminal_selection and the default credential-denying policy on a separate copy of the outgoing conversation. The active SSH session must match both at capture and at send. The stored chat excludes the attachment and a retry requires fresh selection. The provider can repeat content in its answer. [Review and limits](NATIVE_SHELL.md#desktop-ai-chat)
+
 ## Provider contract
 
 | Item | Rule |
@@ -93,13 +101,13 @@ Dispatch order is fixed:
 
 A run starts with a registered provider and an installed Skill, appends the user message, spawns the bounded agent loop and reports text, approval requests, usage and the final answer through a per-run event sequence. An approval is answered with `Assistant::decide`; a cancellation with `Assistant::cancel_run`. `register_mcp` initializes a client, registers its namespaced tools with the owner's registry and keeps the client for revocation. `register_tool` is the executor boundary: the native or Web embedding supplies the terminal, database, file, container or host executor it owns.
 
-The Web service reads `TERMERA_AI_PROVIDER` (`openai` or `anthropic`), `TERMERA_AI_ENDPOINT`, `TERMERA_AI_MODEL` and `TERMERA_AI_CREDENTIAL_FILE` at startup and registers the provider for every authenticated principal. The credential never comes from a browser request. When the variables are absent, the assistant is text-only until the embedding registers a provider, executor or MCP client.
+The Web service reads `TERMERA_AI_PROVIDER` (`openai` or `anthropic`), `TERMERA_AI_ENDPOINT`, `TERMERA_AI_MODEL` and `TERMERA_AI_CREDENTIAL_FILE` at startup and registers the provider for every authenticated principal. For multiple models, replace TERMERA_AI_MODEL with TERMERA_AI_MODELS, a comma-separated list of 1–16 unique IDs in display order. All models share the same protocol, URL and operator-mounted credential file. Setting both variables fails startup. The first model is the default. Browsers receive model names only. Without a configured provider, opening a bound chat returns unsupported.
 
 ### Web SSH chat
 
 The right-side AI workspace creates separate, temporary chats. Pick a live SSH session explicitly. The default selection follows the active terminal only when starting a new chat. Existing chats keep their own draft and history. Matching host names or connection profiles never retarget a chat. The browser does not persist chats, read terminal output, send input, render provider HTML or replay a failed turn. Only submit text appropriate for the configured provider. A stopped run may already have reached that provider.
 
-Under `/api/v1/sessions/{instance-prefixed-id}/assistant`, all requests require the usual bearer authentication. POST `/conversations` returns the conversation ID and configured model name, or `unsupported` without a default provider. POST `/runs` accepts only `conversation` and `text`. GET `/runs/{run}?after={cursor}` and POST `/runs/{run}/cancel` use the existing run contract. These routes require the same owner, attached terminal lease and active session state sequence; the unbound routes cannot operate on a bound run. A fresh tool registry is empty even if other agents have executors. DELETE `/conversations/{id}` closes the chat and cancels its runs. Closing the SSH lease also reclaims its chats. The same per-owner run budget and 10-minute cache apply; a closed conversation's cached events are no longer accessible.
+Under `/api/v1/sessions/{instance-prefixed-id}/assistant`, all requests require the usual bearer authentication. POST `/conversations` returns the conversation ID, default model and ordered models array, or `unsupported` without a default provider. POST `/runs` accepts a conversation ID, text up to 8,192 characters and an optional model ID from the authenticated owner’s server list. The client cannot override the provider, URL or credentials. Partial event snapshots contain complete lines to avoid splitting credential checks across deltas. The final event carries the complete reply. A failed bound request leaves conversation history unchanged. GET `/runs/{run}?after={cursor}` and POST `/runs/{run}/cancel` use the existing run contract. These routes require the same owner, attached terminal lease and active session state sequence; the unbound routes cannot operate on a bound run. A fresh tool registry is empty even if other agents have executors. DELETE `/conversations/{id}` closes the chat and cancels its runs. Closing the SSH lease also reclaims its chats. The same per-owner run budget and 10-minute cache apply; a closed conversation's cached events are no longer accessible.
 
 ## Agent loop
 
@@ -165,3 +173,5 @@ python3 -B -m unittest discover -s tools -p 'test_*.py'
 ```
 
 `.github/workflows/ai.yml` runs the AI suite on Linux, Windows and macOS and re-runs the dependency-boundary check. `.github/workflows/ci.yml` runs the workspace suite, including the `termera-server` assistant tests, and `.github/workflows/web-service.yml` builds the server with `web-proof` and `web-service`. Acceptance evidence is attached to the draft pull request for #16.
+
+The [desktop draft action](NATIVE_SHELL.md#desktop-ai-chat) checks the selected conversation, assistant message and current live SSH session before staging a single-line suggestion. The editor can copy a draft explicitly. It has no terminal write capability or model context attachment.

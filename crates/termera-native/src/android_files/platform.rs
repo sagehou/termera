@@ -30,9 +30,26 @@ static NEXT_REQUEST: AtomicI64 = AtomicI64::new(1);
 static PICK: Mutex<Option<PendingPick>> = Mutex::new(None);
 struct JavaObject(Global<JObject<'static>>);
 
-struct ReadJob<T> {
+struct ProviderJob<T> {
     task: JoinHandle<Result<T, Error>>,
     cancel: Arc<JavaObject>,
+}
+
+// An outer request deadline can drop finish_job while Java is still in a
+// provider call. Signal it on that exit path too. The worker keeps its slot.
+struct PendingSignal(Option<Arc<JavaObject>>);
+
+impl Drop for PendingSignal {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.0.take() {
+            tokio::task::spawn_blocking(move || {
+                let _ = attach(|env| {
+                    env.call_method(&cancel.0, jni_str!("cancel"), jni_sig!("()V"), &[])?
+                        .v()
+                });
+            });
+        }
+    }
 }
 
 struct PendingPick {
@@ -143,7 +160,7 @@ impl Platform {
         parent: Option<String>,
         offset: i32,
     ) -> Result<Page, Error> {
-        let job = self.start_read(move |env, activity, cancel| {
+        let job = self.start_job(move |env, activity, cancel| {
                 let tree = env.new_string(tree)?;
                 let parent = parent
                     .map(|parent| env.new_string(parent))
@@ -175,41 +192,85 @@ impl Platform {
                     })
                     .collect()
             })?;
-        let fields = self.finish_read(job).await?;
+        let fields = self.finish_job(job, &self.shutdown).await?;
         Page::decode(offset, &fields)
     }
 
     pub(super) async fn preview(&self, tree: String, document: String) -> Result<Vec<u8>, Error> {
-        let job = self.start_read(move |env, activity, cancel| {
+        self.read_document(tree, document, MAX_PREVIEW, &self.shutdown)
+            .await
+    }
+
+    pub(super) async fn read_document(
+        &self,
+        tree: String,
+        document: String,
+        limit: usize,
+        stop: &CancellationToken,
+    ) -> Result<Vec<u8>, Error> {
+        let job = self.start_job(move |env, activity, cancel| {
             let tree = env.new_string(tree)?;
             let document = env.new_string(document)?;
             let bytes = env
                 .call_method(
                     &activity.0,
-                    jni_str!("readPreview"),
+                    jni_str!("readDocument"),
                     jni_sig!(
-                        "(Ljava/lang/String;Ljava/lang/String;Landroid/os/CancellationSignal;)[B"
+                        "(Ljava/lang/String;Ljava/lang/String;ILandroid/os/CancellationSignal;)[B"
                     ),
                     &[
                         JValue::Object(tree.as_ref()),
                         JValue::Object(document.as_ref()),
+                        JValue::Int((limit + 1) as i32),
                         JValue::Object(cancel.0.as_ref()),
                     ],
                 )?
                 .l()?;
             let array = JByteArray::cast_local(env, bytes)?;
-            if array.len(env)? > MAX_PREVIEW + 1 {
-                return Ok(vec![0; MAX_PREVIEW + 1]);
+            if array.len(env)? > limit + 1 {
+                return Ok(vec![0; limit + 1]);
             }
             env.convert_byte_array(&array)
         })?;
-        self.finish_read(job).await
+        self.finish_job(job, stop).await
     }
 
-    fn start_read<T: Send + 'static>(
+    pub(super) async fn save_download(
+        &self,
+        tree: String,
+        parent: Option<String>,
+        name: String,
+        data: Vec<u8>,
+        stop: &CancellationToken,
+    ) -> Result<(), Error> {
+        let job = self.start_job(move |env, activity, cancel| {
+            let tree = env.new_string(tree)?;
+            let parent = parent
+                .map(|id| env.new_string(id))
+                .transpose()?
+                .unwrap_or_default();
+            let name = env.new_string(name)?;
+            let bytes = env.byte_array_from_slice(&data)?;
+            env.call_method(
+                &activity.0,
+                jni_str!("saveDownload"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLandroid/os/CancellationSignal;)V"),
+                &[
+                    JValue::Object(tree.as_ref()),
+                    JValue::Object(parent.as_ref()),
+                    JValue::Object(name.as_ref()),
+                    JValue::Object(bytes.as_ref()),
+                    JValue::Object(cancel.0.as_ref()),
+                ],
+            )?.v()
+        })?;
+        self.finish_job(job, stop).await
+    }
+
+    fn start_job<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Env<'_>, &JavaObject, &JavaObject) -> JniResult<T> + Send + 'static,
-    ) -> Result<ReadJob<T>, Error> {
+    ) -> Result<ProviderJob<T>, Error> {
         if self.shutdown.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -232,28 +293,55 @@ impl Platform {
             let _permit = permit;
             attach(|env| work(env, &activity, &signal))
         });
-        Ok(ReadJob { task, cancel })
+        Ok(ProviderJob { task, cancel })
     }
 
-    async fn finish_read<T>(&self, ReadJob { task, cancel }: ReadJob<T>) -> Result<T, Error> {
-        let error = tokio::select! {
-            result = task => return result.map_err(|_| Error::Internal)?,
-            _ = self.shutdown.cancelled() => Error::Cancelled,
-            _ = tokio::time::sleep(PROVIDER_TIMEOUT) => Error::DeadlineExceeded,
-        };
-        // A slow provider may ignore cancellation. The original worker keeps its slot.
-        tokio::task::spawn_blocking(move || {
-            let _ = attach(|env| {
-                env.call_method(&cancel.0, jni_str!("cancel"), jni_sig!("()V"), &[])?
-                    .v()
-            });
-        });
-        Err(error)
+    async fn finish_job<T>(
+        &self,
+        ProviderJob { task, cancel }: ProviderJob<T>,
+        stop: &CancellationToken,
+    ) -> Result<T, Error> {
+        let mut signal = PendingSignal(Some(cancel));
+        tokio::select! {
+            biased;
+            result = task => {
+                signal.0 = None;
+                result.map_err(|_| Error::Internal)?
+            }
+            _ = self.shutdown.cancelled() => Err(Error::Cancelled),
+            _ = stop.cancelled() => Err(Error::Cancelled),
+            _ = tokio::time::sleep(PROVIDER_TIMEOUT) => Err(Error::DeadlineExceeded),
+        }
     }
 }
 
 #[cfg(feature = "android-files-smoke")]
 impl Platform {
+    #[cfg(feature = "terminal")]
+    pub(super) fn smoke_pin(&self, name: &str) -> Option<String> {
+        attach(|env| {
+            let intent = env
+                .call_method(
+                    &self.activity.0,
+                    jni_str!("getIntent"),
+                    jni_sig!("()Landroid/content/Intent;"),
+                    &[],
+                )?
+                .l()?;
+            let extra = env.new_string(name)?;
+            let pin = env
+                .call_method(
+                    intent,
+                    jni_str!("getStringExtra"),
+                    jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                    &[JValue::Object(extra.as_ref())],
+                )?
+                .l()?;
+            JString::cast_local(env, pin)?.try_to_string(env)
+        })
+        .ok()
+    }
+
     pub(super) fn smoke_requested(&self) -> bool {
         attach(|env| {
             let intent = env

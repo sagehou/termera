@@ -408,6 +408,42 @@ mod tests {
         }
     }
 
+    // ConPTY can render the startup banner and clear the screen long before
+    // the stock Windows shell is ready. Only the fixture assumes its default
+    // prompt. Production input has no dependency on a prompt format.
+    fn fixture_prompt(kind: LocalShellKind, frame: &termera_terminal::Viewport) -> bool {
+        if kind.resolved() == LocalShellKind::Bash {
+            return frame.rows.iter().any(|row| !row.glyphs.is_empty());
+        }
+        frame
+            .rows
+            .get(usize::from(frame.state.cursor_y))
+            .is_some_and(|row| {
+                row.glyphs
+                    .iter()
+                    .rev()
+                    .find(|glyph| !glyph.text.trim().is_empty())
+                    .is_some_and(|glyph| glyph.text == ">")
+            })
+    }
+
+    #[test]
+    fn windows_banner_does_not_start_the_input_probe() {
+        let now = std::time::Instant::now();
+        let mut screen = termera_terminal::Screen::new(80, 24, Default::default()).unwrap();
+        screen.ingest(b"Windows PowerShell\r\n", now).unwrap();
+        let banner = screen.viewport(now).unwrap().unwrap();
+        assert!(!fixture_prompt(LocalShellKind::PowerShell, &banner));
+        screen.ingest(b"PS C:\\work> ", now).unwrap();
+        let shell = screen.viewport(now).unwrap().unwrap();
+        assert!(fixture_prompt(LocalShellKind::PowerShell, &shell));
+        screen.ingest(b"\r\nC:\\work>", now).unwrap();
+        assert!(fixture_prompt(
+            LocalShellKind::Cmd,
+            &screen.viewport(now).unwrap().unwrap()
+        ));
+    }
+
     #[tokio::test]
     async fn a_local_shell_runs_a_real_pty_that_answers_input() {
         for kind in [LocalShellKind::Default, LocalShellKind::Cmd] {
@@ -466,36 +502,44 @@ mod tests {
             LocalShellKind::Cmd => ("set /a 82123+4567\r", "86690"),
             _ => ("echo $((77123+4567))\r", "81690"),
         };
-        // A fresh interactive shell prints a prompt before it reads a line, so
-        // wait for the first frame instead of racing the startup banner.
-        let first =
-            tokio::time::timeout(std::time::Duration::from_secs(30), frames.changed()).await;
+        // wait_for also checks a prompt published before attach().
+        let first = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            frames.wait_for(|frame| {
+                frame
+                    .as_ref()
+                    .is_some_and(|frame| fixture_prompt(kind, frame))
+            }),
+        )
+        .await;
         assert!(
-            first.is_ok(),
-            "the local PTY never produced any output within 30s"
+            matches!(first, Ok(Ok(_))),
+            "{kind:?} did not produce a prompt"
         );
+        drop(first);
         manager
             .send_input(owner(1), started.id, command.as_bytes())
             .unwrap();
-        let mut ready = false;
-        for _ in 0..200 {
-            let observed = frames.borrow_and_update().clone();
-            if observed.is_some_and(|frame| {
-                frame.rows.iter().any(|row| {
-                    row.glyphs
-                        .iter()
-                        .map(|glyph| glyph.text.as_str())
-                        .collect::<String>()
-                        .contains(marker)
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            frames.wait_for(|frame| {
+                frame.as_ref().is_some_and(|frame| {
+                    frame.rows.iter().any(|row| {
+                        row.glyphs
+                            .iter()
+                            .map(|glyph| glyph.text.as_str())
+                            .collect::<String>()
+                            .contains(marker)
+                    })
                 })
-            }) {
-                ready = true;
-                break;
-            }
-            let _ =
-                tokio::time::timeout(std::time::Duration::from_millis(100), frames.changed()).await;
-        }
-        assert!(ready, "the local PTY never returned the calculated value");
+            }),
+        )
+        .await;
+        assert!(
+            matches!(result, Ok(Ok(_))),
+            "{kind:?} never returned the calculated value"
+        );
+        drop(result);
         manager.close(owner(1), started.id).await.unwrap();
     }
 }

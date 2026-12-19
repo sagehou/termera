@@ -28,6 +28,44 @@ fn lookup(
     .map_err(database_error)
 }
 
+impl SqliteStore {
+    /// Snapshot of this owner's pinned endpoints only, including keys for
+    /// removed profiles. The same hard limit applies when admitting new pins.
+    pub async fn trusted_hosts(
+        &self,
+        request: RequestContext<'_>,
+    ) -> Result<Vec<(SshEndpoint, SshFingerprint)>, Error> {
+        self.read(request, |db, owner| {
+            let mut statement = db
+                .prepare(
+                    "SELECT host, port, fingerprint FROM ssh_host_keys
+                 WHERE tenant = ?1 AND user = ?2 ORDER BY host, port LIMIT ?3",
+                )
+                .map_err(database_error)?;
+            let mut rows = statement
+                .query(params![
+                    owner.tenant_id.to_string(),
+                    owner.user_id.to_string(),
+                    MAX_HOST_KEYS
+                ])
+                .map_err(database_error)?;
+            let mut keys = Vec::new();
+            while let Some(row) = rows.next().map_err(database_error)? {
+                let host: String = row.get(0).map_err(database_error)?;
+                let port = std::num::NonZeroU16::new(row.get(1).map_err(database_error)?)
+                    .ok_or(Error::InvalidInput)?;
+                let endpoint = SshEndpoint::new(&host, port)?;
+                if endpoint.host() != host {
+                    return Err(Error::InvalidInput);
+                }
+                keys.push((endpoint, row.get(2).map_err(database_error)?));
+            }
+            Ok(keys)
+        })
+        .await
+    }
+}
+
 impl HostKeyStore for SqliteStore {
     fn trusted_host_key<'a>(
         &'a self,

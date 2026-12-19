@@ -12,7 +12,7 @@ For P24H rehearse a stopped backup of state and principals with the original pas
 
 Each account starts with operator-approved SSH destinations. In Connections, create a personal profile by choosing a destination and entering a name. Editing can change the name or select another approved account. Deleting the personal profile leaves the original and its vault entry intact. Operators provision or rotate secrets offline. A mismatched fingerprint blocks connection. [Feature matrix](FEATURE_PARITY.md)
 
-The service uses xterm.js for VT rendering, keyboard input, IME, selection and paste. Fit reports geometry to the SSH PTY. The interactive view retains 1,500 scrollback lines and rejects OSC 52 clipboard requests. Search uses bounded text history. A disconnected tab can reconnect during the server grace period. After a reload authenticate again and choose Reattach. Detached output can be lost. Input is never replayed. Only instance and profile identifiers are saved per account in session storage. With this metadata available, a different service instance marks the previous sessions ended. Open a new terminal explicitly.
+The service uses xterm.js for VT rendering, keyboard input, IME, selection and paste. Fit reports geometry to the SSH PTY. The interactive view retains up to 1,500 scrollback lines and rejects OSC 52 clipboard requests. Search uses bounded text history. A disconnected tab can reconnect during the server grace period. After a reload authenticate again and choose Reattach. Detached output can be lost. Input is never replayed. Only instance and profile identifiers are saved per account in session storage. With this metadata available, a different service instance marks the previous sessions ended. Open a new terminal explicitly.
 
 Files opens [SFTP](FILES.md#docker-web-sftp) on the selected account. The SSH server enforces remote filesystem permissions. For independent user data, give users distinct restricted remote accounts. Browser permissions cannot isolate two shells sharing the same Unix account.
 
@@ -38,6 +38,16 @@ termera-web provision-ssh /path/to/ssh-profile.json
 ```
 
 The manifest takes `tenant_id`, `user_id`, `id`, `name`, `host`, `port`, `username` and `fingerprint`. The ID has the same representation as the tenant and user IDs. Supply the host's verified OpenSSH `SHA256:…` fingerprint for that exact endpoint. Provisioning accepts a new profile ID and rejects a conflicting endpoint fingerprint. The secret is read to EOF as UTF-8. The SQLite profile only contains a credential reference. Keep target hosts and credentials under deployment operator control. [SSH trust model](SSH.md) · [Encrypted persistence](PERSISTENCE.md)
+
+## Workspace controls
+
+To enable the AI dock, set TERMERA_AI_PROVIDER to openai or anthropic, TERMERA_AI_ENDPOINT to a trusted HTTPS base URL, TERMERA_AI_MODELS to the allowed comma-separated model IDs and TERMERA_AI_CREDENTIAL_FILE to a read-only secret mount. A single TERMERA_AI_MODEL remains supported in place of the list. Each conversation can select its own model. A change takes effect on the next explicit Send. The provider receives that conversation’s prior messages. See [Web SSH chat](AI.md#web-ssh-chat).
+
+The wide desktop workspace has a searchable host list and a shared Files, Transfers and AI panel. Search authorized names, accounts, hosts or ports. Each host action opens a new SSH instance. A chat's target button returns to its bound terminal without sending input or changing the binding. A completed response with exactly one single-line shell block can be inserted into that terminal's empty input for review. Select the bound session first. The control only changes the editable draft. It never submits a command, runs a tool or reads terminal output. The user still controls submission. Drag the separator, use Left/Right in 16 px steps, or use Home/End for 292/510 px. Double-click restores 356 px. Narrow touch layouts keep the single-surface switcher.
+
+Preview a terminal palette, cursor shape and font size in Settings. Changes apply across this browser profile to open and new terminal views. They do not change the SSH account or the interface theme.
+
+Filter or sort the current remote directory without another SSH request. Host and file lists mount at most 32 entries per page in the sidebar and dock. After a duplicate upload, **Keep both** submits the same file to a different name in the original folder on that profile. Publication remains create-only, including when another writer takes the proposed name. The operator can cancel the pending choice. This does not add overwrite permission.
 
 ## Run behind a TLS proxy
 

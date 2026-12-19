@@ -24,6 +24,12 @@ The [benchmark procedure](evidence/m0/benchmarks/README.md) pins the reference b
 For comparative claims, run the same published uniTerm release/build and the Termera candidate on the same physical machine, OS image, display scale, power profile, and workload. Record the exact commit, dependency versions, build profile, and benchmark script.
 
 Select applicable scenarios for each shipped workload. Keep synthetic stress separate from supported concurrency. Measure the browser and server separately under the documented Web session limits. macOS and Linux desktop samples are optional compatibility evidence.
+For the additional Windows x64 desktop comparison use [Motty v0.4.93](https://github.com/t8y2/motty/releases/tag/v0.4.93), portable archive `motty-0.4.93-windows-amd64.zip`, SHA-256 `fcc6e037080ba63cab6c6d3880c780d5027b39738928e7ebb96cfae1df7157b8` from upstream release metadata. Keep uniTerm as a separate reference. Match grid, scrollback, font, SSH fixture and visible panes. Record private bytes, working set, CPU, GPU, input-to-paint latency and throughput separately. Compare sparse prompt edits and continuous scrolling as distinct workloads. Use at least five independent runs per build and metric with `scripts/benchmarks/compare_runs.py`. A renderer unit test cannot establish application performance. Physical comparisons are outstanding.
+
+On manual test builds and same-repository draft PRs affecting the packaging workflow, a disposable Windows 2025 runner verifies both portable archives before launching each five times. The order alternates. Each process gets fresh data directories, a visible default window and five seconds to settle. The sampler records six process-tree observations a second apart. The artifact `windows-startup-samples` includes CSVs, window dimensions, digests and a comparison of the five per-launch medians. Incomplete CPU or GPU counters stay unreported. Default windows may differ in size and content. This diagnostic covers initial resource use only. The matched terminal workloads, sustained idle and device acceptance remain separate.
+
+The native workflow records five alternating full and incremental VT runs per workload. Each run feeds 64 updates to a fresh 120×40 display and builds viewports from the pinned engine. Compare the raw microsecond totals for prompt edits and scrolling separately. The samples run in the Rust test profile and exclude transport, Slint, GPU and display latency. The renderer tests also compare every incremental frame against a second independently fed terminal across styles, alternate screens, scrolling and reflow.
+
 1. Cold start and warm start.
 2. Warm idle after fonts, shaders, and caches settle.
 3. One, 10, and 30 active terminal sessions.
@@ -49,6 +55,10 @@ Platform measurement notes:
 - Android: app PSS, startup, thermal behavior, and background/foreground lifecycle. Use [`sample_android.py`](../scripts/benchmarks/sample_android.py) and `am start -W`.
 
 Never compare one app's main process against another app's full process tree. Do not hide helper processes, GPU allocations, or caches to make results look better.
+
+The Windows native terminal smoke logs elapsed microseconds for 64 alternating 120×40 Slint model updates with a one-row prompt change. It asserts 39 retained glyph models and compares text with a full rebuild. This diagnostic uses a debug build and excludes parsing, transport, drawing and GPU presentation. Only reuse and correctness are pass conditions.
+
+The Windows visual job checks the packaged executable with a disposable clean profile. After a five-second delay it takes six startup samples with the Windows sampler outside the process tree. The `windows-native-views` artifact includes `startup-tree.csv`, the EXE digest in `manifest.txt` and `review.html`. Extract the artifact before opening the review. It pairs local synthetic views with the four approved images loaded from the pinned public #94 commit on GitHub. This short hosted diagnostic cannot establish steady-state memory or parity.
 
 ## Automated regression suite
 
