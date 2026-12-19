@@ -206,6 +206,22 @@ pub(super) async fn smoke(window: &ShellWindow) -> Result<(), Box<dyn std::error
     let before = window.get_page();
     window.set_page(2);
     window.invoke_monitor_change(true);
+    wait_for_readings(window).await?;
+    window.set_page(if before == 2 { 0 } else { before });
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_millis(100), move || {
+        let _ = tx.send(());
+    });
+    rx.await?;
+    assert!(!window.get_monitor_open());
+    assert_eq!(window.get_memory_value(), "—");
+    window.set_page(before);
+    Ok(())
+}
+
+pub(super) async fn wait_for_readings(
+    window: &ShellWindow,
+) -> Result<(), Box<dyn std::error::Error>> {
     let deadline = Instant::now() + Duration::from_secs(10);
     while window.get_cpu_value() == "—" {
         if window.get_monitor_error() != 0 || Instant::now() >= deadline {
@@ -219,15 +235,6 @@ pub(super) async fn smoke(window: &ShellWindow) -> Result<(), Box<dyn std::error
     }
     assert!(window.get_cpu_value().ends_with('%'));
     assert!(window.get_memory_value().ends_with("GiB"));
-    window.set_page(if before == 2 { 0 } else { before });
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    slint::Timer::single_shot(Duration::from_millis(100), move || {
-        let _ = tx.send(());
-    });
-    rx.await?;
-    assert!(!window.get_monitor_open());
-    assert_eq!(window.get_memory_value(), "—");
-    window.set_page(before);
     Ok(())
 }
 

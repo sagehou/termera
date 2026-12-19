@@ -39,3 +39,6 @@ class EvidenceTests(unittest.TestCase):
         self.assertIn("workspace-desktop.png", html)
         self.assertIn("150/07-ssh-conflict-zh.png", html)
         self.assertIn("100/08-settings-terminal-en.png", html)
+        self.assertIn("100/09-transfer-review-zh.png", html)
+        self.assertIn("150/10-settings-transfers-en.png", html)
+        self.assertIn("150/11-monitor-zh.png", html)

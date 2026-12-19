@@ -2,9 +2,37 @@
 
 [Milestone](https://github.com/sagehou/termera/milestone/1) · [Delivery tracker #79](https://github.com/sagehou/termera/issues/79) · [Execution order](../../EXECUTION_ORDER.md) · [Scope](../../PLATFORM_CAPABILITIES.md) · [Acceptance](../../QUALITY.md) · [Release](../../RELEASE.md)
 
+## Hosted resource measurements
+
+[Windows job](https://github.com/sagehou/termera/actions/runs/50493348317/job/155805223741) · [Raw CSV and JSON](https://github.com/sagehou/termera/actions/runs/50493348317/artifacts/17313165536)
+
+On Windows Server 2025 at 96 dpi, the same worker alternated fresh portable launches of Termera 2d3bafd and Motty v0.4.93. Each launch settled for five seconds before six process-tree samples at one-second intervals. The table gives medians of five launch medians. The clients opened at their own default sizes, with empty profiles and no SSH connection.
+
+| Client | Client pixels | Private bytes | Working set bytes | Idle CPU cores |
+|---|---|---:|---:|---:|
+| Termera | 1120 × 740 | 10,440,704 | 37,150,720 | 0 |
+| Motty | 1024 × 720 | 105,635,840 | 104,955,904 | 0 |
+
+The sampling interval did not resolve an idle CPU difference. The GPU comparison is unavailable because the host returned no Termera GPU samples. Matched device, startup latency, active SSH, scrolling, file transfer, power and long-run measurements remain open.
+
+### Viewport diagnostics
+
+At 2d3bafd each hosted debug run compared five alternating pairs of 64 frames at 120 × 40. These are median elapsed microseconds for all 64 VT updates, excluding Slint and transport. In each pair the final frames matched.
+
+| Host | Prompt full | Prompt incremental | Scroll full | Scroll incremental |
+|---|---:|---:|---:|---:|
+| [Windows](https://github.com/sagehou/termera/actions/runs/50493348306/job/155800673587) | 42,621 | 2,010 | 39,260 | 34,557 |
+| [Linux](https://github.com/sagehou/termera/actions/runs/50493348306/job/155800673568) | 47,078 | 2,946 | 47,714 | 49,616 |
+
+The Linux scrolling median increased and the sample ranges overlap. The follow-up in 26064ee checks all displayed cell data before reusing a moved row, and measures Slint model reuse separately. The earlier figures exclude that change.
+
 ## Windows monitoring checks
 
-The Windows operations test samples real local counters and verifies caching and watch release. The terminal build's smoke path requests two readings in Activity, leaves the page and checks that the monitor and its values are cleared. Synthetic tests cover counter reset, interface churn, overflow of the history window and CPU baselines. Installed Windows acceptance and permission-denial evidence remain outstanding.
+At 3cc39fc the [Windows operations tests](https://github.com/sagehou/termera/actions/runs/50494764545/job/155804996277) passed. The Windows operations test samples real local counters and verifies caching and watch release. The terminal build's smoke path requests two readings in Activity, leaves the page and checks that the monitor and its values are cleared. Synthetic tests cover counter reset, interface churn, overflow of the history window and CPU baselines. Installed Windows acceptance and permission-denial evidence remain outstanding.
+
+## Workspace and mobile checks
+
+At a935f76 the [terminal runtime](https://github.com/sagehou/termera/actions/runs/50494148289/job/155803111268) passed 76 native tests and both Xvfb probes, including session-bound AI drafts, trust review and keyboard resize. At f1869dd the [emulator](https://github.com/sagehou/termera/actions/runs/50493729320/job/155801832791) passed the expanded recovery and SAF/SFTP checks. Windows capture requests include the interrupted job, transfer settings and local Activity pages at both scales and in both languages.
 
 ## Android candidate checks
 

@@ -62,7 +62,9 @@ nav { display: flex; flex-wrap: wrap; gap: 1.25rem } code { overflow-wrap: anywh
             folder = f"{scale}/"
             html.append(f'<h2>{lang} · {scale}%</h2><nav>')
             for label, view in (("Clean start", "01-clean"), ("SSH", "02-ssh"),
-                                ("Transfers", "04-ssh-transfers"), ("Terminal settings", "08-settings-terminal")):
+                                ("Transfers", "04-ssh-transfers"), ("Terminal settings", "08-settings-terminal"),
+                                ("Transfer review", "09-transfer-review"),
+                                ("Transfer settings", "10-settings-transfers"), ("Activity", "11-monitor")):
                 html.append(f'<a href="{folder}{view}-{lang}.png">{label}</a>')
             html.append('</nav>')
             for title, reference, actual in PAIRS:

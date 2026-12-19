@@ -35,6 +35,7 @@ use slint::{ComponentHandle, SharedString};
 use termera_files::{LocalFiles, LocalTransfer};
 use termera_i18n::FluentArgs;
 use termera_protocols::ssh::SftpUpload;
+use termera_storage::TransferPreferences;
 use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
@@ -72,6 +73,7 @@ pub(super) struct Browser {
     pending_copies: VecDeque<CopyJob>,
     interrupted: VecDeque<(CopyJob, Error)>,
     next_ticket: i32,
+    preferences: TransferPreferences,
     entry_change: Option<entry::Pending>,
     preview: Option<preview::Preview>,
     notice: Option<Notice>,
@@ -352,7 +354,11 @@ impl Pane {
 }
 
 impl Browser {
-    pub(super) fn new(runtime: Handle, keys: Arc<dyn HostKeyStore>) -> Self {
+    pub(super) fn new(
+        runtime: Handle,
+        keys: Arc<dyn HostKeyStore>,
+        preferences: TransferPreferences,
+    ) -> Self {
         Self {
             runtime,
             shutdown: CancellationToken::new(),
@@ -365,6 +371,7 @@ impl Browser {
             pending_copies: VecDeque::new(),
             interrupted: VecDeque::new(),
             next_ticket: 1,
+            preferences,
             entry_change: None,
             preview: None,
             notice: None,
@@ -513,6 +520,46 @@ impl Browser {
     }
 }
 
+// Plan from the complete loaded page set, not the filtered view. There is
+// no probing, automatic retry or overwrite if the provider reports a race.
+fn plan_siblings(target: &Pane, jobs: &mut [CopyJob]) {
+    let existing: HashSet<_> = target
+        .entries
+        .loaded
+        .iter()
+        .map(|entry| entry.name.as_os_str())
+        .collect();
+    let mut reserved: HashSet<_> = jobs
+        .iter()
+        .filter_map(|job| {
+            job.destination
+                .components()
+                .last()
+                .map(|name| name.as_os_str().to_owned())
+        })
+        .collect();
+    for job in jobs {
+        let Some(name) = job.destination.components().last() else {
+            continue;
+        };
+        if !existing.contains(name.as_os_str()) {
+            continue;
+        }
+        let mut candidate = name.clone();
+        for _ in 0..128 {
+            let Some(next) = candidate.as_os_str().to_str().and_then(sibling_name) else {
+                break;
+            };
+            if !existing.contains(next.as_os_str()) && reserved.insert(next.as_os_str().to_owned())
+            {
+                job.destination = target.path.join(next);
+                break;
+            }
+            candidate = next;
+        }
+    }
+}
+
 fn resolve_path(base: &Path, path: &FilePath) -> PathBuf {
     let mut current = base.to_owned();
     current.extend(path.components().iter().map(|name| name.as_os_str()));
@@ -570,6 +617,7 @@ fn sibling_names_are_bounded_and_do_not_replace_the_extension() {
 
 pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     let files = &shell.files;
+    render_preferences(window, shell);
     window.set_files_title(shell.message("files-title"));
     window.set_files_unmounted(shell.message("files-unmounted"));
     window.set_files_open_folder(shell.message("files-open-folder"));
@@ -777,6 +825,61 @@ fn render_selection(window: &ShellWindow, shell: &Shell) {
     preview::render_availability(window, files);
 }
 
+fn render_preferences(window: &ShellWindow, shell: &Shell) {
+    window.set_transfer_settings_title(shell.message("native-transfer-settings"));
+    window.set_conflict_label(shell.message("native-transfer-conflict"));
+    window.set_conflict_options(model([
+        shell.message("native-transfer-ask"),
+        shell.message("native-transfer-number"),
+    ]));
+    window.set_retry_policy_label(shell.message("native-transfer-retry"));
+    window.set_retry_options(model([
+        shell.message("native-transfer-resume"),
+        shell.message("native-transfer-restart"),
+    ]));
+    window.set_conflict_index(i32::from(shell.files.preferences.keep_both));
+    window.set_retry_index(i32::from(shell.files.preferences.restart));
+}
+
+fn save_preferences(
+    window: &ShellWindow,
+    gui: &Gui,
+    prefs: TransferPreferences,
+) -> Option<slint::JoinHandle<()>> {
+    if window.get_busy() {
+        return None;
+    }
+    let (store, owner) = {
+        let shell = gui.borrow();
+        (shell.store.clone(), shell.owner)
+    };
+    window.set_busy(true);
+    let weak = window.as_weak();
+    let state = gui.clone();
+    let task = slint::spawn_local(async move {
+        let result = store
+            .save_transfer_preferences(Shell::request(owner), prefs)
+            .await;
+        let Some(window) = weak.upgrade() else { return };
+        let mut shell = state.borrow_mut();
+        if result.is_ok() {
+            shell.files.preferences = prefs;
+            window.set_status(SharedString::default());
+        } else {
+            window.set_status(shell.message("native-transfer-save-error"));
+        }
+        render_preferences(&window, &shell);
+        render_transfers(&window, &shell);
+        window.set_busy(false);
+    });
+    if task.is_err() {
+        window.set_busy(false);
+        render_preferences(window, &gui.borrow());
+        window.set_status(gui.borrow().message("native-transfer-save-error"));
+    }
+    task.ok()
+}
+
 fn render_transfers(window: &ShellWindow, shell: &Shell) {
     let files = &shell.files;
     let translate = |key, args: &FluentArgs<'_>| {
@@ -834,6 +937,8 @@ fn render_transfers(window: &ShellWindow, shell: &Shell) {
     let has_partial = failed.is_some_and(|(copy, _)| copy.offset() > 0);
     window.set_files_retry_label(shell.message(if alternate.is_some() {
         "web-file-both"
+    } else if has_partial && files.preferences.restart {
+        "native-transfer-restart"
     } else if has_partial {
         "files-resume-transfer"
     } else {
@@ -1281,13 +1386,16 @@ fn enqueue_copy(window: &ShellWindow, gui: &Gui, side: usize) {
         let Some(jobs) = files.copy_jobs(side) else {
             return;
         };
-        let jobs: Vec<_> = jobs.take(available + 1).collect();
+        let mut jobs: Vec<_> = jobs.take(available + 1).collect();
         if jobs.len() > available {
             files.notice = Some(Notice::CopyCapacity(available));
             render_transfers(window, &shell);
             return;
         }
 
+        if files.preferences.keep_both {
+            plan_siblings(&files.panes[1 - side], &mut jobs);
+        }
         for job in jobs {
             files.queue(job);
         }
@@ -1446,6 +1554,18 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
             });
         }};
     }
+    on!(on_transfer_preferences, |window, gui, conflict, retry| {
+        if matches!(conflict, 0 | 1) && matches!(retry, 0 | 1) {
+            let _ = save_preferences(
+                &window,
+                gui,
+                TransferPreferences {
+                    keep_both: conflict == 1,
+                    restart: retry == 1,
+                },
+            );
+        }
+    });
     on!(on_files_mount, |window, gui, path| {
         mount(&window, gui, PathBuf::from(path.as_str()));
     });
@@ -1654,6 +1774,8 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
                     return;
                 };
                 copy.destination = destination;
+            } else if files.preferences.restart {
+                copy.transfer = None;
             }
             files.queue(copy);
             files.notice = None;
@@ -1907,6 +2029,25 @@ pub(super) async fn smoke(
     }
     assert!(window.get_files_retry_available());
     assert!(window.get_files_discard_partial_available());
+    save_preferences(
+        window,
+        gui,
+        TransferPreferences {
+            keep_both: false,
+            restart: true,
+        },
+    )
+    .ok_or("unable to select restart")?
+    .await;
+    assert_eq!(
+        window.get_files_retry_label(),
+        gui.borrow().message("native-transfer-restart")
+    );
+    assert_eq!(window.get_retry_index(), 1);
+    // Changing the setting does not discard the existing partial.
+    save_preferences(window, gui, TransferPreferences::default())
+        .ok_or("unable to select resume")?
+        .await;
     assert_eq!(
         window.get_files_retry_label(),
         gui.borrow().message("files-resume-transfer")
@@ -1972,6 +2113,32 @@ pub(super) async fn smoke(
     );
     assert_eq!(window.get_transfer_rows().row_count(), 0);
     assert_eq!(gui.borrow().files.copy_slots(), MAX_PENDING_COPIES + 1);
+    let auto = TransferPreferences {
+        keep_both: true,
+        restart: false,
+    };
+    save_preferences(window, gui, auto)
+        .ok_or("unable to select automatic numbering")?
+        .await;
+    assert_eq!(window.get_conflict_index(), 1);
+    // Hidden rows still reserve their names, including a competing creator.
+    window.invoke_files_filter(1, "no such file".into(), 0);
+    assert_eq!(window.get_files_right_rows().row_count(), 0);
+    window.invoke_files_select(0, file_row("sample.txt"));
+    window.invoke_files_copy(0);
+    applied(&mut finished).await?;
+    assert_eq!(
+        fs::read(fixture.path().join("destination/sample (4).txt"))?,
+        payload
+    );
+    assert_eq!(
+        fs::read(fixture.path().join("destination/sample (2).txt"))?,
+        b"other"
+    );
+    assert!(gui.borrow().files.interrupted.is_empty());
+    save_preferences(window, gui, TransferPreferences::default())
+        .ok_or("unable to restore copy settings")?
+        .await;
     entry::smoke(window, fixture.path(), &mut finished).await?;
 
     let profile_id = ConnectionId::new(100)?;

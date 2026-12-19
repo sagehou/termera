@@ -14,7 +14,7 @@ use termera_domain::{Error, Owner, RequestContext};
 use tokio::{runtime::Handle, sync::Semaphore};
 
 const APPLICATION_ID: i32 = 0x5445_524d;
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 const INITIAL_SCHEMA: &str = include_str!("schema_v1.sql");
 const SSH_SCHEMA: &str = include_str!("schema_v2.sql");
 const SETTINGS_SCHEMA: &str = include_str!("schema_v3.sql");
@@ -172,6 +172,11 @@ fn migrate(
         tx.execute_batch(include_str!("schema_v5.sql"))
             .map_err(database_error)?;
         current = 5;
+    }
+    if current < 6 {
+        tx.execute_batch(include_str!("schema_v6.sql"))
+            .map_err(database_error)?;
+        current = 6;
     }
     debug_assert_eq!(current, SCHEMA_VERSION);
     if version < SCHEMA_VERSION {

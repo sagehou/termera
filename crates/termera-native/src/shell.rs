@@ -2841,7 +2841,11 @@ fn launch(
         confirmation: None,
         commands: Vec::new(),
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        files: files_view::Browser::new(runtime.handle().clone(), store.clone()),
+        files: files_view::Browser::new(
+            runtime.handle().clone(),
+            store.clone(),
+            runtime.block_on(store.transfer_preferences(Shell::request(owner)))?,
+        ),
         #[cfg(target_os = "android")]
         files: android_files::Browser::new(&activity, runtime.handle().clone())?,
         #[cfg(feature = "terminal")]
@@ -5478,6 +5482,14 @@ mod tests {
         window.on_trust_request(move |index, host, pin| {
             recorded.replace(Some((index, host, pin)));
         });
+        window.set_files_supported(true);
+        window.set_transfer_settings_title("Files and transfers".into());
+        window.set_conflict_label("Name conflicts".into());
+        window.set_retry_policy_label("Retry behaviour".into());
+        control("Files and transfers").invoke_accessible_default_action();
+        assert_eq!(window.get_settings_section(), 6);
+        control("Name conflicts");
+        control("Retry behaviour");
         control("SSH host keys").invoke_accessible_default_action();
         assert_eq!(window.get_settings_section(), 5);
         assert_eq!(requested.take(), Some((-1, "".into(), "".into())));

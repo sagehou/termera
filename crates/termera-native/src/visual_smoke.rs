@@ -938,6 +938,32 @@ async fn capture_loopback(
         }
         settle().await?;
         snapshot(window, output, &format!("07-ssh-conflict-{name}"), true)?;
+        window.set_files_dock_open(false);
+        window.set_transfer_dock_open(true);
+        state.borrow().render(window);
+        settle().await?;
+        let row = window
+            .get_transfer_rows()
+            .row_data(0)
+            .ok_or("missing interrupted transfer")?;
+        if !row.review || !row.path.contains("README.txt") {
+            return Err("the transfer dock lost its conflict".into());
+        }
+        let review = format!("{} {}", row.action, row.path);
+        let item =
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, &review)
+                .next()
+                .ok_or("missing review action")?;
+        if item.size().height < 32.0 || item.absolute_position().y + item.size().height > 900.0 {
+            return Err("interrupted transfer action is clipped".into());
+        }
+        item.invoke_accessible_default_action();
+        settle().await?;
+        snapshot(window, output, &format!("09-transfer-review-{name}"), true)?;
+        window.set_transfer_dock_open(false);
+        window.set_files_dock_open(true);
+        state.borrow().render(window);
+        settle().await?;
         let action = |label: &str| {
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, label).find(
                 |element| {
@@ -986,6 +1012,43 @@ async fn capture_loopback(
             &format!("08-settings-terminal-{name}"),
             false,
         )?;
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            window,
+            window.get_transfer_settings_title().as_str(),
+        )
+        .next()
+        .ok_or("missing transfer settings")?
+        .invoke_accessible_default_action();
+        settle().await?;
+        if window.get_settings_section() != 6 {
+            return Err("failed to open transfer settings".into());
+        }
+        snapshot(
+            window,
+            output,
+            &format!("10-settings-transfers-{name}"),
+            false,
+        )?;
+        #[cfg(windows)]
+        {
+            window.set_page(2);
+            settle().await?;
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+                window,
+                window.get_text().monitor_start.as_str(),
+            )
+            .next()
+            .ok_or("missing activity monitor")?
+            .invoke_accessible_default_action();
+            super::monitor::wait_for_readings(window).await?;
+            settle().await?;
+            snapshot(window, output, &format!("11-monitor-{name}"), false)?;
+            window.set_page(1);
+            settle().await?;
+            if window.get_monitor_open() {
+                return Err("activity sampling did not stop".into());
+            }
+        }
     }
     Ok(())
 }

@@ -175,3 +175,53 @@ impl SqliteStore {
         .await
     }
 }
+
+/// Local desktop copy behaviour. Never persist paths, grants or a transfer queue.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TransferPreferences {
+    /// Choose an unused sibling when a pane already lists the destination.
+    pub keep_both: bool,
+    /// Drop a checkpoint only on explicit retry, instead of verifying and resuming.
+    pub restart: bool,
+}
+
+impl SqliteStore {
+    pub async fn transfer_preferences(
+        &self,
+        request: RequestContext<'_>,
+    ) -> Result<TransferPreferences, Error> {
+        self.read(request, |db, owner| {
+            db.query_row(
+                "SELECT keep_both, restart FROM transfer_preferences WHERE tenant = ?1 AND user = ?2",
+                params![owner.tenant_id.to_string(), owner.user_id.to_string()],
+                |row| Ok(TransferPreferences {
+                    keep_both: row.get(0)?,
+                    restart: row.get(1)?,
+                }),
+            ).optional().map(Option::unwrap_or_default).map_err(database_error)
+        }).await
+    }
+
+    pub async fn save_transfer_preferences(
+        &self,
+        request: RequestContext<'_>,
+        preferences: TransferPreferences,
+    ) -> Result<(), Error> {
+        self.write(request, move |db, owner| {
+            db.execute(
+                "INSERT INTO transfer_preferences (tenant, user, keep_both, restart)
+                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT (tenant, user) DO UPDATE SET
+                 keep_both = excluded.keep_both, restart = excluded.restart",
+                params![
+                    owner.tenant_id.to_string(),
+                    owner.user_id.to_string(),
+                    preferences.keep_both,
+                    preferences.restart
+                ],
+            )
+            .map(|_| ())
+            .map_err(database_error)
+        })
+        .await
+    }
+}

@@ -561,6 +561,14 @@ export component ShellWindow inherits Window {
     in property <string> files-change-folder;
     in property <string> files-folder-path;
     in property <string> files-copy-label;
+    in property <string> transfer-settings-title;
+    in property <string> conflict-label;
+    in property <string> retry-policy-label;
+    in property <[string]> conflict-options;
+    in property <[string]> retry-options;
+    in-out property <int> conflict-index;
+    in-out property <int> retry-index;
+    callback transfer-preferences(int, int);
     in-out property <[TransferRow]> transfer-rows;
     callback transfer-action(int, bool);
     in property <string> files-queue-label;
@@ -1324,6 +1332,13 @@ export component ShellWindow inherits Window {
                         selected: root.settings-section == 3;
                         enabled: !root.commands-open;
                         clicked => { root.settings-section = 3; }
+                    }
+                    if root.desktop-settings && root.files-supported && !root.files-system-picker: NavItem {
+                        text: root.transfer-settings-title;
+                        icon: "transfer";
+                        selected: root.settings-section == 6;
+                        enabled: !root.commands-open;
+                        clicked => { root.settings-section = 6; }
                     }
                     if root.desktop-settings && root.ai-supported: NavItem {
                         text: root.ai-labels.gateway;
@@ -2819,6 +2834,31 @@ export component ShellWindow inherits Window {
                                         }
                                     }
                                 }
+                                if root.files-supported && !root.files-system-picker && (root.compact || root.settings-section == 6): VerticalLayout {
+                                    spacing: Theme.space-5;
+                                    vertical-stretch: 0;
+                                    Label {
+                                        text: root.transfer-settings-title;
+                                        font-size: Theme.heading-size;
+                                        font-weight: 650;
+                                    }
+                                    SettingComboRow {
+                                        label: root.conflict-label;
+                                        model: root.conflict-options;
+                                        current-index <=> root.conflict-index;
+                                        compact: root.compact || settings-scroll.visible-width < 520px;
+                                        enabled: !root.busy && !root.commands-open;
+                                        selected(index) => { root.transfer-preferences(index, root.retry-index); }
+                                    }
+                                    SettingComboRow {
+                                        label: root.retry-policy-label;
+                                        model: root.retry-options;
+                                        current-index <=> root.retry-index;
+                                        compact: root.compact || settings-scroll.visible-width < 520px;
+                                        enabled: !root.busy && !root.commands-open;
+                                        selected(index) => { root.transfer-preferences(root.conflict-index, index); }
+                                    }
+                                }
                                 if root.compact && root.terminal-settings-enabled: AppButton {
                                     text: root.text.trusted-hosts;
                                     icon: "shield";
@@ -3106,6 +3146,8 @@ export component ShellWindow inherits Window {
                                 padding: Theme.space-3;
                                 if root.files-copying: Text {
                                     text: root.files-copy-label;
+                                    max-height: 56px;
+                                    overflow: elide;
                                     color: Theme.foreground;
                                     font-size: Theme.font-body;
                                     wrap: word-wrap;
@@ -3142,6 +3184,8 @@ export component ShellWindow inherits Window {
                                 }
                                 if root.files-notice-has-actions || root.files-notice-error: Text {
                                     text: root.files-notice;
+                                    max-height: 80px;
+                                    overflow: elide;
                                     color: root.files-notice-error ? Theme.danger : Theme.subtle;
                                     wrap: word-wrap;
                                 }
@@ -3157,9 +3201,9 @@ export component ShellWindow inherits Window {
                                     clicked => { root.trigger-files-discard-partial(); }
                                 }
                                 if root.transfer-rows.length > 0: ListView {
-                                    min-height: 0px;
+                                    min-height: 52px;
+                                    preferred-height: min(312px, 52px * root.transfer-rows.length);
                                     vertical-stretch: 1;
-                                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                                     for job in root.transfer-rows: Rectangle {
                                         height: 52px;
                                         background: job.review ? Theme.warning-muted : Theme.panel;

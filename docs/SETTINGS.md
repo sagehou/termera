@@ -44,6 +44,8 @@ Configuration archive version 2 adds an optional `settings` object to the profil
 
 ## Clients
 
+Desktop **Files and transfers** stores name conflict and retry preferences per local owner outside portable archives. The default is to ask and verify resumable partials. Automatic numbering applies to names already loaded in the target pane at admission. An unforeseen collision still asks. Restart from zero discards a checkpoint only when the user explicitly retries. Changing the setting alone never starts a transfer or discards bytes. Neither option grants access to any directory.
+
 In native terminal builds open **Settings → SSH host keys**. Select an endpoint to review its full SHA256 fingerprint. Cancel keeps the key. Forget key removes only that owner’s reviewed host and port if the saved fingerprint still matches. Refresh reads the current list from local storage, including keys for deleted profiles. Removing a pin leaves live sessions and open SFTP mounts alone. Verify any new key independently before reconnecting.
 
 In desktop and Android builds, Terminal palette changes the preview and running terminal sessions independently of the interface theme. The default dark preset uses the approved graphite background and sand cursor. Light and high contrast use the existing built-in palettes. Defaults for text, background, cursor and the first sixteen ANSI entries are sent to Ghostty through a per-connector watch. An idle screen repaints without resending terminal output or sending input to the PTY. The selection uses the portable settings document, including any imported custom palette. Selecting a preset replaces the current palette in that document.
