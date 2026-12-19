@@ -181,7 +181,10 @@ pub(super) fn request(window: &ShellWindow, gui: &Gui, side: usize, action: i32)
             let Some(index) = pane.selection.single() else {
                 return;
             };
-            Edit::Rename(pane.entries[index].name.clone())
+            let Some(entry) = pane.entries.get(index) else {
+                return;
+            };
+            Edit::Rename(entry.name.clone())
         }
         3 => {
             let entries: Vec<_> = pane
@@ -380,7 +383,10 @@ pub(super) async fn smoke(
     assert!(root.join("scratch").is_dir());
     assert!(find(0, "scratch").is_some() && find(1, "scratch").is_some());
 
-    window.invoke_files_select(0, find(0, "scratch").unwrap());
+    window.invoke_files_filter(0, "SCRATCH".into(), 2);
+    assert_eq!(find(0, "scratch"), Some(0));
+    assert!(find(0, "source").is_none());
+    window.invoke_files_select(0, 0);
     window.invoke_files_entry_request(0, 2);
     let name = if window.get_files_left_can_rename() {
         assert_eq!(window.get_files_entry_action(), 2);

@@ -809,6 +809,8 @@ async fn capture_loopback(
         state.borrow().render(window);
         settle().await?;
         snapshot(window, output, &format!("04-ssh-transfers-{name}"), true)?;
+        window.set_transfer_dock_open(false);
+        window.set_files_dock_open(true);
         if name == "zh" {
             let archive = window
                 .get_files_right_rows()
@@ -834,12 +836,32 @@ async fn capture_loopback(
         }
         settle().await?;
         snapshot(window, output, &format!("07-ssh-conflict-{name}"), true)?;
-        window.invoke_files_discard_partial();
-        if window.get_files_retry_available() || root.path().join("archive/README (2).txt").exists()
+        let action = |label: &str| {
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(window, label).find(
+                |element| {
+                    let pos = element.absolute_position();
+                    let size = element.size();
+                    pos.x > 900.0
+                        && pos.y > origin.y
+                        && pos.x + size.width <= 1405.0
+                        && pos.y + size.height < 900.0
+                        && size.height >= 32.0
+                        && element.accessible_enabled() == Some(true)
+                },
+            )
+        };
+        action(window.get_files_retry_label().as_str()).ok_or("missing inline Keep both")?;
+        action(window.get_files_discard_partial_label().as_str())
+            .ok_or("missing inline Cancel")?
+            .invoke_accessible_default_action();
+        if window.get_files_retry_available()
+            || root.path().join("archive/README (2).txt").exists()
+            || std::fs::read(root.path().join("archive/README.txt"))? != b"Existing file"
+            || std::fs::read_dir(root.path().join("archive"))?.count() != 1
         {
             return Err("cancelling a file conflict started a copy".into());
         }
-        window.set_transfer_dock_open(false);
+        window.set_files_dock_open(false);
         window.invoke_open_settings();
         state.borrow().render(window);
         settle().await?;

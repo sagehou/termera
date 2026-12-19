@@ -475,6 +475,10 @@ export component ShellWindow inherits Window {
     in property <bool> files-copying;
     in property <bool> files-cancel-requested;
     in property <float> files-progress;
+    in-out property <string> files-left-query;
+    in-out property <string> files-right-query;
+    in property <int> files-left-order;
+    in property <int> files-right-order;
     in property <[FileRow]> files-left-rows;
     in property <[FileRow]> files-right-rows;
     in property <string> files-left-path;
@@ -675,6 +679,7 @@ export component ShellWindow inherits Window {
     callback files-remote-cancel();
     callback files-remote-disconnect();
     callback files-select(int, int);
+    callback files-filter(int, string, int);
     callback files-change-selection(int, int, FileSelectionAction);
     callback files-navigate(int, int);
     callback files-refresh(int);
@@ -2971,7 +2976,7 @@ export component ShellWindow inherits Window {
                                 root.files-entry-cancel();
                             }
                         }
-                        if !root.files-notice.is-empty || root.files-notice-has-actions: Rectangle {
+                        if !root.desktop-tools && (!root.files-notice.is-empty || root.files-notice-has-actions): Rectangle {
                             background: Theme.panel;
                             border-color: (root.files-notice-error || (root.files-notice.is-empty && root.files-notice-has-actions))
                                 ? Theme.danger : Theme.line;
@@ -3119,6 +3124,11 @@ export component ShellWindow inherits Window {
                                 remote-strings: root.files-remote-text;
                                 left-mounted: root.files-local-mounted;
                                 remote-connected: root.files-has-remote;
+                                left-query <=> root.files-left-query;
+                                right-query <=> root.files-right-query;
+                                left-order: root.files-left-order;
+                                right-order: root.files-right-order;
+                                filter-files(side, value, order) => { root.files-filter(side, value, order); }
                                 left-rows: root.files-left-rows;
                                 right-rows: root.files-right-rows;
                                 left-path: root.files-left-path;
@@ -3184,6 +3194,40 @@ export component ShellWindow inherits Window {
                                 save-copy(name, content) => { root.files-preview-save(name, content); }
                                 save-original(content) => { root.files-preview-save-original(content); }
                                 close-preview => { root.files-preview-close(); }
+                            }
+                        }
+                        if root.desktop-tools && (!root.files-notice.is-empty || root.files-notice-has-actions): Rectangle {
+                            background: Theme.canvas;
+                            border-color: Theme.line;
+                            border-width: 1px;
+                            border-radius: Theme.radius;
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding: Theme.gap;
+                                spacing: Theme.small-gap;
+                                if !root.files-notice.is-empty: Text {
+                                    text: root.files-notice;
+                                    min-width: 0px;
+                                    color: root.files-notice-error && !root.files-notice-has-actions ? Theme.danger : Theme.foreground;
+                                    wrap: word-wrap;
+                                    overflow: elide;
+                                    max-height: 72px;
+                                }
+                                if root.files-notice-has-actions: HorizontalLayout {
+                                    spacing: Theme.small-gap;
+                                    if root.files-discard-partial-available: AppButton {
+                                        text: root.files-discard-partial-label;
+                                        enabled: root.files-notice-interactive;
+                                        clicked => { root.trigger-files-discard-partial(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    if root.files-retry-available: AppButton {
+                                        text: root.files-retry-label;
+                                        primary: true;
+                                        enabled: root.files-notice-interactive;
+                                        clicked => { root.trigger-files-retry(); }
+                                    }
+                                }
                             }
                         }
                             }

@@ -34,6 +34,8 @@ On Linux, macOS and Windows, open **Files** and enter an absolute folder path. B
 
 The desktop Files dock beside a terminal uses a single pane with a side switcher and 34 logical pixel rows. Compact touch layouts retain 48 logical pixel rows. Page Up and Page Down use the visible list height and the current row size.
 
+Filter loaded names in either desktop pane and use the sort button for ascending or descending order. Enter returns focus to the list. Each pane keeps its own query while switching tools. Changing the query or sort clears the selection. Select all acts on matching entries only. The Files dock keeps conflict actions below the list while the terminal remains open.
+
 To transfer a single file with SCP, choose a local folder, open **Files** on a saved SSH connection and choose **Transfer with SCP**. Enter both file paths with `/` between folder names. The local path starts in the selected folder and the remote path starts in the SSH account's home folder. Choose **Upload file** or **Download file**. The shared queue shows progress and lets you cancel or retry from the beginning. [SCP transfer requirements](FILES.md#legacy-scp-transfers)
 
 Each pane keeps its own selection. Ctrl-click or Cmd-click toggles a row, Shift-click selects a range, and Ctrl+A or Cmd+A selects the currently loaded entries. The compact layout also provides a touch multiselect control. Loading another page preserves the selection of retained rows. A new listing starts with a clear selection.

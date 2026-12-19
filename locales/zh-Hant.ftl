@@ -295,6 +295,7 @@ files-entry-batch-partial = 已刪除 { $deleted } 個項目，共 { $total } �
 files-entry-batch-partial-refresh = 已刪除 { $deleted } 個項目，共 { $total } 個。{ $reason } 請重新整理資料夾以確認結果。
 files-left = 左窗格
 files-right = 右窗格
+files-filter-loaded = 篩選已載入的檔案和資料夾
 files-entries = 資料夾項目
 files-file = 檔案
 files-empty = 此資料夾是空的。

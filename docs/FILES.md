@@ -243,3 +243,9 @@ The Web editor keeps an unsaved draft in authenticated profile memory while swit
 Save copy uses create-only publication. Save original requires confirmation and reuses the SFTP provider's byte, mode and ownership checks before POSIX rename. A conflicting change, missing server support or an uncertain reply leaves the draft available as a copy. The client never replays a replacement. The final check and rename are separate operations, so an external writer can still race that short interval. Avoid concurrent writers. Replacement creates a new inode and does not guarantee hard-link, ACL or extended attribute preservation.
 
 One operation per owner and eight per service can run concurrently. Each has a 60-second budget. Transfers buffer up to 4 MiB per file. Stop cancels the request and signals its ticket. Retry restarts the transfer from zero. Refresh after uncertain publication and inspect the destination before retrying. Existing files are never silently replaced.
+
+## Desktop directory filter
+
+The desktop Files dock and expanded desktop panes filter up to 4,096 loaded names per pane. A query uses at most 255 characters. The comparison lowercases the displayed names and query, including non-ASCII characters. The sort uses the same keys and preserves provider order for ties. Loading another page remaps selected rows, keyboard focus and the range anchor by provider index. Eviction drops only selections that leave the retained window. Reloading the directory or navigating away resets the filter and sort.
+
+The view stores indices into the original directory page. Preview, navigation, transfers, rename and deletion resolve the provider's original file name from those indices. A zero-result filter offers Clear search. Filtering performs no network request and does not scan unloaded pages.

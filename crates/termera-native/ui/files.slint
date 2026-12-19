@@ -3,7 +3,7 @@
 import { Button, LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { FilesPreviewStrings } from "files-preview.slint";
 import { Theme } from "tokens.slint";
-import { AppButton } from "controls.slint";
+import { AppButton, AppIcon } from "controls.slint";
 
 export enum FileSelectionAction {
     toggle,
@@ -24,6 +24,11 @@ export struct FileStrings {
     right-pane: string,
     path: string,
     entries: string,
+    filter: string,
+    clear-filter: string,
+    no-matches: string,
+    ascending: string,
+    descending: string,
     directory: string,
     file: string,
     empty-directory: string,
@@ -1203,6 +1208,11 @@ component SelectionActionGroup inherits Rectangle {
 component FilePane inherits Rectangle {
     in property <string> pane-label;
     in property <FileStrings> strings;
+    in-out property <string> query;
+    in property <int> name-order;
+    callback filter-files(string, int);
+    changed query => { viewport.content-y = 0px; }
+    changed name-order => { viewport.content-y = 0px; }
     in property <FilesEntryStrings> entry-strings;
     in property <FilesSelectionStrings> selection-strings;
     in property <string> copy-label;
@@ -1269,7 +1279,7 @@ component FilePane inherits Rectangle {
     clip: true;
     background: Theme.panel;
     border-color: root.active ? Theme.accent : Theme.line;
-    border-width: root.active ? 2px : 1px;
+    border-width: root.pointer-dock ? 0px : root.active ? 2px : 1px;
     border-radius: Theme.radius;
 
     function sync-path-tail() {
@@ -1603,89 +1613,46 @@ component FilePane inherits Rectangle {
             }
         }
 
-        if root.chrome && root.compact && root.show-selection-bar: SelectionActionGroup {
-            min-height: root.touch-controls ? Theme.touch-height : 36px;
-            strings: root.selection-strings;
-            interactive: root.interactive;
-            busy: root.busy;
-            compact: root.touch-controls;
-            show-multi-select: root.show-multi-select-toggle;
-            show-select-all: root.show-select-all;
-            show-clear: root.show-clear-selection;
-            can-select-all: root.can-select-all;
-            can-clear: root.can-clear-selection;
-            multi-select-mode <=> root.multi-select-mode;
-            multi-select-toggled(_) => {
-                root.activate();
-                list-scope.focus();
+        if !root.strings.filter.is-empty && (!root.touch-controls || !root.query.is-empty || root.name-order != 0): HorizontalLayout {
+            height: root.touch-controls ? Theme.touch-height : Theme.pointer-target;
+            spacing: 4px;
+            LineEdit {
+                min-width: 0px;
+                horizontal-stretch: 1;
+                text <=> root.query;
+                placeholder-text: root.strings.filter;
+                accessible-label: root.strings.filter;
+                enabled: root.interactive && !root.busy;
+                edited(value) => {
+                    root.activate();
+                    root.filter-files(value, root.name-order);
+                }
+                accepted => { list-scope.focus(); }
             }
-            select-all => {
-                root.activate();
-                list-scope.focus();
-                if root.can-select-all {
-                    root.change-selection(-1, FileSelectionAction.all);
+            if !root.query.is-empty && root.rows.length > 0: AppButton {
+                icon: "close";
+                accessible-name: root.strings.clear-filter;
+                compact: root.touch-controls;
+                ghost: true;
+                dense: true;
+                enabled: root.interactive && !root.busy;
+                clicked => {
+                    root.activate();
+                    root.filter-files("", root.name-order);
+                    list-scope.focus();
                 }
             }
-            clear-selection => {
-                root.activate();
-                list-scope.focus();
-                root.multi-select-mode = false;
-                if root.can-clear-selection {
-                    root.change-selection(-1, FileSelectionAction.clear);
-                }
-            }
-        }
-
-        if !root.read-only && root.chrome: ScrollView {
-            height: root.touch-controls ? Theme.touch-height : 36px;
-
-            HorizontalLayout {
-                spacing: Theme.small-gap;
-                alignment: start;
-
-                EntryActionGroup {
-                    strings: root.entry-strings;
-                    interactive: root.interactive;
-                    can-create: root.can-create-entry;
-                    can-rename: root.can-rename-selection;
-                    can-delete: root.can-delete-selection;
-                    compact: root.touch-controls;
-                    request-action(action) => {
-                        root.activate();
-                        if (action == 1 && root.can-create-entry)
-                            || (action == 2 && root.can-rename-selection)
-                            || (action == 3 && root.can-delete-selection) {
-                            root.entry-request(action);
-                        }
-                    }
-                }
-
-                if !root.compact && root.show-selection-bar: SelectionActionGroup {
-                    strings: root.selection-strings;
-                    interactive: root.interactive;
-                    busy: root.busy;
-                    compact: root.touch-controls;
-                    show-multi-select: false;
-                    show-select-all: root.show-select-all;
-                    show-clear: root.show-clear-selection;
-                    can-select-all: root.can-select-all;
-                    can-clear: root.can-clear-selection;
-                    multi-select-mode <=> root.multi-select-mode;
-                    select-all => {
-                        root.activate();
-                        list-scope.focus();
-                        if root.can-select-all {
-                            root.change-selection(-1, FileSelectionAction.all);
-                        }
-                    }
-                    clear-selection => {
-                        root.activate();
-                        list-scope.focus();
-                        root.multi-select-mode = false;
-                        if root.can-clear-selection {
-                            root.change-selection(-1, FileSelectionAction.clear);
-                        }
-                    }
+            AppButton {
+                icon: root.name-order == 1 ? "sort-down" : "sort-up";
+                accessible-name: root.name-order == 1 ? root.strings.descending : root.strings.ascending;
+                compact: root.touch-controls;
+                ghost: true;
+                dense: true;
+                enabled: root.interactive && !root.busy;
+                clicked => {
+                    root.activate();
+                    root.filter-files(root.query, root.name-order == 1 ? 2 : 1);
+                    list-scope.focus();
                 }
             }
         }
@@ -1945,7 +1912,16 @@ component FilePane inherits Rectangle {
                                 }
                             }
 
-                            if row.directory: VerticalLayout {
+                            if root.pointer-dock: VerticalLayout {
+                                alignment: center;
+                                AppIcon {
+                                    name: row.directory ? "files" : "document";
+                                    width: 16px;
+                                    height: 16px;
+                                    icon-color: row-item.is-selected ? Theme.accent : Theme.subtle;
+                                }
+                            }
+                            if row.directory && !root.pointer-dock: VerticalLayout {
                                 alignment: center;
 
                                 Rectangle {
@@ -1972,7 +1948,7 @@ component FilePane inherits Rectangle {
                                 }
                             }
 
-                            if !row.directory: VerticalLayout {
+                            if !row.directory && !root.pointer-dock: VerticalLayout {
                                 alignment: center;
 
                                 Rectangle {
@@ -2054,7 +2030,7 @@ component FilePane inherits Rectangle {
                     alignment: start;
 
                     Text {
-                        text: root.busy ? root.strings.working : root.strings.empty-directory;
+                        text: root.busy ? root.strings.working : root.query.is-empty ? root.strings.empty-directory : root.strings.no-matches;
                         color: Theme.subtle;
                         wrap: word-wrap;
                     }
@@ -2063,13 +2039,17 @@ component FilePane inherits Rectangle {
                         alignment: start;
 
                         Button {
-                            text: root.strings.refresh;
+                            text: root.query.is-empty ? root.strings.refresh : root.strings.clear-filter;
                             min-height: root.touch-controls ? Theme.touch-height : 36px;
                             enabled: root.interactive && !root.busy;
                             clicked => {
                                 root.activate();
                                 list-scope.focus();
-                                root.refresh();
+                                if root.query.is-empty {
+                                    root.refresh();
+                                } else {
+                                    root.filter-files("", root.name-order);
+                                }
                             }
                         }
                     }
@@ -2085,6 +2065,93 @@ component FilePane inherits Rectangle {
                 root.activate();
                 list-scope.focus();
                 root.load-more();
+            }
+        }
+
+        if root.chrome && root.compact && root.show-selection-bar: SelectionActionGroup {
+            min-height: root.touch-controls ? Theme.touch-height : 36px;
+            strings: root.selection-strings;
+            interactive: root.interactive;
+            busy: root.busy;
+            compact: root.touch-controls;
+            show-multi-select: root.show-multi-select-toggle;
+            show-select-all: root.show-select-all;
+            show-clear: root.show-clear-selection;
+            can-select-all: root.can-select-all;
+            can-clear: root.can-clear-selection;
+            multi-select-mode <=> root.multi-select-mode;
+            multi-select-toggled(_) => {
+                root.activate();
+                list-scope.focus();
+            }
+            select-all => {
+                root.activate();
+                list-scope.focus();
+                if root.can-select-all {
+                    root.change-selection(-1, FileSelectionAction.all);
+                }
+            }
+            clear-selection => {
+                root.activate();
+                list-scope.focus();
+                root.multi-select-mode = false;
+                if root.can-clear-selection {
+                    root.change-selection(-1, FileSelectionAction.clear);
+                }
+            }
+        }
+
+        if !root.read-only && root.chrome: ScrollView {
+            height: root.touch-controls ? Theme.touch-height : 36px;
+
+            HorizontalLayout {
+                spacing: Theme.small-gap;
+                alignment: start;
+
+                EntryActionGroup {
+                    strings: root.entry-strings;
+                    interactive: root.interactive;
+                    can-create: root.can-create-entry;
+                    can-rename: root.can-rename-selection;
+                    can-delete: root.can-delete-selection;
+                    compact: root.touch-controls;
+                    request-action(action) => {
+                        root.activate();
+                        if (action == 1 && root.can-create-entry)
+                            || (action == 2 && root.can-rename-selection)
+                            || (action == 3 && root.can-delete-selection) {
+                            root.entry-request(action);
+                        }
+                    }
+                }
+
+                if !root.compact && root.show-selection-bar: SelectionActionGroup {
+                    strings: root.selection-strings;
+                    interactive: root.interactive;
+                    busy: root.busy;
+                    compact: root.touch-controls;
+                    show-multi-select: false;
+                    show-select-all: root.show-select-all;
+                    show-clear: root.show-clear-selection;
+                    can-select-all: root.can-select-all;
+                    can-clear: root.can-clear-selection;
+                    multi-select-mode <=> root.multi-select-mode;
+                    select-all => {
+                        root.activate();
+                        list-scope.focus();
+                        if root.can-select-all {
+                            root.change-selection(-1, FileSelectionAction.all);
+                        }
+                    }
+                    clear-selection => {
+                        root.activate();
+                        list-scope.focus();
+                        root.multi-select-mode = false;
+                        if root.can-clear-selection {
+                            root.change-selection(-1, FileSelectionAction.clear);
+                        }
+                    }
+                }
             }
         }
 
@@ -2124,6 +2191,11 @@ export component FileWorkspace inherits Rectangle {
     in property <bool> left-can-modify: true;
     in property <bool> right-can-modify: true;
     in property <bool> remote-connected: false;
+    in-out property <string> left-query;
+    in-out property <string> right-query;
+    in property <int> left-order;
+    in property <int> right-order;
+    callback filter-files(int, string, int);
     in property <[FileRow]> left-rows;
     in property <[FileRow]> right-rows;
     in property <string> left-path;
@@ -2359,6 +2431,9 @@ export component FileWorkspace inherits Rectangle {
                     selection-strings: root.selection-strings;
                     copy-label: root.left-copy-label;
                     preview-label: root.preview-strings.preview;
+                    query <=> root.left-query;
+                    name-order: root.left-order;
+                    filter-files(value, order) => { root.filter-files(0, value, order); }
                     rows: root.left-rows;
                     path: root.left-path;
                     status: root.left-status;
@@ -2403,6 +2478,9 @@ export component FileWorkspace inherits Rectangle {
                     selection-strings: root.selection-strings;
                     copy-label: root.right-copy-label;
                     preview-label: root.preview-strings.preview;
+                    query <=> root.right-query;
+                    name-order: root.right-order;
+                    filter-files(value, order) => { root.filter-files(1, value, order); }
                     rows: root.right-rows;
                     path: root.right-path;
                     status: root.right-status;

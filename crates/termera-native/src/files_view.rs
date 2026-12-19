@@ -8,6 +8,8 @@ mod entry;
 #[cfg(feature = "shell-tests")]
 #[path = "files_view/large_smoke.rs"]
 mod large_smoke;
+#[path = "files_view/listing.rs"]
+mod listing;
 #[path = "files_view/preview.rs"]
 mod preview;
 #[cfg(feature = "shell-tests")]
@@ -62,6 +64,9 @@ pub(super) struct Browser {
     root: Option<(PathBuf, Arc<LocalFiles>)>,
     remote: remote::State,
     panes: [Pane; 2],
+    // Only the UI thread holds Slint values. Refresh these on directory or
+    // locale updates and reuse localized strings while typing a filter.
+    row_cache: [std::cell::RefCell<Vec<FileRow>>; 2],
     busy: bool,
     active_copy: Option<ActiveCopy>,
     pending_copies: VecDeque<CopyJob>,
@@ -315,14 +320,16 @@ struct ActiveCopy {
 #[derive(Default)]
 struct Pane {
     path: FilePath,
-    entries: Vec<FileEntry>,
+    entries: listing::Listing,
     reader: Option<Box<dyn DirectoryReader>>,
     selection: Selection,
 }
 
 impl Pane {
     fn selected_entries(&self) -> impl Iterator<Item = &FileEntry> {
-        self.selection.rows().map(|row| &self.entries[row])
+        self.selection
+            .rows()
+            .map(|row| self.entries.get(row).expect("selected file"))
     }
 
     fn distinct_selection(&self) -> impl Iterator<Item = &FileEntry> {
@@ -340,6 +347,7 @@ impl Browser {
             root: None,
             remote: remote::State::new(keys),
             panes: Default::default(),
+            row_cache: Default::default(),
             busy: false,
             active_copy: None,
             pending_copies: VecDeque::new(),
@@ -552,6 +560,11 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
         right_pane: shell.message("files-right"),
         path: shell.message("files-folder-path"),
         entries: shell.message("files-entries"),
+        filter: shell.message("files-filter-loaded"),
+        no_matches: shell.message("web-file-none"),
+        clear_filter: shell.message("workspace-clear-search"),
+        ascending: shell.message("web-name-asc"),
+        descending: shell.message("web-name-desc"),
         directory: shell.message("files-directory"),
         file: shell.message("files-file"),
         empty_directory: shell.message("files-empty"),
@@ -647,8 +660,8 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     entry::render(window, shell);
     preview::render(window, shell);
     render_transfers(window, shell);
-    let mut rows = files.panes.iter().map(|pane| {
-        model(pane.entries.iter().map(|entry| {
+    for (side, pane) in files.panes.iter().enumerate() {
+        let rows = pane.entries.loaded.iter().map(|entry| {
             let detail = match entry.kind {
                 FileKind::Directory => SharedString::default(),
                 FileKind::Symlink => shell.message("files-link"),
@@ -668,10 +681,10 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
                 detail,
                 directory: entry.kind == FileKind::Directory,
             }
-        }))
-    });
-    window.set_files_left_rows(rows.next().expect("left pane"));
-    window.set_files_right_rows(rows.next().expect("right pane"));
+        });
+        files.row_cache[side].replace(rows.collect());
+        render_listing(window, files, side);
+    }
     let [left, right] = &files.panes;
     let local_path = |pane: &Pane| {
         files
@@ -697,6 +710,21 @@ pub(super) fn render(window: &ShellWindow, shell: &Shell) {
     window.set_files_left_up(!left.path.components().is_empty());
     window.set_files_right_up(!right.path.components().is_empty());
     render_selection(window, shell);
+}
+
+fn render_listing(window: &ShellWindow, files: &Browser, side: usize) {
+    let listing = &files.panes[side].entries;
+    let cache = files.row_cache[side].borrow();
+    let rows = model(listing.visible.iter().map(|&index| cache[index].clone()));
+    if side == 0 {
+        window.set_files_left_query(listing.query.as_str().into());
+        window.set_files_left_order(listing.order);
+        window.set_files_left_rows(rows);
+    } else {
+        window.set_files_right_query(listing.query.as_str().into());
+        window.set_files_right_order(listing.order);
+        window.set_files_right_rows(rows);
+    }
 }
 
 fn render_selection(window: &ShellWindow, shell: &Shell) {
@@ -931,12 +959,13 @@ async fn read_pane(
 ) -> Result<Pane, Error> {
     let mut reader = provider.open_directory(request, &path).await?;
     let DirectoryPage { entries, has_more } = reader.next_page(request).await?;
-    Ok(Pane {
+    let mut pane = Pane {
         path,
-        entries,
         reader: has_more.then_some(reader),
-        selection: Selection::default(),
-    })
+        ..Default::default()
+    };
+    pane.entries.append(entries, &mut pane.selection);
+    Ok(pane)
 }
 
 async fn refresh_folder(
@@ -1191,11 +1220,7 @@ fn next_page(window: &ShellWindow, gui: &Gui, side: usize) {
                     return;
                 }
             };
-            let discard =
-                (pane.entries.len() + page.entries.len()).saturating_sub(MAX_VISIBLE_ENTRIES);
-            pane.entries.drain(..discard);
-            pane.entries.extend(page.entries);
-            pane.selection.discard_prefix(discard);
+            pane.entries.append(page.entries, &mut pane.selection);
             pane.reader = page.has_more.then_some(reader);
         },
     );
@@ -1441,6 +1466,19 @@ pub(super) fn bind(window: &ShellWindow, gui: &Gui) {
             render(&window, &shell);
         }
         navigate(&window, gui, 1, FilePath::default());
+    });
+    on!(on_files_filter, |window, gui, side, query, order| {
+        let Ok(side @ 0..=1) = usize::try_from(side) else {
+            return;
+        };
+        let mut shell = gui.borrow_mut();
+        if !shell.files.browsing_blocked() && (0..=2).contains(&order) {
+            let pane = &mut shell.files.panes[side];
+            pane.entries
+                .filter(query.as_str(), order, &mut pane.selection);
+        }
+        render_listing(&window, &shell.files, side);
+        render_selection(&window, &shell);
     });
     on!(on_files_select, |window, gui, side, row| {
         let (Ok(side @ 0..=1), Ok(row)) = (usize::try_from(side), usize::try_from(row)) else {

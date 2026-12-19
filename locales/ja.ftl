@@ -291,6 +291,7 @@ files-entry-batch-partial = { $total } 個中 { $deleted } 個の項目を削除
 files-entry-batch-partial-refresh = { $total } 個中 { $deleted } 個の項目を削除しました。{ $reason } フォルダーを更新して結果を確認してください。
 files-left = 左ペイン
 files-right = 右ペイン
+files-filter-loaded = 読み込み済みの名前を絞り込む
 files-entries = フォルダーの項目
 files-file = ファイル
 files-empty = このフォルダーは空です。

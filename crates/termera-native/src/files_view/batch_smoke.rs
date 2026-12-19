@@ -135,10 +135,17 @@ pub(super) async fn run(window: &ShellWindow, gui: &Gui) -> Result<(), Box<dyn s
     window.invoke_files_change_selection(1, -1, FileSelectionAction::Clear);
     assert_eq!(count(1), 0);
 
-    // A batch copy queues every selected file, publishes new names and leaves
-    // an existing destination untouched.
-    window.invoke_files_change_selection(0, copy_a, FileSelectionAction::Toggle);
-    window.invoke_files_change_selection(0, copy_b, FileSelectionAction::Toggle);
+    // Filtering clears a hidden selection. Select all and copy use only
+    // matching source entries even after a change in sort direction.
+    window.invoke_files_select(0, bulk_one);
+    window.invoke_files_filter(0, "COPY-".into(), 2);
+    assert_eq!(count(0), 0);
+    assert_eq!(row_of(0, "copy-b.txt"), 0);
+    assert_eq!(window.get_files_left_rows().row_count(), 2);
+    assert_eq!(window.get_files_right_rows().row_count(), 1);
+    window.invoke_files_filter(0, "copy-".into(), 1);
+    assert_eq!(row_of(0, "copy-a.txt"), 0);
+    window.invoke_files_change_selection(0, -1, FileSelectionAction::All);
     assert_eq!(count(0), 2);
     assert!(window.get_files_left_copy_available());
     window.invoke_files_copy(0);
@@ -155,6 +162,10 @@ pub(super) async fn run(window: &ShellWindow, gui: &Gui) -> Result<(), Box<dyn s
     assert_eq!(fs::read(destination.join("copy-b.txt"))?, b"second copy");
     assert_eq!(fs::read(source.join("copy-a.txt"))?, source_payload);
     assert!(window.get_files_notice_error());
+
+    assert!(!destination.join("bulk-01.txt").exists());
+    window.invoke_files_filter(0, "".into(), 0);
+    assert_eq!(count(0), 0);
 
     // A selection mixing a directory with files is not a batch copy.
     window.invoke_files_change_selection(0, -1, FileSelectionAction::Clear);
@@ -222,6 +233,7 @@ pub(super) async fn run(window: &ShellWindow, gui: &Gui) -> Result<(), Box<dyn s
     // file after the request proves later members are still processed when an
     // earlier member fails.
     window.invoke_files_change_selection(0, -1, FileSelectionAction::Clear);
+    window.invoke_files_filter(0, "e".into(), 2);
     let delete_a = row_of(0, "delete-a.txt");
     let delete_b = row_of(0, "delete-b.txt");
     let empty_dir = directory_row(0, "empty-dir");
@@ -262,6 +274,7 @@ pub(super) async fn run(window: &ShellWindow, gui: &Gui) -> Result<(), Box<dyn s
             ..
         })
     ));
+    assert!(source.join("bulk-01.txt").is_file());
     assert!(!source.join(vanished).exists());
     assert!(!source.join(survivor).exists());
     assert!(!source.join("empty-dir").exists());

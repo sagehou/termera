@@ -4959,6 +4959,9 @@ mod tests {
         });
         window.set_file_strings(FileStrings {
             entries: "Folder entries".into(),
+            filter: "Filter loaded names".into(),
+            ascending: "Name ascending".into(),
+            clear_filter: "Clear search".into(),
             cancel: "Cancel copy".into(),
             ..Default::default()
         });
@@ -5019,6 +5022,16 @@ mod tests {
         window.on_files_select(move |side, row| selected_by_pointer.set(Some((side, row))));
         visible_file.mock_single_click(slint::platform::PointerEventButton::Left);
         assert_eq!(selected.get(), Some((0, 0)));
+        let filtered = Rc::new(RefCell::new(None));
+        let recorded = filtered.clone();
+        window.on_files_filter(move |side, query, order| {
+            recorded.replace(Some((side, query.to_string(), order)));
+        });
+        window.set_files_left_query("fixture".into());
+        click("Name ascending");
+        assert_eq!(filtered.take(), Some((0, "fixture".to_owned(), 1)));
+        click("Clear search");
+        assert_eq!(filtered.take(), Some((0, String::new(), 0)));
         window.set_files_copying(true);
         click("Transfers");
         assert!(!window.get_files_dock_open() && window.get_transfer_dock_open());

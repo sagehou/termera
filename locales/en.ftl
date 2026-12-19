@@ -311,6 +311,7 @@ files-entry-batch-partial = Deleted { $deleted } of { $total } items. { $reason 
 files-entry-batch-partial-refresh = Deleted { $deleted } of { $total } items. { $reason } Refresh the folder to check the result.
 files-left = Left pane
 files-right = Right pane
+files-filter-loaded = Filter loaded names
 files-entries = Folder entries
 files-file = File
 files-empty = This folder is empty.
