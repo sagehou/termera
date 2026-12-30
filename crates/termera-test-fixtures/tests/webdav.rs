@@ -10,7 +10,7 @@
 //! cargo test --locked -p termera-test-fixtures --test webdav -- --ignored
 //! ```
 //!
-//! `.github/workflows/webdav-mutations.yml` starts a disposable WsgiDAV server
+//! `.github/workflows/webdav-mutations.yml` starts a disposable WebDAV server
 //! on loopback for this test. Only anonymous plain HTTP is exercised; the
 //! provider requires HTTPS when credentials are supplied.
 

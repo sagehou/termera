@@ -192,7 +192,7 @@ TERMERA_WEBDAV_URL=http://127.0.0.1:8080/ \
 cargo test --locked -p termera-test-fixtures --test webdav -- --ignored
 ```
 
-GitHub Actions starts WsgiDAV 4.4.1 on a loopback port with an anonymous write-enabled root. The test creates a collection, publishes a 2 MiB file, refuses a duplicate upload and rename, conditionally replaces a small file, removes entries, verifies that no `.termera-upload-*` staging entry survives, and checks cancellation.
+GitHub Actions starts blood-dav on pull requests and WsgiDAV 4.4.1 on main on a loopback port with an anonymous write-enabled root. The test creates a collection, publishes a 2 MiB file, refuses a duplicate upload and rename, conditionally replaces a small file, removes entries, verifies that no `.termera-upload-*` staging entry survives, and checks cancellation.
 
 The S3 loopback tests cover signed conditional headers, confined keys, precondition conflicts, upload and snapshot limits, cancellation before dispatch and unknown outcomes after dispatch. The Linux-only ignored test uses an HTTPS loopback server with a disposable bucket. Supply its CA in PEM format and temporary alphanumeric credentials. It uses `curl` with SigV4 support to send independent requests to the same bucket.
 

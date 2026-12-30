@@ -44,7 +44,13 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
 
+      - name: Start blood-dav for pull requests
+        if: github.event_name == 'pull_request'
+        id: dav
+        uses: blood-labs/setup-blood-dav@679af1770899fdbd85b143e28bbdd443ec05e45f # v1.0.0
+
       - name: Start a disposable loopback WebDAV fixture
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
           fixture=$(mktemp -d /tmp/termera-webdav.XXXXXX)
@@ -68,10 +74,12 @@ jobs:
           exit 1
 
       - name: Verify WebDAV mutations
+        env:
+          TERMERA_WEBDAV_URL: ${{ steps.dav.outputs.url || env.TERMERA_WEBDAV_URL }}
         run: |
           cargo test --locked -p termera-test-fixtures --test webdav \
             mutates_a_real_webdav_collection -- --ignored --nocapture
 
       - name: Show fixture diagnostics
-        if: failure()
+        if: failure() && github.event_name != 'pull_request'
         run: tail -n 100 "${TERMERA_WEBDAV_LOG:-/dev/null}" || true
